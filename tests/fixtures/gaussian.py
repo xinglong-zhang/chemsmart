@@ -92,16 +92,19 @@ def sp_factory():
 
 @pytest.fixture()
 def patched_sub_jobs(opt_factory, sp_factory):
-    """Patch pKa's opt/SP sub-job classes with the recording factories."""
+    """Patch pKa's opt/SP sub-job classes with the recording factories.
+
+    The job stores those classes on ``_opt_job_class`` and
+    ``_sp_job_class`` when the class is defined, so patching the
+    module names does not reach ``_child_job``.
+    """
+    from chemsmart.jobs.gaussian.pka import GaussianpKaJob
+
     with (
-        patch(
-            "chemsmart.jobs.gaussian.pka.GaussianOptJob",
-            side_effect=opt_factory,
+        patch.object(
+            GaussianpKaJob, "_opt_job_class", side_effect=opt_factory
         ),
-        patch(
-            "chemsmart.jobs.gaussian.pka.GaussianSinglePointJob",
-            side_effect=sp_factory,
-        ),
+        patch.object(GaussianpKaJob, "_sp_job_class", side_effect=sp_factory),
     ):
         yield opt_factory, sp_factory
 

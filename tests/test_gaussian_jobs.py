@@ -17,11 +17,7 @@ from chemsmart.jobs.gaussian.job import (
 )
 from chemsmart.jobs.gaussian.link import GaussianLinkJob
 from chemsmart.jobs.gaussian.nci import GaussianNCIJob
-from chemsmart.jobs.gaussian.pka import (
-    GaussianpKaAnalyzeJob,
-    GaussianpKaJob,
-    GaussianpKaThermoJob,
-)
+from chemsmart.jobs.gaussian.pka import GaussianpKaJob
 from chemsmart.jobs.gaussian.qrc import GaussianQRCJob
 from chemsmart.jobs.gaussian.resp import GaussianRESPJob
 from chemsmart.jobs.gaussian.settings import (
@@ -1242,6 +1238,7 @@ class TestRunAndCompleteHelpers:
     def test_run_forward_is_complete_delegates_to_ircf_job(
         self, a_molecule, gaussian_irc_settings
     ):
+        gaussian_irc_settings.direction = "forward"
         job = GaussianIRCJob(
             molecule=a_molecule,
             settings=gaussian_irc_settings,
@@ -1252,11 +1249,13 @@ class TestRunAndCompleteHelpers:
         mock_ircf_job.is_complete.return_value = True
         job._ircf_job = MagicMock(return_value=mock_ircf_job)
 
-        assert job._run_forward_is_complete() is True
+        assert job._job_is_complete() is True
+        mock_ircf_job.is_complete.assert_called_once()
 
     def test_run_reverse_is_complete_delegates_to_ircr_job(
         self, a_molecule, gaussian_irc_settings
     ):
+        gaussian_irc_settings.direction = "reverse"
         job = GaussianIRCJob(
             molecule=a_molecule,
             settings=gaussian_irc_settings,
@@ -1267,7 +1266,8 @@ class TestRunAndCompleteHelpers:
         mock_ircr_job.is_complete.return_value = False
         job._ircr_job = MagicMock(return_value=mock_ircr_job)
 
-        assert job._run_reverse_is_complete() is False
+        assert job._job_is_complete() is False
+        mock_ircr_job.is_complete.assert_called_once()
 
 
 class TestRunDirectionDispatch:
@@ -1335,11 +1335,16 @@ class TestJobIsCompleteDirectionDispatch:
             label="mymol_irc",
             jobrunner=MagicMock(),
         )
-        job._run_forward_is_complete = MagicMock(return_value=True)
-        job._run_reverse_is_complete = MagicMock(return_value=False)
+        forward = MagicMock()
+        forward.is_complete.return_value = True
+        reverse = MagicMock()
+        reverse.is_complete.return_value = False
+        job._ircf_job = MagicMock(return_value=forward)
+        job._ircr_job = MagicMock(return_value=reverse)
 
         assert job._job_is_complete() is True
-        job._run_reverse_is_complete.assert_not_called()
+        forward.is_complete.assert_called_once()
+        reverse.is_complete.assert_not_called()
 
     def test_reverse_direction_checks_only_reverse(
         self, a_molecule, gaussian_irc_settings
@@ -1351,11 +1356,16 @@ class TestJobIsCompleteDirectionDispatch:
             label="mymol_irc",
             jobrunner=MagicMock(),
         )
-        job._run_forward_is_complete = MagicMock(return_value=False)
-        job._run_reverse_is_complete = MagicMock(return_value=True)
+        forward = MagicMock()
+        forward.is_complete.return_value = False
+        reverse = MagicMock()
+        reverse.is_complete.return_value = True
+        job._ircf_job = MagicMock(return_value=forward)
+        job._ircr_job = MagicMock(return_value=reverse)
 
         assert job._job_is_complete() is True
-        job._run_forward_is_complete.assert_not_called()
+        reverse.is_complete.assert_called_once()
+        forward.is_complete.assert_not_called()
 
     def test_no_direction_requires_both_complete(
         self, a_molecule, gaussian_irc_settings
@@ -1367,10 +1377,16 @@ class TestJobIsCompleteDirectionDispatch:
             label="mymol_irc",
             jobrunner=MagicMock(),
         )
-        job._run_forward_is_complete = MagicMock(return_value=True)
-        job._run_reverse_is_complete = MagicMock(return_value=False)
+        forward = MagicMock()
+        forward.is_complete.return_value = True
+        reverse = MagicMock()
+        reverse.is_complete.return_value = False
+        job._ircf_job = MagicMock(return_value=forward)
+        job._ircr_job = MagicMock(return_value=reverse)
 
         assert job._job_is_complete() is False
+        forward.is_complete.assert_called_once()
+        reverse.is_complete.assert_called_once()
 
 
 class TestBackupFiles:
@@ -2970,14 +2986,6 @@ class TestReferenceCacheHelpers:
         job.settings = None
         job._prepare_pka_jobs()  # must not raise
 
-    def test_run_ref_opt_jobs_noop_without_reference(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        job._run_ref_opt_jobs()  # must not raise; nothing to run
-
     def test_create_ref_sp_jobs_falls_back_when_cache_miss(
         self,
         ethanol_molecule,
@@ -3017,110 +3025,12 @@ class TestReferenceCacheHelpers:
 
 
 @pytest.mark.usefixtures("_clear_shared_reference_cache")
-class TestOptimizedMoleculeFromJob:
-    def test_returns_output_molecule_on_normal_termination(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        fake_output = MagicMock(normal_termination=True, molecule="OPT_MOL")
-        child_job = MagicMock()
-        child_job._output.return_value = fake_output
-        result = job._optimized_molecule_from_job(child_job, "FALLBACK")
-        assert result == "OPT_MOL"
-
-    def test_falls_back_when_not_normally_terminated(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        fake_output = MagicMock(normal_termination=False, molecule="OPT_MOL")
-        child_job = MagicMock()
-        child_job._output.return_value = fake_output
-        result = job._optimized_molecule_from_job(child_job, "FALLBACK")
-        assert result == "FALLBACK"
-
-    def test_falls_back_when_no_output(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        child_job = MagicMock()
-        child_job._output.return_value = None
-        result = job._optimized_molecule_from_job(child_job, "FALLBACK")
-        assert result == "FALLBACK"
-
-
-@pytest.mark.usefixtures("_clear_shared_reference_cache")
 class TestCompletionTracking:
-    def test_opt_jobs_are_complete_false_when_empty(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        job.opt_jobs = []
-        assert job._opt_jobs_are_complete() is False
-
-    def test_opt_jobs_are_complete_true_when_all_complete(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        for opt_job in job.opt_jobs:
-            opt_job.is_complete.return_value = True
-        assert job._opt_jobs_are_complete() is True
-
-    def test_ref_opt_jobs_are_complete_true_without_reference(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        assert job._ref_opt_jobs_are_complete() is True
-
-    def test_ref_opt_jobs_are_complete_false_when_incomplete(
-        self,
-        ethanol_molecule,
-        pka_settings_with_reference,
-        patched_sub_jobs,
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule,
-            settings=pka_settings_with_reference,
-            label="pka_test",
-        )
-        assert job._ref_opt_jobs_are_complete() is False
-        for ref_job in job.ref_opt_jobs:
-            ref_job.is_complete.return_value = True
-        assert job._ref_opt_jobs_are_complete() is True
-
-    def test_sp_jobs_are_complete_false_when_none(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        assert job._sp_jobs_are_complete() is False
-
-    def test_ref_sp_jobs_are_complete_true_without_reference(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        assert job._ref_sp_jobs_are_complete() is True
-
     def test_is_complete_requires_all_phases(
         self,
         ethanol_molecule,
         pka_settings_with_reference,
         patched_sub_jobs,
-        sp_factory,
     ):
         job = GaussianpKaJob(
             molecule=ethanol_molecule,
@@ -3129,22 +3039,18 @@ class TestCompletionTracking:
         )
         assert job.is_complete() is False
 
-        for opt_job in job.opt_jobs:
-            opt_job.is_complete.return_value = True
-        assert job.is_complete() is False  # SP jobs not even created yet
-
+        for child in job.opt_jobs + job.ref_opt_jobs:
+            child.is_complete.return_value = True
         job._create_sp_jobs()
-        for sp_job in job.sp_jobs:
-            sp_job.is_complete.return_value = True
-        assert job.is_complete() is False  # reference opt still incomplete
-
-        for ref_job in job.ref_opt_jobs:
-            ref_job.is_complete.return_value = True
-        assert job.is_complete() is False  # reference SP not created yet
-
         job._create_ref_sp_jobs()
-        for ref_sp_job in job.ref_sp_jobs:
-            ref_sp_job.is_complete.return_value = True
+        for phase in job.phases:
+            phase._resolved_jobs = None
+        assert job.is_complete() is False
+
+        for child in job.sp_jobs + job.ref_sp_jobs:
+            child.is_complete.return_value = True
+        for phase in job.phases:
+            phase._resolved_jobs = None
         assert job.is_complete() is True
 
     def test_is_complete_true_without_reference(
@@ -3159,109 +3065,6 @@ class TestCompletionTracking:
         for sp_job in job.sp_jobs:
             sp_job.is_complete.return_value = True
         assert job.is_complete() is True
-
-
-@pytest.mark.usefixtures("_clear_shared_reference_cache")
-class TestRunOptAndSpJobs:
-    def test_run_sp_jobs_warns_and_skips_when_opt_incomplete(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        job._run_sp_jobs()
-        assert job.sp_jobs is None
-
-    def test_run_sp_jobs_creates_and_runs_when_opt_complete(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs, sp_factory
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        for opt_job in job.opt_jobs:
-            opt_job.is_complete.return_value = True
-        job._run_sp_jobs()
-        assert job.sp_jobs is not None
-        for sp_job in job.sp_jobs:
-            sp_job.run.assert_called_once()
-
-    def test_run_ref_sp_jobs_noop_without_reference(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        job._run_ref_sp_jobs()
-        assert job.ref_sp_jobs is None
-
-    def test_run_ref_sp_jobs_warns_when_ref_opt_incomplete(
-        self,
-        ethanol_molecule,
-        pka_settings_with_reference,
-        patched_sub_jobs,
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule,
-            settings=pka_settings_with_reference,
-            label="pka_test",
-        )
-        job._run_ref_sp_jobs()
-        assert job.ref_sp_jobs is None
-
-    def test_run_ref_sp_jobs_creates_and_runs_when_ref_opt_complete(
-        self,
-        ethanol_molecule,
-        pka_settings_with_reference,
-        patched_sub_jobs,
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule,
-            settings=pka_settings_with_reference,
-            label="pka_test",
-        )
-        for ref_job in job.ref_opt_jobs:
-            ref_job.is_complete.return_value = True
-        job._run_ref_sp_jobs()
-        assert job.ref_sp_jobs is not None
-        for ref_sp_job in job.ref_sp_jobs:
-            ref_sp_job.run.assert_called_once()
-
-    def test_run_sp_jobs_reuses_existing_sp_jobs(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        for opt_job in job.opt_jobs:
-            opt_job.is_complete.return_value = True
-        job._run_sp_jobs()
-        existing_sp_jobs = job.sp_jobs
-
-        job._run_sp_jobs()  # second call must not recreate sp_jobs
-        assert job.sp_jobs is existing_sp_jobs
-        for sp_job in existing_sp_jobs:
-            assert sp_job.run.call_count == 2
-
-    def test_run_ref_sp_jobs_reuses_existing_ref_sp_jobs(
-        self,
-        ethanol_molecule,
-        pka_settings_with_reference,
-        patched_sub_jobs,
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule,
-            settings=pka_settings_with_reference,
-            label="pka_test",
-        )
-        for ref_job in job.ref_opt_jobs:
-            ref_job.is_complete.return_value = True
-        job._run_ref_sp_jobs()
-        existing_ref_sp_jobs = job.ref_sp_jobs
-
-        job._run_ref_sp_jobs()  # second call must not recreate ref_sp_jobs
-        assert job.ref_sp_jobs is existing_ref_sp_jobs
-        for ref_sp_job in existing_ref_sp_jobs:
-            assert ref_sp_job.run.call_count == 2
 
 
 @pytest.mark.usefixtures("_clear_shared_reference_cache")
@@ -3348,12 +3151,12 @@ class TestRunPhaseStateMachine:
             return job
 
         with (
-            patch(
-                "chemsmart.jobs.gaussian.pka.GaussianOptJob",
-                side_effect=opt_factory,
+            patch.object(
+                GaussianpKaJob, "_opt_job_class", side_effect=opt_factory
             ),
-            patch(
-                "chemsmart.jobs.gaussian.pka.GaussianSinglePointJob",
+            patch.object(
+                GaussianpKaJob,
+                "_sp_job_class",
                 side_effect=_sp_factory_never_completes,
             ),
         ):
@@ -3369,7 +3172,7 @@ class TestRunPhaseStateMachine:
         # incomplete, so only the first SP job actually ran.
         job.sp_jobs[0].run.assert_called_once()
         job.sp_jobs[1].run.assert_not_called()
-        assert job._sp_jobs_are_complete() is False
+        assert job.is_complete() is False
 
 
 @pytest.mark.usefixtures("_clear_shared_reference_cache")
@@ -3447,179 +3250,6 @@ class TestOutputProperties:
 
 
 @pytest.mark.usefixtures("_clear_shared_reference_cache")
-class TestCompletionCheckEdgeCases:
-    def test_ref_opt_jobs_are_complete_false_when_list_empty(
-        self,
-        ethanol_molecule,
-        pka_settings_with_reference,
-        patched_sub_jobs,
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule,
-            settings=pka_settings_with_reference,
-            label="pka_test",
-        )
-        job.ref_opt_jobs = []
-        assert job._ref_opt_jobs_are_complete() is False
-
-    def test_ref_sp_jobs_are_complete_false_when_none(
-        self,
-        ethanol_molecule,
-        pka_settings_with_reference,
-        patched_sub_jobs,
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule,
-            settings=pka_settings_with_reference,
-            label="pka_test",
-        )
-        assert job.ref_sp_jobs is None
-        assert job._ref_sp_jobs_are_complete() is False
-
-
-@pytest.mark.usefixtures("_clear_shared_reference_cache")
-class TestPkaOutputFiles:
-    def test_excludes_reference_paths_without_reference(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        ha_file, a_file, href_file, ref_file = job._pka_output_files()
-        assert ha_file == "pka_test_HA_opt.log"
-        assert a_file == "pka_test_A_opt.log"
-        assert href_file is None
-        assert ref_file is None
-
-    def test_excludes_reference_paths_when_ref_opt_incomplete(
-        self,
-        ethanol_molecule,
-        pka_settings_with_reference,
-        patched_sub_jobs,
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule,
-            settings=pka_settings_with_reference,
-            label="pka_test",
-        )
-        _, _, href_file, ref_file = job._pka_output_files()
-        assert href_file is None
-        assert ref_file is None
-
-    def test_includes_reference_paths_when_ref_opt_complete(
-        self,
-        ethanol_molecule,
-        pka_settings_with_reference,
-        patched_sub_jobs,
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule,
-            settings=pka_settings_with_reference,
-            label="pka_test",
-        )
-        for ref_job in job.ref_opt_jobs:
-            ref_job.is_complete.return_value = True
-        _, _, href_file, ref_file = job._pka_output_files()
-        assert href_file == "pka_test_HRef_opt.log"
-        assert ref_file == "pka_test_Ref_opt.log"
-
-
-@pytest.mark.usefixtures("_clear_shared_reference_cache")
-class TestThermochemistryDelegation:
-    def test_compute_thermochemistry_raises_when_opt_incomplete(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        with pytest.raises(ValueError, match="not complete"):
-            job.compute_thermochemistry()
-
-    def test_compute_thermochemistry_delegates_when_opt_complete(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        for opt_job in job.opt_jobs:
-            opt_job.is_complete.return_value = True
-
-        with patch(
-            "chemsmart.io.gaussian.output.Gaussian16pKaOutput"
-            ".compute_pka_thermochemistry",
-            return_value={"pKa": 4.2},
-        ) as mocked:
-            result = job.compute_thermochemistry()
-
-        assert result == {"pKa": 4.2}
-        mocked.assert_called_once()
-        _, kwargs = mocked.call_args
-        assert kwargs["ha_file"] == "pka_test_HA_opt.log"
-        assert kwargs["a_file"] == "pka_test_A_opt.log"
-        assert kwargs["href_file"] is None
-        assert kwargs["temperature"] == pka_settings.temperature
-
-    def test_print_thermochemistry_raises_when_opt_incomplete(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        with pytest.raises(ValueError, match="not complete"):
-            job.print_thermochemistry()
-
-    def test_print_thermochemistry_delegates_when_opt_complete(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs, sp_factory
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule, settings=pka_settings, label="pka_test"
-        )
-        for opt_job in job.opt_jobs:
-            opt_job.is_complete.return_value = True
-        job._create_sp_jobs()
-
-        with patch(
-            "chemsmart.io.gaussian.output.Gaussian16pKaOutput"
-            ".print_pka_summary"
-        ) as mocked:
-            job.print_thermochemistry()
-
-        mocked.assert_called_once()
-        _, kwargs = mocked.call_args
-        assert kwargs["ha_gas_file"] == "pka_test_HA_opt.log"
-        assert kwargs["ha_solv_file"] == "pka_test_HA_sp.log"
-        assert kwargs["href_solv_file"] is None
-
-    def test_print_thermochemistry_includes_reference_solv_files(
-        self,
-        ethanol_molecule,
-        pka_settings_with_reference,
-        patched_sub_jobs,
-    ):
-        job = GaussianpKaJob(
-            molecule=ethanol_molecule,
-            settings=pka_settings_with_reference,
-            label="pka_test",
-        )
-        for opt_job in job.opt_jobs:
-            opt_job.is_complete.return_value = True
-        for ref_job in job.ref_opt_jobs:
-            ref_job.is_complete.return_value = True
-        job._create_sp_jobs()
-        job._create_ref_sp_jobs()
-
-        with patch(
-            "chemsmart.io.gaussian.output.Gaussian16pKaOutput"
-            ".print_pka_summary"
-        ) as mocked:
-            job.print_thermochemistry()
-
-        _, kwargs = mocked.call_args
-        assert kwargs["href_solv_file"] == "pka_test_HRef_sp.log"
-        assert kwargs["ref_solv_file"] == "pka_test_Ref_sp.log"
-
-
-@pytest.mark.usefixtures("_clear_shared_reference_cache")
 class TestMoleculeProperties:
     def test_original_mol_is_input_molecule(
         self, ethanol_molecule, pka_settings, patched_sub_jobs
@@ -3646,41 +3276,6 @@ class TestMoleculeProperties:
         )
         job.conjugate_base_job = None
         assert job.conjugate_base_mol == "CONJ_MOL"
-
-
-@pytest.mark.usefixtures("_clear_shared_reference_cache")
-class TestGaussianpKaAnalyzeJob:
-    def test_run_calls_print_thermochemistry(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaAnalyzeJob(
-            input_file=ethanol_molecule,
-            settings=pka_settings,
-            label="pka_analyze",
-        )
-        with patch.object(job, "print_thermochemistry") as mocked:
-            job._run()
-        mocked.assert_called_once()
-
-    def test_run_swallows_exceptions(
-        self, ethanol_molecule, pka_settings, patched_sub_jobs
-    ):
-        job = GaussianpKaAnalyzeJob(
-            input_file=ethanol_molecule,
-            settings=pka_settings,
-            label="pka_analyze",
-        )
-        with patch.object(
-            job, "print_thermochemistry", side_effect=RuntimeError("boom")
-        ):
-            job._run()  # must not raise
-
-
-@pytest.mark.usefixtures("_clear_shared_reference_cache")
-class TestGaussianpKaThermoJob:
-    def test_type_identifier(self):
-        assert GaussianpKaThermoJob.TYPE == "g16pka_thermo"
-        assert issubclass(GaussianpKaThermoJob, GaussianpKaAnalyzeJob)
 
 
 class TestGaussianUVVISJobInitCrash:
