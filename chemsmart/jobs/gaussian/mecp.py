@@ -1143,7 +1143,7 @@ class GaussianMECPJob(MECPSeamMixin, GaussianJob):
 
         if not self.is_seam_follow_branch:
             sources = (
-                seam_result["state_output_files"]
+                seam_result.state_output_files
                 if seam_result is not None
                 else {
                     state: os.path.join(
@@ -1166,28 +1166,31 @@ class GaussianMECPJob(MECPSeamMixin, GaussianJob):
                 initial = self._initial_seam_result
                 report.write(
                     "Initial seam status: "
-                    f"{'MINIMUM' if initial['is_minimum'] else 'SADDLE'}; "
-                    f"significant imaginary modes={initial['n_negative']}\n"
+                    f"{'MINIMUM' if initial.is_minimum else 'SADDLE'}; "
+                    f"significant imaginary modes={initial.n_negative}\n"
                 )
-                if not initial["is_minimum"] and "frequencies" in initial:
+                initial_frequencies = initial.frequency_analysis
+                if not initial.is_minimum and initial_frequencies is not None:
                     report.write(
                         "Initial lowest projected frequency="
-                        f"{np.min(initial['frequencies']):+.6f} cm^-1\n"
+                        f"{np.min(initial_frequencies.frequencies):+.6f} "
+                        "cm^-1\n"
                     )
-                if not initial["is_minimum"]:
+                selected = self._selected_seam_follow
+                if not initial.is_minimum:
                     report.write(
                         "Seam following: completed; selected branch="
-                        f"{self._selected_seam_follow_branch}\n"
+                        f"{selected.name if selected else None}\n"
                         "Seam-following macro steps="
-                        f"{self._selected_seam_follow_macro_steps}\n"
+                        f"{selected.macro_steps if selected else 0}\n"
                     )
                 report.write(
-                    f"Final MECP energy={seam_result['mecp_energy']:+.12f} "
+                    f"Final MECP energy={seam_result.mecp_energy:+.12f} "
                     "Hartree\n"
-                    f"Final energy gap={seam_result['energy_diff']:+.6e} "
+                    f"Final energy gap={seam_result.energy_diff:+.6e} "
                     "Hartree\n"
                     "Final significant imaginary modes="
-                    f"{seam_result['n_negative']}\n"
+                    f"{seam_result.n_negative}\n"
                     "Final status: VERIFIED MECP MINIMUM\n"
                 )
                 if self.settings.mecp_numfreq:

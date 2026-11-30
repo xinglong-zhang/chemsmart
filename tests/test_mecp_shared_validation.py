@@ -4,6 +4,7 @@ These synthetic benchmarks validate implementation, not electronic-structure
 accuracy or the physical accuracy of crossing-seam thermal corrections.
 """
 
+import dataclasses
 from types import SimpleNamespace
 
 import numpy as np
@@ -11,8 +12,15 @@ import pytest
 from scipy.constants import Avogadro, Boltzmann, c, h, physical_constants
 
 from chemsmart.analysis.thermochemistry import thermochemistry_from_file
+from chemsmart.io.mecp import MECPFiles, MECPFinalReport
 from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
 from chemsmart.jobs.gaussian.settings import GaussianMECPJobSettings
+from tests.helpers import (
+    compute_projected_frequencies,
+    make_frequency_analysis,
+    make_known_spectrum_model,
+    make_seam_analysis,
+)
 
 
 @pytest.mark.parametrize(
@@ -38,52 +46,13 @@ def test_curved_seam_matches_exact_energy(a, b, crossing_scale, alpha):
     assert actual[1, 1] == pytest.approx(b + 2 * a * alpha)
 
 
-def _known_spectrum_model(linear=False):
-    """Build a Hessian with known seam eigenvalues using independent SVD."""
-    positions = np.array(
-        [
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [2.0, 0.0, 0.0] if linear else [0.0, 1.0, 0.0],
-        ]
-    )
-    masses = np.array([1.0, 12.0, 16.0])
-    sqrt_mass = np.repeat(np.sqrt(masses), 3)
-    centered = positions - np.average(positions, axis=0, weights=masses)
-    external = []
-    for axis in np.eye(3):
-        external.append(
-            (np.tile(axis, (3, 1)) * np.sqrt(masses)[:, None]).ravel()
-        )
-        external.append(
-            (np.cross(centered, axis) * np.sqrt(masses)[:, None]).ravel()
-        )
-    u, singular, _ = np.linalg.svd(
-        np.column_stack(external), full_matrices=True
-    )
-    rank = np.count_nonzero(singular > 1.0e-10)
-    normal = u[:, rank]
-    basis = u[:, rank + 1 :]
-    spectrum = np.linspace(0.01, 0.03, basis.shape[1])
-    weighted = (basis * spectrum) @ basis.T
-    hessian = weighted * np.outer(sqrt_mass, sqrt_mass)
-    diff_grad = (normal * sqrt_mass).reshape(3, 3)
-    return positions, masses, hessian, diff_grad, spectrum, rank + 1
-
-
-def _frequencies(positions, masses, hessian, diff_grad):
-    job = object.__new__(GaussianMECPJob)
-    job.molecule = SimpleNamespace(most_abundant_masses=masses)
-    return job._projected_frequencies_and_modes(hessian, positions, diff_grad)
-
-
 @pytest.mark.parametrize("linear", [False, True])
 def test_mass_weighted_projection_has_known_spectrum(linear):
     positions, masses, hessian, diff_grad, expected, excluded = (
-        _known_spectrum_model(linear)
+        make_known_spectrum_model(linear)
     )
-    frequencies, modes, eigenvalues, n_projected = _frequencies(
-        positions, masses, hessian, diff_grad
+    frequencies, modes, eigenvalues, n_projected = (
+        compute_projected_frequencies(positions, masses, hessian, diff_grad)
     )
     np.testing.assert_allclose(
         eigenvalues, expected, rtol=1.0e-10, atol=1.0e-12
@@ -103,15 +72,17 @@ def test_mass_weighted_projection_has_known_spectrum(linear):
 
 
 def test_frequency_spectrum_is_translation_and_rotation_invariant():
-    positions, masses, hessian, diff_grad, _, _ = _known_spectrum_model()
-    original = _frequencies(positions, masses, hessian, diff_grad)
+    positions, masses, hessian, diff_grad, _, _ = make_known_spectrum_model()
+    original = compute_projected_frequencies(
+        positions, masses, hessian, diff_grad
+    )
     rotation, _ = np.linalg.qr(
         np.array([[1.0, 2.0, 3.0], [3.0, 1.0, 2.0], [2.0, 3.0, 1.0]])
     )
     if np.linalg.det(rotation) < 0:
         rotation[:, 0] *= -1
     transform = np.kron(np.eye(3), rotation)
-    changed = _frequencies(
+    changed = compute_projected_frequencies(
         positions @ rotation.T + np.array([2.0, -3.0, 4.0]),
         masses,
         transform @ hessian @ transform.T,
@@ -122,7 +93,7 @@ def test_frequency_spectrum_is_translation_and_rotation_invariant():
 
 
 def test_state_exchange_preserves_lagrangian_hessian_and_frequencies():
-    positions, masses, target, diff_grad, _, _ = _known_spectrum_model()
+    positions, masses, target, diff_grad, _, _ = make_known_spectrum_model()
     multiplier = -0.5
     grad_a = multiplier * diff_grad
     grad_b = grad_a - diff_grad
@@ -139,8 +110,10 @@ def test_state_exchange_preserves_lagrangian_hessian_and_frequencies():
     np.testing.assert_allclose(first, target, atol=1.0e-12)
     np.testing.assert_allclose(second, first, atol=1.0e-12)
     np.testing.assert_allclose(
-        _frequencies(positions, masses, first, diff_grad)[0],
-        _frequencies(positions, masses, second, -diff_grad)[0],
+        compute_projected_frequencies(positions, masses, first, diff_grad)[0],
+        compute_projected_frequencies(positions, masses, second, -diff_grad)[
+            0
+        ],
         rtol=1.0e-10,
     )
 
@@ -149,8 +122,10 @@ def test_state_exchange_preserves_lagrangian_hessian_and_frequencies():
 def test_mecp_file_thermal_contributions_match_independent_formulas(
     tmp_path, linear
 ):
-    positions, masses, hessian, diff_grad, _, _ = _known_spectrum_model(linear)
-    frequencies, modes, eigenvalues, excluded = _frequencies(
+    positions, masses, hessian, diff_grad, _, _ = make_known_spectrum_model(
+        linear
+    )
+    frequencies, modes, eigenvalues, excluded = compute_projected_frequencies(
         positions, masses, hessian, diff_grad
     )
     job = object.__new__(GaussianMECPJob)
@@ -158,21 +133,13 @@ def test_mecp_file_thermal_contributions_match_independent_formulas(
     job.folder = str(tmp_path)
     job.label = "reference"
     job.molecule = SimpleNamespace(symbols=["H", "C", "O"])
-    result = dict(
+    result = make_seam_analysis(
+        make_frequency_analysis(
+            frequencies, n_projected=excluded, modes=modes
+        ),
         positions_angstrom=positions,
         atomic_masses=masses,
-        energy_a=-1.0,
-        energy_b=-1.0,
-        mecp_energy=-1.0,
-        energy_diff=0.0,
         lagrange_multiplier=0.5,
-        n_projected=excluded,
-        n_negative=0,
-        frequencies=frequencies,
-        modes=modes,
-        multiplicity_a=1,
-        multiplicity_b=3,
-        rotational_symmetry_number=1,
     )
     job._write_mecp_frequency_log(result, 1.0e-3)
     analysis = thermochemistry_from_file(
@@ -229,7 +196,7 @@ def test_new_execution_invalidates_previous_final_report(make_driver_job):
 
     job = make_driver_job()
     Path(job.final_report_file).write_text("status=COMPLETED\n")
-    job._last_seam_result = {"energy_a": -1.0}
+    job._last_seam_result = make_seam_analysis()
     job._begin_execution()
     assert not Path(job.final_report_file).exists()
     assert job._last_seam_result is None
@@ -239,7 +206,16 @@ def test_new_execution_invalidates_previous_final_report(make_driver_job):
         job.log_results(1, -1.0, -1.0, energy_gap_tolerance=0.1)
 
 
-@pytest.mark.parametrize("result", [{}, {"frequencies": [-20.0], "modes": []}])
+@pytest.mark.parametrize(
+    "result",
+    [
+        make_seam_analysis(),
+        make_seam_analysis(make_frequency_analysis([-20.0])),
+        make_seam_analysis(
+            make_frequency_analysis([-20.0], modes=np.zeros((0, 3)))
+        ),
+    ],
+)
 def test_seam_follow_requires_complete_projected_modes(
     make_driver_job, result
 ):
@@ -285,14 +261,14 @@ def test_seam_follow_stops_when_negative_mode_persists(
     from pathlib import Path
 
     job = make_driver_job(seam_mode_max_steps=2)
-    result = {
-        "positions_angstrom": np.zeros((1, 3)),
-        "frequencies": np.array([-20.0]),
-        "frequency_eigenvalues": np.array([-0.01]),
-        "modes": np.array([[1.0, 0.0, 0.0]]),
-        "mecp_energy": -1.0,
-        "n_negative": 1,
-    }
+    result = make_seam_analysis(
+        make_frequency_analysis(
+            [-20.0],
+            eigenvalues=np.array([-0.01]),
+            modes=np.array([[1.0, 0.0, 0.0]]),
+        ),
+        n_negative=1,
+    )
     calls = []
 
     def branch_factory(*args):
@@ -325,10 +301,11 @@ def test_seam_follow_stops_when_negative_mode_persists(
 def test_seam_tracking_orients_an_opposite_signed_mode():
     from chemsmart.jobs.mecp import MECPSeamMixin
 
-    result = {
-        "modes": np.array([[-1.0, 0.0, 0.0]]),
-        "frequency_eigenvalues": np.array([-0.1]),
-    }
+    result = make_frequency_analysis(
+        [-30.0],
+        modes=np.array([[-1.0, 0.0, 0.0]]),
+        eigenvalues=np.array([-0.1]),
+    )
     index, mode, overlap = MECPSeamMixin._overlap_tracked_negative_mode(
         result, np.array([1.0, 0.0, 0.0])
     )
@@ -359,6 +336,61 @@ def test_final_report_without_optional_metadata_is_readable(tmp_path):
     assert "mode=" not in text
     result = report.result
     assert result.energy_a == -1.0
+
+
+def test_missing_report_has_no_fields_or_result(tmp_path):
+    report = MECPFinalReport(str(tmp_path / "absent.log"))
+    assert not report.exists
+    assert report.fields == {}
+    assert report.result is None
+
+
+def test_report_reflects_rewritten_file(tmp_path):
+    # Jobs delete and rewrite reports during a run; reads must not be cached.
+    path = tmp_path / "report.log"
+    report = MECPFinalReport(str(path))
+    path.write_text("status=RUNNING\n")
+    assert report.fields["status"] == "RUNNING"
+    assert report.result is None
+    path.write_text("energy_A=-1.0 Hartree\nstatus=COMPLETED\n")
+    assert report.fields["status"] == "COMPLETED"
+    assert report.result.energy_a == -1.0
+
+
+@pytest.mark.parametrize(
+    "step, checkpoint_tag, expected",
+    [
+        (3, None, "crossing_step3_A"),
+        (3, "check", "crossing_check_step3_A"),
+        ("hessian_reference", "check", "crossing_hessian_reference_A"),
+    ],
+)
+def test_mecp_files_state_label(step, checkpoint_tag, expected):
+    files = MECPFiles("folder", "crossing")
+    assert files.state_label(step, "A", checkpoint_tag) == expected
+
+
+def test_seam_analysis_derives_energies_and_minimum():
+    analysis = make_seam_analysis(energy_a=-1.0, energy_b=-1.5)
+    assert analysis.energy_diff == pytest.approx(0.5)
+    assert analysis.mecp_energy == pytest.approx(-1.25)
+    assert analysis.is_minimum
+    assert not dataclasses.replace(analysis, n_negative=2).is_minimum
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        analysis.n_negative = 1
+
+
+def test_seam_analysis_writers_require_their_analysis(tmp_path):
+    analysis = make_seam_analysis()
+    with pytest.raises(ValueError, match="projected seam Hessian"):
+        analysis.write_seam_check_log(
+            str(tmp_path / "check.log"), "x", 1.0e-3, 1, "numerical"
+        )
+    with pytest.raises(ValueError, match="projected frequency analysis"):
+        analysis.write_frequency_log(
+            str(tmp_path / "freq.log"), "x", ["H"], 1.0e-3, "numerical"
+        )
+    assert not any(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize(

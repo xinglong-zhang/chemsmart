@@ -9,16 +9,19 @@ are constructed with the same backend class. No backend modules are imported.
 
 import logging
 import os
+from dataclasses import dataclass
 
 import numpy as np
 from ase import units
 
 from chemsmart.io.mecp import (
     CONVERGENCE_CRITERIA,
+    SEAM_CURVATURE_CRITERION,
+    SEAM_CURVATURE_TOLERANCE,
     MECPFiles,
     MECPFinalReport,
-    write_frequency_log,
-    write_seam_check_log,
+    ProjectedFrequencyAnalysis,
+    SeamAnalysis,
 )
 from chemsmart.utils.constants import (
     amu_to_kg,
@@ -81,6 +84,22 @@ class MECPConvergenceSettingsMixin:
         }
 
 
+@dataclass(frozen=True, eq=False)
+class SeamFollowBranch:
+    """The seam-following branch selected as the verified MECP minimum.
+
+    Holds the branch's own optimisation record alongside its final
+    analysis, so the analysis itself is never modified after creation.
+    """
+
+    name: str
+    macro_steps: int
+    analysis: SeamAnalysis
+    optimization_steps: int | str | None
+    convergence_metrics: dict
+    convergence_thresholds: dict
+
+
 class MECPSeamMixin:
     """Shared algorithms for backends implementing the state-job contract."""
 
@@ -101,8 +120,7 @@ class MECPSeamMixin:
         self._final_convergence_metrics = {}
         self._initial_seam_result = None
         self._last_seam_result = None
-        self._selected_seam_follow_branch = None
-        self._selected_seam_follow_macro_steps = 0
+        self._selected_seam_follow = None
 
     def _begin_execution(self):
         """Reset run state and invalidate the previous final result."""
@@ -156,20 +174,19 @@ class MECPSeamMixin:
             reference_step, self.hessian_method, self.STATE_OUTPUT_EXTENSION
         )
 
-    def _write_seam_check_log(self, result, h, step_prefix):
+    def _write_seam_check_log(self, analysis, h, step_prefix):
         filename = self.mecp_files.seam_check(self.hessian_method)
         os.makedirs(self.frequency_type_folder, exist_ok=True)
-        write_seam_check_log(
-            filename, self.label, result, h, step_prefix, self.hessian_method
+        analysis.write_seam_check_log(
+            filename, self.label, h, step_prefix, self.hessian_method
         )
         logger.info("Seam-minimum check results written to %s", filename)
 
-    def _write_mecp_frequency_log(self, result, h):
-        write_frequency_log(
+    def _write_mecp_frequency_log(self, analysis, h):
+        analysis.write_frequency_log(
             self.frequency_file,
             self.label,
             list(self.molecule.symbols),
-            result,
             h,
             self.hessian_method,
         )
@@ -177,8 +194,8 @@ class MECPSeamMixin:
             "MECP projected frequencies written to %s", self.frequency_file
         )
 
-    def _final_report_outputs(self, result):
-        return result.get("state_output_files", {})
+    def _final_report_outputs(self, analysis):
+        return analysis.state_output_files if analysis is not None else {}
 
     def _run_frequency_only(self):
         """Analyze the supplied crossing and use the common result report."""
@@ -187,20 +204,18 @@ class MECPSeamMixin:
             report.write(
                 "CHEMSMART MECP frequency-only analysis\nstatus=RUNNING\n"
             )
-        result = self.verify_seam_minimum(write_frequencies=True)
-        self._last_seam_result = result
+        analysis = self.verify_seam_minimum(write_frequencies=True)
+        self._last_seam_result = analysis
         self._final_optimization_steps = 0
-        self._final_convergence_metrics = {
-            "energy_diff": result["energy_diff"]
-        }
+        self._final_convergence_metrics = {"energy_diff": analysis.energy_diff}
         self.log_results(
             0,
-            result["energy_a"],
-            result["energy_b"],
-            result,
+            analysis.energy_a,
+            analysis.energy_b,
+            analysis,
             frequency_only=True,
         )
-        return result
+        return analysis
 
     def log_results(
         self,
@@ -266,20 +281,25 @@ class MECPSeamMixin:
         seam_result,
         frequency_only=False,
     ):
-        """Report the selected result using one schema for either backend."""
-        result = seam_result or {}
-        metrics = result.get(
-            "convergence_metrics",
-            self._final_convergence_metrics,
-        )
-        thresholds = (
-            result.get("convergence_thresholds")
-            or self.settings.convergence_thresholds
-        )
-        if frequency_only:
-            outputs = result.get("state_output_files", {})
+        """Report the selected result using one schema for either backend.
+
+        A selected seam-following branch supplies its own convergence
+        record; otherwise this job's optimization record is reported.
+        """
+        analysis = seam_result
+        selected = self._selected_seam_follow
+        if selected is not None:
+            metrics = selected.convergence_metrics
+            thresholds = selected.convergence_thresholds
         else:
-            outputs = self._final_report_outputs(result)
+            metrics = self._final_convergence_metrics
+            thresholds = self.settings.convergence_thresholds
+        if frequency_only:
+            outputs = (
+                analysis.state_output_files if analysis is not None else {}
+            )
+        else:
+            outputs = self._final_report_outputs(analysis)
         mode = getattr(self.settings, "mode", None)
         if mode is None:
             if getattr(self.settings, "follow_seam_imaginary_mode", False):
@@ -299,18 +319,27 @@ class MECPSeamMixin:
             backend=self.PROGRAM.lower(),
             hessian_method=self.hessian_method,
             symbols=self.molecule.symbols,
-            positions=result.get(
-                "positions_angstrom", self.molecule.positions
+            positions=(
+                analysis.positions_angstrom
+                if analysis is not None
+                else self.molecule.positions
             ),
-            energy_a=result.get("energy_a", initial_energy_a),
-            energy_b=result.get("energy_b", initial_energy_b),
+            energy_a=(
+                analysis.energy_a if analysis is not None else initial_energy_a
+            ),
+            energy_b=(
+                analysis.energy_b if analysis is not None else initial_energy_b
+            ),
             initial_steps=initial_steps,
             metrics=metrics,
             thresholds=thresholds,
-            result=result,
+            analysis=analysis,
             frequency_only=frequency_only,
-            macro_steps=self._selected_seam_follow_macro_steps,
-            selected_branch=self._selected_seam_follow_branch,
+            macro_steps=selected.macro_steps if selected else 0,
+            selected_branch=selected.name if selected else None,
+            branch_optimization_steps=(
+                selected.optimization_steps if selected else None
+            ),
             state_outputs=outputs,
             mode=mode,
         )
@@ -696,11 +725,9 @@ class MECPSeamMixin:
                 frequencies and normal modes in addition to the seam check.
 
         Returns:
-            dict: Keys ``"eigenvalues"`` (1-D array, non-projected modes),
-            ``"n_negative"`` (int), ``"is_minimum"`` (bool),
-            ``"energy_diff"`` (float, Hartree),
-            ``"n_projected"`` (int, modes removed), and
-            ``"lagrange_multiplier"`` (float).
+            SeamAnalysis: The analysis at the current geometry. Its
+            ``frequency_analysis`` is set only when ``write_frequencies``
+            is true.
         """
         if h is None:
             h = self.settings.hess_step_size
@@ -780,71 +807,70 @@ class MECPSeamMixin:
                 H_lagrangian, positions_bohr, diff_grad
             )
         )
-        n_negative = int(np.sum(frequency_eigenvalues < -1.0e-6))
+        n_negative = int(
+            np.sum(frequency_eigenvalues < -SEAM_CURVATURE_TOLERANCE)
+        )
 
-        result = {
-            "state_output_files": self._reference_output_files(reference_step),
-            "eigenvalues": non_zero_evals,
-            "n_negative": n_negative,
-            "is_minimum": n_negative == 0,
-            "energy_a": ea,
-            "energy_b": eb,
-            "mecp_energy": 0.5 * (ea + eb),
-            "energy_diff": ea - eb,
-            "n_projected": n_proj,
-            "lagrange_multiplier": lagrange_multiplier,
-            "positions_angstrom": positions_bohr * units.Bohr,
-            "atomic_masses": np.asarray(
+        analysis = SeamAnalysis(
+            energy_a=ea,
+            energy_b=eb,
+            positions_angstrom=positions_bohr * units.Bohr,
+            atomic_masses=np.asarray(
                 self.molecule.most_abundant_masses, dtype=float
             ),
-            "multiplicity_a": self.settings.multiplicity_a,
-            "multiplicity_b": self.settings.multiplicity_b,
-            # Molecular point-group detection is not currently available on
-            # Molecule. Use the conservative C1 symmetry number by default.
-            "rotational_symmetry_number": 1,
-        }
+            multiplicity_a=self.settings.multiplicity_a,
+            multiplicity_b=self.settings.multiplicity_b,
+            n_negative=n_negative,
+            minimum_criterion=SEAM_CURVATURE_CRITERION,
+            hessian_eigenvalues=non_zero_evals,
+            n_projected=n_proj,
+            lagrange_multiplier=lagrange_multiplier,
+            frequency_analysis=(
+                ProjectedFrequencyAnalysis(
+                    frequencies=frequencies,
+                    n_projected=frequency_n_proj,
+                    modes=modes,
+                    eigenvalues=frequency_eigenvalues,
+                )
+                if write_frequencies
+                else None
+            ),
+            state_output_files=self._reference_output_files(reference_step),
+        )
 
+        self._write_seam_check_log(analysis, h, step_prefix)
         if write_frequencies:
-            result.update(
-                frequency_eigenvalues=frequency_eigenvalues,
-                frequencies=frequencies,
-                modes=modes,
-                n_projected=frequency_n_proj,
-            )
-
-        self._write_seam_check_log(result, h, step_prefix)
-        if write_frequencies:
-            self._write_mecp_frequency_log(result, h)
+            self._write_mecp_frequency_log(analysis, h)
         self._remove_checkpoint_set("check")
-        return result
+        return analysis
 
     def _run_seam_minimum_check(self, positions_bohr):
         """Run the requested post-convergence MECP Hessian analysis."""
         logger.info(f"Starting seam-minimum verification for {self.label}")
-        result = self.verify_seam_minimum(
+        analysis = self.verify_seam_minimum(
             write_frequencies=self.settings.mecp_numfreq
         )
-        self._initial_seam_result = result
-        self._last_seam_result = result
+        self._initial_seam_result = analysis
+        self._last_seam_result = analysis
         status = (
             "MINIMUM"
-            if result["is_minimum"]
+            if analysis.is_minimum
             else "NOT A MINIMUM (saddle point on seam)"
         )
         logger.info(
             f"Seam-minimum check for {self.label}: {status} "
-            f"(n_negative={result['n_negative']})"
+            f"(n_negative={analysis.n_negative})"
         )
-        if not result["is_minimum"]:
+        if not analysis.is_minimum:
             if getattr(self.settings, "follow_seam_imaginary_mode", False):
-                result = self._follow_seam_imaginary_mode(result)
-                self._last_seam_result = result
-                return result
+                analysis = self._follow_seam_imaginary_mode(analysis)
+                self._last_seam_result = analysis
+                return analysis
             raise RuntimeError(
                 f"Converged crossing is not a minimum on the seam "
-                f"({result['n_negative']} negative eigenvalue(s))."
+                f"({analysis.n_negative} negative eigenvalue(s))."
             )
-        return result
+        return analysis
 
     def _write_mode_displacement_xyz(self, path, positions, comment):
         """Write a projected-mode displacement as an XYZ structure."""
@@ -979,11 +1005,11 @@ class MECPSeamMixin:
         )
 
     @staticmethod
-    def _overlap_tracked_negative_mode(result, previous_mode):
+    def _overlap_tracked_negative_mode(frequency_analysis, previous_mode):
         """Select and orient the negative mode overlapping the prior mode."""
-        modes = np.asarray(result["modes"], dtype=float)
-        eigenvalues = np.asarray(result["frequency_eigenvalues"], dtype=float)
-        negative = np.flatnonzero(eigenvalues < -1.0e-6)
+        modes = np.asarray(frequency_analysis.modes, dtype=float)
+        eigenvalues = np.asarray(frequency_analysis.eigenvalues, dtype=float)
+        negative = np.flatnonzero(eigenvalues < -SEAM_CURVATURE_TOLERANCE)
         if not len(negative):
             return None, None, None
 
@@ -1050,10 +1076,25 @@ class MECPSeamMixin:
         branch.set_folder(folder)
         return branch
 
-    def _follow_seam_imaginary_mode(self, result):
-        """Follow a negative seam mode with a constrained progress plane."""
-        frequencies = np.asarray(result.get("frequencies", []), dtype=float)
-        modes = np.asarray(result.get("modes", []), dtype=float)
+    def _follow_seam_imaginary_mode(self, analysis):
+        """Follow a negative seam mode with a constrained progress plane.
+
+        Return the selected branch's analysis, or ``analysis`` unchanged
+        when it has no imaginary mode. Record the selection in
+        ``_selected_seam_follow``.
+        """
+        vibrations = analysis.frequency_analysis
+        frequencies = np.asarray(
+            [] if vibrations is None else vibrations.frequencies, dtype=float
+        )
+        modes = np.asarray(
+            (
+                []
+                if vibrations is None or vibrations.modes is None
+                else vibrations.modes
+            ),
+            dtype=float,
+        )
         if not len(frequencies) or modes.shape[0] != len(frequencies):
             raise RuntimeError(
                 "Seam-mode following requires projected frequency modes."
@@ -1061,9 +1102,9 @@ class MECPSeamMixin:
 
         mode_index = int(np.argmin(frequencies))
         if frequencies[mode_index] >= 0.0:
-            return result
+            return analysis
 
-        base_positions = np.asarray(result["positions_angstrom"], dtype=float)
+        base_positions = np.asarray(analysis.positions_angstrom, dtype=float)
         mode = modes[mode_index].reshape(base_positions.shape)
         candidates = []
         displacement_norm = self.settings.seam_mode_displacement
@@ -1136,22 +1177,24 @@ class MECPSeamMixin:
                             write_frequencies=True,
                             macro_step=macro_step,
                         )
+                        step_frequencies = step_result.frequency_analysis
                         selected, next_mode, overlap = (
                             self._overlap_tracked_negative_mode(
-                                step_result, tracked_mode
+                                step_frequencies, tracked_mode
                             )
                         )
                         trace.write(
                             f"macro_step={macro_step} "
-                            f"mecp_energy={step_result['mecp_energy']:+.12f} "
-                            f"n_negative={step_result['n_negative']}"
+                            f"mecp_energy={step_result.mecp_energy:+.12f} "
+                            f"n_negative={step_result.n_negative}"
                         )
                         if next_mode is None:
                             trace.write(" status=NEGATIVE_MODE_CROSSED\n")
                             break
                         trace.write(
                             f" tracked_mode={selected + 1} "
-                            f"frequency={step_result['frequencies'][selected]:+.6f} "
+                            "frequency="
+                            f"{step_frequencies.frequencies[selected]:+.6f} "
                             f"overlap={overlap:.6f}\n"
                         )
                         tracked_mode = next_mode
@@ -1172,23 +1215,18 @@ class MECPSeamMixin:
                     suffix,
                     error,
                 )
-            branch_result = branch._last_seam_result
-            if branch_result is not None and branch_result["is_minimum"]:
-                branch_result["convergence_metrics"] = (
-                    branch._final_convergence_metrics
-                )
-                branch_result["convergence_thresholds"] = (
-                    branch.settings.convergence_thresholds
-                )
-                branch_result["optimization_steps"] = (
-                    branch._final_optimization_steps
-                )
+            branch_analysis = branch._last_seam_result
+            if branch_analysis is not None and branch_analysis.is_minimum:
                 candidates.append(
-                    (
-                        branch_result["mecp_energy"],
-                        branch_result,
-                        suffix,
-                        macro_step,
+                    SeamFollowBranch(
+                        name=suffix,
+                        macro_steps=macro_step,
+                        analysis=branch_analysis,
+                        optimization_steps=branch._final_optimization_steps,
+                        convergence_metrics=branch._final_convergence_metrics,
+                        convergence_thresholds=(
+                            branch.settings.convergence_thresholds
+                        ),
                     )
                 )
 
@@ -1199,25 +1237,25 @@ class MECPSeamMixin:
                 "kept for inspection."
             )
 
-        _, selected, selected_suffix, selected_macro_steps = min(
-            candidates, key=lambda item: item[0]
+        selected = min(
+            candidates, key=lambda branch: branch.analysis.mecp_energy
         )
-        self._selected_seam_follow_branch = selected_suffix
-        self._selected_seam_follow_macro_steps = selected_macro_steps
+        self._selected_seam_follow = selected
+        analysis = selected.analysis
         self.molecule.positions = np.asarray(
-            selected["positions_angstrom"], dtype=float
+            analysis.positions_angstrom, dtype=float
         )
-        self._write_seam_check_log(selected, self.settings.hess_step_size, 1)
-        self._write_mecp_frequency_log(selected, self.settings.hess_step_size)
+        self._write_seam_check_log(analysis, self.settings.hess_step_size, 1)
+        self._write_mecp_frequency_log(analysis, self.settings.hess_step_size)
         with open(summary_file, "a", encoding="utf-8") as output:
-            output.write(f"selected_branch={selected_suffix}\n")
-            output.write(f"selected_macro_steps={selected_macro_steps}\n")
+            output.write(f"selected_branch={selected.name}\n")
+            output.write(f"selected_macro_steps={selected.macro_steps}\n")
             output.write(
-                f"selected_mecp_energy={selected['mecp_energy']:+.12f} "
+                f"selected_mecp_energy={analysis.mecp_energy:+.12f} "
                 "Hartree\nstatus=MECP MINIMUM\n"
             )
         logger.info(
             "Seam-mode following selected the %s verified MECP minimum.",
-            selected_suffix,
+            selected.name,
         )
-        return selected
+        return analysis

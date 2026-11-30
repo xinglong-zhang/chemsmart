@@ -16,6 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 from textwrap import dedent
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import click
@@ -33,9 +34,15 @@ from chemsmart.cli.nciplot.nciplot import nciplot
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
 from chemsmart.cli.thermochemistry.thermochemistry import thermochemistry
+from chemsmart.io.mecp import (
+    SEAM_CURVATURE_CRITERION,
+    ProjectedFrequencyAnalysis,
+    SeamAnalysis,
+)
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.io.xtb.input import XTBInput
 from chemsmart.jobs.crest.settings import CRESTJobSettings
+from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
 from chemsmart.jobs.gaussian.settings import (
     GaussianJobSettings,
     GaussianpKaJobSettings,
@@ -1840,3 +1847,83 @@ def rdkit_embed_and_optimize(smiles, seed=1):
     AllChem.EmbedMolecule(mol, params)
     AllChem.UFFOptimizeMolecule(mol)
     return mol
+
+
+def make_frequency_analysis(frequencies, **overrides):
+    """Build a ProjectedFrequencyAnalysis; ``n_projected`` defaults to 7."""
+    values = {
+        "frequencies": np.asarray(frequencies, dtype=float),
+        "n_projected": 7,
+    }
+    values.update(overrides)
+    return ProjectedFrequencyAnalysis(**values)
+
+
+def make_seam_analysis(frequencies=None, **overrides):
+    """Build a one-atom SeamAnalysis at a minimum unless overridden.
+
+    ``frequencies`` is a ProjectedFrequencyAnalysis or None.
+    """
+    values = {
+        "energy_a": -1.0,
+        "energy_b": -1.0,
+        "positions_angstrom": np.zeros((1, 3)),
+        "atomic_masses": np.ones(1),
+        "multiplicity_a": 1,
+        "multiplicity_b": 3,
+        "n_negative": 0,
+        "minimum_criterion": SEAM_CURVATURE_CRITERION,
+        "frequency_analysis": frequencies,
+    }
+    values.update(overrides)
+    return SeamAnalysis(**values)
+
+
+def make_known_spectrum_model(linear=False):
+    """Build a three-atom Hessian with known seam eigenvalues.
+
+    The expected spectrum is constructed with an independent SVD so it can
+    check the MECP projection code. Positions are in Bohr. Return
+    ``(positions, masses, hessian, diff_grad, spectrum, n_projected)``;
+    ``linear=True`` places the atoms on a line.
+    """
+    positions = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0] if linear else [0.0, 1.0, 0.0],
+        ]
+    )
+    masses = np.array([1.0, 12.0, 16.0])
+    sqrt_mass = np.repeat(np.sqrt(masses), 3)
+    centered = positions - np.average(positions, axis=0, weights=masses)
+    external = []
+    for axis in np.eye(3):
+        external.append(
+            (np.tile(axis, (3, 1)) * np.sqrt(masses)[:, None]).ravel()
+        )
+        external.append(
+            (np.cross(centered, axis) * np.sqrt(masses)[:, None]).ravel()
+        )
+    u, singular, _ = np.linalg.svd(
+        np.column_stack(external), full_matrices=True
+    )
+    rank = np.count_nonzero(singular > 1.0e-10)
+    normal = u[:, rank]
+    basis = u[:, rank + 1 :]
+    spectrum = np.linspace(0.01, 0.03, basis.shape[1])
+    weighted = (basis * spectrum) @ basis.T
+    hessian = weighted * np.outer(sqrt_mass, sqrt_mass)
+    diff_grad = (normal * sqrt_mass).reshape(3, 3)
+    return positions, masses, hessian, diff_grad, spectrum, rank + 1
+
+
+def compute_projected_frequencies(positions, masses, hessian, diff_grad):
+    """Run the MECP mass-weighted projection on a bare job.
+
+    Return ``(frequencies, modes, eigenvalues, n_projected)`` from
+    ``_projected_frequencies_and_modes`` without running any state jobs.
+    """
+    job = object.__new__(GaussianMECPJob)
+    job.molecule = SimpleNamespace(most_abundant_masses=masses)
+    return job._projected_frequencies_and_modes(hessian, positions, diff_grad)

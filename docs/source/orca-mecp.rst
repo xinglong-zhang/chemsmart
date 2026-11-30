@@ -132,10 +132,12 @@ in Bohr, Cartesian Hessians in Hartree/Bohr², and projected frequencies in cm�
 
 ``<label>_PES1_mecp_freq.log`` and ``<label>_PES2_mecp_freq.log``
    Native ORCA projected frequencies with the projected zero-mode prefix removed. Each file identifies
-   ``frequency_source=ORCA_SurfCrossNumFreq`` and ``frequency_surface=PES1|PES2``. Thermochemistry uses its
-   ``electronic_energy`` (the corresponding state's energy); ``mecp_energy`` retains the mean for reference. Only
-   complete, normally terminated and converged native results are exported. No normal-mode vectors or Lagrange
-   multiplier are fabricated. The electronic statistical weight defaults to one, as for other MECP inputs.
+   ``frequency_source=ORCA_SurfCrossNumFreq`` and ``frequency_surface=PES1|PES2``. Their ``n_significant_imaginary``
+   counts native frequencies below -1 cm⁻¹, as recorded by ``minimum_criterion``; the shared analysis instead tests
+   mass-weighted seam curvature. Thermochemistry uses its ``electronic_energy`` (the corresponding state's energy);
+   ``mecp_energy`` retains the mean for reference. Only complete, normally terminated and converged native results are
+   exported. No normal-mode vectors or Lagrange multiplier are fabricated. The electronic statistical weight defaults to
+   one, as for other MECP inputs.
 
    Analyze the surfaces separately, for example:
 
@@ -182,7 +184,8 @@ quality report.
 
 Code API: ``final_report_file`` identifies the selected final result, and ``native_quality_report_file`` identifies the
 native ORCA quality summary. The native quality report describes the initial ORCA calculation, which may differ from the
-selected result after seam following. ``verify_seam_minimum()`` returns the canonical ``state_output_files`` mapping.
+selected result after seam following. ``verify_seam_minimum()`` returns a ``SeamAnalysis``; its ``state_output_files``
+attribute is the canonical state-output mapping.
 
 **Python results API**
 

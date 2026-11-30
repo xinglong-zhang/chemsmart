@@ -1,5 +1,6 @@
 """Tests for Gaussian MECP optimization, analysis, and output export."""
 
+import dataclasses
 import os
 import re
 from io import StringIO
@@ -21,6 +22,7 @@ from chemsmart.cli.gaussian.link import link
 from chemsmart.cli.gaussian.mecp import mecp
 from chemsmart.cli.gaussian.mecp_options import add_mecp_method_suffix
 from chemsmart.io.gaussian.output import Gaussian16Output
+from chemsmart.io.mecp import SEAM_CURVATURE_CRITERION
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
 from chemsmart.jobs.gaussian.runner import GaussianJobRunner
@@ -31,10 +33,16 @@ from chemsmart.jobs.gaussian.settings import (
 )
 from chemsmart.jobs.gaussian.writer import GaussianInputWriter
 from chemsmart.jobs.job import Job
+from chemsmart.jobs.mecp import SeamFollowBranch
 from chemsmart.jobs.thermochemistry.job import ThermochemistryJob
 from chemsmart.utils.cli import CtxObjArguments, _add_subcommand_info_to_ctx
 from chemsmart.utils.mixins import FileMixin
 from chemsmart.utils.utils import remove_word_from_parenthesized_option
+from tests.helpers import (
+    make_frequency_analysis,
+    make_known_spectrum_model,
+    make_seam_analysis,
+)
 
 
 @pytest.mark.parametrize(
@@ -312,22 +320,17 @@ def test_mecp_frequency_log_is_accepted_by_thermochemistry(tmp_path):
     job.folder = str(tmp_path)
     job.label = "crossing"
     job.molecule = SimpleNamespace(symbols=["H", "H"])
-    result = {
-        "positions_angstrom": np.array([[0.0, 0.0, 0.0], [0.7, 0.0, 0.0]]),
-        "atomic_masses": np.array([1.007825, 1.007825]),
-        "energy_a": -1.0,
-        "energy_b": -0.99998,
-        "mecp_energy": -0.99999,
-        "energy_diff": -2.0e-5,
-        "lagrange_multiplier": 0.5,
-        "n_projected": 6,
-        "n_negative": 0,
-        "frequencies": np.array([1234.5]),
-        "modes": np.array([[0.5, 0.0, 0.0, -0.5, 0.0, 0.0]]),
-        "multiplicity_a": 1,
-        "multiplicity_b": 3,
-        "rotational_symmetry_number": 1,
-    }
+    result = make_seam_analysis(
+        make_frequency_analysis(
+            [1234.5],
+            n_projected=6,
+            modes=np.array([[0.5, 0.0, 0.0, -0.5, 0.0, 0.0]]),
+        ),
+        positions_angstrom=np.array([[0.0, 0.0, 0.0], [0.7, 0.0, 0.0]]),
+        atomic_masses=np.array([1.007825, 1.007825]),
+        energy_b=-0.99998,
+        lagrange_multiplier=0.5,
+    )
 
     job._write_mecp_frequency_log(result, 1.0e-3)
     frequency_file = tmp_path / "crossing_mecp_freq.log"
@@ -358,11 +361,17 @@ def test_mecp_frequency_log_is_accepted_by_thermochemistry(tmp_path):
     assert thermochemistry_job.molecule.symbols == ["H", "H"]
     assert thermochemistry_job.label == "crossing_mecp_freq"
 
-    result["frequencies"] = np.array([-1.0])
+    result = dataclasses.replace(
+        result,
+        frequency_analysis=dataclasses.replace(
+            result.frequency_analysis, frequencies=np.array([-1.0])
+        ),
+    )
     job._write_mecp_frequency_log(result, 1.0e-3)
     contents = frequency_file.read_text(encoding="utf-8")
     assert "n_imaginary=1\n" in contents
     assert "n_significant_imaginary=0\n" in contents
+    assert f"minimum_criterion={SEAM_CURVATURE_CRITERION}\n" in contents
     assert contents.rstrip().endswith(
         MECPProjectedFrequencyOutput.TERMINATION_MARKER
     )
@@ -618,8 +627,9 @@ def test_seam_check_uses_same_tolerance_with_and_without_frequencies(tmp_path):
     job._remove_checkpoint_set = lambda *args: None
     for write_frequencies in (False, True):
         result = job.verify_seam_minimum(write_frequencies=write_frequencies)
-        assert result["n_negative"] == 1
-        assert not result["is_minimum"]
+        assert result.n_negative == 1
+        assert not result.is_minimum
+        assert (result.frequency_analysis is not None) == write_frequencies
 
 
 @pytest.mark.parametrize("swap_states", [False, True])
@@ -911,16 +921,17 @@ def test_constrained_seam_step_restores_both_linear_constraints():
 
 
 def test_negative_mode_tracking_uses_overlap_and_preserves_orientation():
-    result = {
-        "frequency_eigenvalues": np.array([-3.0, -2.0, 1.0]),
-        "modes": np.array(
+    result = make_frequency_analysis(
+        [-30.0, -20.0, 10.0],
+        eigenvalues=np.array([-3.0, -2.0, 1.0]),
+        modes=np.array(
             [
                 [1.0, 0.0, 0.0],
                 [0.0, -1.0, 0.0],
                 [0.0, 0.0, 1.0],
             ]
         ),
-    }
+    )
 
     index, mode, overlap = GaussianMECPJob._overlap_tracked_negative_mode(
         result, np.array([0.1, 0.9, 0.0])
@@ -1023,16 +1034,10 @@ def test_seam_check_runner_accepts_minimum_and_rejects_saddle():
     job = object.__new__(GaussianMECPJob)
     job.label = "crossing"
     job.settings = SimpleNamespace(mecp_numfreq=True)
-    job.verify_seam_minimum = lambda **kwargs: {
-        "is_minimum": True,
-        "n_negative": 0,
-    }
+    job.verify_seam_minimum = lambda **kwargs: make_seam_analysis()
     job._run_seam_minimum_check(np.zeros((1, 3)))
 
-    job.verify_seam_minimum = lambda **kwargs: {
-        "is_minimum": False,
-        "n_negative": 2,
-    }
+    job.verify_seam_minimum = lambda **kwargs: make_seam_analysis(n_negative=2)
     with pytest.raises(RuntimeError, match="2 negative eigenvalue"):
         job._run_seam_minimum_check(np.zeros((1, 3)))
 
@@ -1043,8 +1048,8 @@ def test_seam_check_runner_follows_saddle_when_requested():
     job.settings = SimpleNamespace(
         mecp_numfreq=True, follow_seam_imaginary_mode=True
     )
-    saddle = {"is_minimum": False, "n_negative": 1}
-    minimum = {"is_minimum": True, "n_negative": 0}
+    saddle = make_seam_analysis(n_negative=1)
+    minimum = make_seam_analysis()
     job.verify_seam_minimum = lambda **kwargs: saddle
     seen = []
     job._follow_seam_imaginary_mode = lambda result: (
@@ -1079,14 +1084,13 @@ def test_step_and_seam_logs_include_diagnostics(tmp_path):
     assert "step_size=1.5000e-01" in report.getvalue()
 
     job._write_seam_check_log(
-        {
-            "energy_diff": 1.0e-5,
-            "n_projected": 7,
-            "lagrange_multiplier": 0.4,
-            "n_negative": 1,
-            "is_minimum": False,
-            "eigenvalues": np.array([-0.2, 0.5]),
-        },
+        make_seam_analysis(
+            energy_a=-1.0 + 1.0e-5,
+            n_projected=7,
+            lagrange_multiplier=0.4,
+            n_negative=1,
+            hessian_eigenvalues=np.array([-0.2, 0.5]),
+        ),
         1.0e-3,
         20,
     )
@@ -1095,6 +1099,8 @@ def test_step_and_seam_logs_include_diagnostics(tmp_path):
     ).read_text()
     assert "SADDLE POINT ON SEAM" in contents
     assert "** NEGATIVE **" in contents
+    assert "n_projected=7 " in contents
+    assert f"Minimum test: {SEAM_CURVATURE_CRITERION}." in contents
 
 
 def _driver_job(tmp_path, max_steps=2):
@@ -1182,13 +1188,13 @@ def test_seam_follow_selects_lower_verified_branch(tmp_path, failed_branch):
             return positions_bohr
 
         def verify_seam_minimum(self, **kwargs):
-            return {
-                "mecp_energy": -1.0,
-                "n_negative": 0,
-                "frequency_eigenvalues": np.array([1.0e-3]),
-                "frequencies": np.array([100.0]),
-                "modes": np.array([[1.0, 0.0, 0.0]]),
-            }
+            return make_seam_analysis(
+                make_frequency_analysis(
+                    [100.0],
+                    eigenvalues=np.array([1.0e-3]),
+                    modes=np.array([[1.0, 0.0, 0.0]]),
+                )
+            )
 
         def run(self):
             if failed_branch and self.label.endswith(failed_branch):
@@ -1201,12 +1207,12 @@ def test_seam_follow_selects_lower_verified_branch(tmp_path, failed_branch):
                     f"selected geometry {self.label} state {state}"
                 )
                 outputs[state] = str(path)
-            self._last_seam_result = {
-                "state_output_files": outputs,
-                "is_minimum": True,
-                "mecp_energy": energy,
-                "positions_angstrom": self.molecule.positions.copy(),
-            }
+            self._last_seam_result = make_seam_analysis(
+                state_output_files=outputs,
+                energy_a=energy,
+                energy_b=energy,
+                positions_angstrom=self.molecule.positions.copy(),
+            )
             self._final_convergence_metrics = {"energy_diff": 0.0}
             self._final_optimization_steps = 3
 
@@ -1219,35 +1225,37 @@ def test_seam_follow_selects_lower_verified_branch(tmp_path, failed_branch):
     job.folder = str(tmp_path)
     written = []
     job._write_seam_check_log = lambda result, *args: written.append(
-        ("check", result["mecp_energy"])
+        ("check", result.mecp_energy)
     )
     job._write_mecp_frequency_log = lambda result, *args: written.append(
-        ("freq", result["mecp_energy"])
+        ("freq", result.mecp_energy)
     )
-    initial = {
-        "frequencies": np.array([-40.0]),
-        "modes": np.array([[1.0, 0.0, 0.0]]),
-        "positions_angstrom": np.zeros((1, 3)),
-    }
+    initial = make_seam_analysis(
+        make_frequency_analysis([-40.0], modes=np.array([[1.0, 0.0, 0.0]])),
+        n_negative=1,
+    )
 
     selected = job._follow_seam_imaginary_mode(initial)
-    job._export_final_gaussian_logs(selected["state_output_files"])
+    job._export_final_gaussian_logs(selected.state_output_files)
     for state, path in job.final_gaussian_logs.items():
         assert (
             Path(path).read_text()
             == f"selected geometry crossing_seam_follow_minus state {state}"
         )
 
-    assert selected["mecp_energy"] == -2.0
-    assert selected["optimization_steps"] == 3
-    assert selected["convergence_thresholds"]["energy_diff"] == pytest.approx(
+    branch = job._selected_seam_follow
+    assert selected is branch.analysis
+    assert selected.mecp_energy == -2.0
+    assert branch.optimization_steps == 3
+    assert branch.convergence_metrics == {"energy_diff": 0.0}
+    assert branch.convergence_thresholds["energy_diff"] == pytest.approx(
         GaussianMECPJobSettings.CONVERGENCE_PRESETS["tight"]["energy_diff_tol"]
     )
-    assert selected["convergence_thresholds"]["pgrad_max"] == pytest.approx(
+    assert branch.convergence_thresholds["pgrad_max"] == pytest.approx(
         GaussianMECPJobSettings.CONVERGENCE_PRESETS["tight"]["force_max_tol"]
     )
-    assert job._selected_seam_follow_branch == "minus"
-    assert job._selected_seam_follow_macro_steps == 1
+    assert branch.name == "minus"
+    assert branch.macro_steps == 1
     assert written == [("check", -2.0), ("freq", -2.0)]
     follow_folder = tmp_path / "crossing_seam_follow"
     summary = (follow_folder / "crossing_seam_follow.log").read_text()
@@ -1264,10 +1272,9 @@ def test_seam_follow_without_imaginary_mode_creates_no_directory(tmp_path):
     job = object.__new__(GaussianMECPJob)
     job.folder = str(tmp_path)
     job.label = "crossing"
-    result = {
-        "frequencies": np.array([20.0]),
-        "modes": np.array([[1.0, 0.0, 0.0]]),
-    }
+    result = make_seam_analysis(
+        make_frequency_analysis([20.0], modes=np.array([[1.0, 0.0, 0.0]]))
+    )
 
     assert job._follow_seam_imaginary_mode(result) is result
     assert not (tmp_path / "crossing_seam_follow").exists()
@@ -1304,29 +1311,28 @@ def test_mecp_report_distinguishes_initial_saddle_and_final_minimum(tmp_path):
         0.0,
         np.zeros((1, 3)),
     )
-    initial = {
-        "is_minimum": False,
-        "n_negative": 1,
-        "frequencies": np.array([-38.7, 250.0]),
-    }
-    final = {
-        "state_output_files": {
+    initial = make_seam_analysis(
+        make_frequency_analysis([-38.7, 250.0]), n_negative=1
+    )
+    final = make_seam_analysis(
+        state_output_files={
             "A": "selected_A.log",
             "B": "selected_B.log",
         },
-        "energy_a": -505.732011947,
-        "energy_b": -505.732002706,
-        "mecp_energy": -505.7320073265,
-        "energy_diff": -9.241e-6,
-        "n_negative": 0,
-        "is_minimum": True,
-        "positions_angstrom": np.zeros((1, 3)),
-    }
+        energy_a=-505.732011947,
+        energy_b=-505.732002706,
+    )
 
     def verify(_positions):
         job._initial_seam_result = initial
-        job._selected_seam_follow_branch = "minus"
-        job._selected_seam_follow_macro_steps = 11
+        job._selected_seam_follow = SeamFollowBranch(
+            name="minus",
+            macro_steps=11,
+            analysis=final,
+            optimization_steps=4,
+            convergence_metrics=job._final_convergence_metrics,
+            convergence_thresholds=job.settings.convergence_thresholds,
+        )
         return final
 
     job._run_seam_minimum_check = verify
@@ -1364,28 +1370,29 @@ def test_final_report_summarizes_selected_structure(tmp_path):
         "disp_max": 3.0e-4,
         "disp_rms": 2.0e-4,
     }
-    job._selected_seam_follow_macro_steps = 11
-    job._selected_seam_follow_branch = "minus"
-    result = {
-        "energy_a": -10.0,
-        "energy_b": -10.000001,
-        "is_minimum": True,
-        "n_negative": 0,
-        "positions_angstrom": np.array([[1.0, 2.0, 3.0]]),
-        "frequencies": np.array([100.0]),
-        "convergence_metrics": {
+    result = make_seam_analysis(
+        make_frequency_analysis([100.0]),
+        energy_a=-10.0,
+        energy_b=-10.000001,
+        positions_angstrom=np.array([[1.0, 2.0, 3.0]]),
+    )
+    job._selected_seam_follow = SeamFollowBranch(
+        name="minus",
+        macro_steps=11,
+        analysis=result,
+        optimization_steps=4,
+        convergence_metrics={
             **job._final_convergence_metrics,
             "pgrad_max": 1.0e-4,
         },
-        "convergence_thresholds": {
+        convergence_thresholds={
             "energy_diff": 1.0e-5,
             "pgrad_max": 5.0e-4,
             "pgrad_rms": 1.0e-4,
             "disp_max": 5.0e-4,
             "disp_rms": 3.0e-4,
         },
-        "optimization_steps": 4,
-    }
+    )
 
     job.log_results(15, -11.0, -11.000001, result)
 
@@ -1407,17 +1414,13 @@ def test_gaussian_and_orca_share_final_report_format(tmp_path):
     from chemsmart.jobs.orca.settings import ORCAMECPJobSettings
 
     positions = np.array([[0.0, 0.0, 0.0], [0.7, 0.0, 0.0]])
-    result = {
-        "energy_a": -1.0,
-        "energy_b": -0.99998,
-        "energy_diff": -2.0e-5,
-        "is_minimum": True,
-        "n_negative": 0,
-        "positions_angstrom": positions,
-        "frequencies": np.array([1234.5]),
-        "convergence_metrics": {"energy_diff": -2.0e-5},
-        "convergence_thresholds": {"energy_diff": 5e-5, "pgrad_max": 7e-4},
-    }
+    result = make_seam_analysis(
+        make_frequency_analysis([1234.5]),
+        energy_b=-0.99998,
+        positions_angstrom=positions,
+        atomic_masses=np.ones(2),
+    )
+    metrics = {"energy_diff": -2.0e-5}
     reports = []
     for backend, settings in (
         (
@@ -1429,12 +1432,18 @@ def test_gaussian_and_orca_share_final_report_format(tmp_path):
         (
             ORCAMECPJob,
             ORCAMECPJobSettings(
-                charge=0, multiplicity1=1, multiplicity2=3, mode="anafreq"
+                charge=0,
+                multiplicity1=1,
+                multiplicity2=3,
+                mode="anafreq",
+                # Match the Gaussian preset so the reports are comparable.
+                energy_diff_tol=5.0e-5,
             ),
         ),
     ):
         job = object.__new__(backend)
         job._reset_execution_state()
+        job._final_convergence_metrics = dict(metrics)
         job.folder = str(tmp_path / backend.PROGRAM)
         Path(job.folder).mkdir()
         job.label = "crossing"
@@ -1645,13 +1654,7 @@ def test_numfreq_only_skips_optimizer_and_restart(tmp_path):
     job.settings = GaussianMECPJobSettings(mecp_numfreq_only=True)
     job.molecule = SimpleNamespace(symbols=["H"], positions=np.zeros((1, 3)))
     initial = job.molecule.positions.copy()
-    result = dict(
-        energy_a=0.0,
-        energy_b=0.0,
-        energy_diff=0.0,
-        is_minimum=False,
-        n_negative=1,
-    )
+    result = make_seam_analysis(energy_a=0.0, energy_b=0.0, n_negative=1)
 
     def verify(**kwargs):
         assert kwargs == {"write_frequencies": True}
@@ -1882,7 +1885,7 @@ def test_analytic_seam_verification_reuses_projection_without_displacements(
     result = job.verify_seam_minimum(
         write_frequencies=True, macro_step=macro_step
     )
-    assert result["is_minimum"]
+    assert result.is_minimum
     assert len(calls) == 4
     prefix = "" if macro_step is None else "macro07_"
     assert calls[-2:] == [
@@ -2018,7 +2021,7 @@ def test_fresh_numfreq_only_uses_real_state_evaluator(
     job.set_folder(str(tmp_path))
     assert job._state_checkpoint_files == {}
     result = job._run()
-    assert result["is_minimum"]
+    assert result.is_minimum
     assert len(calls) > 2
     assert Path(job.final_report_file).is_file()
 
@@ -2051,8 +2054,7 @@ def test_mecp_execution_state_is_initialized_and_reset(backend):
         "_final_convergence_metrics": {},
         "_initial_seam_result": None,
         "_last_seam_result": None,
-        "_selected_seam_follow_branch": None,
-        "_selected_seam_follow_macro_steps": 0,
+        "_selected_seam_follow": None,
     }
     for name, value in expected.items():
         assert getattr(job, name) == value
@@ -2065,10 +2067,8 @@ def test_mecp_execution_state_is_initialized_and_reset(backend):
 def test_frequency_only_analyzes_known_stationary_crossing(tmp_path):
     from ase import units
 
-    from tests.test_mecp_shared_validation import _known_spectrum_model
-
     positions, masses, hessian, diff_grad, expected, _ = (
-        _known_spectrum_model()
+        make_known_spectrum_model()
     )
     job = object.__new__(GaussianMECPJob)
     job.folder = str(tmp_path)
@@ -2089,7 +2089,7 @@ def test_frequency_only_analyzes_known_stationary_crossing(tmp_path):
     )
     job._compute_numerical_hessian = lambda *args, **kwargs: (hessian, hessian)
     result = job._run()
-    np.testing.assert_allclose(result["frequency_eigenvalues"], expected)
+    np.testing.assert_allclose(result.frequency_analysis.eigenvalues, expected)
     np.testing.assert_array_equal(job.molecule.positions, initial)
     assert job._job_is_complete()
     assert not (tmp_path / "known_optimization").exists()
@@ -2551,17 +2551,7 @@ def test_gaussian_already_minimum_needs_no_follow_branch(
     job = make_driver_job(mecp_numfreq=True)
     job._run_state = lambda *args: (-1.0, np.zeros((1, 3)))
     job._mecp_displacement = lambda **kwargs: (np.zeros((1, 3)),) * 3
-    result = {
-        "is_minimum": True,
-        "n_negative": 0,
-        "mecp_energy": -1.0,
-        "energy_a": -1.0,
-        "energy_b": -1.0,
-        "energy_diff": 0.0,
-        "state_output_files": {},
-        "positions_angstrom": np.zeros((1, 3)),
-        "frequencies": np.array([100.0]),
-    }
+    result = make_seam_analysis(make_frequency_analysis([100.0]))
 
     def check(*args):
         job._initial_seam_result = result

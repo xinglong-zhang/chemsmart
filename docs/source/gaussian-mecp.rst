@@ -473,8 +473,8 @@ following. Only requested functions create their directories:
 
 ``<label>_mecp_freq.log``
    Written only by ``--mecp-numfreq``. Contains the converged geometry, both state energies, MECP energy, atomic masses,
-   mass-weighted projected frequencies, and Cartesian normal modes. It can be passed directly to CHEMSMART
-   thermochemistry.
+   mass-weighted projected frequencies, and Cartesian normal modes. ``n_significant_imaginary`` counts negative seam
+   curvatures under the test named by ``minimum_criterion``. It can be passed directly to CHEMSMART thermochemistry.
 
 .. _seam-minimum-verification:
 
@@ -608,9 +608,11 @@ Results are written to ``<label>_numerical_frequency/<label>_seam_check.log``:
 .. code::
 
    CHEMSMART MECP seam-minimum verification
+   hessian_method=numerical
    label=... hess_step=1.00e-03 Bohr check_step_start=1
-   energy_diff=+1.234567e-06 Hartree n_projected=7
-   n_negative_eigenvalues=0  MECP MINIMUM
+   energy_diff=+1.234567e-06 Hartree n_projected=7 lagrange_multiplier=+5.00000000e-01
+   n_significant_negative_mass_weighted_eigenvalues=0  MECP MINIMUM
+   Minimum test: mass_weighted_eigenvalue < -1e-06 Hartree/(Bohr^2 amu).
 
    Eigenvalues of H_eff (Hartree/Bohr^2):
      mode    1: +1.234567e-03
@@ -748,7 +750,8 @@ identify original engine outputs using paths relative to the report.
    the analysis; inspect ``seam_minimum`` to distinguish a seam minimum from a saddle.
 
 Code API: ``final_report_file`` identifies the selected driver workflow result; ``optimization_report_file`` identifies
-the Gaussian optimization progress report. ``verify_seam_minimum()`` returns the ``state_output_files`` mapping.
+the Gaussian optimization progress report. ``verify_seam_minimum()`` returns a ``SeamAnalysis``; its
+``state_output_files`` attribute maps each state to its output file.
 
 **Python results API**
 

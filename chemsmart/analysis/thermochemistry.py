@@ -7,6 +7,7 @@ import numpy as np
 from ase import units
 
 from chemsmart.io.gaussian.output import Gaussian16Output
+from chemsmart.io.mecp import PROJECTED_FREQUENCY_HEADER
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.io.orca.output import ORCAOutput
 from chemsmart.io.xtb.output import XTBOutput
@@ -40,7 +41,7 @@ class MECPProjectedFrequencyOutput(FileMixin):
 
     HEADER = MECP_FREQUENCY_HEADER
     GEOMETRY_HEADER = "Geometry (Angstrom) and masses (amu):"
-    FREQUENCIES_HEADER = "Projected MECP frequencies (cm^-1):"
+    FREQUENCIES_HEADER = PROJECTED_FREQUENCY_HEADER
     TERMINATION_MARKER = MECP_FREQUENCY_TERMINATION_MARKER
     jobtype = "mecp"
     multiplicity = 1

@@ -6,7 +6,7 @@ projected frequencies in cm^-1. Native engine files retain their formats.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -25,6 +25,14 @@ CONVERGENCE_CRITERIA = {
 }
 
 PROJECTED_FREQUENCY_HEADER = "Projected MECP frequencies (cm^-1):"
+
+#: Mass-weighted projected-Hessian eigenvalues below minus this value, in
+#: Hartree/(Bohr^2 amu), count as significant negative seam curvature.
+SEAM_CURVATURE_TOLERANCE = 1.0e-6
+SEAM_CURVATURE_CRITERION = (
+    f"mass_weighted_eigenvalue < -{SEAM_CURVATURE_TOLERANCE:.0e} "
+    "Hartree/(Bohr^2 amu)"
+)
 
 
 @dataclass(frozen=True)
@@ -45,6 +53,192 @@ class MECPResult:
     source: str
     quality_status: str | None = None
     minimum_check_method: str | None = None
+
+
+@dataclass(frozen=True, eq=False)
+class ProjectedFrequencyAnalysis:
+    """Projected vibrational analysis at one geometry on the crossing seam.
+
+    Frequencies are signed wavenumbers in cm^-1; a negative value denotes
+    an imaginary mode. ``n_projected`` counts the mass-weighted directions
+    removed before diagonalisation. ``eigenvalues`` are the matching
+    mass-weighted curvatures in Hartree/(Bohr^2 amu), when available.
+    ``source``, ``surface`` and ``electronic_energy`` describe frequencies
+    taken from a backend's native output rather than computed here.
+    """
+
+    frequencies: np.ndarray
+    n_projected: int
+    modes: np.ndarray | None = None
+    eigenvalues: np.ndarray | None = None
+    source: str | None = None
+    surface: str | None = None
+    electronic_energy: float | None = None
+
+    @property
+    def n_imaginary(self):
+        """Number of modes with a negative (imaginary) frequency."""
+        return int(np.sum(np.asarray(self.frequencies) < 0.0))
+
+
+@dataclass(frozen=True, eq=False)
+class SeamAnalysis:
+    """Seam-minimum analysis at one MECP geometry, fixed once computed.
+
+    Energies are in Hartree and positions in Angstrom. ``n_negative``
+    counts significant negative curvatures under ``minimum_criterion``,
+    which names how that count was made, because sources differ.
+    ``hessian_eigenvalues`` and ``n_projected`` describe the Cartesian
+    seam Hessian and are absent for native-backend frequencies.
+    """
+
+    energy_a: float
+    energy_b: float
+    positions_angstrom: np.ndarray
+    atomic_masses: np.ndarray
+    multiplicity_a: int
+    multiplicity_b: int
+    n_negative: int
+    minimum_criterion: str
+    hessian_eigenvalues: np.ndarray | None = None
+    n_projected: int | None = None
+    lagrange_multiplier: float | None = None
+    frequency_analysis: ProjectedFrequencyAnalysis | None = None
+    state_output_files: dict = field(default_factory=dict)
+    # Point-group detection is not available on Molecule, so default to
+    # the conservative C1 symmetry number.
+    rotational_symmetry_number: int = 1
+
+    @property
+    def energy_diff(self):
+        """E_A - E_B in Hartree."""
+        return self.energy_a - self.energy_b
+
+    @property
+    def mecp_energy(self):
+        """Mean of the two state energies in Hartree."""
+        return 0.5 * (self.energy_a + self.energy_b)
+
+    @property
+    def is_minimum(self):
+        return self.n_negative == 0
+
+    def write_seam_check_log(self, filename, label, h, step_prefix, method):
+        """Write the seam-minimum verification results to a log file."""
+        if self.hessian_eigenvalues is None:
+            raise ValueError(
+                "A seam-check log requires the projected seam Hessian."
+            )
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write("CHEMSMART MECP seam-minimum verification\n")
+            f.write(f"hessian_method={method}\n")
+            f.write(
+                f"label={label} "
+                + (f"hess_step={h:.2e} Bohr " if method == "numerical" else "")
+                + f"check_step_start={step_prefix}\n"
+            )
+            f.write(
+                f"energy_diff={self.energy_diff:+.6e} Hartree "
+                f"n_projected={self.n_projected} "
+                f"lagrange_multiplier={self.lagrange_multiplier:+.8e}\n"
+            )
+            verdict = (
+                "MECP MINIMUM" if self.is_minimum else "SADDLE POINT ON SEAM"
+            )
+            f.write(
+                "n_significant_negative_mass_weighted_eigenvalues="
+                f"{self.n_negative}  {verdict}\n"
+            )
+            f.write(f"Minimum test: {self.minimum_criterion}.\n")
+            f.write("\nEigenvalues of H_eff (Hartree/Bohr^2):\n")
+            for i, ev in enumerate(self.hessian_eigenvalues):
+                flag = "  ** NEGATIVE **" if ev < 0.0 else ""
+                f.write(f"  mode {i + 1:4d}: {ev:+.6e}{flag}\n")
+
+    def write_frequency_log(self, filename, label, symbols, h, method):
+        """Write projected MECP frequencies and Cartesian normal modes."""
+        vibrations = self.frequency_analysis
+        if vibrations is None:
+            raise ValueError(
+                "A frequency log requires a projected frequency analysis."
+            )
+        positions = np.asarray(self.positions_angstrom, dtype=float)
+        masses = np.asarray(self.atomic_masses, dtype=float)
+        frequencies = np.asarray(vibrations.frequencies, dtype=float)
+
+        with open(filename, "w", encoding="utf-8") as output:
+            output.write(f"{MECP_FREQUENCY_HEADER}\n")
+            output.write(f"label={label}\n")
+            output.write(f"hessian_method={method}\n")
+            if method == "numerical":
+                output.write(f"hess_step={h:.6e} Bohr\n")
+            output.write(f"energy_A={self.energy_a:+.12f} Hartree\n")
+            output.write(f"energy_B={self.energy_b:+.12f} Hartree\n")
+            output.write(f"mecp_energy={self.mecp_energy:+.12f} Hartree\n")
+            output.write(
+                f"energy_difference={self.energy_diff:+.6e} Hartree\n"
+            )
+            if self.lagrange_multiplier is not None:
+                output.write(
+                    f"lagrange_multiplier={self.lagrange_multiplier:+.8e}\n"
+                )
+            for key, value in (
+                ("frequency_source", vibrations.source),
+                ("frequency_surface", vibrations.surface),
+                ("electronic_energy", vibrations.electronic_energy),
+            ):
+                if value is not None:
+                    output.write(f"{key}={value}\n")
+            output.write(f"n_atoms={len(symbols)}\n")
+            output.write(f"n_projected={vibrations.n_projected}\n")
+            output.write(f"n_modes={len(frequencies)}\n")
+            output.write(
+                f"n_imaginary={vibrations.n_imaginary}\n"
+                f"n_significant_imaginary={self.n_negative}\n"
+                f"minimum_criterion={self.minimum_criterion}\n\n"
+            )
+            output.write(
+                f"multiplicity_A={self.multiplicity_a}\n"
+                f"multiplicity_B={self.multiplicity_b}\n"
+                "rotational_symmetry_number="
+                f"{self.rotational_symmetry_number}\n\n"
+            )
+
+            output.write("Geometry (Angstrom) and masses (amu):\n")
+            for symbol, position, mass in zip(symbols, positions, masses):
+                output.write(
+                    f"{symbol:>3s} {position[0]:+16.8f} "
+                    f"{position[1]:+16.8f} {position[2]:+16.8f} "
+                    f"{mass:12.8f}\n"
+                )
+
+            output.write(f"\n{PROJECTED_FREQUENCY_HEADER}\n")
+            for index, frequency in enumerate(frequencies, 1):
+                output.write(f"mode {index:4d}: {frequency:+14.6f}\n")
+
+            modes = [] if vibrations.modes is None else vibrations.modes
+            if vibrations.modes is not None:
+                output.write(
+                    "\nCartesian normal modes "
+                    "(mass-unweighted, unit-normalized):\n"
+                )
+            for mode_index, mode in enumerate(modes, 1):
+                frequency = frequencies[mode_index - 1]
+                output.write(
+                    f"mode {mode_index:4d} frequency={frequency:+.6f} cm^-1\n"
+                )
+                mode_vectors = np.asarray(mode).reshape(len(symbols), 3)
+                for atom_index, (symbol, vector) in enumerate(
+                    zip(symbols, mode_vectors), 1
+                ):
+                    output.write(
+                        f"{atom_index:5d} {symbol:>3s} "
+                        f"{vector[0]:+14.8f} {vector[1]:+14.8f} "
+                        f"{vector[2]:+14.8f}\n"
+                    )
+                output.write("\n")
+
+            output.write(f"\n{MECP_FREQUENCY_TERMINATION_MARKER}\n")
 
 
 @dataclass(frozen=True)
@@ -235,10 +429,11 @@ class MECPFinalReport(MECPReportFile):
         initial_steps,
         metrics,
         thresholds,
-        result=None,
+        analysis=None,
         frequency_only=False,
         macro_steps=0,
         selected_branch=None,
+        branch_optimization_steps=None,
         state_outputs=None,
         mode=None,
         analysis_source=None,
@@ -247,11 +442,12 @@ class MECPFinalReport(MECPReportFile):
     ):
         """Write the report for optimization and frequency-only jobs.
 
-        Missing native convergence metrics are recorded as NA.
+        ``analysis`` is the seam analysis of the reported geometry, or None
+        when no minimum check ran. Missing native convergence metrics are
+        recorded as NA.
         """
-        result = result or {}
-        checked = "is_minimum" in result
-        minimum = result.get("is_minimum")
+        checked = analysis is not None
+        minimum = analysis.is_minimum if checked else None
         seam_status = (
             ("PASS" if minimum else "FAIL") if checked else "NOT_CHECKED"
         )
@@ -278,7 +474,11 @@ class MECPFinalReport(MECPReportFile):
                 relative = os.path.relpath(path, self.filepath_directory)
                 output.write(f"state_output_{state}={relative}\n")
             if macro_steps:
-                branch_steps = result.get("optimization_steps", "NA")
+                branch_steps = (
+                    "NA"
+                    if branch_optimization_steps is None
+                    else branch_optimization_steps
+                )
                 output.write(
                     f"final_branch_optimization_steps={branch_steps}\n"
                 )
@@ -305,7 +505,7 @@ class MECPFinalReport(MECPReportFile):
             if checked:
                 output.write(
                     f"is_minimum={minimum}\n"
-                    f"significant_imaginary_modes={result['n_negative']}\n"
+                    f"significant_imaginary_modes={analysis.n_negative}\n"
                     f"frequency_file={label}_mecp_freq.log\n"
                 )
             output.write(f"\n{self.GEOMETRY_HEADER}\n")
@@ -314,114 +514,11 @@ class MECPFinalReport(MECPReportFile):
                     f"{symbol:>3s} {position[0]:+16.8f} "
                     f"{position[1]:+16.8f} {position[2]:+16.8f}\n"
                 )
-            if "frequencies" in result:
+            if checked and analysis.frequency_analysis is not None:
                 output.write(f"\n{self.FREQUENCY_HEADER}\n")
-                for index, frequency in enumerate(result["frequencies"], 1):
+                for index, frequency in enumerate(
+                    analysis.frequency_analysis.frequencies, 1
+                ):
                     output.write(f"mode {index:4d}: {frequency:+14.6f}\n")
             output.write(f"status={self.COMPLETED_STATUS}\n")
         return self
-
-
-def write_seam_check_log(filename, label, result, h, step_prefix, method):
-    """Write the seam-minimum verification results to a log file."""
-    with open(filename, "w", encoding="utf-8") as f:
-        f.write("CHEMSMART MECP seam-minimum verification\n")
-        f.write(f"hessian_method={method}\n")
-        f.write(
-            f"label={label} "
-            + (f"hess_step={h:.2e} Bohr " if method == "numerical" else "")
-            + f"check_step_start={step_prefix}\n"
-        )
-        f.write(
-            f"energy_diff={result['energy_diff']:+.6e} Hartree "
-            f"n_projected={result['n_projected']} "
-            f"lagrange_multiplier={result['lagrange_multiplier']:+.8e}\n"
-        )
-        n_neg = result["n_negative"]
-        is_min = result["is_minimum"]
-        f.write(
-            f"n_significant_negative_mass_weighted_eigenvalues={n_neg}  "
-            f"{'MECP MINIMUM' if is_min else 'SADDLE POINT ON SEAM'}\n"
-        )
-        f.write("Minimum test tolerance: -1e-6 Hartree/(Bohr^2 amu).\n")
-        f.write("\nEigenvalues of H_eff (Hartree/Bohr^2):\n")
-        for i, ev in enumerate(result["eigenvalues"]):
-            flag = "  ** NEGATIVE **" if ev < 0.0 else ""
-            f.write(f"  mode {i + 1:4d}: {ev:+.6e}{flag}\n")
-
-
-def write_frequency_log(filename, label, symbols, result, h, method):
-    """Write projected MECP frequencies and Cartesian normal modes."""
-    positions = np.asarray(result["positions_angstrom"], dtype=float)
-    masses = np.asarray(result["atomic_masses"], dtype=float)
-
-    with open(filename, "w", encoding="utf-8") as output:
-        output.write(f"{MECP_FREQUENCY_HEADER}\n")
-        output.write(f"label={label}\n")
-        output.write(f"hessian_method={method}\n")
-        if method == "numerical":
-            output.write(f"hess_step={h:.6e} Bohr\n")
-        output.write(f"energy_A={result['energy_a']:+.12f} Hartree\n")
-        output.write(f"energy_B={result['energy_b']:+.12f} Hartree\n")
-        output.write(f"mecp_energy={result['mecp_energy']:+.12f} Hartree\n")
-        output.write(
-            f"energy_difference={result['energy_diff']:+.6e} Hartree\n"
-        )
-        if "lagrange_multiplier" in result:
-            output.write(
-                f"lagrange_multiplier={result['lagrange_multiplier']:+.8e}\n"
-            )
-        for key in (
-            "frequency_source",
-            "frequency_surface",
-            "electronic_energy",
-        ):
-            if key in result:
-                output.write(f"{key}={result[key]}\n")
-        output.write(f"n_atoms={len(symbols)}\n")
-        output.write(f"n_projected={result['n_projected']}\n")
-        output.write(f"n_modes={len(result['frequencies'])}\n")
-        output.write(
-            f"n_imaginary={int(np.sum(result['frequencies'] < 0.0))}\n"
-            f"n_significant_imaginary={result['n_negative']}\n\n"
-        )
-        output.write(
-            f"multiplicity_A={result['multiplicity_a']}\n"
-            f"multiplicity_B={result['multiplicity_b']}\n"
-            "rotational_symmetry_number="
-            f"{result['rotational_symmetry_number']}\n\n"
-        )
-
-        output.write("Geometry (Angstrom) and masses (amu):\n")
-        for symbol, position, mass in zip(symbols, positions, masses):
-            output.write(
-                f"{symbol:>3s} {position[0]:+16.8f} "
-                f"{position[1]:+16.8f} {position[2]:+16.8f} "
-                f"{mass:12.8f}\n"
-            )
-
-        output.write(f"\n{PROJECTED_FREQUENCY_HEADER}\n")
-        for index, frequency in enumerate(result["frequencies"], 1):
-            output.write(f"mode {index:4d}: {frequency:+14.6f}\n")
-
-        if "modes" in result:
-            output.write(
-                "\nCartesian normal modes (mass-unweighted, unit-normalized):\n"
-            )
-        for mode_index, mode in enumerate(result.get("modes", []), 1):
-            frequency = result["frequencies"][mode_index - 1]
-            output.write(
-                f"mode {mode_index:4d} " f"frequency={frequency:+.6f} cm^-1\n"
-            )
-            mode_vectors = np.asarray(mode).reshape(len(symbols), 3)
-            for atom_index, (symbol, vector) in enumerate(
-                zip(symbols, mode_vectors), 1
-            ):
-                output.write(
-                    f"{atom_index:5d} {symbol:>3s} "
-                    f"{vector[0]:+14.8f} {vector[1]:+14.8f} "
-                    f"{vector[2]:+14.8f}\n"
-                )
-            output.write("\n")
-
-        output.write(f"\n{MECP_FREQUENCY_TERMINATION_MARKER}\n")

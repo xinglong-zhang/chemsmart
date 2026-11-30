@@ -14,7 +14,11 @@ from typing import Type
 import numpy as np
 from ase import units
 
-from chemsmart.io.mecp import state_energy_lines, write_frequency_log
+from chemsmart.io.mecp import (
+    ProjectedFrequencyAnalysis,
+    SeamAnalysis,
+    state_energy_lines,
+)
 from chemsmart.jobs.mecp import MECPSeamMixin
 from chemsmart.jobs.orca.job import ORCAGeneralJob, ORCAJob
 from chemsmart.jobs.orca.settings import ORCAJobSettings, ORCAMECPJobSettings
@@ -45,6 +49,12 @@ class ORCAMECPJob(MECPSeamMixin, ORCAJob):
     TYPE = "orcamecp"
     STATE_OUTPUT_EXTENSION = ".out"
     DEFAULT_ENERGY_GAP_TOLERANCE = 1.0e-4
+    #: Native SurfCrossNumFreq frequencies below minus this value, in
+    #: cm^-1, count as significant imaginary modes.
+    NATIVE_IMAGINARY_FREQUENCY_TOLERANCE = 1.0
+    NATIVE_IMAGINARY_FREQUENCY_CRITERION = (
+        f"native_frequency < -{NATIVE_IMAGINARY_FREQUENCY_TOLERANCE} cm^-1"
+    )
 
     @classmethod
     def settings_class(cls) -> Type[ORCAMECPJobSettings]:
@@ -132,18 +142,16 @@ class ORCAMECPJob(MECPSeamMixin, ORCAJob):
             self._run_frequency_only()
             return
         self._run_native_optimization(**kwargs)
-        result = self._run_seam_minimum_check(
+        analysis = self._run_seam_minimum_check(
             self.molecule.positions / units.Bohr
         )
-        self._last_seam_result = result
-        self._final_convergence_metrics = {
-            "energy_diff": result["energy_diff"]
-        }
+        self._last_seam_result = analysis
+        self._final_convergence_metrics = {"energy_diff": analysis.energy_diff}
         self.log_results(
             self._final_optimization_steps,
-            result["energy_a"],
-            result["energy_b"],
-            result,
+            analysis.energy_a,
+            analysis.energy_b,
+            analysis,
             frequency_only=self.settings.mecp_numfreq_only,
         )
 
@@ -365,28 +373,32 @@ class ORCAMECPJob(MECPSeamMixin, ORCAJob):
             self.native_frequency_files.items(), energies, tables
         ):
             frequencies = np.asarray(table[n_projected:])
-            result = {
-                "positions_angstrom": positions,
-                "atomic_masses": molecule.most_abundant_masses,
-                "energy_a": energies[0],
-                "energy_b": energies[1],
-                "energy_diff": energies[0] - energies[1],
-                "mecp_energy": sum(energies) / 2,
-                "electronic_energy": energy,
-                "frequency_source": "ORCA_SurfCrossNumFreq",
-                "frequency_surface": surface,
-                "n_projected": n_projected,
-                "frequencies": frequencies,
-                "n_negative": int(np.sum(frequencies < -1.0)),
-                "multiplicity_a": self.settings.multiplicity_a,
-                "multiplicity_b": self.settings.multiplicity_b,
-                "rotational_symmetry_number": 1,
-            }
-            write_frequency_log(
+            analysis = SeamAnalysis(
+                energy_a=energies[0],
+                energy_b=energies[1],
+                positions_angstrom=positions,
+                atomic_masses=molecule.most_abundant_masses,
+                multiplicity_a=self.settings.multiplicity_a,
+                multiplicity_b=self.settings.multiplicity_b,
+                n_negative=int(
+                    np.sum(
+                        frequencies
+                        < -self.NATIVE_IMAGINARY_FREQUENCY_TOLERANCE
+                    )
+                ),
+                minimum_criterion=self.NATIVE_IMAGINARY_FREQUENCY_CRITERION,
+                frequency_analysis=ProjectedFrequencyAnalysis(
+                    frequencies=frequencies,
+                    n_projected=n_projected,
+                    source="ORCA_SurfCrossNumFreq",
+                    surface=surface,
+                    electronic_energy=energy,
+                ),
+            )
+            analysis.write_frequency_log(
                 filename,
                 self.label + "_" + surface,
                 list(molecule.symbols),
-                result,
                 None,
                 "native_numerical",
             )

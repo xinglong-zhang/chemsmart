@@ -168,8 +168,8 @@ def test_orca_frequency_only_runs_shared_analysis(
     if not only and method == "numerical":
         assert "SurfCrossNumFreq" in native_calls[0]
     assert job.is_complete()
-    assert job._last_seam_result["is_minimum"]
-    assert len(job._last_seam_result["frequencies"]) == 2
+    assert job._last_seam_result.is_minimum
+    assert len(job._last_seam_result.frequency_analysis.frequencies) == 2
     assert len(calls) == (4 if method == "analytic" else 38)
     assert (
         f"hessian_method={method}"
@@ -412,9 +412,10 @@ def test_orca_followseam_releases_and_selects_verified_branch(
     job.folder = str(tmp_path)
     job.run()
     assert job.is_complete()
-    assert job._selected_seam_follow_branch == "minus"
-    assert job._last_seam_result["is_minimum"]
-    assert job._last_seam_result["mecp_energy"] == -2.0
+    assert job._selected_seam_follow.name == "minus"
+    assert job._last_seam_result is job._selected_seam_follow.analysis
+    assert job._last_seam_result.is_minimum
+    assert job._last_seam_result.mecp_energy == -2.0
     assert native_calls == [
         "crossing",
         "crossing_seam_follow_plus",
@@ -805,6 +806,10 @@ def test_native_numfreq_exports_thermochemistry_without_state_jobs(
         contents = Path(filename).read_text()
         assert f"frequency_surface={surface}" in contents
         assert "frequency_source=ORCA_SurfCrossNumFreq" in contents
+        assert (
+            "minimum_criterion="
+            f"{ORCAMECPJob.NATIVE_IMAGINARY_FREQUENCY_CRITERION}\n"
+        ) in contents
         assert "lagrange_multiplier" not in contents
         assert "Cartesian normal modes" not in contents
 
