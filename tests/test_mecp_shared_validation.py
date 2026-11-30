@@ -17,6 +17,7 @@ from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
 from chemsmart.jobs.gaussian.settings import GaussianMECPJobSettings
 from tests.helpers import (
     compute_projected_frequencies,
+    make_bare,
     make_frequency_analysis,
     make_known_spectrum_model,
     make_seam_analysis,
@@ -128,11 +129,13 @@ def test_mecp_file_thermal_contributions_match_independent_formulas(
     frequencies, modes, eigenvalues, excluded = compute_projected_frequencies(
         positions, masses, hessian, diff_grad
     )
-    job = object.__new__(GaussianMECPJob)
-    job.settings = GaussianMECPJobSettings(hessian_method="numerical")
-    job.folder = str(tmp_path)
-    job.label = "reference"
-    job.molecule = SimpleNamespace(symbols=["H", "C", "O"])
+    job = make_bare(
+        GaussianMECPJob,
+        settings=GaussianMECPJobSettings(hessian_method="numerical"),
+        folder=str(tmp_path),
+        label="reference",
+        molecule=SimpleNamespace(symbols=["H", "C", "O"]),
+    )
     result = make_seam_analysis(
         make_frequency_analysis(
             frequencies, n_projected=excluded, modes=modes
@@ -416,6 +419,6 @@ def test_seam_analysis_writers_require_their_analysis(tmp_path):
 def test_shared_report_rejects_incomplete_or_conflicting_context(
     kwargs, message
 ):
-    job = object.__new__(GaussianMECPJob)
+    job = make_bare(GaussianMECPJob)
     with pytest.raises(ValueError, match=message):
         job.log_results(**kwargs)

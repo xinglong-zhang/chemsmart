@@ -39,6 +39,7 @@ from chemsmart.utils.cli import CtxObjArguments, _add_subcommand_info_to_ctx
 from chemsmart.utils.mixins import FileMixin
 from chemsmart.utils.utils import remove_word_from_parenthesized_option
 from tests.helpers import (
+    make_bare,
     make_frequency_analysis,
     make_known_spectrum_model,
     make_seam_analysis,
@@ -55,9 +56,7 @@ from tests.helpers import (
 def test_export_preserves_original_log_and_readable_geometry(
     tmp_path, label, expected
 ):
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.label = label
+    job = make_bare(GaussianMECPJob, folder=str(tmp_path), label=label)
     source = (
         Path(__file__).parent
         / "data/GaussianTests/outputs/bromochloromethane_full_gen.log"
@@ -73,9 +72,7 @@ def test_export_preserves_original_log_and_readable_geometry(
 
 
 def test_missing_state_does_not_publish_partial_export(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "sample"
+    job = make_bare(GaussianMECPJob, folder=str(tmp_path), label="sample")
     source = tmp_path / "source.log"
     source.write_text("state A")
     with pytest.raises(RuntimeError, match="Missing final state B"):
@@ -129,7 +126,7 @@ def test_mecp_adds_nosymm_when_symmetry_is_unspecified():
 
 
 def test_gaussian_spin_squared_parser_returns_final_values():
-    output = object.__new__(Gaussian16Output)
+    output = make_bare(Gaussian16Output)
     output.__dict__["contents"] = [
         "S**2 before annihilation     2.1040, after     2.0060",
         "S**2 before annihilation     2.0550, after     2.0015",
@@ -163,13 +160,15 @@ def test_gaussian_header_reuses_rolling_checkpoint():
 def test_seam_checkpoint_cleanup_preserves_final_mecp_checkpoints(
     monkeypatch,
 ):
-    job = object.__new__(GaussianMECPJob)
-    job._state_checkpoint_files = {
-        (None, "A"): "mecp_A.chk",
-        (None, "B"): "mecp_B.chk",
-        ("check", "A"): "mecp_check_A.chk",
-        ("check", "B"): "mecp_check_B.chk",
-    }
+    job = make_bare(
+        GaussianMECPJob,
+        _state_checkpoint_files={
+            (None, "A"): "mecp_A.chk",
+            (None, "B"): "mecp_B.chk",
+            ("check", "A"): "mecp_check_A.chk",
+            ("check", "B"): "mecp_check_B.chk",
+        },
+    )
     removed = []
     monkeypatch.setattr("os.path.isfile", lambda path: True)
     monkeypatch.setattr("os.remove", removed.append)
@@ -184,8 +183,7 @@ def test_seam_checkpoint_cleanup_preserves_final_mecp_checkpoints(
 
 
 def test_mecp_scratch_jobs_are_grouped_in_steps_folder():
-    runner = object.__new__(GaussianJobRunner)
-    runner._scratch_dir = "/scratch/project"
+    runner = make_bare(GaussianJobRunner, _scratch_dir="/scratch/project")
     job = Job(molecule=None, label="mecp_step2_A", jobrunner=runner)
     job.PROGRAM = "gaussian"
     job.scratch_parent_folder = "mecp_steps"
@@ -267,10 +265,12 @@ def test_reduced_hessian_preserves_negative_seam_curvature():
 
 
 def test_projected_mecp_frequencies_have_3n_minus_7_modes():
-    job = object.__new__(GaussianMECPJob)
-    job.molecule = SimpleNamespace(
-        symbols=["H", "H", "H"],
-        most_abundant_masses=np.ones(3),
+    job = make_bare(
+        GaussianMECPJob,
+        molecule=SimpleNamespace(
+            symbols=["H", "H", "H"],
+            most_abundant_masses=np.ones(3),
+        ),
     )
     positions = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
     diff_grad = np.array([[1.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
@@ -297,16 +297,18 @@ def test_mass_weighted_frequency_preserves_imaginary_mode_sign():
 
 @pytest.mark.parametrize("jobtype", ["mecp", "opt"])
 def test_linear_thermochemistry_preserves_mecp_mode_count(jobtype):
-    analysis = object.__new__(Thermochemistry)
-    analysis.file_object = SimpleNamespace(
-        jobtype=jobtype,
-        freq=True,
-        vibrational_frequencies=[100.0, 200.0, 300.0],
+    analysis = make_bare(
+        Thermochemistry,
+        file_object=SimpleNamespace(
+            jobtype=jobtype,
+            freq=True,
+            vibrational_frequencies=[100.0, 200.0, 300.0],
+        ),
+        molecule=SimpleNamespace(num_atoms=3),
+        rotational_mode="physical",
+        effective_rotational_constants_in_Hz=np.array([1.0e10]),
+        check_imaginary_frequencies=True,
     )
-    analysis.molecule = SimpleNamespace(num_atoms=3)
-    analysis.rotational_mode = "physical"
-    analysis.effective_rotational_constants_in_Hz = np.array([1.0e10])
-    analysis.check_imaginary_frequencies = True
 
     expected = [100.0, 200.0, 300.0]
     if jobtype == "opt":
@@ -315,11 +317,13 @@ def test_linear_thermochemistry_preserves_mecp_mode_count(jobtype):
 
 
 def test_mecp_frequency_log_is_accepted_by_thermochemistry(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.settings = GaussianMECPJobSettings(hessian_method="numerical")
-    job.folder = str(tmp_path)
-    job.label = "crossing"
-    job.molecule = SimpleNamespace(symbols=["H", "H"])
+    job = make_bare(
+        GaussianMECPJob,
+        settings=GaussianMECPJobSettings(hessian_method="numerical"),
+        folder=str(tmp_path),
+        label="crossing",
+        molecule=SimpleNamespace(symbols=["H", "H"]),
+    )
     result = make_seam_analysis(
         make_frequency_analysis(
             [1234.5],
@@ -419,13 +423,15 @@ def test_lagrangian_hessian_weight_is_not_forced_to_average():
 
 
 def test_optimizer_state_round_trip(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "restartable"
-    job.molecule = SimpleNamespace(
-        symbols=["H", "H"], positions=np.zeros((2, 3))
+    job = make_bare(
+        GaussianMECPJob,
+        folder=str(tmp_path),
+        label="restartable",
+        molecule=SimpleNamespace(
+            symbols=["H", "H"], positions=np.zeros((2, 3))
+        ),
+        settings=SimpleNamespace(step_size_method="harvey"),
     )
-    job.settings = SimpleNamespace(step_size_method="harvey")
     positions = np.arange(6, dtype=float).reshape(2, 3)
     inverse_hessian = np.eye(6)
 
@@ -450,11 +456,13 @@ def test_optimizer_state_round_trip(tmp_path):
 
 
 def test_optimizer_state_rejects_method_change(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "restartable"
-    job.molecule = SimpleNamespace(symbols=["H"], positions=np.zeros((1, 3)))
-    job.settings = SimpleNamespace(step_size_method="harvey")
+    job = make_bare(
+        GaussianMECPJob,
+        folder=str(tmp_path),
+        label="restartable",
+        molecule=SimpleNamespace(symbols=["H"], positions=np.zeros((1, 3))),
+        settings=SimpleNamespace(step_size_method="harvey"),
+    )
     job._save_optimizer_state(
         next_step=2,
         positions_bohr=np.zeros((1, 3)),
@@ -473,10 +481,12 @@ def test_optimizer_state_rejects_method_change(tmp_path):
 
 
 def test_job_is_complete_requires_post_verification_marker(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.settings = GaussianMECPJobSettings()
-    job.folder = str(tmp_path)
-    job.label = "verified"
+    job = make_bare(
+        GaussianMECPJob,
+        settings=GaussianMECPJobSettings(),
+        folder=str(tmp_path),
+        label="verified",
+    )
     report = Path(job.optimization_report_file)
     report.parent.mkdir()
     report.write_text("Optimization converged at step 8.\n", encoding="utf-8")
@@ -488,10 +498,12 @@ def test_job_is_complete_requires_post_verification_marker(tmp_path):
 
 
 def test_mecp_output_paths_follow_functional_layout(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.settings = GaussianMECPJobSettings(hessian_method="numerical")
-    job.folder = str(tmp_path)
-    job.label = "crossing"
+    job = make_bare(
+        GaussianMECPJob,
+        settings=GaussianMECPJobSettings(hessian_method="numerical"),
+        folder=str(tmp_path),
+        label="crossing",
+    )
 
     assert (
         Path(job.final_report_file) == tmp_path / "crossing_final_report.log"
@@ -544,20 +556,22 @@ def test_state_subjobs_are_routed_by_calculation_phase(tmp_path, monkeypatch):
             )
 
     monkeypatch.setattr(mecp_module, "GaussianGeneralJob", FakeSubjob)
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "crossing"
-    job.jobrunner = object()
-    job.molecule = Molecule()
-    job.settings = GaussianMECPJobSettings(
-        hessian_method="numerical",
-        charge_a=0,
-        charge_b=0,
-        multiplicity_a=1,
-        multiplicity_b=3,
-        title_a="A",
-        title_b="B",
-        use_link=False,
+    job = make_bare(
+        GaussianMECPJob,
+        folder=str(tmp_path),
+        label="crossing",
+        jobrunner=object(),
+        molecule=Molecule(),
+        settings=GaussianMECPJobSettings(
+            hessian_method="numerical",
+            charge_a=0,
+            charge_b=0,
+            multiplicity_a=1,
+            multiplicity_b=3,
+            title_a="A",
+            title_b="B",
+            use_link=False,
+        ),
     )
     job._reset_execution_state()
     job.steps_folder = job.optimization_folder
@@ -586,10 +600,12 @@ def test_state_subjobs_are_routed_by_calculation_phase(tmp_path, monkeypatch):
 
 
 def test_completed_mecp_requires_requested_frequency_outputs(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.settings = GaussianMECPJobSettings(mecp_numfreq=True)
-    job.folder = str(tmp_path)
-    job.label = "crossing"
+    job = make_bare(
+        GaussianMECPJob,
+        settings=GaussianMECPJobSettings(mecp_numfreq=True),
+        folder=str(tmp_path),
+        label="crossing",
+    )
     Path(job.optimization_folder).mkdir()
     Path(job.optimization_report_file).write_text("Converged at step 3.\n")
     assert not job._job_is_complete()
@@ -603,28 +619,30 @@ def test_completed_mecp_requires_requested_frequency_outputs(tmp_path):
 
 
 def test_seam_check_uses_same_tolerance_with_and_without_frequencies(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job._folder = str(tmp_path)
-    job.label = "crossing"
-    job.settings = GaussianMECPJobSettings()
-    job.molecule = SimpleNamespace(
-        symbols=["H"] * 3,
-        positions=np.zeros((3, 3)),
-        most_abundant_masses=np.ones(3),
+    job = make_bare(
+        GaussianMECPJob,
+        _folder=str(tmp_path),
+        label="crossing",
+        settings=GaussianMECPJobSettings(),
+        molecule=SimpleNamespace(
+            symbols=["H"] * 3,
+            positions=np.zeros((3, 3)),
+            most_abundant_masses=np.ones(3),
+        ),
+        _run_state=lambda *args, **kwargs: (0.0, np.ones((3, 3))),
+        _compute_numerical_hessian=lambda *args, **kwargs: (None, None),
+        lagrangian_hessian=lambda *args: (np.eye(9), 0.5),
+        _build_projection_vectors=lambda *args: [],
+        _projected_frequencies_and_modes=lambda *args: (
+            np.array([-10.0]),
+            np.zeros((1, 9)),
+            np.array([-4e-6]),
+            7,
+        ),
+        _write_seam_check_log=lambda *args: None,
+        _write_mecp_frequency_log=lambda *args: None,
+        _remove_checkpoint_set=lambda *args: None,
     )
-    job._run_state = lambda *args, **kwargs: (0.0, np.ones((3, 3)))
-    job._compute_numerical_hessian = lambda *args, **kwargs: (None, None)
-    job.lagrangian_hessian = lambda *args: (np.eye(9), 0.5)
-    job._build_projection_vectors = lambda *args: []
-    job._projected_frequencies_and_modes = lambda *args: (
-        np.array([-10.0]),
-        np.zeros((1, 9)),
-        np.array([-4e-6]),
-        7,
-    )
-    job._write_seam_check_log = lambda *args: None
-    job._write_mecp_frequency_log = lambda *args: None
-    job._remove_checkpoint_set = lambda *args: None
     for write_frequencies in (False, True):
         result = job.verify_seam_minimum(write_frequencies=write_frequencies)
         assert result.n_negative == 1
@@ -634,8 +652,7 @@ def test_seam_check_uses_same_tolerance_with_and_without_frequencies(tmp_path):
 
 @pytest.mark.parametrize("swap_states", [False, True])
 def test_harvey_optimizer_converges_on_analytic_crossing(swap_states):
-    job = object.__new__(GaussianMECPJob)
-    job.settings = GaussianMECPJobSettings()
+    job = make_bare(GaussianMECPJob, settings=GaussianMECPJobSettings())
     positions = np.array([[0.7, 1.0, 0.0]])
     prev_positions = None
     prev_gradient = None
@@ -683,18 +700,6 @@ def test_harvey_optimizer_converges_on_analytic_crossing(swap_states):
     np.testing.assert_allclose(positions, np.zeros((1, 3)), atol=1.0e-5)
 
 
-def _adaptive_step_job():
-    job = object.__new__(GaussianMECPJob)
-    job.settings = SimpleNamespace(
-        step_size=0.1,
-        step_size_grow=1.2,
-        step_size_shrink=0.5,
-        step_size_min=1.0e-4,
-        step_size_max=1.0,
-    )
-    return job
-
-
 @pytest.mark.parametrize(
     ("previous_merit", "current_merit", "expected"),
     [
@@ -707,7 +712,10 @@ def _adaptive_step_job():
 def test_grow_shrink_uses_relative_dead_band(
     previous_merit, current_merit, expected
 ):
-    job = _adaptive_step_job()
+    job = make_bare(
+        GaussianMECPJob,
+        settings=GaussianMECPJobSettings(step_size_shrink=0.5),
+    )
 
     step = job._adapt_step_size(0.1, previous_merit, current_merit)
 
@@ -715,7 +723,10 @@ def test_grow_shrink_uses_relative_dead_band(
 
 
 def test_bb_step_limits_abrupt_growth():
-    job = _adaptive_step_job()
+    job = make_bare(
+        GaussianMECPJob,
+        settings=GaussianMECPJobSettings(step_size_shrink=0.5),
+    )
 
     step = job._bb_step_size(
         0.1,
@@ -729,7 +740,10 @@ def test_bb_step_limits_abrupt_growth():
 
 
 def test_bb_step_damps_unreliable_curvature():
-    job = _adaptive_step_job()
+    job = make_bare(
+        GaussianMECPJob,
+        settings=GaussianMECPJobSettings(step_size_shrink=0.5),
+    )
 
     step = job._bb_step_size(
         0.1,
@@ -743,7 +757,10 @@ def test_bb_step_damps_unreliable_curvature():
 
 
 def test_bb_step_uses_only_seam_tangent_displacement():
-    job = _adaptive_step_job()
+    job = make_bare(
+        GaussianMECPJob,
+        settings=GaussianMECPJobSettings(step_size_shrink=0.5),
+    )
 
     step = job._bb_step_size(
         0.4,
@@ -806,12 +823,14 @@ def test_mecp_settings_are_copied_from_generic_settings():
 
 @pytest.mark.parametrize("use_link", [False, True])
 def test_state_settings_build_force_jobs_with_nosymm(use_link):
-    job = object.__new__(GaussianMECPJob)
-    job.settings = GaussianMECPJobSettings(
-        use_link=use_link,
-        additional_route_parameters="scf=xqc",
-        stable="qrhf",
-        guess="mix",
+    job = make_bare(
+        GaussianMECPJob,
+        settings=GaussianMECPJobSettings(
+            use_link=use_link,
+            additional_route_parameters="scf=xqc",
+            stable="qrhf",
+            guess="mix",
+        ),
     )
 
     state_settings = job._build_state_settings(1, 2, "state A")
@@ -834,13 +853,15 @@ def test_state_settings_build_force_jobs_with_nosymm(use_link):
 
 
 def test_optimizer_state_rejects_symbols_and_coordinate_shape(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "restartable"
-    job.molecule = SimpleNamespace(
-        symbols=["H", "H"], positions=np.zeros((2, 3))
+    job = make_bare(
+        GaussianMECPJob,
+        folder=str(tmp_path),
+        label="restartable",
+        molecule=SimpleNamespace(
+            symbols=["H", "H"], positions=np.zeros((2, 3))
+        ),
+        settings=SimpleNamespace(step_size_method="bb"),
     )
-    job.settings = SimpleNamespace(step_size_method="bb")
     state = dict(
         next_step=2,
         positions_bohr=np.zeros((2, 3)),
@@ -865,8 +886,9 @@ def test_optimizer_state_rejects_symbols_and_coordinate_shape(tmp_path):
 
 
 def test_trust_radius_scales_only_atoms_that_exceed_limit():
-    job = object.__new__(GaussianMECPJob)
-    job.settings = SimpleNamespace(trust_radius=0.5)
+    job = make_bare(
+        GaussianMECPJob, settings=SimpleNamespace(trust_radius=0.5)
+    )
 
     limited = job._apply_trust_radius(
         np.array([[3.0, 4.0, 0.0], [0.1, 0.2, 0.0]])
@@ -877,13 +899,15 @@ def test_trust_radius_scales_only_atoms_that_exceed_limit():
 
 
 def test_convergence_requires_every_threshold():
-    job = object.__new__(GaussianMECPJob)
-    job.settings = SimpleNamespace(
-        energy_diff_tol=0.1,
-        force_max_tol=0.2,
-        force_rms_tol=0.2,
-        disp_max_tol=0.3,
-        disp_rms_tol=0.3,
+    job = make_bare(
+        GaussianMECPJob,
+        settings=SimpleNamespace(
+            energy_diff_tol=0.1,
+            force_max_tol=0.2,
+            force_rms_tol=0.2,
+            disp_max_tol=0.3,
+            disp_rms_tol=0.3,
+        ),
     )
     gradient = np.array([[0.1, -0.1, 0.0]])
     displacement = np.array([[0.2, 0.0, 0.0]])
@@ -955,8 +979,7 @@ def test_mode_displacement_reshapes_flat_mode_to_cartesian_geometry():
 
 
 def test_numerical_hessian_uses_central_differences_and_symmetrizes():
-    job = object.__new__(GaussianMECPJob)
-    job.molecule = SimpleNamespace(symbols=["H"])
+    job = make_bare(GaussianMECPJob, molecule=SimpleNamespace(symbols=["H"]))
     calls = []
     hessian_a = np.diag([1.0, 2.0, 3.0])
     hessian_b = np.diag([4.0, 5.0, 6.0])
@@ -980,8 +1003,7 @@ def test_numerical_hessian_uses_central_differences_and_symmetrizes():
 
 
 def test_follow_seam_hessian_uses_macro_coordinate_and_sign_labels():
-    job = object.__new__(GaussianMECPJob)
-    job.molecule = SimpleNamespace(symbols=["H"])
+    job = make_bare(GaussianMECPJob, molecule=SimpleNamespace(symbols=["H"]))
     calls = []
 
     def run_state(positions, step, state, checkpoint_tag=None):
@@ -998,8 +1020,8 @@ def test_follow_seam_hessian_uses_macro_coordinate_and_sign_labels():
     assert calls[-1] == ("macro07_hessian_a1_z_minus", "B", "check")
 
 
-def test_follow_seam_inner_steps_use_macro_labels(tmp_path):
-    job = _driver_job(tmp_path)
+def test_follow_seam_inner_steps_use_macro_labels(make_driver_job):
+    job = make_driver_job()
     job.settings.max_steps = 2
     seen = []
 
@@ -1031,10 +1053,12 @@ def test_lagrangian_hessian_rejects_identical_gradients():
 
 
 def test_seam_check_runner_accepts_minimum_and_rejects_saddle():
-    job = object.__new__(GaussianMECPJob)
-    job.label = "crossing"
-    job.settings = SimpleNamespace(mecp_numfreq=True)
-    job.verify_seam_minimum = lambda **kwargs: make_seam_analysis()
+    job = make_bare(
+        GaussianMECPJob,
+        label="crossing",
+        settings=SimpleNamespace(mecp_numfreq=True),
+        verify_seam_minimum=lambda **kwargs: make_seam_analysis(),
+    )
     job._run_seam_minimum_check(np.zeros((1, 3)))
 
     job.verify_seam_minimum = lambda **kwargs: make_seam_analysis(n_negative=2)
@@ -1043,10 +1067,12 @@ def test_seam_check_runner_accepts_minimum_and_rejects_saddle():
 
 
 def test_seam_check_runner_follows_saddle_when_requested():
-    job = object.__new__(GaussianMECPJob)
-    job.label = "crossing"
-    job.settings = SimpleNamespace(
-        mecp_numfreq=True, follow_seam_imaginary_mode=True
+    job = make_bare(
+        GaussianMECPJob,
+        label="crossing",
+        settings=SimpleNamespace(
+            mecp_numfreq=True, follow_seam_imaginary_mode=True
+        ),
     )
     saddle = make_seam_analysis(n_negative=1)
     minimum = make_seam_analysis()
@@ -1064,10 +1090,12 @@ def test_seam_check_runner_follows_saddle_when_requested():
 
 
 def test_step_and_seam_logs_include_diagnostics(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.settings = GaussianMECPJobSettings(hessian_method="numerical")
-    job.folder = str(tmp_path)
-    job.label = "crossing"
+    job = make_bare(
+        GaussianMECPJob,
+        settings=GaussianMECPJobSettings(hessian_method="numerical"),
+        folder=str(tmp_path),
+        label="crossing",
+    )
     report = StringIO()
     job._log_step(
         report,
@@ -1103,33 +1131,8 @@ def test_step_and_seam_logs_include_diagnostics(tmp_path):
     assert f"Minimum test: {SEAM_CURVATURE_CRITERION}." in contents
 
 
-def _driver_job(tmp_path, max_steps=2):
-    settings = GaussianMECPJobSettings(
-        step_size=0.1,
-        max_steps=max_steps,
-        trust_radius=0.3,
-        adaptive_step_size=False,
-        step_size_method="bb",
-        restart=False,
-        mecp_numfreq=False,
-        energy_diff_tol=1.0e-4,
-        force_max_tol=1.0e-3,
-        force_rms_tol=1.0e-3,
-        disp_max_tol=1.0e-3,
-        disp_rms_tol=1.0e-3,
-    )
-    job = GaussianMECPJob(
-        molecule=Molecule(symbols=["H"], positions=np.zeros((1, 3))),
-        settings=settings,
-        label="driver",
-    )
-    job.folder = str(tmp_path)
-    job._export_final_gaussian_logs = lambda sources: None
-    return job
-
-
-def test_mecp_driver_writes_final_marker_on_convergence(tmp_path):
-    job = _driver_job(tmp_path)
+def test_mecp_driver_writes_final_marker_on_convergence(make_driver_job):
+    job = make_driver_job()
     del job._export_final_gaussian_logs
     states = []
 
@@ -1269,9 +1272,7 @@ def test_seam_follow_selects_lower_verified_branch(tmp_path, failed_branch):
 
 
 def test_seam_follow_without_imaginary_mode_creates_no_directory(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "crossing"
+    job = make_bare(GaussianMECPJob, folder=str(tmp_path), label="crossing")
     result = make_seam_analysis(
         make_frequency_analysis([20.0], modes=np.array([[1.0, 0.0, 0.0]]))
     )
@@ -1280,8 +1281,8 @@ def test_seam_follow_without_imaginary_mode_creates_no_directory(tmp_path):
     assert not (tmp_path / "crossing_seam_follow").exists()
 
 
-def test_intermediate_follow_branch_has_no_final_summary(tmp_path):
-    job = _driver_job(tmp_path)
+def test_intermediate_follow_branch_has_no_final_summary(make_driver_job):
+    job = make_driver_job()
     job.is_seam_follow_branch = True
     job._mecp_displacement = lambda **kwargs: (
         np.zeros((1, 3)),
@@ -1299,8 +1300,10 @@ def test_intermediate_follow_branch_has_no_final_summary(tmp_path):
     assert not Path(job.final_report_file).exists()
 
 
-def test_mecp_report_distinguishes_initial_saddle_and_final_minimum(tmp_path):
-    job = _driver_job(tmp_path)
+def test_mecp_report_distinguishes_initial_saddle_and_final_minimum(
+    make_driver_job,
+):
+    job = make_driver_job()
     job.settings.mecp_numfreq = True
     job._mecp_displacement = lambda **kwargs: (
         np.zeros((1, 3)),
@@ -1358,8 +1361,8 @@ def test_default_seam_mode_max_steps_is_thirty():
     assert settings.seam_mode_max_steps == 30
 
 
-def test_final_report_summarizes_selected_structure(tmp_path):
-    job = _driver_job(tmp_path)
+def test_final_report_summarizes_selected_structure(make_driver_job):
+    job = make_driver_job()
     job.molecule = SimpleNamespace(
         symbols=["H"], positions=np.array([[0.0, 0.0, 0.0]])
     )
@@ -1441,7 +1444,7 @@ def test_gaussian_and_orca_share_final_report_format(tmp_path):
             ),
         ),
     ):
-        job = object.__new__(backend)
+        job = make_bare(backend)
         job._reset_execution_state()
         job._final_convergence_metrics = dict(metrics)
         job.folder = str(tmp_path / backend.PROGRAM)
@@ -1501,13 +1504,13 @@ def test_mecp_report_rejects_incomplete_driver_data(arguments, message):
     from chemsmart.jobs.orca.mecp import ORCAMECPJob
 
     for backend in (GaussianMECPJob, ORCAMECPJob):
-        job = object.__new__(backend)
+        job = make_bare(backend)
         with pytest.raises(ValueError, match=message):
             job.log_results(**arguments)
 
 
-def test_mecp_report_records_failed_seam_verification(tmp_path):
-    job = _driver_job(tmp_path)
+def test_mecp_report_records_failed_seam_verification(make_driver_job):
+    job = make_driver_job()
     job.settings.mecp_numfreq = True
     job._mecp_displacement = lambda **kwargs: (
         np.zeros((1, 3)),
@@ -1531,8 +1534,8 @@ def test_mecp_report_records_failed_seam_verification(tmp_path):
     assert "Converged at step 1.\n" not in report
 
 
-def test_mecp_driver_raises_when_max_steps_are_exhausted(tmp_path):
-    job = _driver_job(tmp_path, max_steps=1)
+def test_mecp_driver_raises_when_max_steps_are_exhausted(make_driver_job):
+    job = make_driver_job(max_steps=1)
     job._run_state = lambda positions, step, state: (
         1.0 if state == "A" else 0.0,
         (
@@ -1648,11 +1651,13 @@ def test_cli_builds_workflow_settings(
 
 
 def test_numfreq_only_skips_optimizer_and_restart(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "existing"
-    job.settings = GaussianMECPJobSettings(mecp_numfreq_only=True)
-    job.molecule = SimpleNamespace(symbols=["H"], positions=np.zeros((1, 3)))
+    job = make_bare(
+        GaussianMECPJob,
+        folder=str(tmp_path),
+        label="existing",
+        settings=GaussianMECPJobSettings(mecp_numfreq_only=True),
+        molecule=SimpleNamespace(symbols=["H"], positions=np.zeros((1, 3))),
+    )
     initial = job.molecule.positions.copy()
     result = make_seam_analysis(energy_a=0.0, energy_b=0.0, n_negative=1)
 
@@ -1676,14 +1681,16 @@ def test_numfreq_only_skips_optimizer_and_restart(tmp_path):
 
 @pytest.mark.parametrize("gap,tangent", [(0.01, 0.0), (0.0, 0.01)])
 def test_only_rejects_nonstationary_input_before_hessian(gap, tangent):
-    job = object.__new__(GaussianMECPJob)
-    job.label = "invalid"
-    job.settings = GaussianMECPJobSettings(mecp_numfreq_only=True)
-    job.molecule = SimpleNamespace(positions=np.zeros((1, 3)))
-    job._run_state = lambda positions, step, state, **kwargs: (
-        (gap, np.array([[1.0, tangent, 0.0]]))
-        if state == "A"
-        else (0.0, np.array([[-1.0, tangent, 0.0]]))
+    job = make_bare(
+        GaussianMECPJob,
+        label="invalid",
+        settings=GaussianMECPJobSettings(mecp_numfreq_only=True),
+        molecule=SimpleNamespace(positions=np.zeros((1, 3))),
+        _run_state=lambda positions, step, state, **kwargs: (
+            (gap, np.array([[1.0, tangent, 0.0]]))
+            if state == "A"
+            else (0.0, np.array([[-1.0, tangent, 0.0]]))
+        ),
     )
 
     def forbidden(*args, **kwargs):
@@ -1776,7 +1783,7 @@ def test_hessian_reader_rejects_truncated_matrix(tmp_path):
     "custom_route", [None, "#n b3lyp/6-31g opt freq=numer"]
 )
 def test_analytic_hessian_subjob_route_and_reading(
-    tmp_path, monkeypatch, use_link, custom_route
+    tmp_path, make_driver_job, monkeypatch, use_link, custom_route
 ):
     import chemsmart.jobs.gaussian.mecp as module
 
@@ -1808,7 +1815,7 @@ def test_analytic_hessian_subjob_route_and_reading(
             )
 
     monkeypatch.setattr(module, "GaussianGeneralJob", FakeSubjob)
-    job = _driver_job(tmp_path)
+    job = make_driver_job()
     job.molecule.copy = lambda: SimpleNamespace(
         symbols=["H"], positions=np.zeros((1, 3))
     )
@@ -1830,7 +1837,7 @@ def test_analytic_hessian_subjob_route_and_reading(
     reference.write_bytes(b"reference wavefunction")
     job._state_checkpoint_files = {("check", "A"): str(reference)}
     job.steps_folder = job.optimization_folder
-    # _driver_job installs a fake state evaluator; exercise the real one.
+    # Run the real Gaussian state evaluator for one analytic Hessian job.
     GaussianMECPJob._run_state(
         job,
         np.zeros((1, 3)),
@@ -1851,11 +1858,11 @@ def test_analytic_hessian_subjob_route_and_reading(
 
 @pytest.mark.parametrize("macro_step", [None, 7])
 def test_analytic_seam_verification_reuses_projection_without_displacements(
-    tmp_path, monkeypatch, macro_step
+    tmp_path, make_driver_job, monkeypatch, macro_step
 ):
     from chemsmart.io.molecules.structure import Molecule
 
-    job = _driver_job(tmp_path)
+    job = make_driver_job()
     job.molecule = Molecule(
         symbols=["H", "H", "O"],
         positions=np.array(
@@ -1898,8 +1905,10 @@ def test_analytic_seam_verification_reuses_projection_without_displacements(
     assert "hess_step=" not in frequency_log
 
 
-def test_completion_rejects_frequency_from_other_hessian_method(tmp_path):
-    job = _driver_job(tmp_path)
+def test_completion_rejects_frequency_from_other_hessian_method(
+    tmp_path, make_driver_job
+):
+    job = make_driver_job()
     job.settings.mecp_numfreq = True
     job.settings.hessian_method = "analytic"
     (tmp_path / "driver_mecp_freq.log").write_text(
@@ -2070,16 +2079,18 @@ def test_frequency_only_analyzes_known_stationary_crossing(tmp_path):
     positions, masses, hessian, diff_grad, expected, _ = (
         make_known_spectrum_model()
     )
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "known"
-    job.settings = GaussianMECPJobSettings(
-        mecp_numfreq_only=True, multiplicity_a=3, multiplicity_b=1
-    )
-    job.molecule = SimpleNamespace(
-        positions=positions * units.Bohr,
-        most_abundant_masses=masses,
-        symbols=["H", "C", "O"],
+    job = make_bare(
+        GaussianMECPJob,
+        folder=str(tmp_path),
+        label="known",
+        settings=GaussianMECPJobSettings(
+            mecp_numfreq_only=True, multiplicity_a=3, multiplicity_b=1
+        ),
+        molecule=SimpleNamespace(
+            positions=positions * units.Bohr,
+            most_abundant_masses=masses,
+            symbols=["H", "C", "O"],
+        ),
     )
     initial = job.molecule.positions.copy()
     job._state_checkpoint_files = {}
@@ -2098,9 +2109,7 @@ def test_frequency_only_analyzes_known_stationary_crossing(tmp_path):
 def test_output_reads_selected_state_outputs(tmp_path, monkeypatch):
     import chemsmart.io.gaussian.output as gaussian_output
 
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "crossing"
+    job = make_bare(GaussianMECPJob, folder=str(tmp_path), label="crossing")
     reference_dir = tmp_path / "numerical_frequency"
     reference_dir.mkdir()
     for state in ("A", "B"):
@@ -2129,9 +2138,7 @@ def test_output_reads_selected_state_outputs(tmp_path, monkeypatch):
 def test_output_keeps_gaussian_step_history(tmp_path, monkeypatch):
     import chemsmart.io.gaussian.output as gaussian_output
 
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "crossing"
+    job = make_bare(GaussianMECPJob, folder=str(tmp_path), label="crossing")
     folder = Path(job.optimization_folder)
     folder.mkdir()
     for name in (
@@ -2414,10 +2421,12 @@ def test_gaussian_settings_factory_and_link_guard():
 
 def test_gaussian_header_reads_previous_checkpoint():
     job = SimpleNamespace(chkfile="/work/new.chk", oldchkfile="/work/old.chk")
-    writer = object.__new__(GaussianInputWriter)
-    writer.job = job
-    writer.settings = SimpleNamespace(chk=True)
-    writer.jobrunner = SimpleNamespace(num_cores=2, mem_gb=4)
+    writer = make_bare(
+        GaussianInputWriter,
+        job=job,
+        settings=SimpleNamespace(chk=True),
+        jobrunner=SimpleNamespace(num_cores=2, mem_gb=4),
+    )
     stream = StringIO()
     writer._write_gaussian_header(stream)
     assert "%oldchk=old.chk\n%chk=new.chk" in stream.getvalue()
@@ -2619,8 +2628,7 @@ def test_mecp_thermochemistry_rejects_completed_file_without_frequencies(
         + MECPProjectedFrequencyOutput.TERMINATION_MARKER
         + "\n"
     )
-    analysis = object.__new__(MECPThermochemistry)
-    analysis.filename = str(path)
+    analysis = make_bare(MECPThermochemistry, filename=str(path))
     with pytest.raises(ValueError, match="does not contain projected"):
         _ = analysis.file_object
 
@@ -2638,10 +2646,12 @@ def test_route_removal_preserves_option_without_attached_value():
 def test_analytic_state_requires_existing_reference_checkpoint(
     tmp_path, checkpoint_exists
 ):
-    job = object.__new__(GaussianMECPJob)
-    job.molecule = Molecule(symbols=["H"], positions=[[0, 0, 0]])
-    job.folder = str(tmp_path)
-    job.label = "crossing"
+    job = make_bare(
+        GaussianMECPJob,
+        molecule=Molecule(symbols=["H"], positions=[[0, 0, 0]]),
+        folder=str(tmp_path),
+        label="crossing",
+    )
     missing = tmp_path / "missing.chk"
     job._state_checkpoint_files = (
         {("reference", "A"): str(missing)} if checkpoint_exists else {}

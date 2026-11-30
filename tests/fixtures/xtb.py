@@ -5,7 +5,8 @@ import os
 
 import pytest
 
-from tests.helpers import bare_xtb_input
+from chemsmart.io.xtb.input import XTBInput
+from tests.helpers import make_bare
 
 
 # master xTB test directory
@@ -155,4 +156,4 @@ _MALFORMED_GROUPS = {
 def malformed_xtb_input():
     """Bare XTBInput with every numeric key set to a non-numeric
     string, to force every ValueError-fallback branch at once."""
-    return bare_xtb_input(copy.deepcopy(_MALFORMED_GROUPS))
+    return make_bare(XTBInput, content_groups=copy.deepcopy(_MALFORMED_GROUPS))

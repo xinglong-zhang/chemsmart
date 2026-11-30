@@ -40,7 +40,6 @@ from chemsmart.io.mecp import (
     SeamAnalysis,
 )
 from chemsmart.io.molecules.structure import Molecule
-from chemsmart.io.xtb.input import XTBInput
 from chemsmart.jobs.crest.settings import CRESTJobSettings
 from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
 from chemsmart.jobs.gaussian.settings import (
@@ -49,6 +48,7 @@ from chemsmart.jobs.gaussian.settings import (
 )
 from chemsmart.jobs.grouper.base import MatrixGrouper, MoleculeGrouper
 from chemsmart.jobs.job import Job
+from chemsmart.jobs.orca.settings import ORCAMECPJobSettings
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.jobs.xtb.settings import XTBJobSettings
 from chemsmart.settings.gaussian import GaussianProjectSettings
@@ -744,6 +744,23 @@ def make_orca_writer(settings, molecule=None):
     return ORCAInputWriter(job=job)
 
 
+def make_bare(cls, **attributes):
+    """Instance of ``cls`` built without ``__init__``, with ``attributes`` set.
+
+    Use it to test one method in isolation when the constructor would read
+    files, start jobs or validate more than the test needs::
+
+        job = make_bare(GaussianMECPJob, label="crossing", folder=tmp_path)
+
+    Values are assigned with :func:`setattr` in the given order, so property
+    setters run; a ``cached_property`` value is seeded directly.
+    """
+    instance = object.__new__(cls)
+    for name, value in attributes.items():
+        setattr(instance, name, value)
+    return instance
+
+
 def make_uvvis_job(settings=None):
     """Factory for a ``GaussianUVVISJob`` built without ``__init__``.
 
@@ -753,11 +770,12 @@ def make_uvvis_job(settings=None):
     """
     from chemsmart.jobs.gaussian.uvvis import GaussianUVVISJob
 
-    job = GaussianUVVISJob.__new__(GaussianUVVISJob)
-    job.folder = "/tmp/uvvis_job"
-    job.molecule = MagicMock(name="molecule")
-    job.settings = settings or GaussianJobSettings.default()
-    return job
+    return make_bare(
+        GaussianUVVISJob,
+        folder="/tmp/uvvis_job",
+        molecule=MagicMock(name="molecule"),
+        settings=settings or GaussianJobSettings.default(),
+    )
 
 
 def make_matrix_grouper(molecules, **kwargs):
@@ -932,10 +950,7 @@ def make_mixin_instance(
     if route_string is not _UNSET:
         namespace["route_string"] = property(lambda self: route_string)
     stub_cls = type(f"_Stub{mixin_cls.__name__}", (mixin_cls,), namespace)
-    instance = object.__new__(stub_cls)
-    for name, value in attrs.items():
-        setattr(instance, name, value)
-    return instance
+    return make_bare(stub_cls, **attrs)
 
 
 def make_dummy_file(filename, **attrs):
@@ -1248,15 +1263,6 @@ def make_thermochemistry_mock(
     mock.filename = "dummy.log"
     mock.target = "dummy.log"
     return mock
-
-
-def bare_xtb_input(content_groups):
-    """Factory for an XTBInput that skips file parsing and uses the
-    given content_groups directly (seeding the cached_property).
-    """
-    inp = XTBInput.__new__(XTBInput)
-    inp.__dict__["content_groups"] = content_groups
-    return inp
 
 
 # ── pKa CLI helpers ──
@@ -1924,6 +1930,38 @@ def compute_projected_frequencies(positions, masses, hessian, diff_grad):
     Return ``(frequencies, modes, eigenvalues, n_projected)`` from
     ``_projected_frequencies_and_modes`` without running any state jobs.
     """
-    job = object.__new__(GaussianMECPJob)
-    job.molecule = SimpleNamespace(most_abundant_masses=masses)
+    job = make_bare(
+        GaussianMECPJob,
+        molecule=SimpleNamespace(most_abundant_masses=masses),
+    )
     return job._projected_frequencies_and_modes(hessian, positions, diff_grad)
+
+
+def write_orca_hessian_file(path, matrix):
+    """Write ``matrix`` as an ORCA ``.hess`` file in 5-column blocks."""
+    n = len(matrix)
+    lines = ["$orca_hessian_file", "$hessian", str(n)]
+    for first in range(0, n, 5):
+        columns = list(range(first, min(first + 5, n)))
+        lines.append(" ".join(map(str, columns)))
+        for row in range(n):
+            lines.append(
+                str(row)
+                + " "
+                + " ".join(f"{matrix[row, col]:.12E}" for col in columns)
+            )
+    lines.append("$end")
+    path.write_text("\n".join(lines))
+
+
+def make_orca_mecp_settings(**kwargs):
+    """ORCAMECPJobSettings for a sextet/quartet cation unless overridden."""
+    values = {
+        "charge": 1,
+        "multiplicity1": 6,
+        "multiplicity2": 4,
+        "functional": "B3LYP",
+        "basis": "TZVP",
+    }
+    values.update(kwargs)
+    return ORCAMECPJobSettings(**values)

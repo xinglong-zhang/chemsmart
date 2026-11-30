@@ -12,6 +12,7 @@ from chemsmart.io.molecules.structure import Molecule
 from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
 from chemsmart.jobs.gaussian.runner import GaussianJobRunner
 from chemsmart.jobs.gaussian.settings import GaussianMECPJobSettings
+from tests.helpers import make_bare
 
 FCHK = (
     "Test checkpoint\nSP RHF STO-3G\n"
@@ -60,8 +61,9 @@ def test_conversion_uses_environment_and_never_reuses_old_output(
 ):
     import chemsmart.jobs.gaussian.runner as module
 
-    runner = object.__new__(GaussianJobRunner)
-    runner._get_executable = lambda: "/configured Gaussian/g16"
+    runner = make_bare(
+        GaussianJobRunner, _get_executable=lambda: "/configured Gaussian/g16"
+    )
     env = {"PATH": "/configured Gaussian", "GAUSS_EXEDIR": "configured"}
     runner._update_os_environ = lambda job: env
     monkeypatch.setattr(module.os, "access", lambda path, mode: True)
@@ -101,14 +103,16 @@ def test_conversion_uses_environment_and_never_reuses_old_output(
 
 
 def test_missing_reference_checkpoint_prevents_analytic_job(tmp_path):
-    job = object.__new__(GaussianMECPJob)
-    job.folder = str(tmp_path)
-    job.settings = GaussianMECPJobSettings(functional="b3lyp", basis="6-31g")
-    job.molecule = Molecule(symbols=["H"], positions=np.zeros((1, 3)))
-    job.label = "test"
-    job._state_checkpoint_files = {
-        ("check", "A"): str(tmp_path / "missing.chk")
-    }
+    job = make_bare(
+        GaussianMECPJob,
+        folder=str(tmp_path),
+        settings=GaussianMECPJobSettings(functional="b3lyp", basis="6-31g"),
+        molecule=Molecule(symbols=["H"], positions=np.zeros((1, 3))),
+        label="test",
+        _state_checkpoint_files={
+            ("check", "A"): str(tmp_path / "missing.chk")
+        },
+    )
     with pytest.raises(
         RuntimeError, match="requires the reference checkpoint"
     ):
@@ -118,7 +122,7 @@ def test_missing_reference_checkpoint_prevents_analytic_job(tmp_path):
 
 
 def test_missing_analytic_checkpoint_prevents_conversion(tmp_path):
-    runner = object.__new__(GaussianJobRunner)
+    runner = make_bare(GaussianJobRunner)
     with pytest.raises(RuntimeError, match="Missing analytic checkpoint"):
         runner.format_hessian_checkpoint(
             SimpleNamespace(chkfile=str(tmp_path / "missing.chk"))
@@ -130,9 +134,11 @@ def test_formchk_missing_executable_is_reported(tmp_path, monkeypatch):
 
     chk = tmp_path / "state.chk"
     chk.write_bytes(b"checkpoint")
-    runner = object.__new__(GaussianJobRunner)
-    runner._update_os_environ = lambda job: {"PATH": ""}
-    runner._get_executable = lambda: "g16"
+    runner = make_bare(
+        GaussianJobRunner,
+        _update_os_environ=lambda job: {"PATH": ""},
+        _get_executable=lambda: "g16",
+    )
     monkeypatch.setattr(module.os, "access", lambda *args: False)
     monkeypatch.setattr(module, "which", lambda *args, **kwargs: None)
     with pytest.raises(RuntimeError, match="formchk was not found"):

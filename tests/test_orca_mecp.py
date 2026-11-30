@@ -21,33 +21,18 @@ from chemsmart.jobs.orca.mecp import ORCAMECPJob
 from chemsmart.jobs.orca.settings import ORCAMECPJobSettings
 from chemsmart.jobs.orca.writer import ORCAInputWriter
 from chemsmart.settings.orca import ORCAProjectSettings
-
-MECP_CASES_FILE = Path(
-    "tests/data/ORCATests/outputs/orca_mecp_cases.txt"
-).resolve()
-
-
-def _write_test_hessian(path, matrix):
-    n = len(matrix)
-    lines = ["$orca_hessian_file", "$hessian", str(n)]
-    for first in range(0, n, 5):
-        columns = list(range(first, min(first + 5, n)))
-        lines.append(" ".join(map(str, columns)))
-        for row in range(n):
-            lines.append(
-                str(row)
-                + " "
-                + " ".join(f"{matrix[row, col]:.12E}" for col in columns)
-            )
-    lines.append("$end")
-    path.write_text("\n".join(lines))
+from tests.helpers import (
+    make_bare,
+    make_orca_mecp_settings,
+    write_orca_hessian_file,
+)
 
 
 def test_orca_blocked_hessian_reader(tmp_path):
     matrix = np.arange(81, dtype=float).reshape(9, 9)
     matrix = matrix + matrix.T
     path = tmp_path / "state.hess"
-    _write_test_hessian(path, matrix)
+    write_orca_hessian_file(path, matrix)
     np.testing.assert_allclose(ORCAHessianFile(path).read_hessian(3), matrix)
     with pytest.raises(ValueError, match="dimension"):
         ORCAHessianFile(path).read_hessian(2)
@@ -68,7 +53,7 @@ def test_orca_rejects_invalid_hessian(tmp_path, failure):
     if failure == "asymmetric":
         matrix[0, 1] = 1.0
     path = tmp_path / "bad.hess"
-    _write_test_hessian(path, matrix)
+    write_orca_hessian_file(path, matrix)
     if failure == "duplicate":
         path.write_text(path.read_text().replace("5 6 7 8", "0 1 2 3"))
     with pytest.raises(ValueError):
@@ -109,7 +94,7 @@ def test_orca_frequency_only_runs_shared_analysis(
                 assert child.settings.scf_broken_sym is None
                 assert child.settings.multiplicity == 1
                 assert child.settings.moinp.endswith("hessian_reference_B.gbw")
-            _write_test_hessian(prefix.with_suffix(".hess"), np.eye(9))
+            write_orca_hessian_file(prefix.with_suffix(".hess"), np.eye(9))
         else:
             sign = 1 if child.label.endswith("_A") else -1
             if broken_sym and child.label.endswith("_B"):
@@ -144,7 +129,7 @@ def test_orca_frequency_only_runs_shared_analysis(
     monkeypatch.setattr(ORCAGeneralJob, "_run", run_state)
     job = ORCAMECPJob(
         molecule=molecule,
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=0,
             multiplicity1=3 if broken_sym else 1,
             multiplicity2=1 if broken_sym else 3,
@@ -191,7 +176,7 @@ def test_orca_analytic_failure_does_not_reuse_old_hessian(
             symbols=["H", "H"],
             positions=np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
         ),
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=0, multiplicity1=1, multiplicity2=3, mode="anafreq"
         ),
         label="crossing",
@@ -205,7 +190,7 @@ def test_orca_analytic_failure_does_not_reuse_old_hessian(
         reference.write_text("reference orbitals")
     job._state_checkpoint_files[("check", "A")] = str(reference)
     stale_hessian = folder / "crossing_hessian_analytic_A.hess"
-    _write_test_hessian(stale_hessian, np.eye(6))
+    write_orca_hessian_file(stale_hessian, np.eye(6))
     calls = []
 
     def incomplete_run(child, **kwargs):
@@ -228,7 +213,7 @@ def test_orca_analytic_failure_does_not_reuse_old_hessian(
 def test_orca_gap_default_is_independent_of_shared_presets(preset):
     from chemsmart.jobs.mecp import MECP_CONVERGENCE_PRESETS
 
-    settings = mecp_settings(convergence_preset=preset)
+    settings = make_orca_mecp_settings(convergence_preset=preset)
     assert settings.energy_diff_tol == 1e-4
     assert (
         settings.force_max_tol
@@ -236,13 +221,15 @@ def test_orca_gap_default_is_independent_of_shared_presets(preset):
     )
     assert MECP_CONVERGENCE_PRESETS["tight"]["energy_diff_tol"] == 1e-5
     assert MECP_CONVERGENCE_PRESETS["standard"]["energy_diff_tol"] == 5e-5
-    assert mecp_settings(energy_diff_tol=1e-6).energy_diff_tol == 1e-6
+    assert (
+        make_orca_mecp_settings(energy_diff_tol=1e-6).energy_diff_tol == 1e-6
+    )
 
 
 def test_orca_default_seam_limits_align_with_gaussian_standard():
     from chemsmart.jobs.gaussian.settings import GaussianMECPJobSettings
 
-    settings = mecp_settings()
+    settings = make_orca_mecp_settings()
     gaussian = GaussianMECPJobSettings()
     assert (
         settings.convergence_preset
@@ -270,7 +257,9 @@ def test_orca_follow_branch_tightens_standard_and_preserves_overrides(
     )
     job = ORCAMECPJob(
         molecule=molecule,
-        settings=mecp_settings(mode="followseam", force_max_tol=1e-4),
+        settings=make_orca_mecp_settings(
+            mode="followseam", force_max_tol=1e-4
+        ),
         label="crossing",
     )
     branch = job._new_seam_follow_branch(
@@ -300,16 +289,18 @@ def test_orca_stationarity_checks_still_reject_before_hessians(
 ):
     from types import SimpleNamespace
 
-    job = object.__new__(ORCAMECPJob)
-    job.label = "nonstationary"
-    job.settings = mecp_settings(
-        mode="anafreq", mecp_numfreq_only=True, energy_diff_tol=tolerance
-    )
-    job.molecule = SimpleNamespace(positions=np.zeros((1, 3)))
-    job._run_state = lambda positions, step, state, **kwargs: (
-        (gap, np.array([[1.0, tangent, 0.0]]))
-        if state == "A"
-        else (0.0, np.array([[-1.0, tangent, 0.0]]))
+    job = make_bare(
+        ORCAMECPJob,
+        label="nonstationary",
+        settings=make_orca_mecp_settings(
+            mode="anafreq", mecp_numfreq_only=True, energy_diff_tol=tolerance
+        ),
+        molecule=SimpleNamespace(positions=np.zeros((1, 3))),
+        _run_state=lambda positions, step, state, **kwargs: (
+            (gap, np.array([[1.0, tangent, 0.0]]))
+            if state == "A"
+            else (0.0, np.array([[-1.0, tangent, 0.0]]))
+        ),
     )
 
     def forbidden(*args, **kwargs):
@@ -397,7 +388,7 @@ def test_orca_followseam_releases_and_selects_verified_branch(
     )
     job = ORCAMECPJob(
         molecule=molecule,
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=0,
             multiplicity1=3 if broken_sym else 1,
             multiplicity2=1 if broken_sym else 3,
@@ -437,47 +428,20 @@ def test_orca_followseam_releases_and_selects_verified_branch(
 )
 def test_unsupported_seam_requests_fail_explicitly(options):
     with pytest.raises(ValueError):
-        mecp_settings(**options).validate()
-
-
-@pytest.fixture
-def mecp_case(tmp_path):
-    """Materialize one trimmed real ORCA output from the combined fixture."""
-    contents = MECP_CASES_FILE.read_text(encoding="utf-8")
-
-    def load(name):
-        marker = f"===== {name} ====="
-        section = contents.split(marker, 1)[1].split("===== END =====", 1)[0]
-        output = tmp_path / f"{name}.out"
-        output.write_text(section.strip() + "\n", encoding="utf-8")
-        return output
-
-    return load
-
-
-def mecp_settings(**kwargs):
-    values = {
-        "charge": 1,
-        "multiplicity1": 6,
-        "multiplicity2": 4,
-        "functional": "B3LYP",
-        "basis": "TZVP",
-    }
-    values.update(kwargs)
-    return ORCAMECPJobSettings(**values)
+        make_orca_mecp_settings(**options).validate()
 
 
 def test_route_and_validation():
-    settings = mecp_settings()
+    settings = make_orca_mecp_settings()
     assert settings.route_string.startswith("! Opt SurfCrossOpt")
     assert settings.validate().multiplicity == 6
     assert settings.maxiter == 200
     with pytest.raises(ValueError, match="different"):
-        mecp_settings(multiplicity1=4, multiplicity2=4).validate()
+        make_orca_mecp_settings(multiplicity1=4, multiplicity2=4).validate()
 
 
 def test_numfreq_and_custom_route():
-    settings = mecp_settings(
+    settings = make_orca_mecp_settings(
         mode="NumFreq", route_to_be_written="B3LYP TZVP TightSCF"
     )
     route = settings.route_string
@@ -517,7 +481,7 @@ def test_feo_official_example_input(
 def test_casscf_options_are_written(
     tmpdir, single_molecule_xyz_file, orca_jobrunner_no_scratch
 ):
-    settings = mecp_settings(
+    settings = make_orca_mecp_settings(
         casscf_nel=6,
         casscf_norb=6,
         casscf_mult=[1, 3],
@@ -577,7 +541,7 @@ def test_numfreq_rejects_two_atom_system(orca_jobrunner_no_scratch):
             filename=str(
                 Path("tests/data/ORCATests/inputs/xyz/feo_plus.xyz").resolve()
             ),
-            settings=mecp_settings(mode="numfreq"),
+            settings=make_orca_mecp_settings(mode="numfreq"),
             label="feo_numfreq",
             jobrunner=orca_jobrunner_no_scratch,
         )
@@ -591,7 +555,7 @@ def test_broken_symmetry_rejects_incompatible_pes2(
             filename=str(
                 Path("tests/data/ORCATests/inputs/xyz/feo_plus.xyz").resolve()
             ),
-            settings=mecp_settings(broken_sym=[1, 1]),
+            settings=make_orca_mecp_settings(broken_sym=[1, 1]),
             label="invalid_feo_broken_symmetry",
             jobrunner=orca_jobrunner_no_scratch,
         )
@@ -605,7 +569,7 @@ def test_broken_symmetry_rejects_incompatible_electron_parity(
             filename=str(
                 Path("tests/data/ORCATests/inputs/xyz/feo_plus.xyz").resolve()
             ),
-            settings=mecp_settings(
+            settings=make_orca_mecp_settings(
                 multiplicity2=1,
                 broken_sym=[1, 1],
             ),
@@ -623,7 +587,7 @@ def test_twisted_ethylene_broken_symmetry_input(
                 "tests/data/ORCATests/inputs/xyz/ethylene_twisted_mecp.xyz"
             ).resolve()
         ),
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=0,
             multiplicity1=3,
             multiplicity2=1,
@@ -654,7 +618,7 @@ def test_bs_state_initialization_and_hessian_inputs(
     )
     job = ORCAMECPJob(
         molecule=molecule,
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=0,
             multiplicity1=3,
             multiplicity2=1,
@@ -702,7 +666,7 @@ def test_bs_state_initialization_and_hessian_inputs(
 def test_bs_state_requires_its_generated_orbitals(tmp_path, monkeypatch):
     job = ORCAMECPJob(
         molecule=Molecule(symbols=["H", "H"], positions=np.zeros((2, 3))),
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=0,
             multiplicity1=3,
             multiplicity2=1,
@@ -729,7 +693,7 @@ def test_orca_official_ch3o_ch2oh_numfreq_input(
     tmpdir, orca_jobrunner_no_scratch
 ):
     xyz = Path("tests/data/ORCATests/inputs/xyz/ch3o_ch2oh_mecp.xyz").resolve()
-    settings = mecp_settings(
+    settings = make_orca_mecp_settings(
         charge=1,
         multiplicity1=3,
         multiplicity2=1,
@@ -771,7 +735,7 @@ def test_native_numfreq_exports_thermochemistry_without_state_jobs(
     native = native_output.mecp_result
     job = ORCAMECPJob(
         molecule=native.final_structure,
-        settings=mecp_settings(mode="numfreq"),
+        settings=make_orca_mecp_settings(mode="numfreq"),
         label="native",
         jobrunner=MagicMock(),
     )
@@ -840,7 +804,7 @@ def test_orca_mecp_quality_report(
     xyz = Path("tests/data/ORCATests/inputs/xyz/ch3o_ch2oh_mecp.xyz").resolve()
     job = ORCAMECPJob.from_filename(
         filename=str(xyz),
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=1,
             multiplicity1=3,
             multiplicity2=1,
@@ -876,7 +840,7 @@ def test_orca_mecp_quality_report_warns_for_large_final_gap(
     xyz = Path("tests/data/ORCATests/inputs/xyz/ch3o_ch2oh_mecp.xyz").resolve()
     job = ORCAMECPJob.from_filename(
         filename=str(xyz),
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=1,
             multiplicity1=3,
             multiplicity2=1,
@@ -996,7 +960,7 @@ def test_real_twisted_ethylene_numfreq_report_warns(
     ).resolve()
     job = ORCAMECPJob.from_filename(
         filename=str(xyz),
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=0,
             multiplicity1=3,
             multiplicity2=1,
@@ -1074,7 +1038,7 @@ def test_real_pathway_numfreq_results_and_reports(
 
     job = ORCAMECPJob(
         molecule=result.final_structure,
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=0,
             multiplicity1=3,
             multiplicity2=1,
@@ -1111,7 +1075,7 @@ def test_mecp_solvent_constraint_and_moinp_are_written(
     xyz = Path("tests/data/ORCATests/inputs/xyz/ch3o_ch2oh_mecp.xyz").resolve()
     gbw = tmp_path / "pes2.gbw"
     gbw.write_bytes(b"test orbitals")
-    settings = mecp_settings(
+    settings = make_orca_mecp_settings(
         charge=1,
         multiplicity1=3,
         multiplicity2=1,
@@ -1472,7 +1436,7 @@ def test_unified_results_for_native_orca(
     xyz = Path("tests/data/ORCATests/inputs/xyz/ch3o_ch2oh_mecp.xyz").resolve()
     job = ORCAMECPJob.from_filename(
         filename=str(xyz),
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=1, multiplicity1=3, multiplicity2=1, mode="numfreq"
         ),
         label="crossing",
@@ -1511,7 +1475,7 @@ def test_native_final_report_preserves_warning(
     xyz = Path("tests/data/ORCATests/inputs/xyz/ch3o_ch2oh_mecp.xyz").resolve()
     job = ORCAMECPJob.from_filename(
         filename=str(xyz),
-        settings=mecp_settings(
+        settings=make_orca_mecp_settings(
             charge=1, multiplicity1=3, multiplicity2=1, mode="numfreq"
         ),
         label="crossing",
@@ -1571,7 +1535,7 @@ def test_orca_cycle_count_excludes_post_optimization_gap(tmp_path):
 def test_orca_native_optimization_rejects_incomplete_output(
     monkeypatch, native, message
 ):
-    job = object.__new__(ORCAMECPJob)
+    job = make_bare(ORCAMECPJob)
     monkeypatch.setattr(ORCAJob, "_run", lambda self, **kwargs: None)
     monkeypatch.setattr(
         ORCAMECPJob, "_native_mecp_result", property(lambda self: native)
@@ -1608,7 +1572,7 @@ def test_orca_state_gradient_rejects_invalid_data(
     state_job = SimpleNamespace(
         folder=str(tmp_path), label="state", molecule=molecule
     )
-    job = object.__new__(ORCAMECPJob)
+    job = make_bare(ORCAMECPJob)
     with pytest.raises(
         RuntimeError, match="Invalid ORCA energy/gradient or geometry"
     ):
@@ -1641,10 +1605,12 @@ def test_orca_native_report_explains_incomplete_results(
     expected,
     issue,
 ):
-    job = object.__new__(ORCAMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "crossing"
-    job.settings = SimpleNamespace(uses_seam_workflow=True)
+    job = make_bare(
+        ORCAMECPJob,
+        folder=str(tmp_path),
+        label="crossing",
+        settings=SimpleNamespace(uses_seam_workflow=True),
+    )
     result = SimpleNamespace(
         normal_termination=normal,
         converged=converged,
@@ -1683,7 +1649,7 @@ def test_orca_native_frequency_rejects_invalid_zero_modes(monkeypatch):
     monkeypatch.setattr(
         ORCAMECPJob, "_native_mecp_result", property(lambda self: native)
     )
-    job = object.__new__(ORCAMECPJob)
+    job = make_bare(ORCAMECPJob)
     with pytest.raises(RuntimeError, match="projected zero modes"):
         job._export_native_frequencies()
     native.state_1_energy = float("nan")
@@ -1825,7 +1791,7 @@ def test_orca_mecp_energy_formats(tmp_path, text, expected):
 
 
 def test_orca_state_rejects_failed_execution(tmp_path, monkeypatch):
-    job = object.__new__(ORCAMECPJob)
+    job = make_bare(ORCAMECPJob)
     monkeypatch.setattr(job, "_state_settings", lambda **kwargs: None)
     state = SimpleNamespace(
         label="failed", run=MagicMock(), is_complete=lambda: False
@@ -1836,17 +1802,16 @@ def test_orca_state_rejects_failed_execution(tmp_path, monkeypatch):
 
 
 def test_orca_gradient_parse_error_is_reported(tmp_path):
-    job = object.__new__(ORCAMECPJob)
+    job = make_bare(ORCAMECPJob)
     state = SimpleNamespace(folder=str(tmp_path), label="missing")
     with pytest.raises(RuntimeError, match="Cannot read ORCA energy/gradient"):
         job._read_state_gradient(state)
 
 
 def test_orca_missing_native_output_and_invalid_mode(tmp_path):
-    job = object.__new__(ORCAMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "empty"
-    job._output = lambda: None
+    job = make_bare(
+        ORCAMECPJob, folder=str(tmp_path), label="empty", _output=lambda: None
+    )
     assert job.output is None
     assert job.settings_class() is ORCAMECPJobSettings
     with pytest.raises(ValueError, match="mode must be"):
@@ -1862,9 +1827,11 @@ def test_orca_writer_stages_pes2_orbitals(tmp_path, monkeypatch, present):
     settings = SimpleNamespace(
         input_string="! SP\n", solventfilename=None, moinp=str(source)
     )
-    writer = object.__new__(ORCAInputWriter)
-    writer.job = SimpleNamespace(
-        settings=settings, label="crossing", folder=str(tmp_path)
+    writer = make_bare(
+        ORCAInputWriter,
+        job=SimpleNamespace(
+            settings=settings, label="crossing", folder=str(tmp_path)
+        ),
     )
     monkeypatch.setattr(
         writer,
@@ -1884,8 +1851,10 @@ def test_orca_writer_stages_pes2_orbitals(tmp_path, monkeypatch, present):
 def test_orca_completion_rejects_failed_frequency_export(monkeypatch):
     from chemsmart.jobs.orca.job import ORCAJob
 
-    job = object.__new__(ORCAMECPJob)
-    job.settings = SimpleNamespace(uses_seam_workflow=False, mode="numfreq")
+    job = make_bare(
+        ORCAMECPJob,
+        settings=SimpleNamespace(uses_seam_workflow=False, mode="numfreq"),
+    )
     monkeypatch.setattr(ORCAJob, "_job_is_complete", lambda self: True)
     job._export_native_frequencies = MagicMock(
         side_effect=RuntimeError("missing")
@@ -1896,8 +1865,9 @@ def test_orca_completion_rejects_failed_frequency_export(monkeypatch):
 def test_orca_quality_report_rejects_invalid_tolerance_and_missing_summary(
     tmp_path,
 ):
-    job = object.__new__(ORCAMECPJob)
-    job._output = lambda: SimpleNamespace(mecp_result=None)
+    job = make_bare(
+        ORCAMECPJob, _output=lambda: SimpleNamespace(mecp_result=None)
+    )
     with pytest.raises(ValueError, match="must be positive"):
         job._write_native_quality_report(0)
     assert job._write_native_quality_report() is None
@@ -1978,10 +1948,12 @@ def test_orca_native_opt_does_not_export_frequency_files(
 ):
     from chemsmart.jobs.orca.job import ORCAJob
 
-    job = object.__new__(ORCAMECPJob)
-    job.folder = str(tmp_path)
-    job.label = "native"
-    job.settings = SimpleNamespace(uses_seam_workflow=False, mode="opt")
+    job = make_bare(
+        ORCAMECPJob,
+        folder=str(tmp_path),
+        label="native",
+        settings=SimpleNamespace(uses_seam_workflow=False, mode="opt"),
+    )
     run = MagicMock()
     monkeypatch.setattr(ORCAJob, "_run", run)
     job._export_native_frequencies = MagicMock()
@@ -1993,7 +1965,7 @@ def test_orca_native_opt_does_not_export_frequency_files(
 
 
 def test_orca_checkpoint_reference_cleanup_preserves_orbitals(tmp_path):
-    job = object.__new__(ORCAMECPJob)
+    job = make_bare(ORCAMECPJob)
     path = tmp_path / "state.gbw"
     path.write_bytes(b"wavefunction")
     job._state_checkpoint_files = {("check", "A"): str(path)}
@@ -2013,7 +1985,7 @@ def test_native_route_keeps_existing_crossing_keyword():
 
 
 def test_orca_checkpoint_cleanup_keeps_other_reference_sets(tmp_path):
-    job = object.__new__(ORCAMECPJob)
+    job = make_bare(ORCAMECPJob)
     paths = [tmp_path / name for name in ("a.gbw", "b.gbw", "other.gbw")]
     for path in paths:
         path.write_bytes(b"orbitals")
