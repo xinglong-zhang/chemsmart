@@ -1403,7 +1403,6 @@ def test_final_report_summarizes_selected_structure(tmp_path):
 
 
 def test_gaussian_and_orca_share_final_report_format(tmp_path):
-    from chemsmart.io.mecp import read_report_fields
     from chemsmart.jobs.orca.mecp import ORCAMECPJob
     from chemsmart.jobs.orca.settings import ORCAMECPJobSettings
 
@@ -1460,7 +1459,7 @@ def test_gaussian_and_orca_share_final_report_format(tmp_path):
         assert selected.minimum_check_method == "projected_hessian"
         assert selected.projected_frequencies == (1234.5,)
         assert selected.source == "shared_report"
-        fields = read_report_fields(job.final_report_file)
+        fields = job.final_report.fields
         assert fields["backend"] == backend.PROGRAM.lower()
         assert fields["mode"] == "anafreq"
         assert fields["hessian_method"] == "analytic"
@@ -2173,11 +2172,11 @@ def test_output_keeps_gaussian_step_history(tmp_path, monkeypatch):
 
 
 def test_result_without_minimum_check_has_no_check_method(tmp_path):
-    from chemsmart.io.mecp import read_final_result
+    from chemsmart.io.mecp import MECPFinalReport
 
     report = tmp_path / "final_report.log"
     report.write_text("seam_minimum=NOT_CHECKED\nstatus=COMPLETED\n")
-    result = read_final_result(str(report))
+    result = MECPFinalReport(str(report)).result
     assert result.is_minimum is None
     assert result.minimum_check_method is None
 
@@ -2425,11 +2424,11 @@ def test_gaussian_header_reads_previous_checkpoint():
 
 
 def test_incomplete_final_result_is_unavailable(tmp_path):
-    from chemsmart.io.mecp import read_final_result
+    from chemsmart.io.mecp import MECPFinalReport
 
     path = tmp_path / "report.log"
     path.write_text("status=RUNNING\n")
-    assert read_final_result(str(path)) is None
+    assert MECPFinalReport(str(path)).result is None
 
 
 def test_gaussian_state_job_dispatches_link_job(make_driver_job, monkeypatch):
@@ -2465,11 +2464,9 @@ def test_frequency_sections_stop_at_blank_lines(tmp_path):
 
 
 def test_followseam_report_mode_is_inferred(make_driver_job):
-    from chemsmart.io.mecp import read_report_fields
-
     job = make_driver_job(follow_seam_imaginary_mode=True)
     job.log_results(1, -1.0, -1.0)
-    assert read_report_fields(job.final_report_file)["mode"] == "followseam"
+    assert job.final_report.fields["mode"] == "followseam"
 
 
 def test_harvey_rejects_identical_state_gradients(make_driver_job):

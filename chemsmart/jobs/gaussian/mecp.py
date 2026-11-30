@@ -17,7 +17,7 @@ from typing import Type
 import numpy as np
 from ase import units
 
-from chemsmart.io.mecp import read_report_fields
+from chemsmart.io.mecp import MECPReportFile
 from chemsmart.jobs.gaussian.job import GaussianGeneralJob, GaussianJob
 from chemsmart.jobs.gaussian.settings import (
     GaussianJobSettings,
@@ -332,7 +332,7 @@ class GaussianMECPJob(MECPSeamMixin, GaussianJob):
         """Check MECP completion by looking for a 'Converged' marker in the report file."""
         if self.settings.mecp_numfreq:
             if os.path.isfile(self.frequency_file):
-                saved_method = read_report_fields(self.frequency_file).get(
+                saved_method = MECPReportFile(self.frequency_file).fields.get(
                     "hessian_method", "numerical"
                 )
                 if saved_method != self.hessian_method:
@@ -340,7 +340,7 @@ class GaussianMECPJob(MECPSeamMixin, GaussianJob):
         if self.settings.mecp_numfreq_only:
             if not os.path.isfile(self.final_report_file):
                 return False
-            report = read_report_fields(self.final_report_file)
+            report = self.final_report.fields
             complete = (
                 report.get("status") == "COMPLETED"
                 and report.get("optimization") == "SKIPPED"

@@ -14,11 +14,9 @@ import numpy as np
 from ase import units
 
 from chemsmart.io.mecp import (
+    CONVERGENCE_CRITERIA,
     MECPFiles,
-    convergence_thresholds,
-    read_final_result,
-    read_report_fields,
-    write_final_report,
+    MECPFinalReport,
     write_frequency_log,
     write_seam_check_log,
 )
@@ -52,18 +50,35 @@ MECP_CONVERGENCE_PRESETS = {
 }
 
 
-def configure_convergence(settings, preset_name, overrides):
-    """Apply a preset and explicit overrides without changing their values.
-    This should be used in constructor before any call that sets attributes
-    after object instantiation."""
-    if preset_name not in settings.CONVERGENCE_PRESETS:
-        raise ValueError(
-            f"Unknown convergence_preset={preset_name!r}. "
-            f"Choose from: {list(settings.CONVERGENCE_PRESETS)}"
-        )
-    settings.convergence_preset = preset_name
-    for name, value in settings.CONVERGENCE_PRESETS[preset_name].items():
-        setattr(settings, name, overrides.get(name, value))
+class MECPConvergenceSettingsMixin:
+    """Convergence presets and thresholds shared by backend MECP settings.
+
+    Subclasses define ``CONVERGENCE_PRESETS``, mapping preset names to
+    dicts of tolerance attribute values.
+    """
+
+    def configure_convergence(self, preset_name, overrides):
+        """Apply a preset and explicit overrides without changing their values.
+
+        Call this in the constructor before any later attribute assignment,
+        so explicit settings are not overwritten by preset values.
+        """
+        if preset_name not in self.CONVERGENCE_PRESETS:
+            raise ValueError(
+                f"Unknown convergence_preset={preset_name!r}. "
+                f"Choose from: {list(self.CONVERGENCE_PRESETS)}"
+            )
+        self.convergence_preset = preset_name
+        for name, value in self.CONVERGENCE_PRESETS[preset_name].items():
+            setattr(self, name, overrides.get(name, value))
+
+    @property
+    def convergence_thresholds(self):
+        """Current tolerance per convergence criterion, keyed by criterion."""
+        return {
+            name: getattr(self, attribute)
+            for name, (attribute, _) in CONVERGENCE_CRITERIA.items()
+        }
 
 
 class MECPSeamMixin:
@@ -97,8 +112,8 @@ class MECPSeamMixin:
 
     def _selected_native_outputs(self, output_class):
         """Read available state outputs referenced by the completed report."""
-        fields = read_report_fields(self.final_report_file)
-        if fields.get("status") != "COMPLETED":
+        fields = self.final_report.fields
+        if fields.get("status") != MECPFinalReport.COMPLETED_STATUS:
             return {}
         outputs = {}
         for state in ("A", "B"):
@@ -123,9 +138,14 @@ class MECPSeamMixin:
         return self.mecp_files.final_report
 
     @property
+    def final_report(self):
+        """Report object for :attr:`final_report_file`, read on access."""
+        return MECPFinalReport(self.final_report_file)
+
+    @property
     def results(self):
         """Selected completed MECP result, or None if unavailable."""
-        return read_final_result(self.final_report_file)
+        return self.final_report.result
 
     @property
     def frequency_file(self):
@@ -252,9 +272,10 @@ class MECPSeamMixin:
             "convergence_metrics",
             self._final_convergence_metrics,
         )
-        thresholds = result.get(
-            "convergence_thresholds"
-        ) or convergence_thresholds(self.settings)
+        thresholds = (
+            result.get("convergence_thresholds")
+            or self.settings.convergence_thresholds
+        )
         if frequency_only:
             outputs = result.get("state_output_files", {})
         else:
@@ -273,8 +294,7 @@ class MECPSeamMixin:
                 )
             else:
                 mode = "opt"
-        write_final_report(
-            self.final_report_file,
+        self.final_report.write(
             label=self.label,
             backend=self.PROGRAM.lower(),
             hessian_method=self.hessian_method,
@@ -1158,7 +1178,7 @@ class MECPSeamMixin:
                     branch._final_convergence_metrics
                 )
                 branch_result["convergence_thresholds"] = (
-                    convergence_thresholds(branch.settings)
+                    branch.settings.convergence_thresholds
                 )
                 branch_result["optimization_steps"] = (
                     branch._final_optimization_steps

@@ -14,13 +14,7 @@ from typing import Type
 import numpy as np
 from ase import units
 
-from chemsmart.io.mecp import (
-    convergence_thresholds,
-    read_report_fields,
-    state_energy_lines,
-    write_final_report,
-    write_frequency_log,
-)
+from chemsmart.io.mecp import state_energy_lines, write_frequency_log
 from chemsmart.jobs.mecp import MECPSeamMixin
 from chemsmart.jobs.orca.job import ORCAGeneralJob, ORCAJob
 from chemsmart.jobs.orca.settings import ORCAJobSettings, ORCAMECPJobSettings
@@ -119,7 +113,7 @@ class ORCAMECPJob(MECPSeamMixin, ORCAJob):
                 except RuntimeError:
                     return False
             return complete
-        report = read_report_fields(self.final_report_file)
+        report = self.final_report.fields
         return (
             report.get("mode") == self.settings.mode
             and report.get("hessian_method") == self.hessian_method
@@ -571,8 +565,7 @@ class ORCAMECPJob(MECPSeamMixin, ORCAJob):
                 and (not result.numfreq_requested or result.numfreq_completed)
             )
             if complete:
-                write_final_report(
-                    self.final_report_file,
+                self.final_report.write(
                     label=self.label,
                     backend="orca",
                     hessian_method=(
@@ -591,7 +584,7 @@ class ORCAMECPJob(MECPSeamMixin, ORCAJob):
                     ),
                     metrics={"energy_diff": result.energy_gap},
                     thresholds={
-                        **convergence_thresholds(self.settings),
+                        **self.settings.convergence_thresholds,
                         "energy_diff": tolerance,
                     },
                     state_outputs={"native": self.outputfile},

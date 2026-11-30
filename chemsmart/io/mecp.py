@@ -14,6 +14,7 @@ from chemsmart.utils.constants import (
     MECP_FREQUENCY_HEADER,
     MECP_FREQUENCY_TERMINATION_MARKER,
 )
+from chemsmart.utils.mixins import FileMixin
 
 CONVERGENCE_CRITERIA = {
     "energy_diff": ("energy_diff_tol", "Hartree"),
@@ -22,6 +23,8 @@ CONVERGENCE_CRITERIA = {
     "disp_max": ("disp_max_tol", "Bohr"),
     "disp_rms": ("disp_rms_tol", "Bohr"),
 }
+
+PROJECTED_FREQUENCY_HEADER = "Projected MECP frequencies (cm^-1):"
 
 
 @dataclass(frozen=True)
@@ -42,71 +45,6 @@ class MECPResult:
     source: str
     quality_status: str | None = None
     minimum_check_method: str | None = None
-
-
-def read_final_result(filename):
-    """Read a completed shared report, including after a job is reloaded."""
-    if not os.path.isfile(filename):
-        return None
-    with open(filename, encoding="utf-8") as stream:
-        lines = stream.readlines()
-    fields = dict(line.strip().split("=", 1) for line in lines if "=" in line)
-    if fields.get("status") != "COMPLETED":
-        return None
-
-    def number(key):
-        value = fields.get(key, "NA").split()[0]
-        return None if value == "NA" else float(value)
-
-    positions = []
-    symbols = []
-    frequencies = []
-    section = None
-    for line in lines:
-        if line.strip() == "Final geometry (Angstrom):":
-            section = "geometry"
-        elif line.strip() == "Projected MECP frequencies (cm^-1):":
-            section = "frequencies"
-        elif line.startswith("status="):
-            section = None
-        elif section == "geometry" and len(line.split()) == 4:
-            parts = line.split()
-            symbols.append(parts[0])
-            positions.append(tuple(float(x) for x in parts[1:]))
-        elif section == "frequencies" and line.strip().startswith("mode "):
-            frequencies.append(float(line.split()[-1]))
-    minimum = {"PASS": True, "FAIL": False}.get(fields.get("seam_minimum"))
-    if fields.get("analysis_source") == "orca_native":
-        minimum = {"True": True, "False": False}.get(
-            fields.get("native_is_minimum")
-        )
-    return MECPResult(
-        energy_a=number("energy_A"),
-        energy_b=number("energy_B"),
-        energy_difference=number("energy_difference"),
-        positions_angstrom=tuple(positions) if positions else None,
-        symbols=tuple(symbols) if positions else None,
-        is_minimum=minimum,
-        projected_frequencies=tuple(frequencies) if frequencies else None,
-        source=fields.get("analysis_source", "shared_report"),
-        quality_status=fields.get("quality_status"),
-        minimum_check_method=(
-            (
-                "orca_native_frequency"
-                if fields.get("analysis_source") == "orca_native"
-                else "projected_hessian"
-            )
-            if minimum is not None
-            else None
-        ),
-    )
-
-
-def state_job_label(label, step, state, checkpoint_tag=None):
-    if not isinstance(step, str):
-        prefix = f"{checkpoint_tag}_" if checkpoint_tag else ""
-        step = f"{prefix}step{step}"
-    return f"{label}_{step}_{state}"
 
 
 @dataclass(frozen=True)
@@ -144,7 +82,11 @@ class MECPFiles:
         )
 
     def state_label(self, step, state, checkpoint_tag=None):
-        return state_job_label(self.label, step, state, checkpoint_tag)
+        """Sub-job label for one state; integer steps become ``step<N>``."""
+        if not isinstance(step, str):
+            prefix = f"{checkpoint_tag}_" if checkpoint_tag else ""
+            step = f"{prefix}step{step}"
+        return f"{self.label}_{step}_{state}"
 
     def reference_outputs(self, reference_step, method, extension):
         return {
@@ -154,23 +96,6 @@ class MECPFiles:
             )
             for state in ("A", "B")
         }
-
-
-def convergence_thresholds(settings):
-    return {
-        name: getattr(settings, attribute)
-        for name, (attribute, _) in CONVERGENCE_CRITERIA.items()
-    }
-
-
-def read_report_fields(filename):
-    """Read key=value metadata; later fields override earlier ones."""
-    if not os.path.isfile(filename):
-        return {}
-    with open(filename, encoding="utf-8") as stream:
-        return dict(
-            line.strip().split("=", 1) for line in stream if "=" in line
-        )
 
 
 def state_energy_lines(energy_a, energy_b, energy_difference=None):
@@ -195,96 +120,206 @@ def state_energy_lines(energy_a, energy_b, energy_difference=None):
     return lines
 
 
-def write_final_report(
-    filename,
-    *,
-    label,
-    backend,
-    hessian_method,
-    symbols,
-    positions,
-    energy_a,
-    energy_b,
-    initial_steps,
-    metrics,
-    thresholds,
-    result=None,
-    frequency_only=False,
-    macro_steps=0,
-    selected_branch=None,
-    state_outputs=None,
-    mode=None,
-    analysis_source=None,
-    quality_status=None,
-    native_is_minimum=None,
-):
-    """Write one final-result schema for optimization and frequency-only jobs.
+class MECPReportFile(FileMixin):
+    """A CHEMSMART MECP log carrying ``key=value`` metadata lines.
 
-    Missing native convergence metrics are recorded as NA.
+    Contents are read on every access rather than cached, because jobs
+    delete and rewrite these files during a run.
     """
-    result = result or {}
-    checked = "is_minimum" in result
-    minimum = result.get("is_minimum")
-    seam_status = ("PASS" if minimum else "FAIL") if checked else "NOT_CHECKED"
-    with open(filename, "w", encoding="utf-8") as output:
-        output.write("CHEMSMART final MECP result\n")
-        output.write(
-            f"label={label}\nbackend={backend}\n"
-            f"hessian_method={hessian_method}\n"
-            f"optimization={'SKIPPED' if frequency_only else 'CONVERGED'}\n"
-            f"initial_optimization_steps={initial_steps}\n"
-            f"seam_follow_macro_steps={macro_steps}\n"
-            f"seam_follow_selected_branch={selected_branch or 'none'}\n"
+
+    def __init__(self, filename):
+        self.filename = filename
+
+    @property
+    def exists(self):
+        return os.path.isfile(self.filename)
+
+    def _read_lines(self):
+        if not self.exists:
+            return []
+        with open(self.filename, encoding="utf-8") as stream:
+            return stream.readlines()
+
+    @staticmethod
+    def _parse_fields(lines):
+        return dict(
+            line.strip().split("=", 1) for line in lines if "=" in line
         )
-        if mode is not None:
-            output.write(f"mode={mode}\n")
-        if analysis_source is not None:
-            output.write(f"analysis_source={analysis_source}\n")
-        if quality_status is not None:
-            output.write(f"quality_status={quality_status}\n")
-        if native_is_minimum is not None:
-            output.write(f"native_is_minimum={native_is_minimum}\n")
-        for state, path in (state_outputs or {}).items():
-            output.write(
-                f"state_output_{state}={os.path.relpath(path, os.path.dirname(filename))}\n"
+
+    @property
+    def fields(self):
+        """Key=value metadata; later fields override earlier ones.
+
+        Empty when the file does not exist.
+        """
+        return self._parse_fields(self._read_lines())
+
+
+class MECPFinalReport(MECPReportFile):
+    """The backend-independent final MECP report: one schema, read and write.
+
+    The writer and reader share the section markers below, so the format
+    is defined in one place.
+    """
+
+    TITLE = "CHEMSMART final MECP result"
+    GEOMETRY_HEADER = "Final geometry (Angstrom):"
+    FREQUENCY_HEADER = PROJECTED_FREQUENCY_HEADER
+    COMPLETED_STATUS = "COMPLETED"
+
+    @property
+    def result(self):
+        """Selected completed MECP result, or None if absent or incomplete."""
+        lines = self._read_lines()
+        fields = self._parse_fields(lines)
+        if fields.get("status") != self.COMPLETED_STATUS:
+            return None
+
+        def number(key):
+            value = fields.get(key, "NA").split()[0]
+            return None if value == "NA" else float(value)
+
+        positions = []
+        symbols = []
+        frequencies = []
+        section = None
+        for line in lines:
+            if line.strip() == self.GEOMETRY_HEADER:
+                section = "geometry"
+            elif line.strip() == self.FREQUENCY_HEADER:
+                section = "frequencies"
+            elif line.startswith("status="):
+                section = None
+            elif section == "geometry" and len(line.split()) == 4:
+                parts = line.split()
+                symbols.append(parts[0])
+                positions.append(tuple(float(x) for x in parts[1:]))
+            elif section == "frequencies" and line.strip().startswith("mode "):
+                frequencies.append(float(line.split()[-1]))
+        minimum = {"PASS": True, "FAIL": False}.get(fields.get("seam_minimum"))
+        if fields.get("analysis_source") == "orca_native":
+            minimum = {"True": True, "False": False}.get(
+                fields.get("native_is_minimum")
             )
-        if macro_steps:
-            output.write(
-                f"final_branch_optimization_steps={result.get('optimization_steps', 'NA')}\n"
-            )
-        output.write("\n".join(state_energy_lines(energy_a, energy_b)) + "\n")
-        output.write("\nFinal convergence criteria:\n")
-        for name, threshold in thresholds.items():
-            value = metrics.get(name)
-            unit = CONVERGENCE_CRITERIA[name][1]
-            if value is None:
-                output.write(
-                    f"{name}: value=NA threshold={threshold:.6e} {unit} status=NA\n"
+        return MECPResult(
+            energy_a=number("energy_A"),
+            energy_b=number("energy_B"),
+            energy_difference=number("energy_difference"),
+            positions_angstrom=tuple(positions) if positions else None,
+            symbols=tuple(symbols) if positions else None,
+            is_minimum=minimum,
+            projected_frequencies=tuple(frequencies) if frequencies else None,
+            source=fields.get("analysis_source", "shared_report"),
+            quality_status=fields.get("quality_status"),
+            minimum_check_method=(
+                (
+                    "orca_native_frequency"
+                    if fields.get("analysis_source") == "orca_native"
+                    else "projected_hessian"
                 )
-                continue
-            value = abs(value) if name == "energy_diff" else value
+                if minimum is not None
+                else None
+            ),
+        )
+
+    def write(
+        self,
+        *,
+        label,
+        backend,
+        hessian_method,
+        symbols,
+        positions,
+        energy_a,
+        energy_b,
+        initial_steps,
+        metrics,
+        thresholds,
+        result=None,
+        frequency_only=False,
+        macro_steps=0,
+        selected_branch=None,
+        state_outputs=None,
+        mode=None,
+        analysis_source=None,
+        quality_status=None,
+        native_is_minimum=None,
+    ):
+        """Write the report for optimization and frequency-only jobs.
+
+        Missing native convergence metrics are recorded as NA.
+        """
+        result = result or {}
+        checked = "is_minimum" in result
+        minimum = result.get("is_minimum")
+        seam_status = (
+            ("PASS" if minimum else "FAIL") if checked else "NOT_CHECKED"
+        )
+        optimization = "SKIPPED" if frequency_only else "CONVERGED"
+        with open(self.filename, "w", encoding="utf-8") as output:
+            output.write(f"{self.TITLE}\n")
             output.write(
-                f"{name}: value={value:.6e} threshold={threshold:.6e} {unit} "
-                f"status={'PASS' if value <= threshold else 'FAIL'}\n"
+                f"label={label}\nbackend={backend}\n"
+                f"hessian_method={hessian_method}\n"
+                f"optimization={optimization}\n"
+                f"initial_optimization_steps={initial_steps}\n"
+                f"seam_follow_macro_steps={macro_steps}\n"
+                f"seam_follow_selected_branch={selected_branch or 'none'}\n"
             )
-        output.write(f"\nseam_minimum={seam_status}\n")
-        if checked:
+            if mode is not None:
+                output.write(f"mode={mode}\n")
+            if analysis_source is not None:
+                output.write(f"analysis_source={analysis_source}\n")
+            if quality_status is not None:
+                output.write(f"quality_status={quality_status}\n")
+            if native_is_minimum is not None:
+                output.write(f"native_is_minimum={native_is_minimum}\n")
+            for state, path in (state_outputs or {}).items():
+                relative = os.path.relpath(path, self.filepath_directory)
+                output.write(f"state_output_{state}={relative}\n")
+            if macro_steps:
+                branch_steps = result.get("optimization_steps", "NA")
+                output.write(
+                    f"final_branch_optimization_steps={branch_steps}\n"
+                )
             output.write(
-                f"is_minimum={minimum}\n"
-                f"significant_imaginary_modes={result['n_negative']}\n"
-                f"frequency_file={label}_mecp_freq.log\n"
+                "\n".join(state_energy_lines(energy_a, energy_b)) + "\n"
             )
-        output.write("\nFinal geometry (Angstrom):\n")
-        for symbol, position in zip(symbols, np.asarray(positions)):
-            output.write(
-                f"{symbol:>3s} {position[0]:+16.8f} "
-                f"{position[1]:+16.8f} {position[2]:+16.8f}\n"
-            )
-        if "frequencies" in result:
-            output.write("\nProjected MECP frequencies (cm^-1):\n")
-            for index, frequency in enumerate(result["frequencies"], 1):
-                output.write(f"mode {index:4d}: {frequency:+14.6f}\n")
-        output.write("status=COMPLETED\n")
+            output.write("\nFinal convergence criteria:\n")
+            for name, threshold in thresholds.items():
+                value = metrics.get(name)
+                unit = CONVERGENCE_CRITERIA[name][1]
+                if value is None:
+                    output.write(
+                        f"{name}: value=NA threshold={threshold:.6e} "
+                        f"{unit} status=NA\n"
+                    )
+                    continue
+                value = abs(value) if name == "energy_diff" else value
+                output.write(
+                    f"{name}: value={value:.6e} "
+                    f"threshold={threshold:.6e} {unit} "
+                    f"status={'PASS' if value <= threshold else 'FAIL'}\n"
+                )
+            output.write(f"\nseam_minimum={seam_status}\n")
+            if checked:
+                output.write(
+                    f"is_minimum={minimum}\n"
+                    f"significant_imaginary_modes={result['n_negative']}\n"
+                    f"frequency_file={label}_mecp_freq.log\n"
+                )
+            output.write(f"\n{self.GEOMETRY_HEADER}\n")
+            for symbol, position in zip(symbols, np.asarray(positions)):
+                output.write(
+                    f"{symbol:>3s} {position[0]:+16.8f} "
+                    f"{position[1]:+16.8f} {position[2]:+16.8f}\n"
+                )
+            if "frequencies" in result:
+                output.write(f"\n{self.FREQUENCY_HEADER}\n")
+                for index, frequency in enumerate(result["frequencies"], 1):
+                    output.write(f"mode {index:4d}: {frequency:+14.6f}\n")
+            output.write(f"status={self.COMPLETED_STATUS}\n")
+        return self
 
 
 def write_seam_check_log(filename, label, result, h, step_prefix, method):
@@ -365,7 +400,7 @@ def write_frequency_log(filename, label, symbols, result, h, method):
                 f"{mass:12.8f}\n"
             )
 
-        output.write("\nProjected MECP frequencies (cm^-1):\n")
+        output.write(f"\n{PROJECTED_FREQUENCY_HEADER}\n")
         for index, frequency in enumerate(result["frequencies"], 1):
             output.write(f"mode {index:4d}: {frequency:+14.6f}\n")
 

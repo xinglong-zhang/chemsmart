@@ -18,7 +18,10 @@ import re
 
 from chemsmart.io.gaussian import GAUSSIAN_SOLVATION_MODELS
 from chemsmart.io.gaussian.gengenecp import GenGenECPSection
-from chemsmart.jobs.mecp import MECP_CONVERGENCE_PRESETS, configure_convergence
+from chemsmart.jobs.mecp import (
+    MECP_CONVERGENCE_PRESETS,
+    MECPConvergenceSettingsMixin,
+)
 from chemsmart.jobs.settings import MolecularJobSettings
 from chemsmart.utils.periodictable import PeriodicTable
 
@@ -2086,7 +2089,9 @@ class GaussianIRCJobSettings(GaussianJobSettings):
         return route_string
 
 
-class GaussianMECPJobSettings(GaussianJobSettings):
+class GaussianMECPJobSettings(
+    MECPConvergenceSettingsMixin, GaussianJobSettings
+):
     """Specialized settings for Gaussian MECP jobs.
 
     Two built-in convergence presets are provided via ``convergence_preset``:
@@ -2191,8 +2196,7 @@ class GaussianMECPJobSettings(GaussianJobSettings):
             "disp_rms_tol": disp_rms_tol,
             "trust_radius": trust_radius,
         }
-        configure_convergence(
-            self,
+        self.configure_convergence(
             convergence_preset,
             {
                 name: value

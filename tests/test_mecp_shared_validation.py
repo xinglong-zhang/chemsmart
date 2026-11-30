@@ -338,11 +338,11 @@ def test_seam_tracking_orients_an_opposite_signed_mode():
 
 
 def test_final_report_without_optional_metadata_is_readable(tmp_path):
-    from chemsmart.io.mecp import read_final_result, write_final_report
+    from chemsmart.io.mecp import MECPFinalReport
 
     path = tmp_path / "report.log"
-    write_final_report(
-        str(path),
+    report = MECPFinalReport(str(path))
+    report.write(
         label="crossing",
         backend="gaussian",
         hessian_method="numerical",
@@ -357,7 +357,7 @@ def test_final_report_without_optional_metadata_is_readable(tmp_path):
     text = path.read_text()
     assert "status=COMPLETED" in text
     assert "mode=" not in text
-    result = read_final_result(str(path))
+    result = report.result
     assert result.energy_a == -1.0
 
 

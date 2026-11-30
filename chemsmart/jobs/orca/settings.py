@@ -14,7 +14,10 @@ import os
 import re
 
 from chemsmart.io.orca import ORCA_ALL_SOLVENT_MODELS
-from chemsmart.jobs.mecp import MECP_CONVERGENCE_PRESETS, configure_convergence
+from chemsmart.jobs.mecp import (
+    MECP_CONVERGENCE_PRESETS,
+    MECPConvergenceSettingsMixin,
+)
 from chemsmart.jobs.settings import MolecularJobSettings
 from chemsmart.utils.utils import (
     deduplicate_string_keywords,
@@ -2722,7 +2725,7 @@ class ORCANEBJobSettings(ORCAJobSettings):
         return route_string
 
 
-class ORCAMECPJobSettings(ORCAJobSettings):
+class ORCAMECPJobSettings(MECPConvergenceSettingsMixin, ORCAJobSettings):
     """
     Settings for ORCA Minimum Energy Cross Point (MECP) calculations
     using the native ``SurfCrossOpt`` optimization in ORCA.
@@ -2823,8 +2826,7 @@ class ORCAMECPJobSettings(ORCAJobSettings):
             "disp_rms_tol": disp_rms_tol,
             "trust_radius": trust_radius,
         }
-        configure_convergence(
-            self,
+        self.configure_convergence(
             convergence_preset,
             {
                 name: value
