@@ -7,6 +7,7 @@ import pytest
 from click.testing import CliRunner
 
 from chemsmart.cli import plugins
+from chemsmart.settings.submitters import PYTHON_PROGRAMS, SLURMSubmitter
 from chemsmart.utils.cli import CtxObjArguments, MyGroup
 from chemsmart.utils.mixins import RegistryMixin
 
@@ -19,14 +20,21 @@ def test_unspecified_program_has_no_executable(program):
 
 
 def test_unknown_program_is_rejected_by_submitter():
-    from chemsmart.settings.submitters import Submitter
-
-    submitter = SimpleNamespace(
+    submitter = SLURMSubmitter(
         job=SimpleNamespace(PROGRAM="nonexistent_test_plugin"),
         server=SimpleNamespace(name="cluster"),
     )
     with pytest.raises(ValueError, match="not supported"):
-        Submitter.executable.fget(submitter)
+        _ = submitter.executable
+
+
+@pytest.mark.parametrize("program", PYTHON_PROGRAMS)
+def test_python_jobs_need_no_executable_configuration(program):
+    submitter = SLURMSubmitter(
+        job=SimpleNamespace(PROGRAM=program.upper()),
+        server=SimpleNamespace(name="unconfigured-test-server"),
+    )
+    assert submitter.executable is None
 
 
 def test_optional_inputs_and_stdin_survive_replay():

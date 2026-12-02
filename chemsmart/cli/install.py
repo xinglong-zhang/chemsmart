@@ -77,7 +77,10 @@ class PluginInstallGroup(click.Group):
             )
         if matches:
             try:
-                return matches[0].load()
+                command = matches[0].load()
+                if not isinstance(command, click.Command):
+                    raise TypeError("entry point must expose a Click Command")
+                return command
             except Exception as exc:
                 raise click.ClickException(
                     f"Cannot load {name} installer: {exc}"

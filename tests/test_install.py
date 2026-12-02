@@ -4,9 +4,10 @@ import subprocess
 import sys
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import click
+import pytest
 from click.testing import CliRunner
 
 from chemsmart.cli.install import PluginInstallGroup, install
@@ -34,18 +35,26 @@ def test_local_source_upgrade(tmp_path):
     )
 
 
-def test_bootstrap_pip_failure():
-    for error in (
+@pytest.mark.parametrize(
+    "error",
+    [
         OSError("pip unavailable"),
         subprocess.CalledProcessError(1, "pip"),
+    ],
+    ids=["pip-unavailable", "pip-exited-unsuccessfully"],
+)
+def test_bootstrap_pip_failure(error):
+    with (
+        patch("chemsmart.cli.install.entry_points", return_value=[]),
+        patch(
+            "chemsmart.cli.install.subprocess.run", side_effect=error
+        ) as run,
     ):
-        with (
-            patch("chemsmart.cli.install.entry_points", return_value=[]),
-            patch("chemsmart.cli.install.subprocess.run", side_effect=error),
-        ):
-            result = CliRunner().invoke(install, ["ml"])
-        assert result.exit_code == 1
-        assert "Plugin installation failed" in result.output
+        result = CliRunner().invoke(install, ["ml"])
+    assert result.exit_code == 1
+    assert "Plugin installation failed" in result.output
+    assert "Installed." not in result.output
+    run.assert_called_once()
 
 
 def test_duplicate_installers_are_rejected():
@@ -64,13 +73,32 @@ def test_duplicate_installers_are_rejected():
 
 
 def test_broken_installer_is_reported():
-    with patch("chemsmart.cli.install.entry_points") as entries:
-        entry = entries.return_value = [unittest.mock.Mock(name="entry")]
-        entry[0].name = "example"
-        entry[0].load.side_effect = ImportError("missing backend")
+    entry = SimpleNamespace(
+        name="example", load=Mock(side_effect=ImportError("missing backend"))
+    )
+    with (
+        patch("chemsmart.cli.install.entry_points", return_value=[entry]),
+        patch("chemsmart.cli.install.subprocess.run") as run,
+    ):
         result = CliRunner().invoke(install, ["example"])
     assert result.exit_code == 1
     assert "Cannot load example installer: missing backend" in result.output
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid", [None, object(), "not-a-command"])
+def test_invalid_installer_is_reported_without_falling_back_to_pip(invalid):
+    entry = SimpleNamespace(name="ml", load=Mock(return_value=invalid))
+    with (
+        patch("chemsmart.cli.install.entry_points", return_value=[entry]),
+        patch("chemsmart.cli.install.subprocess.run") as run,
+    ):
+        result = CliRunner().invoke(install, ["ml"])
+    assert result.exit_code == 1
+    assert "Cannot load ml installer" in result.output
+    assert "Click Command" in result.output
+    entry.load.assert_called_once_with()
+    run.assert_not_called()
 
 
 def test_builtin_installer_has_precedence():
