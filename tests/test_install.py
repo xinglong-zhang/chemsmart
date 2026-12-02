@@ -1,5 +1,6 @@
 """Generic plugin bootstrapping and installer discovery."""
 
+import subprocess
 import sys
 import unittest
 from types import SimpleNamespace
@@ -8,7 +9,78 @@ from unittest.mock import patch
 import click
 from click.testing import CliRunner
 
-from chemsmart.cli.install import install
+from chemsmart.cli.install import PluginInstallGroup, install
+
+
+def test_local_source_upgrade(tmp_path):
+    with (
+        patch("chemsmart.cli.install.entry_points", return_value=[]),
+        patch("chemsmart.cli.install.subprocess.run") as run,
+    ):
+        result = CliRunner().invoke(
+            install, ["ml", "--source", str(tmp_path), "--upgrade"]
+        )
+    assert result.exit_code == 0, result.output
+    run.assert_called_once_with(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            str(tmp_path.resolve()),
+        ],
+        check=True,
+    )
+
+
+def test_bootstrap_pip_failure():
+    for error in (
+        OSError("pip unavailable"),
+        subprocess.CalledProcessError(1, "pip"),
+    ):
+        with (
+            patch("chemsmart.cli.install.entry_points", return_value=[]),
+            patch("chemsmart.cli.install.subprocess.run", side_effect=error),
+        ):
+            result = CliRunner().invoke(install, ["ml"])
+        assert result.exit_code == 1
+        assert "Plugin installation failed" in result.output
+
+
+def test_duplicate_installers_are_rejected():
+    entries = [
+        SimpleNamespace(name="example"),
+        SimpleNamespace(name="example"),
+    ]
+    with (
+        patch("chemsmart.cli.install.entry_points", return_value=entries),
+        patch("chemsmart.cli.install.subprocess.run") as run,
+    ):
+        result = CliRunner().invoke(install, ["example"])
+    assert result.exit_code == 1
+    assert "Multiple install commands" in result.output
+    run.assert_not_called()
+
+
+def test_broken_installer_is_reported():
+    with patch("chemsmart.cli.install.entry_points") as entries:
+        entry = entries.return_value = [unittest.mock.Mock(name="entry")]
+        entry[0].name = "example"
+        entry[0].load.side_effect = ImportError("missing backend")
+        result = CliRunner().invoke(install, ["example"])
+    assert result.exit_code == 1
+    assert "Cannot load example installer: missing backend" in result.output
+
+
+def test_builtin_installer_has_precedence():
+    command = click.Command("example", callback=lambda: click.echo("builtin"))
+    group = PluginInstallGroup(commands={"example": command})
+    with patch("chemsmart.cli.install.entry_points") as entries:
+        result = CliRunner().invoke(group, ["example"])
+    assert result.exit_code == 0
+    assert result.output == "builtin\n"
+    entries.assert_not_called()
 
 
 class TestInstall(unittest.TestCase):

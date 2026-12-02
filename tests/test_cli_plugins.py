@@ -11,6 +11,107 @@ from chemsmart.utils.cli import CtxObjArguments, MyGroup
 from chemsmart.utils.mixins import RegistryMixin
 
 
+@pytest.mark.parametrize("program", [None, "", NotImplemented])
+def test_unspecified_program_has_no_executable(program):
+    from chemsmart.settings.executable import executable_class_for_program
+
+    assert executable_class_for_program(program) is None
+
+
+def test_unknown_program_is_rejected_by_submitter():
+    from chemsmart.settings.submitters import Submitter
+
+    submitter = SimpleNamespace(
+        job=SimpleNamespace(PROGRAM="nonexistent_test_plugin"),
+        server=SimpleNamespace(name="cluster"),
+    )
+    with pytest.raises(ValueError, match="not supported"):
+        Submitter.executable.fget(submitter)
+
+
+def test_optional_inputs_and_stdin_survive_replay():
+    command = click.Command(
+        "example",
+        params=[
+            click.Option(
+                ["--path"], type=click.Path(resolve_path=True, allow_dash=True)
+            ),
+            click.Option(["--optional"]),
+            click.Option(["--tag"], multiple=True),
+            click.Argument(["items"], nargs=-1),
+        ],
+        callback=lambda **values: values,
+    )
+    plugins._record_job_command(command)
+    obj = {}
+    result = CliRunner().invoke(
+        command, ["--path", "-"], obj=obj, standalone_mode=False
+    )
+    assert result.exit_code == 0, result.output
+    argv = CtxObjArguments(obj["subcommand"]).reconstruct_command_line()
+    assert argv == ["example", "--path", "-"]
+    replay = CliRunner().invoke(command, argv[1:], standalone_mode=False)
+    assert replay.exit_code == 0, replay.output
+    assert replay.return_value == result.return_value
+
+
+@pytest.mark.parametrize("invalid", [object(), click.Command("wrong")])
+def test_invalid_entry_point_is_rejected(monkeypatch, invalid, caplog):
+    entry = SimpleNamespace(
+        name="example",
+        value="example:command",
+        dist=None,
+        load=lambda: invalid,
+    )
+    monkeypatch.setattr(
+        plugins.importlib.metadata,
+        "entry_points",
+        lambda: SimpleNamespace(select=lambda **kwargs: [entry]),
+    )
+    assert plugins.discover(plugins.JOB_COMMANDS) == ()
+    assert "example:command" in caplog.text
+    with pytest.raises(plugins.PluginLoadError):
+        plugins.discover(plugins.JOB_COMMANDS, strict=True)
+
+
+@pytest.mark.parametrize("declaration", [[], (RegistryMixin,), (str,)])
+def test_invalid_runtime_declaration_does_not_activate_classes(declaration):
+    command = click.Command("example")
+    command.chemsmart_classes = declaration
+    before = list(RegistryMixin._REGISTRY)
+    with pytest.raises(plugins.PluginLoadError):
+        plugins._declared_classes(command)
+    assert RegistryMixin._REGISTRY == before
+
+
+def test_top_level_plugin_executes_without_job_recording(monkeypatch):
+    command = click.Command("hello", callback=lambda: click.echo("ready"))
+    entry = SimpleNamespace(
+        name="hello", value="example:hello", dist=None, load=lambda: command
+    )
+    monkeypatch.setattr(
+        plugins.importlib.metadata,
+        "entry_points",
+        lambda: SimpleNamespace(select=lambda **kwargs: [entry]),
+    )
+    root = click.Group()
+    plugins.add_commands(plugins.COMMANDS, root, ())
+    result = CliRunner().invoke(root, ["hello"])
+    assert result.exit_code == 0
+    assert result.output == "ready\n"
+    assert not hasattr(command, "_chemsmart_records_invocation")
+
+
+def test_duplicate_builtin_cannot_replace_existing_command():
+    original = click.Command("core")
+    root = click.Group(commands={"core": original})
+    with pytest.raises(plugins.PluginLoadError, match="core"):
+        plugins.add_commands(
+            plugins.JOB_COMMANDS, root, (click.Command("core"),)
+        )
+    assert root.commands["core"] is original
+
+
 @pytest.fixture(autouse=True)
 def clear_cache():
     plugins.discover.cache_clear()
