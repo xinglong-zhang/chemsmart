@@ -118,7 +118,7 @@ class TestSubmitterExecutableDispatch:
         self, pbs_test_server, mocker, program, executable_class
     ):
         factory = mocker.patch(
-            f"chemsmart.settings.submitters.{executable_class}.from_servername"
+            f"chemsmart.settings.executable.{executable_class}.from_servername"
         )
         submitter = PBSSubmitter(
             job=make_mock_job(program=program), server=pbs_test_server
@@ -454,7 +454,7 @@ class TestSubmitterExecutableDispatchExtra:
         assert submitter.executable is not None
 
     def test_nciplot_program_resolves_executable(self, pbs_test_server):
-        from chemsmart.settings.submitters import NCIPLOTExecutable
+        from chemsmart.settings.executable import NCIPLOTExecutable
 
         job = make_mock_job(program="NCIPLOT")
         submitter = PBSSubmitter(job=job, server=pbs_test_server)
