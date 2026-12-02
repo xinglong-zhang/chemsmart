@@ -22,7 +22,7 @@ from chemsmart.io.xtb.input import XTBInput
 from chemsmart.io.xtb.output import XTBOutput
 from chemsmart.io.xtb.route import XTBRoute
 from chemsmart.utils.constants import kcal_per_mol_to_hartree
-from tests.helpers import bare_xtb_input
+from tests.helpers import make_bare
 
 
 class TestXTBRoute:
@@ -3020,11 +3020,11 @@ class TestXTBInputFileNotFound:
 
 class TestXTBInputGetKey:
     def test_group_not_present_returns_default(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp._get_key("cube", "step", "0.4") == "0.4"
 
     def test_key_not_present_in_group_returns_default(self):
-        inp = bare_xtb_input({"cube": ["boff=3.0"]})
+        inp = make_bare(XTBInput, content_groups={"cube": ["boff=3.0"]})
         assert inp._get_key("cube", "step", "0.4") == "0.4"
 
 
@@ -3032,12 +3032,10 @@ class TestXTBInputContentGroups:
     def test_lines_before_any_group_marker_are_ignored(self):
         """A stray non-'$'-prefixed line before any group has been
         opened has no current_group to append to."""
-        inp = XTBInput.__new__(XTBInput)
-        inp.__dict__["contents"] = [
-            "stray line with no group yet",
-            "$cube",
-            "step=0.4",
-        ]
+        inp = make_bare(
+            XTBInput,
+            contents=["stray line with no group yet", "$cube", "step=0.4"],
+        )
         assert inp.content_groups == {"cube": ["step=0.4"]}
 
 
@@ -3053,11 +3051,11 @@ class TestXTBInputChargeAndSpin:
         assert malformed_xtb_input.spin == 0
 
     def test_charge_default_when_group_absent(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp.charge == 0
 
     def test_spin_default_when_group_absent(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp.spin == 0
 
 
@@ -3070,21 +3068,21 @@ class TestXTBInputNoneOnInvalidRatherThanNumericDefault:
         assert malformed_xtb_input.atom_type is None
 
     def test_atom_type_none_when_key_absent(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp.atom_type is None
 
     def test_modef_n_none_on_malformed_value(self, malformed_xtb_input):
         assert malformed_xtb_input.modef_n is None
 
     def test_modef_n_none_when_key_absent(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp.modef_n is None
 
     def test_mode_following_none_on_malformed_value(self, malformed_xtb_input):
         assert malformed_xtb_input.mode_following is None
 
     def test_mode_following_none_when_key_absent(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp.mode_following is None
 
 
@@ -3107,11 +3105,13 @@ class TestXTBInputOptimizationLevelFallback:
         ],
     )
     def test_integer_optlevel_maps_to_keyword(self, int_level, expected):
-        inp = bare_xtb_input({"opt": [f"optlevel={int_level}"]})
+        inp = make_bare(
+            XTBInput, content_groups={"opt": [f"optlevel={int_level}"]}
+        )
         assert inp.optimization_level == expected
 
     def test_out_of_range_integer_falls_back_to_normal(self):
-        inp = bare_xtb_input({"opt": ["optlevel=99"]})
+        inp = make_bare(XTBInput, content_groups={"opt": ["optlevel=99"]})
         assert inp.optimization_level == "normal"
 
 
@@ -3122,12 +3122,13 @@ class TestXTBInputBooleanKeywordProperties:
     False -- confirmed here rather than assumed."""
 
     def test_non_true_string_is_falsy(self):
-        inp = bare_xtb_input(
-            {
+        inp = make_bare(
+            XTBInput,
+            content_groups={
                 "embedding": ["es=nonsense"],
                 "gfn": ["scc=nonsense", "periodic=nonsense"],
                 "opt": ["exact rf=nonsense", "average conv=nonsense"],
-            }
+            },
         )
         assert inp.isotropic_electrostatic is False
         assert inp.scc is False

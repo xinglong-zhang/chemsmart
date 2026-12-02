@@ -6,6 +6,8 @@ importing. Plain stub classes and helper functions live in
 ``tests/helpers.py`` and are imported directly.
 """
 
+import pytest
+
 pytest_plugins = [
     "tests.fixtures.io",
     "tests.fixtures.thermochemistry",
@@ -27,3 +29,33 @@ pytest_plugins = [
     "tests.fixtures.pymol",
     "tests.fixtures.pka",
 ]
+
+
+@pytest.fixture
+def make_cli_ctx_obj():
+    from tests.helpers import make_cli_ctx_obj as helper
+
+    return helper
+
+
+@pytest.fixture
+def run_gaussian_and_capture_settings():
+    from tests.helpers import run_gaussian_and_capture_settings as helper
+
+    return helper
+
+
+@pytest.fixture
+def run_thermochemistry_and_capture_settings():
+    from tests.helpers import (
+        run_thermochemistry_and_capture_settings as helper,
+    )
+
+    return helper
+
+
+@pytest.fixture
+def run_orca_and_capture_settings():
+    from tests.helpers import run_orca_and_capture_settings as helper
+
+    return helper

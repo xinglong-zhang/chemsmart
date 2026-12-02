@@ -1,8 +1,18 @@
-"""ORCA pKa settings and data-file fixtures."""
+"""ORCA pKa settings, MECP output and data-file fixtures."""
 
 import os
+from pathlib import Path
 
 import pytest
+
+#: Trimmed real ORCA MECP outputs, one ``===== <name> =====`` section each.
+MECP_CASES_FILE = (
+    Path(__file__).resolve().parents[1]
+    / "data"
+    / "ORCATests"
+    / "outputs"
+    / "orca_mecp_cases.txt"
+)
 
 
 ############ ORCA pKa Settings Fixtures ##################
@@ -128,6 +138,22 @@ def build_orca_td_args(orca_td_project_name):
         ]
 
     return _build
+
+
+############ ORCA MECP Fixtures ##################
+@pytest.fixture
+def mecp_case(tmp_path):
+    """Materialize one trimmed real ORCA output from the combined fixture."""
+    contents = MECP_CASES_FILE.read_text(encoding="utf-8")
+
+    def load(name):
+        marker = f"===== {name} ====="
+        section = contents.split(marker, 1)[1].split("===== END =====", 1)[0]
+        output = tmp_path / f"{name}.out"
+        output.write_text(section.strip() + "\n", encoding="utf-8")
+        return output
+
+    return load
 
 
 ############ Orca Fixtures ##################
