@@ -146,7 +146,10 @@ orca: gas_solv
         assert len(children) == 1
         assert isinstance(children[0], CRESTConformerSearchJob)
         assert children[0].label == "crest_best_00_crest_conformers"
-        assert Path(children[0].folder).name == job.label
+        assert Path(job.folder) == Path.cwd()
+        assert Path(children[0].folder) == (
+            Path(job.folder) / job.label / children[0].label
+        )
 
     def test_grouper_step_does_not_need_a_chain_alias(
         self, isolated_config_dir, single_molecule_xyz_file

@@ -460,9 +460,81 @@ class TestBuildChainJob:
             assert child.label.startswith(prefix)
             assert chain.label == f"mol_{child.label.removeprefix(prefix)}"
             assert isinstance(child, job_class)
-            assert os.path.basename(child.folder) == chain.label
+            chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
+            if program in {"crest", "xtb"}:
+                assert os.path.abspath(child.folder) == os.path.join(
+                    chain_dir, child.label
+                )
+            else:
+                assert os.path.abspath(child.folder) == chain_dir
             assert child.settings.charge == 0
             assert child.settings.multiplicity == 1
+
+    def test_crest_and_xtb_keep_separate_label_subfolders(
+        self, isolated_config_dir, temporary_working_dir, monkeypatch
+    ):
+        settings = _chain_settings(crest="test", xtb="test")
+        chain = build_chain_job(
+            settings,
+            steps=(
+                ChainStep(program="crest", job="conformers"),
+                ChainStep(program="crest", job="conformers"),
+                ChainStep(program="xtb", job="opt"),
+            ),
+            molecules=_h2(),
+            label="mol",
+        )
+        chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
+        assert os.path.abspath(chain.folder) == os.path.abspath(os.getcwd())
+        leftover = os.path.join(os.getcwd(), "mol_00_crest_conformers")
+        os.makedirs(leftover, exist_ok=True)
+        first = chain.phases[0].resolve_jobs()[0]
+        assert os.path.isdir(chain_dir)
+        assert first.label == "mol_00_crest_conformers"
+        assert os.path.abspath(first.folder) == os.path.join(
+            chain_dir, first.label
+        )
+        assert not os.path.isdir(leftover)
+        monkeypatch.setattr(first, "is_complete", lambda: True)
+        _write_xyz(first.conformers_file, [_h2(z=0.85)])
+        second = chain.phases[1].resolve_jobs()[0]
+        assert isinstance(second, CRESTConformerSearchJob)
+        assert os.path.abspath(second.folder) == os.path.join(
+            chain_dir, second.label
+        )
+        assert first.folder != second.folder
+        assert first.conformers_file != second.conformers_file
+        monkeypatch.setattr(second, "is_complete", lambda: True)
+        _write_xyz(second.conformers_file, [_h2(z=0.90)])
+        xtb = chain.phases[2].resolve_jobs()[0]
+        assert isinstance(xtb, XTBOptJob)
+        assert os.path.abspath(xtb.folder) == os.path.join(
+            chain_dir, xtb.label
+        )
+
+    def test_orca_opt_and_following_sp_share_the_chain_directory(
+        self, isolated_config_dir, temporary_working_dir
+    ):
+        chain = build_chain_job(
+            _chain_settings(orca="gas_solv"),
+            steps=(
+                ChainStep(program="orca", job="opt"),
+                ChainStep(program="orca", job="sp"),
+            ),
+            molecules=_h2(),
+            label="mol",
+            charge=0,
+            multiplicity=1,
+        )
+        chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
+        opt = chain.phases[0].resolve_jobs()[0]
+        assert os.path.abspath(opt.folder) == chain_dir
+        chain.phases[0]._resolved_jobs = [
+            DummyHandoffJob(opt.label, _h2(z=0.90), complete=True)
+        ]
+        sp = chain.phases[1].resolve_jobs()[0]
+        assert isinstance(sp, ORCASinglePointJob)
+        assert os.path.abspath(sp.folder) == chain_dir
 
     def test_any_program_command_can_be_a_step(
         self, isolated_config_dir, temporary_working_dir
@@ -741,6 +813,9 @@ class TestBuildChainJob:
         assert job.settings.h_freq_cutoff == 100.0
         assert job.settings.outputfile.endswith("mol_01_thermochemistry.dat")
         assert job.molecule.charge == 0
+        assert os.path.abspath(job.folder) == os.path.abspath(
+            os.path.join(os.getcwd(), chain.label)
+        )
 
     def test_thermochemistry_requires_temperature_and_a_qc_step(self):
         settings = _chain_settings(gaussian="gas_solv", crest="test")
@@ -899,6 +974,9 @@ class TestCrestEnsembleHandoff:
         assert chain.label == "mol_crest_conformers_crest_opt"
         assert job.num_confs_to_opt == 2
         assert job.label == "mol_opt"
+        assert os.path.abspath(job.folder) == os.path.abspath(
+            os.path.join(os.getcwd(), chain.label)
+        )
         assert np.allclose(job.all_conformers[0].positions, first.positions)
 
     def test_grouping_and_num_confs_are_rejected(
@@ -1071,6 +1149,9 @@ class TestCrestEnsembleHandoff:
         assert isinstance(children[0], GrouperJob)
         assert children[0].grouping_strategy == "formula"
         assert len(children[0].molecules) == 2
+        assert os.path.abspath(children[0].folder) == os.path.abspath(
+            os.path.join(os.getcwd(), chain.label)
+        )
 
 
 class TestCrestNumConformers:
@@ -1185,6 +1266,11 @@ class TestCrestNumConformers:
         children = chain.phases[1].resolve_jobs()
         assert len(children) == 2
         assert children[0].label == "mol_01_xtb_opt_c1"
+        chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
+        assert [os.path.abspath(child.folder) for child in children] == [
+            os.path.join(chain_dir, child.label) for child in children
+        ]
+        assert children[0].folder != children[1].folder
 
     def test_waits_until_conformers_file_exists(
         self, isolated_config_dir, temporary_working_dir
@@ -1567,6 +1653,10 @@ class TestOutputFileHandoff:
             multiplicity=1,
         )
         xtb_job = chain.phases[0].resolve_jobs()[0]
+        chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
+        assert os.path.abspath(xtb_job.folder) == os.path.join(
+            chain_dir, xtb_job.label
+        )
         shutil.copytree(
             xtb_water_outfolder, xtb_job.folder, dirs_exist_ok=True
         )
@@ -1576,6 +1666,7 @@ class TestOutputFileHandoff:
         expected = xtb_job.optimized_structure()
         child = chain.phases[1].resolve_jobs()[0]
         assert isinstance(child, ORCASinglePointJob)
+        assert os.path.abspath(child.folder) == chain_dir
         assert np.allclose(
             child.molecule.positions, expected.positions, atol=1e-4
         )

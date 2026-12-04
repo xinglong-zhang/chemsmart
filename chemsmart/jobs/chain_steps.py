@@ -1175,7 +1175,13 @@ class ChainPipelineBuilder:
         return self._place_child_jobs(jobs)
 
     def _place_child_jobs(self, jobs):
-        """Write child outputs under ``{cwd}/{chain label}/``."""
+        """Place each child under ``{cwd}/{chain label}/``.
+
+        CREST and xTB jobs use ``{chain directory}/{job label}/``.
+        Gaussian, ORCA, thermochemistry, and other children use the
+        chain directory. An empty directory from the job's own folder
+        choice is removed when it is not the chain directory.
+        """
         if not jobs:
             return []
         folder = os.path.abspath(os.path.join(os.getcwd(), self._chain_label))
@@ -1183,10 +1189,14 @@ class ChainPipelineBuilder:
         cwd = os.path.abspath(os.getcwd())
         for job in jobs:
             previous = os.path.abspath(job.folder) if job.folder else None
-            job.folder = folder
+            if isinstance(job, (CRESTJob, XTBJob)):
+                destination = os.path.join(folder, job.label)
+            else:
+                destination = folder
+            job.folder = destination
             if (
                 previous
-                and previous not in {folder, cwd}
+                and previous not in {folder, cwd, destination}
                 and os.path.isdir(previous)
                 and not os.listdir(previous)
             ):
@@ -1495,7 +1505,9 @@ def build_chain_job(
             step. The piece is the child label after
             ``{label}_{index:02d}_{program}_`` (``{job}{suffix}``), and the
             program is included only when the pipeline mixes programs.
-            Child outputs are written under ``{cwd}/{chain label}/``.
+            Gaussian, ORCA, and thermochemistry outputs are written under
+            ``{cwd}/{chain label}/``. CREST and xTB outputs are written
+            under ``{cwd}/{chain label}/{job label}/``.
         charge (int, optional): Chain-level charge override.
         multiplicity (int, optional): Chain-level multiplicity override.
         jobrunner: Runner assigned to the parent ``ChainJob``.

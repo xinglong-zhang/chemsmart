@@ -136,7 +136,8 @@ The scheduler name is that file stem, or the chain ``-l`` / ``-a`` value, plus o
 ``{job}{suffix}`` when every step uses the same program, and ``{program}_{job}{suffix}`` when the pipeline mixes
 programs. ``suffix`` is the tail that step's command adds beyond ``{stem}_{index:02d}_{program}_{job}`` (IRC reverse
 contributes ``r``; a solvated single point keeps its solvent tail). A file index (``_idxN``) is not part of this name.
-Gaussian crest contributes ``crest_{jobtype}``. Each step writes its outputs in ``{cwd}/{scheduler name}/``.
+Gaussian crest contributes ``crest_{jobtype}``. Gaussian, ORCA, thermochemistry, and other steps write their labeled
+files in ``{cwd}/{scheduler name}/``. CREST and xTB write theirs in ``{cwd}/{scheduler name}/{job label}/``.
 
 The whole pipeline is **one** ``ChainJob`` submission. ``chemsmart sub`` writes one scheduler script for all phases.
 ``--fake`` uses the chain fake runner for the parent; each child gets the matching program fake runner when its type
