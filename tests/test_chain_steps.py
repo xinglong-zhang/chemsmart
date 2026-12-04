@@ -513,6 +513,9 @@ class TestBuildChainJob:
                 )
             else:
                 assert os.path.abspath(child.folder) == chain_dir
+            xyz_name = f"mol_00_{program}_{job}.xyz"
+            assert os.path.isfile(os.path.join(child.folder, xyz_name))
+            assert not os.path.isfile(os.path.join(os.getcwd(), xyz_name))
             assert child.settings.charge == 0
             assert child.settings.multiplicity == 1
 
@@ -575,6 +578,9 @@ class TestBuildChainJob:
         chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
         opt = chain.phases[0].resolve_jobs()[0]
         assert os.path.abspath(opt.folder) == chain_dir
+        opt_xyz = f"{opt.label}.xyz"
+        assert os.path.isfile(os.path.join(chain_dir, opt_xyz))
+        assert not os.path.isfile(os.path.join(os.getcwd(), opt_xyz))
         chain.phases[0]._resolved_jobs = [
             DummyHandoffJob(opt.label, _h2(z=0.90), complete=True)
         ]
@@ -929,7 +935,10 @@ class TestBuildChainJob:
         sp = chain.phases[2].resolve_jobs()[0]
         assert isinstance(sp, GaussianSinglePointJob)
         assert sp.molecule.chemical_symbols == molecule.chemical_symbols
-        assert not os.path.exists("mol_02_gaussian_sp.xyz")
+        chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
+        sp_xyz = "mol_02_gaussian_sp.xyz"
+        assert not os.path.isfile(os.path.join(chain_dir, sp_xyz))
+        assert not os.path.exists(sp_xyz)
 
 
 def _write_xyz(path, molecules):
@@ -1176,6 +1185,11 @@ class TestCrestEnsembleHandoff:
             "mol_02_gaussian_opt_g1",
             "mol_02_gaussian_opt_g2",
         ]
+        chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
+        for child in children:
+            xyz_name = f"{child.label}.xyz"
+            assert os.path.isfile(os.path.join(chain_dir, xyz_name))
+            assert not os.path.isfile(os.path.join(os.getcwd(), xyz_name))
         assert np.allclose(children[0].molecule.positions, first.positions)
         assert np.allclose(children[1].molecule.positions, second.positions)
         assert children[0].molecule.charge == 1
@@ -1774,7 +1788,13 @@ class TestOutputFileHandoff:
         qrc_job = chain.phases[1].resolve_jobs()[0]
         assert isinstance(qrc_job, GaussianQRCJob)
         assert len(qrc_job.molecule.vibrational_modes) == 3
-        assert not os.path.exists("mol_01_gaussian_qrc.xyz")
+        chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
+        ts_xyz = "mol_00_gaussian_ts.xyz"
+        qrc_xyz = "mol_01_gaussian_qrc.xyz"
+        assert os.path.isfile(os.path.join(chain_dir, ts_xyz))
+        assert not os.path.isfile(os.path.join(os.getcwd(), ts_xyz))
+        assert not os.path.isfile(os.path.join(chain_dir, qrc_xyz))
+        assert not os.path.exists(qrc_xyz)
 
     def test_orca_output_feeds_gaussian(
         self,
@@ -1796,11 +1816,19 @@ class TestOutputFileHandoff:
             multiplicity=1,
         )
         orca_job = chain.phases[0].resolve_jobs()[0]
+        chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
+        assert os.path.abspath(orca_job.folder) == chain_dir
+        orca_xyz = "mol_00_orca_sp.xyz"
+        assert os.path.isfile(os.path.join(chain_dir, orca_xyz))
+        assert not os.path.isfile(os.path.join(os.getcwd(), orca_xyz))
         shutil.copy(out, orca_job.outputfile)
         child = chain.phases[1].resolve_jobs()[0]
         assert isinstance(child, GaussianOptJob)
         assert child.settings.charge == -1
         assert np.allclose(child.molecule.positions, expected.positions)
+        assert not os.path.isfile(
+            os.path.join(chain_dir, "mol_01_gaussian_opt.xyz")
+        )
         assert not os.path.exists("mol_01_gaussian_opt.xyz")
 
     def test_xtb_output_feeds_orca(
@@ -1824,6 +1852,9 @@ class TestOutputFileHandoff:
         assert os.path.abspath(xtb_job.folder) == os.path.join(
             chain_dir, xtb_job.label
         )
+        xtb_xyz = "mol_00_xtb_opt.xyz"
+        assert os.path.isfile(os.path.join(xtb_job.folder, xtb_xyz))
+        assert not os.path.isfile(os.path.join(os.getcwd(), xtb_xyz))
         shutil.copytree(
             xtb_water_outfolder, xtb_job.folder, dirs_exist_ok=True
         )
@@ -1834,6 +1865,9 @@ class TestOutputFileHandoff:
         child = chain.phases[1].resolve_jobs()[0]
         assert isinstance(child, ORCASinglePointJob)
         assert os.path.abspath(child.folder) == chain_dir
+        orca_xyz = "mol_01_orca_sp.xyz"
+        assert not os.path.isfile(os.path.join(chain_dir, orca_xyz))
+        assert not os.path.isfile(os.path.join(os.getcwd(), orca_xyz))
         assert np.allclose(
             child.molecule.positions, expected.positions, atol=1e-4
         )
@@ -1887,11 +1921,19 @@ class TestOutputFileHandoff:
             multiplicity=1,
         )
         opt_job = chain.phases[0].resolve_jobs()[0]
+        chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
+        assert os.path.isfile(os.path.join(chain_dir, f"{opt_job.label}.xyz"))
+        assert not os.path.isfile(
+            os.path.join(os.getcwd(), f"{opt_job.label}.xyz")
+        )
         shutil.copy(log, opt_job.outputfile)
         sp_job = chain.phases[1].resolve_jobs()[0]
         assert sp_job.settings.charge == 3
         assert sp_job.settings.multiplicity == 2
-        assert not os.path.exists("mol_01_orca_sp.xyz")
+        assert not os.path.isfile(
+            os.path.join(chain_dir, "mol_01_gaussian_sp.xyz")
+        )
+        assert not os.path.exists("mol_01_gaussian_sp.xyz")
 
 
 class TestMultiStructureStart:

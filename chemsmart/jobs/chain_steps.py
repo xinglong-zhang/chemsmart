@@ -831,6 +831,27 @@ def _grouper_argv(step, conformers_file, label):
     return argv
 
 
+def _settle_handoff_xyz(chain_label, filename, children):
+    """Move a CREST or xTB xyz into ``{chain}/{job label}/``.
+
+    The file is written before the command runs. A command that extends
+    the label, such as an xTB single point, uses that longer name for
+    its subfolder.
+    """
+    if len(children) != 1:
+        return
+    chain_directory = os.path.abspath(os.path.join(os.getcwd(), chain_label))
+    destination = os.path.join(chain_directory, children[0].label)
+    target = os.path.join(destination, os.path.basename(filename))
+    if os.path.abspath(filename) == os.path.abspath(target):
+        return
+    os.makedirs(destination, exist_ok=True)
+    os.replace(filename, target)
+    written_dir = os.path.dirname(filename)
+    if os.path.isdir(written_dir) and not os.listdir(written_dir):
+        os.rmdir(written_dir)
+
+
 def _jobs_from_cli_result(result):
     """Keep the charge the command set.
 
@@ -1271,10 +1292,12 @@ class ChainPipelineBuilder:
         """Build one program command per structure.
 
         The chain passes the previous job's output file, or writes the
-        structure to an xyz file when there is none. The first step gets
-        the chain charge and multiplicity, or each structure's own when
-        the chain omits them. A later log or out supplies its own. An xyz
-        supplies the charge carried on its molecule.
+        structure to an xyz file when there is none. A Gaussian or ORCA
+        xyz is written in the chain directory. A CREST or xTB xyz is
+        written in ``{chain directory}/{job label}/``. The first step
+        gets the chain charge and multiplicity, or each structure's own
+        when the chain omits them. A later log or out supplies its own.
+        An xyz supplies the charge carried on its molecule.
         """
         command = PROGRAM_ADAPTERS[step.program].command_loader()
         molecules = handoff.molecules
@@ -1288,7 +1311,13 @@ class ChainPipelineBuilder:
                 self.context.label, index, step, molecule, ordinal, handoff
             )
             if source is None:
-                filename = os.path.abspath(f"{child_label}.xyz")
+                directory = os.path.abspath(
+                    os.path.join(os.getcwd(), self._chain_label)
+                )
+                if step.program in {"crest", "xtb"}:
+                    directory = os.path.join(directory, child_label)
+                os.makedirs(directory, exist_ok=True)
+                filename = os.path.join(directory, f"{child_label}.xyz")
                 molecule.write_xyz(filename, mode="w")
                 structure_index = None
             else:
@@ -1334,6 +1363,8 @@ class ChainPipelineBuilder:
             )
             result = _invoke_cli_command(command, argv, self.context.jobrunner)
             children = _jobs_from_cli_result(result)
+            if source is None and step.program in {"crest", "xtb"}:
+                _settle_handoff_xyz(self._chain_label, filename, children)
             if handoff.label_kind == "idx":
                 for child in children:
                     child.molecule.structure_index_in_file = (
@@ -1577,7 +1608,9 @@ def build_chain_job(
             Gaussian, ORCA, Gaussian crest, grouper, and thermochemistry
             outputs are written under ``{cwd}/{chain label}/``. CREST and
             xTB outputs are written under
-            ``{cwd}/{chain label}/{job label}/``. Gaussian crest is given
+            ``{cwd}/{chain label}/{job label}/``. A handoff xyz for the
+            first step or a grouper representative is written in that
+            same directory. Gaussian crest is given
             ``{label}_{index:02d}_gaussian_crest`` and the command appends
             ``_{jobtype}``. Grouper is given
             ``{label}_{index:02d}_grouper`` and the command appends

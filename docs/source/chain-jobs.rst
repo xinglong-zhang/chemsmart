@@ -97,7 +97,8 @@ resubmission with ``--skip-completed`` can continue later.
 
 -  A Gaussian, ORCA, or xTB step passes its own output file (``.log`` or ``.out``) as ``-f`` with ``-i -1``, for example
    ``gaussian:ts`` followed by ``gaussian:qrc``. The first step and grouper representatives are written to ``.xyz``
-   files. CREST hands off ``crest_best.xyz`` or ``crest_conformers.xyz``.
+   files in ``{cwd}/{chain label}/``, or in ``{cwd}/{chain label}/{job label}/`` when that step is CREST or xTB. CREST
+   hands off ``crest_best.xyz`` or ``crest_conformers.xyz``.
 
 -  ``crest:conformers -nc 1`` passes ``crest_best.xyz``. Omitting ``-nc``, or any other ``-nc N``, passes
    ``crest_conformers.xyz``. A following one-structure step builds one child per frame in that file. A missing file
@@ -144,8 +145,9 @@ The scheduler name is that file stem, or the chain ``-l`` / ``-a`` value, plus o
 programs. ``suffix`` is the tail that step's command adds beyond ``{stem}_{index:02d}_{program}_{job}`` (IRC reverse
 contributes ``r``; a solvated single point keeps its solvent tail). A file index (``_idxN``) is not part of this name,
 and neither is a following step's ``_ircf``, ``_ircr``, ``_qrcf``, or ``_qrcr`` suffix: the preview uses one structure.
-Gaussian crest contributes ``crest_{jobtype}``. Gaussian, ORCA, thermochemistry, and other steps write their labeled
-files in ``{cwd}/{scheduler name}/``. CREST and xTB write theirs in ``{cwd}/{scheduler name}/{job label}/``.
+Gaussian crest contributes ``crest_{jobtype}``. Gaussian and ORCA outputs stay in ``{cwd}/{chain label}/``, as do
+thermochemistry and the other steps. CREST and xTB outputs stay in ``{cwd}/{chain label}/{job label}/``. A handoff xyz
+uses that same directory.
 
 The whole pipeline is **one** ``ChainJob`` submission. ``chemsmart sub`` writes one scheduler script for all phases.
 ``--fake`` uses the chain fake runner for the parent; each child gets the matching program fake runner when its type

@@ -150,6 +150,9 @@ orca: gas_solv
         assert Path(children[0].folder) == (
             Path(job.folder) / job.label / children[0].label
         )
+        crest_xyz = Path(children[0].folder) / f"{children[0].label}.xyz"
+        assert crest_xyz.is_file()
+        assert not (Path.cwd() / crest_xyz.name).exists()
 
     def test_grouper_step_does_not_need_a_chain_alias(
         self, isolated_config_dir, single_molecule_xyz_file
@@ -418,6 +421,10 @@ class TestChainPipelineExtras:
             child.settings.additional_opt_options_in_route
             == "maxstep=8,maxsize=12"
         )
+        assert Path(child.folder) == Path.cwd() / job.label
+        opt_xyz = Path(child.folder) / f"{child.label}.xyz"
+        assert opt_xyz.is_file()
+        assert not (Path.cwd() / opt_xyz.name).exists()
 
     def test_index_starts_one_child_per_selected_structure(
         self, isolated_config_dir, temporary_working_dir
