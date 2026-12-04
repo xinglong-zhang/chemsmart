@@ -127,14 +127,17 @@ than one structure starts one first-step child per structure, labeled with that 
 one, the same ``_gN``, ``_cN``, ``_idxN``, or direction token is appended to that label (``chosen_ircf``). A
 thermochemistry ``-o`` file receives that same suffix. A step cannot set ``-f``, ``-p``, or ``-i`` before the job name,
 because the chain supplies the file, project, and structure index. An option after the job name, such as ``gaussian:opt
--f 1-3``, still belongs to that command. The program command may extend the label it is given. Gaussian crest keeps the
-labels that command already uses (``{label}_{jobtype}_c1``, …). Chain ``-c`` / ``-m`` go to every child of the first
-program step. When they are omitted, each starting structure uses its own charge and multiplicity. A later Gaussian,
-ORCA, or xTB step reads charge and multiplicity from the previous output file. A step fed by an xyz file, including
-CREST frames and grouper representatives, gets the charge carried with that structure. A step's own ``-c`` / ``-m`` wins
-for that step and is written into its output, so the following step sees it. Grouper does not take those flags: on the
-grouper command ``-c`` is concentration and ``-m`` is the matrix file format. Do not combine ``-s/--steps`` with
-``pka``, ``fukui``, ``redox``, or ``reaction``.
+-f 1-3``, still belongs to that command. The program command may extend the label it is given. Gaussian crest is given
+``{chain_label}_{index:02d}_gaussian_crest`` and the command appends ``_{jobtype}`` (``mol_01_gaussian_crest_opt_c1``).
+A step ``-l`` replaces that label (``structure_from_lowest_opt``). Grouper is given
+``{chain_label}_{index:02d}_grouper`` and the command appends ``_{strategy}`` (``mol_01_grouper_irmsd``). Both stay in
+the chain directory. Chain ``-c`` / ``-m`` go to every child of the first program step. When they are omitted, each
+starting structure uses its own charge and multiplicity. A later Gaussian, ORCA, or xTB step reads charge and
+multiplicity from the previous output file. A step fed by an xyz file, including CREST frames and grouper
+representatives, gets the charge carried with that structure. A step's own ``-c`` / ``-m`` wins for that step and is
+written into its output, so the following step sees it. Grouper does not take those flags: on the grouper command ``-c``
+is concentration and ``-m`` is the matrix file format. Do not combine ``-s/--steps`` with ``pka``, ``fukui``, ``redox``,
+or ``reaction``.
 
 The scheduler name is that file stem, or the chain ``-l`` / ``-a`` value, plus one piece per step. A piece is
 ``{job}{suffix}`` when every step uses the same program, and ``{program}_{job}{suffix}`` when the pipeline mixes

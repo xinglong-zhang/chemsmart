@@ -995,6 +995,9 @@ class TestCrestEnsembleHandoff:
         job = children[0]
         assert isinstance(job, GaussianCrestJob)
         assert job.label == "structure_from_lowest_opt"
+        assert os.path.abspath(job.folder) == os.path.abspath(
+            os.path.join(os.getcwd(), chain.label)
+        )
         assert job.num_confs_to_opt == 10
         assert len(job.all_conformers) == 2
 
@@ -1019,10 +1022,13 @@ class TestCrestEnsembleHandoff:
         job = chain.phases[1].resolve_jobs()[0]
         assert chain.label == "mol_crest_conformers_crest_opt"
         assert job.num_confs_to_opt == 2
-        assert job.label == "mol_opt"
+        assert job.label == "mol_01_gaussian_crest_opt"
+        conformer = job.all_conformers_jobs[0]
+        assert conformer.label == "mol_01_gaussian_crest_opt_c1"
         assert os.path.abspath(job.folder) == os.path.abspath(
             os.path.join(os.getcwd(), chain.label)
         )
+        assert os.path.abspath(conformer.folder) == os.path.abspath(job.folder)
         assert np.allclose(job.all_conformers[0].positions, first.positions)
 
     def test_grouping_and_num_confs_are_rejected(
@@ -1123,6 +1129,7 @@ class TestCrestEnsembleHandoff:
         chain.phases[0]._resolved_jobs = [crest]
         grouped = chain.phases[1].resolve_jobs()
         assert len(grouped) == 1
+        assert grouped[0].label == "mol_01_grouper_formula"
         assert grouped[0].is_complete()
         children = chain.phases[2].resolve_jobs()
         assert len(children) == 1
@@ -1194,9 +1201,12 @@ class TestCrestEnsembleHandoff:
         assert len(children) == 1
         assert isinstance(children[0], GrouperJob)
         assert children[0].grouping_strategy == "formula"
+        assert children[0].label == "mol_01_grouper_formula"
         assert len(children[0].molecules) == 2
-        assert os.path.abspath(children[0].folder) == os.path.abspath(
-            os.path.join(os.getcwd(), chain.label)
+        chain_dir = os.path.abspath(os.path.join(os.getcwd(), chain.label))
+        assert os.path.abspath(children[0].folder) == chain_dir
+        assert os.path.abspath(children[0].output_dir) == os.path.join(
+            chain_dir, "mol_01_grouper_formula_group_result"
         )
 
 

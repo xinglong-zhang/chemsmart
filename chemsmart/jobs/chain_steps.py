@@ -357,9 +357,6 @@ class ChainStepParser:
 # Geometry handoff
 
 
-_BRANCH_SUFFIXES = frozenset({"ircf", "ircr", "qrcf", "qrcr"})
-
-
 def _branch_suffix(job):
     """``ircf``, ``ircr``, ``qrcf``, or ``qrcr`` on one directional job.
 
@@ -368,6 +365,7 @@ def _branch_suffix(job):
     jobtype ``ircf``.
     """
     label = job.label or ""
+    _BRANCH_SUFFIXES = frozenset({"ircf", "ircr", "qrcf", "qrcr"})
     for token in reversed(label.split("_")):
         if token in _BRANCH_SUFFIXES:
             return token
@@ -1105,7 +1103,7 @@ class ChainPipelineBuilder:
             return [self._fallback_step_label(index, step)]
 
     def _gaussian_crest_submission_label(self, step, index):
-        """Match ``gaussian:crest -j JOBTYPE`` labels, ``{stem}_{jobtype}``."""
+        """Chain-name token ``{stem}_{jobtype}`` for a Gaussian crest step."""
         jobtype = _option_value(step, "-j", "--jobtype")
         if jobtype:
             return f"{self.context.label}_{jobtype}"
@@ -1231,7 +1229,7 @@ class ChainPipelineBuilder:
                 )
             else:
                 jobs = self._gaussian_crest_jobs(
-                    step, filename, handoff.molecules[0]
+                    step, filename, handoff.molecules[0], index
                 )
             return self._place_child_jobs(jobs)
         if step.program == "thermochemistry":
@@ -1401,6 +1399,7 @@ class ChainPipelineBuilder:
         return jobs
 
     def _grouper_jobs(self, step, conformers_file, molecules, index):
+        label = f"{self.context.label}_{index:02d}_grouper"
         if len(molecules) < 2:
             logger.info(
                 "Fewer than 2 CREST conformers; skipping grouper and "
@@ -1408,11 +1407,10 @@ class ChainPipelineBuilder:
             )
             if not molecules:
                 return []
-            label = f"{self.context.label}_{index:02d}_grouper_{step.job}"
             return [
                 _ChainGroupPassthrough(
                     molecule=molecules[0],
-                    label=label,
+                    label=f"{label}_{step.job}",
                     skip_completed=self.context.skip_completed,
                 )
             ]
@@ -1420,19 +1418,22 @@ class ChainPipelineBuilder:
 
         job = _invoke_cli_command(
             grouper,
-            _grouper_argv(step, conformers_file, self.context.label),
+            _grouper_argv(step, conformers_file, label),
             self.context.jobrunner,
         )
         job.skip_completed = self.context.skip_completed
         return [job]
 
-    def _gaussian_crest_jobs(self, step, conformers_file, molecule):
+    def _gaussian_crest_jobs(self, step, conformers_file, molecule, index):
+        child_label = _child_label(
+            self.context.label, index, step, ordinal=1, count=1, kind=None
+        )
         argv = _program_argv(
             step,
             conformers_file,
             None,
             self._project_names[step.program],
-            self.context.label,
+            child_label,
             molecule.charge,
             molecule.multiplicity,
             self.context.skip_completed,
@@ -1573,9 +1574,15 @@ def build_chain_job(
             step. The piece is the child label after
             ``{label}_{index:02d}_{program}_`` (``{job}{suffix}``), and the
             program is included only when the pipeline mixes programs.
-            Gaussian, ORCA, and thermochemistry outputs are written under
-            ``{cwd}/{chain label}/``. CREST and xTB outputs are written
-            under ``{cwd}/{chain label}/{job label}/``.
+            Gaussian, ORCA, Gaussian crest, grouper, and thermochemistry
+            outputs are written under ``{cwd}/{chain label}/``. CREST and
+            xTB outputs are written under
+            ``{cwd}/{chain label}/{job label}/``. Gaussian crest is given
+            ``{label}_{index:02d}_gaussian_crest`` and the command appends
+            ``_{jobtype}``. Grouper is given
+            ``{label}_{index:02d}_grouper`` and the command appends
+            ``_{strategy}``. A step ``-l`` replaces the label passed to
+            that command.
         charge (int, optional): Chain-level charge override.
         multiplicity (int, optional): Chain-level multiplicity override.
         jobrunner: Runner assigned to the parent ``ChainJob``.
