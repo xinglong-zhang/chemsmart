@@ -109,19 +109,23 @@ resubmission with ``--skip-completed`` can continue later.
 -  The step after Gaussian crest receives that job's lowest-energy optimized conformer.
 
 -  The step after ``gaussian:irc`` receives the final structure of each directional log. Both directions hand those two
-   endpoint jobs to the next step as a list, so that step builds one child per log. A forward-only or reverse-only IRC
-   hands off that one log. ``gaussian:qrc``, ``orca:qrc``, and a Gaussian link IRC do the same with their forward and
-   reverse jobs.
+   endpoint jobs to the next step as a list, so that step builds one child per log, labeled ``_ircf`` and ``_ircr``. A
+   forward-only or reverse-only IRC hands off that one log with no direction suffix. ``gaussian:qrc``, ``orca:qrc``, and
+   a Gaussian link IRC do the same with their forward and reverse jobs (``_qrcf`` and ``_qrcr``, or the IRC tokens). The
+   direction is the label token (``mol_00_gaussian_qrcf_opt``) or ``jobtype`` when the label has none (a link label
+   ``..._link_f`` has jobtype ``ircf``).
 
 -  The step after grouper receives one representative, the first member of each group. Fewer than two CREST structures
    skips grouping and passes the available structure on.
 
 Child labels start from ``{chain_label}_{index:02d}_{program}_{job}``. More than one group representative appends
-``_g1``, ``_g2``, and so on. More than one other structure appends ``_c1``, ``_c2``, and so on. A single structure has
-no suffix. Without ``-i``, the chain uses the last structure in the file. ``-i`` selecting more than one structure
-starts one first-step child per structure, labeled with that structure's 1-based file index (``_idx2``, ``_idx5``), and
-later steps keep that index. A step's own ``-l`` is kept for one structure; with more than one, the same ``_gN``,
-``_cN``, or ``_idxN`` suffix is appended to that label. A step cannot set ``-f``, ``-p``, or ``-i`` before the job name,
+``_g1``, ``_g2``, and so on. A two-direction IRC or QRC handoff appends ``_ircf``, ``_ircr``, ``_qrcf``, or ``_qrcr``
+rather than ``_cN``. One direction adds no suffix. More than one other structure appends ``_c1``, ``_c2``, and so on. A
+single structure has no suffix. Without ``-i``, the chain uses the last structure in the file. ``-i`` selecting more
+than one structure starts one first-step child per structure, labeled with that structure's 1-based file index
+(``_idx2``, ``_idx5``), and later steps keep that index. A step's own ``-l`` is kept for one structure; with more than
+one, the same ``_gN``, ``_cN``, ``_idxN``, or direction token is appended to that label (``chosen_ircf``). A
+thermochemistry ``-o`` file receives that same suffix. A step cannot set ``-f``, ``-p``, or ``-i`` before the job name,
 because the chain supplies the file, project, and structure index. An option after the job name, such as ``gaussian:opt
 -f 1-3``, still belongs to that command. The program command may extend the label it is given. Gaussian crest keeps the
 labels that command already uses (``{label}_{jobtype}_c1``, …). Chain ``-c`` / ``-m`` go to every child of the first
@@ -135,7 +139,8 @@ grouper command ``-c`` is concentration and ``-m`` is the matrix file format. Do
 The scheduler name is that file stem, or the chain ``-l`` / ``-a`` value, plus one piece per step. A piece is
 ``{job}{suffix}`` when every step uses the same program, and ``{program}_{job}{suffix}`` when the pipeline mixes
 programs. ``suffix`` is the tail that step's command adds beyond ``{stem}_{index:02d}_{program}_{job}`` (IRC reverse
-contributes ``r``; a solvated single point keeps its solvent tail). A file index (``_idxN``) is not part of this name.
+contributes ``r``; a solvated single point keeps its solvent tail). A file index (``_idxN``) is not part of this name,
+and neither is a following step's ``_ircf``, ``_ircr``, ``_qrcf``, or ``_qrcr`` suffix: the preview uses one structure.
 Gaussian crest contributes ``crest_{jobtype}``. Gaussian, ORCA, thermochemistry, and other steps write their labeled
 files in ``{cwd}/{scheduler name}/``. CREST and xTB write theirs in ``{cwd}/{scheduler name}/{job label}/``.
 

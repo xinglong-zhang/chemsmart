@@ -357,13 +357,48 @@ class ChainStepParser:
 # Geometry handoff
 
 
+_BRANCH_SUFFIXES = frozenset({"ircf", "ircr", "qrcf", "qrcr"})
+
+
+def _branch_suffix(job):
+    """``ircf``, ``ircr``, ``qrcf``, or ``qrcr`` on one directional job.
+
+    A label token wins, as in ``mol_00_gaussian_qrcf_opt``. Otherwise the
+    token is ``settings.jobtype``. A link IRC label ``..._link_f`` has
+    jobtype ``ircf``.
+    """
+    label = job.label or ""
+    for token in reversed(label.split("_")):
+        if token in _BRANCH_SUFFIXES:
+            return token
+    if isinstance(job, (GaussianJob, ORCAJob)):
+        jobtype = job.settings.jobtype
+        if jobtype in _BRANCH_SUFFIXES:
+            return jobtype
+    return None
+
+
+def _directional_suffixes(jobs):
+    """One direction token per job when more than one direction is present."""
+    suffixes = tuple(_branch_suffix(job) for job in jobs)
+    if suffixes and all(suffixes) and len(set(suffixes)) > 1:
+        return suffixes
+    return ()
+
+
 @dataclass(frozen=True)
 class HandoffResult:
-    """Structures for the next phase, and the fan-out label kind."""
+    """Structures for the next phase, and the fan-out label kind.
+
+    ``branch_suffixes`` aligns with ``molecules`` for a handoff that has
+    more than one IRC or QRC direction. It is empty otherwise, including
+    a single direction.
+    """
 
     molecules: tuple[Molecule, ...]
     label_kind: str | None = None
     sources: tuple[tuple[str, str] | None, ...] = ()
+    branch_suffixes: tuple[str, ...] = ()
 
 
 class _ChainGroupPassthrough(Job):
@@ -417,9 +452,12 @@ class ChainHandoffResolver:
         completed CREST job hands off ``crest_best.xyz`` when ``-nc`` is
         1, and ``crest_conformers.xyz`` otherwise. A
         completed Gaussian IRC job contributes its directional endpoint
-        jobs, one per log. Gaussian, ORCA, and xTB jobs also pass their
-        output file, so the next step reads the last structure from it.
-        A thermochemistry step passes that same log or out file on.
+        jobs, one per log. When those jobs cover more than one direction,
+        ``branch_suffixes`` names each one and ``label_kind`` stays unset.
+        One direction leaves both unset. Gaussian, ORCA, and xTB jobs
+        also pass their output file, so the next step reads the last
+        structure from it. A thermochemistry step passes that same log
+        or out file on.
         """
         if index == 0:
             if isinstance(initial_molecule, Molecule):
@@ -486,7 +524,8 @@ class ChainHandoffResolver:
         molecules = []
         sources = []
         file_indices = []
-        for job in self._expand_handoff_jobs(jobs):
+        expanded = list(self._expand_handoff_jobs(jobs))
+        for job in expanded:
             molecule = self.molecule_from_job(job)
             if molecule is None:
                 return None
@@ -502,6 +541,13 @@ class ChainHandoffResolver:
                 sources.append((job.filename, "-1"))
             else:
                 sources.append(None)
+        branch_suffixes = _directional_suffixes(expanded)
+        if branch_suffixes:
+            return HandoffResult(
+                molecules=tuple(molecules),
+                sources=tuple(sources),
+                branch_suffixes=branch_suffixes,
+            )
         use_file_index = (
             len(molecules) > 1
             and None not in file_indices
@@ -909,11 +955,27 @@ def _custom_step_piece(stem, labels):
     return stripped
 
 
-def _child_label(chain_label, index, step, ordinal, count, kind):
+def _child_label(chain_label, index, step, ordinal, count, kind, branch=None):
+    """Child label, with a fan-out suffix when there is more than one.
+
+    ``branch`` is a direction token such as ``ircf``. Other fan-outs
+    append ``kind`` and ``ordinal``, such as ``c1`` or ``idx2``.
+    """
     base = f"{chain_label}_{index:02d}_{_step_slug(step)}"
+    if count > 1 and branch:
+        return f"{base}_{branch}"
     if count > 1 and kind:
         return f"{base}_{kind}{ordinal}"
     return base
+
+
+def _fanout_suffix(handoff, position, label_ordinal):
+    """Underscore suffix for one child in a multi-structure handoff."""
+    if handoff.branch_suffixes:
+        return f"_{handoff.branch_suffixes[position - 1]}"
+    if handoff.label_kind:
+        return f"_{handoff.label_kind}{label_ordinal}"
+    return ""
 
 
 def _handoff_child_label(chain_label, index, step, molecule, ordinal, handoff):
@@ -924,6 +986,9 @@ def _handoff_child_label(chain_label, index, step, molecule, ordinal, handoff):
         and molecule.structure_index_in_file is not None
     ):
         label_ordinal = molecule.structure_index_in_file
+    branch = None
+    if handoff.branch_suffixes:
+        branch = handoff.branch_suffixes[ordinal - 1]
     child_label = _child_label(
         chain_label,
         index,
@@ -931,6 +996,7 @@ def _handoff_child_label(chain_label, index, step, molecule, ordinal, handoff):
         label_ordinal,
         len(handoff.molecules),
         handoff.label_kind,
+        branch,
     )
     return label_ordinal, child_label
 
@@ -1230,9 +1296,10 @@ class ChainPipelineBuilder:
             else:
                 filename, structure_index = source
             argv_step = step
+            fanout_suffix = _fanout_suffix(handoff, ordinal, label_ordinal)
             if (
                 count > 1
-                and handoff.label_kind
+                and fanout_suffix
                 and (
                     _argv_has_option(step.extra_option_tokens, "-l", "--label")
                     or any(
@@ -1245,7 +1312,7 @@ class ChainPipelineBuilder:
                     step,
                     extra_option_tokens=_with_fanout_label(
                         step.extra_option_tokens,
-                        f"_{handoff.label_kind}{label_ordinal}",
+                        fanout_suffix,
                     ),
                 )
             if index == 0:
@@ -1309,20 +1376,17 @@ class ChainPipelineBuilder:
             label_ordinal, child_label = _handoff_child_label(
                 self.context.label, index, step, molecule, ordinal, handoff
             )
+            fanout_suffix = _fanout_suffix(handoff, ordinal, label_ordinal)
             if user_label:
                 child_label = user_label
-                if count > 1 and handoff.label_kind:
-                    child_label = (
-                        f"{user_label}_{handoff.label_kind}{label_ordinal}"
-                    )
+                if count > 1 and fanout_suffix:
+                    child_label = f"{user_label}{fanout_suffix}"
             elif append_label:
                 child_label = f"{child_label}_{append_label}"
             job_settings = settings.copy()
-            if count > 1 and job_settings.outputfile and handoff.label_kind:
+            if count > 1 and job_settings.outputfile and fanout_suffix:
                 root, ext = os.path.splitext(job_settings.outputfile)
-                job_settings.outputfile = (
-                    f"{root}_{handoff.label_kind}{label_ordinal}{ext}"
-                )
+                job_settings.outputfile = f"{root}{fanout_suffix}{ext}"
             job = ThermochemistryJob(
                 filename=filename,
                 molecule=molecule,
@@ -1477,9 +1541,13 @@ def build_chain_job(
     ``crest_conformers.xyz``. ``gaussian:crest`` and ``grouper`` read that
     same file. The step after Gaussian crest receives that job's
     lowest-energy optimized conformer. The step after Gaussian IRC
-    receives one structure from each directional log. A thermochemistry
-    step reads the previous Gaussian, ORCA, or xTB ``.log`` or ``.out``
-    and does not use a chain project alias. ``-T`` is required.
+    receives one structure from each directional log. Two directions
+    label those children with ``_ircf`` and ``_ircr`` (QRC uses
+    ``_qrcf`` and ``_qrcr``), including a step ``-l`` and a
+    thermochemistry output file. One direction adds no suffix.
+    A thermochemistry step reads the previous Gaussian, ORCA, or xTB
+    ``.log`` or ``.out`` and does not use a chain project alias. ``-T``
+    is required.
     ``charge`` and ``multiplicity`` (otherwise taken from each starting
     structure) are passed only to the first program command. One starting
     structure is stored on the chain job. More than one starting structure

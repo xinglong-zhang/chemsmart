@@ -22,6 +22,7 @@ from chemsmart.jobs.crest.job import CRESTJob
 from chemsmart.jobs.crest.settings import CRESTJobSettings
 from chemsmart.jobs.gaussian.crest import GaussianCrestJob
 from chemsmart.jobs.gaussian.irc import GaussianIRCJob
+from chemsmart.jobs.gaussian.job import GaussianGeneralJob
 from chemsmart.jobs.gaussian.link import GaussianLinkJob
 from chemsmart.jobs.gaussian.opt import GaussianOptJob
 from chemsmart.jobs.gaussian.qrc import GaussianQRCJob
@@ -123,6 +124,51 @@ class DummySPJob(Job):
 
 
 class _FinishedOpt(GaussianOptJob):
+    def is_complete(self):
+        return True
+
+    def optimized_structure(self):
+        return self.molecule
+
+
+class _CompleteGaussian(GaussianGeneralJob):
+    def __init__(self, label, molecule, jobtype):
+        settings = GaussianJobSettings.default()
+        settings.jobtype = jobtype
+        super().__init__(molecule=molecule, settings=settings, label=label)
+
+    def is_complete(self):
+        return True
+
+    def optimized_structure(self):
+        return self.molecule
+
+
+class _CompleteLink(GaussianLinkJob):
+    """Finished link endpoint.
+
+    ``structure_file`` writes an xyz and reports it as ``outputfile`` so
+    a following program step can read the geometry. Otherwise
+    ``outputfile`` stays the ``.log`` path.
+    """
+
+    def __init__(self, label, molecule, jobtype, structure_file=False):
+        super().__init__(
+            molecule=molecule,
+            settings=GaussianLinkJobSettings(jobtype=jobtype),
+            label=label,
+        )
+        self._endpoint_file = None
+        if structure_file:
+            self._endpoint_file = os.path.abspath(f"{label}.xyz")
+            molecule.write_xyz(self._endpoint_file, mode="w")
+
+    @property
+    def outputfile(self):
+        if self._endpoint_file is not None:
+            return self._endpoint_file
+        return super().outputfile
+
     def is_complete(self):
         return True
 
@@ -1382,21 +1428,26 @@ class TestIRCHandoff:
             charge=0,
             multiplicity=1,
         )
+        assert chain.label == "mol_irc_opt"
         forward = _h2(z=0.90)
         reverse = _h2(z=1.20)
         chain.phases[0]._resolved_jobs = [
             self._irc_with_endpoints(
                 monkeypatch,
                 [
-                    DummyHandoffJob("ircf", forward, complete=True),
-                    DummyHandoffJob("ircr", reverse, complete=True),
+                    DummyHandoffJob(
+                        "mol_00_gaussian_ircf", forward, complete=True
+                    ),
+                    DummyHandoffJob(
+                        "mol_00_gaussian_ircr", reverse, complete=True
+                    ),
                 ],
             )
         ]
         children = chain.phases[1].resolve_jobs()
         assert [child.label for child in children] == [
-            "mol_01_gaussian_opt_c1",
-            "mol_01_gaussian_opt_c2",
+            "mol_01_gaussian_opt_ircf",
+            "mol_01_gaussian_opt_ircr",
         ]
         assert np.allclose(children[0].molecule.positions, forward.positions)
         assert np.allclose(children[1].molecule.positions, reverse.positions)
@@ -1420,16 +1471,48 @@ class TestIRCHandoff:
             self._irc_with_endpoints(
                 monkeypatch,
                 [
-                    DummyHandoffJob("ircf", _h2(z=0.90), complete=True),
-                    DummyHandoffJob("ircr", _h2(z=1.20), complete=True),
+                    DummyHandoffJob(
+                        "mol_00_gaussian_ircf", _h2(z=0.90), complete=True
+                    ),
+                    DummyHandoffJob(
+                        "mol_00_gaussian_ircr", _h2(z=1.20), complete=True
+                    ),
                 ],
             )
         ]
         children = chain.phases[1].resolve_jobs()
         assert [child.label for child in children] == [
-            "chosen_c1",
-            "chosen_c2",
+            "chosen_ircf",
+            "chosen_ircr",
         ]
+
+    def test_one_direction_has_no_suffix(
+        self, isolated_config_dir, temporary_working_dir, monkeypatch
+    ):
+        settings = _chain_settings(gaussian="gas_solv")
+        chain = build_chain_job(
+            settings,
+            steps=(
+                ChainStep(program="gaussian", job="irc"),
+                ChainStep(program="gaussian", job="opt"),
+            ),
+            molecules=_h2(),
+            label="mol",
+            charge=0,
+            multiplicity=1,
+        )
+        chain.phases[0]._resolved_jobs = [
+            self._irc_with_endpoints(
+                monkeypatch,
+                [
+                    DummyHandoffJob(
+                        "mol_00_gaussian_ircf", _h2(z=0.90), complete=True
+                    )
+                ],
+            )
+        ]
+        children = chain.phases[1].resolve_jobs()
+        assert [child.label for child in children] == ["mol_01_gaussian_opt"]
 
     def test_missing_endpoint_geometry_waits(
         self, isolated_config_dir, temporary_working_dir, monkeypatch
@@ -1494,15 +1577,19 @@ class TestCompositeHandoff:
             qrc,
             "_prepare_both_qrc_jobs",
             lambda: [
-                DummyHandoffJob("qrcf", forward, complete=True),
-                DummyHandoffJob("qrcr", reverse, complete=True),
+                DummyHandoffJob(
+                    "mol_00_gaussian_qrcf_opt", forward, complete=True
+                ),
+                DummyHandoffJob(
+                    "mol_00_gaussian_qrcr_opt", reverse, complete=True
+                ),
             ],
         )
         chain.phases[0]._resolved_jobs = [qrc]
         children = chain.phases[1].resolve_jobs()
         assert [child.label for child in children] == [
-            "mol_01_gaussian_opt_c1",
-            "mol_01_gaussian_opt_c2",
+            "mol_01_gaussian_opt_qrcf",
+            "mol_01_gaussian_opt_qrcr",
         ]
         assert np.allclose(children[0].molecule.positions, forward.positions)
         assert np.allclose(children[1].molecule.positions, reverse.positions)
@@ -1539,15 +1626,19 @@ class TestCompositeHandoff:
             qrc,
             "_prepare_both_qrc_jobs",
             lambda: [
-                DummyHandoffJob("qrcf", forward, complete=True),
-                DummyHandoffJob("qrcr", reverse, complete=True),
+                DummyHandoffJob(
+                    "mol_00_orca_qrcf_opt", forward, complete=True
+                ),
+                DummyHandoffJob(
+                    "mol_00_orca_qrcr_opt", reverse, complete=True
+                ),
             ],
         )
         chain.phases[0]._resolved_jobs = [qrc]
         children = chain.phases[1].resolve_jobs()
         assert [child.label for child in children] == [
-            "mol_01_orca_opt_c1",
-            "mol_01_orca_opt_c2",
+            "mol_01_orca_opt_qrcf",
+            "mol_01_orca_opt_qrcr",
         ]
         assert np.allclose(children[0].molecule.positions, forward.positions)
         assert np.allclose(children[1].molecule.positions, reverse.positions)
@@ -1568,18 +1659,84 @@ class TestCompositeHandoff:
             link,
             "_get_irc_jobs",
             lambda: [
-                DummyHandoffJob("ircf", forward, complete=True),
-                DummyHandoffJob("ircr", reverse, complete=True),
+                _CompleteLink(
+                    "mol_00_gaussian_link_f",
+                    forward,
+                    "ircf",
+                    structure_file=True,
+                ),
+                _CompleteLink(
+                    "mol_00_gaussian_link_r",
+                    reverse,
+                    "ircr",
+                    structure_file=True,
+                ),
             ],
         )
         chain.phases[0]._resolved_jobs = [link]
         children = chain.phases[1].resolve_jobs()
         assert [child.label for child in children] == [
-            "mol_01_gaussian_opt_c1",
-            "mol_01_gaussian_opt_c2",
+            "mol_01_gaussian_opt_ircf",
+            "mol_01_gaussian_opt_ircr",
         ]
         assert np.allclose(children[0].molecule.positions, forward.positions)
         assert np.allclose(children[1].molecule.positions, reverse.positions)
+
+    def test_thermochemistry_keeps_each_direction(
+        self, isolated_config_dir, temporary_working_dir
+    ):
+        chain = build_chain_job(
+            _chain_settings(gaussian="gas_solv"),
+            steps=(
+                ChainStep(program="gaussian", job="opt"),
+                parse_chain_step(
+                    "thermochemistry: -T 298.15 -l chosen -o thermo.dat"
+                ),
+            ),
+            molecules=_h2(),
+            label="mol",
+            charge=0,
+            multiplicity=1,
+        )
+        assert chain.label == "mol_gaussian_opt_chosen"
+        forward = _h2(z=0.70)
+        reverse = _h2(z=1.30)
+        chain.phases[0]._resolved_jobs = [
+            _CompleteGaussian("mol_00_gaussian_qrcf_opt", forward, "opt"),
+            _CompleteGaussian("mol_00_gaussian_qrcr_opt", reverse, "opt"),
+        ]
+        children = chain.phases[1].resolve_jobs()
+        assert [child.label for child in children] == [
+            "chosen_qrcf",
+            "chosen_qrcr",
+        ]
+        assert [
+            os.path.basename(child.settings.outputfile) for child in children
+        ] == ["thermo_qrcf.dat", "thermo_qrcr.dat"]
+
+        link_chain = build_chain_job(
+            _chain_settings(gaussian="gas_solv"),
+            steps=(
+                ChainStep(program="gaussian", job="opt"),
+                parse_chain_step("thermochemistry: -T 298.15 -o results.dat"),
+            ),
+            molecules=_h2(),
+            label="mol",
+            charge=0,
+            multiplicity=1,
+        )
+        link_chain.phases[0]._resolved_jobs = [
+            _CompleteLink("mol_00_gaussian_link_f", forward, "ircf"),
+            _CompleteLink("mol_00_gaussian_link_r", reverse, "ircr"),
+        ]
+        linked = link_chain.phases[1].resolve_jobs()
+        assert [child.label for child in linked] == [
+            "mol_01_thermochemistry_ircf",
+            "mol_01_thermochemistry_ircr",
+        ]
+        assert [
+            os.path.basename(child.settings.outputfile) for child in linked
+        ] == ["results_ircf.dat", "results_ircr.dat"]
 
 
 class TestOutputFileHandoff:
