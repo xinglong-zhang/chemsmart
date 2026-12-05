@@ -9,6 +9,7 @@ from chemsmart.cli.nciplot import nciplot
 from chemsmart.cli.orca import orca
 from chemsmart.cli.pka import pka
 from chemsmart.cli.pyscf import pyscf
+from chemsmart.cli.sterimol import sterimol
 from chemsmart.cli.thermochemistry import thermochemistry
 from chemsmart.cli.xtb import xtb
 
@@ -23,6 +24,7 @@ subcommands = [
     mol,
     nciplot,
     pyscf,
+    sterimol,
     thermochemistry,
     database,
     iterate,
