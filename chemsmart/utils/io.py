@@ -64,6 +64,20 @@ PROGRAM_INFO = {
         "keywords": ["x T B", "xtb version", "xtb is free software:"],
         "suffixes": [".out"],
     },
+    "pyscf": {
+        # "CHEMSMART PySCF driver" is the second line of the generated
+        # driver script, which PySCF echoes into the log before anything
+        # else. It is listed first because PySCF's own "PySCF version"
+        # banner is printed *after* that echo, and a large molecule can push
+        # it past the 200-line window this detection reads. The native
+        # banners still match a hand-run PySCF log.
+        "keywords": [
+            "CHEMSMART PySCF driver",
+            "PySCF version",
+            "PySCF path",
+        ],
+        "suffixes": [".out"],
+    },
 }
 SUPPORTED_PROGRAMS = set(PROGRAM_INFO.keys())
 ALL_SUFFIXES = tuple(
@@ -410,6 +424,10 @@ def get_program_type_from_file(filepath):
         str: Program name ("gaussian", "orca", "xtb", "crest") or "unknown"
              if the format cannot be detected.
     """
+    # A binary results file has no text to scan. Only PySCF jobs write one.
+    if str(filepath).lower().endswith(".h5"):
+        return "pyscf"
+
     max_lines = 200
     try:
         with open(filepath, "r", encoding="utf-8") as f:
@@ -462,11 +480,11 @@ def discover_pka_target_companion_outputs(ha_gas_path, program=None):
 
 def check_program_availability_in_chemsmart(program_name):
     """Utility function to check if user-supplied program type is
-    supported in CHEMMART."""
-    if program_name.lower() not in {"gaussian", "orca", "xtb"}:
+    supported in CHEMSMART."""
+    if program_name.lower() not in {"gaussian", "orca", "pyscf", "xtb"}:
         raise ValueError(
             f"Unsupported program '{program_name}' for thermochemistry.\n"
-            f"Please choose one of ['gaussian', 'orca', 'xtb']."
+            f"Please choose one of ['gaussian', 'orca', 'pyscf', 'xtb']."
         )
 
 

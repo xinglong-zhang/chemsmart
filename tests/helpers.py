@@ -31,6 +31,7 @@ from requests.exceptions import HTTPError as RequestsHTTPError
 from chemsmart.cli.gaussian.gaussian import gaussian
 from chemsmart.cli.job import click_folder_options
 from chemsmart.cli.nciplot.nciplot import nciplot
+from chemsmart.cli.pyscf import pyscf
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
 from chemsmart.cli.thermochemistry.thermochemistry import thermochemistry
@@ -40,6 +41,8 @@ from chemsmart.io.mecp import (
     SeamAnalysis,
 )
 from chemsmart.io.molecules.structure import Molecule
+from chemsmart.io.pyscf.driver import write_pyscf_h5
+from chemsmart.io.pyscf.output import PySCFH5File, PySCFOutput
 from chemsmart.jobs.crest.settings import CRESTJobSettings
 from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
 from chemsmart.jobs.gaussian.settings import (
@@ -49,6 +52,7 @@ from chemsmart.jobs.gaussian.settings import (
 from chemsmart.jobs.grouper.base import MatrixGrouper, MoleculeGrouper
 from chemsmart.jobs.job import Job
 from chemsmart.jobs.orca.settings import ORCAMECPJobSettings
+from chemsmart.jobs.pyscf.settings import PySCFJobSettings
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.jobs.xtb.settings import XTBJobSettings
 from chemsmart.settings.gaussian import GaussianProjectSettings
@@ -634,6 +638,29 @@ def run_gaussian_and_capture_settings(
             captured_settings = mock_job_cls.call_args[1].get("settings")
 
     return result, captured_settings
+
+
+def run_pyscf_and_capture_settings(cli_args, jobtype="sp", num_gpus=0):
+    """Run the pyscf CLI with a patched job class and capture its settings."""
+    job_class_paths = {
+        "sp": "chemsmart.jobs.pyscf.singlepoint.PySCFSinglePointJob",
+        "opt": "chemsmart.jobs.pyscf.opt.PySCFOptJob",
+        "hess": "chemsmart.jobs.pyscf.hess.PySCFHessJob",
+        "ts": "chemsmart.jobs.pyscf.ts.PySCFTSJob",
+        "irc": "chemsmart.jobs.pyscf.irc.PySCFIRCJob",
+    }
+    with patch(job_class_paths[jobtype]) as job_cls:
+        job_cls.return_value = MagicMock()
+        result = CliRunner().invoke(
+            pyscf,
+            cli_args,
+            obj={"jobrunner": MagicMock(num_gpus=num_gpus)},
+            catch_exceptions=False,
+        )
+    settings = None
+    if job_cls.call_args is not None:
+        settings = job_cls.call_args.kwargs.get("settings")
+    return result, settings
 
 
 def run_gaussian_qmmm_callback(**ctx_obj_overrides):
@@ -1741,6 +1768,223 @@ def assert_runner_was_configured(job, options):
     assert not set(options) & set(job.kwargs)
 
 
+def copy_pyscf_output(source_folder, destination):
+    """Copy a committed PySCF output, returning the path of its log."""
+    os.makedirs(destination)
+    label = os.path.basename(source_folder)
+    for suffix in (".out", ".h5"):
+        shutil.copy(
+            os.path.join(source_folder, label + suffix),
+            os.path.join(destination, "calc" + suffix),
+        )
+    return os.path.join(destination, "calc.out")
+
+
+def replace_pyscf_spec_field(logfile, field, value):
+    """Change one applied setting of a copied PySCF result.
+
+    The file is read and rewritten with the driver's own HDF5 functions, so
+    the new value is stored exactly as a real run would store it.
+    """
+    resultsfile = os.path.splitext(logfile)[0] + ".h5"
+    stored = PySCFH5File(resultsfile)
+    write_pyscf_h5(
+        resultsfile,
+        spec={**stored.spec, field: value},
+        provenance=stored.provenance,
+        status=stored.status,
+        results=stored.results,
+    )
+
+
+def changed_value(value):
+    """Return a value of the same kind as ``value`` that differs from it."""
+    if value is None:
+        return 1
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, (int, float)):
+        return value + 1
+    if isinstance(value, str):
+        return value + "_changed"
+    return [changed_value(value[0]), *value[1:]]
+
+
+def read_pyscf_output_folder(folder):
+    """Return a PySCFOutput for the run stored in ``folder``."""
+    label = os.path.basename(folder)
+    logfile = os.path.join(folder, f"{label}.out")
+    assert os.path.exists(logfile)
+    assert os.path.exists(os.path.join(folder, f"{label}.h5"))
+    return PySCFOutput(logfile)
+
+
+def make_pyscf_casscf_settings(active_space, **overrides):
+    """Return CASSCF/cc-pVDZ single-point settings for an active space."""
+    settings = {
+        "ab_initio": "casscf",
+        "basis": "cc-pvdz",
+        "density_fit": False,
+        "jobtype": "sp",
+        "multiplicity": 1,
+        "active_space": active_space,
+    }
+    return PySCFJobSettings(**{**settings, **overrides})
+
+
+def make_pyscf_settings(jobtype, **overrides):
+    """Return valid B3LYP/def2-SVP singlet settings, with any overrides."""
+    settings = {
+        "functional": "b3lyp",
+        "basis": "def2-svp",
+        "charge": 0,
+        "multiplicity": 1,
+        "jobtype": jobtype,
+    }
+    return PySCFJobSettings(**{**settings, **overrides})
+
+
+def run_pyscf_ccpvdz_sp(
+    run_pyscf_driver, symbols, positions, multiplicity, **method
+):
+    """Run an exact-integral cc-pVDZ single point through the PySCF driver."""
+    from chemsmart.jobs.pyscf.singlepoint import PySCFSinglePointJob
+
+    molecule = Molecule(
+        symbols=symbols,
+        positions=np.array(positions, dtype=float),
+        charge=0,
+        multiplicity=multiplicity,
+    )
+    return run_pyscf_driver(
+        PySCFSinglePointJob,
+        molecule,
+        "sp",
+        basis="cc-pvdz",
+        density_fit=False,
+        scf_tol=1e-10,
+        multiplicity=multiplicity,
+        **method,
+    )[1]
+
+
+def run_pyscf_active_space_sp(
+    run_pyscf_driver,
+    atom,
+    active_space,
+    method="casscf",
+    multiplicity=1,
+    label=None,
+):
+    """Run a cc-pVDZ CASCI or CASSCF single point for a PySCF atom string."""
+    from pyscf import gto
+
+    from chemsmart.jobs.pyscf.singlepoint import PySCFSinglePointJob
+
+    mol = gto.M(atom=atom, unit="Angstrom")
+    molecule = Molecule(
+        symbols=[mol.atom_symbol(i) for i in range(mol.natm)],
+        positions=mol.atom_coords(unit="Angstrom"),
+        charge=0,
+        multiplicity=multiplicity,
+    )
+    return run_pyscf_driver(
+        PySCFSinglePointJob,
+        molecule,
+        "sp",
+        label=label,
+        ab_initio=method,
+        basis="cc-pvdz",
+        density_fit=False,
+        scf_tol=1e-10,
+        multiplicity=multiplicity,
+        active_space=active_space,
+    )[1]
+
+
+def missing_distribution(name):
+    """Stand in for ``importlib.metadata.version`` when nothing is installed."""
+    from importlib import metadata
+
+    raise metadata.PackageNotFoundError(name)
+
+
+def make_pyscf_results_payload():
+    """Return a representative B2 payload with exact numeric arrays."""
+    spec = {
+        "label": "water_hess",
+        "program": "pyscf",
+        "jobtype": "hess",
+        "engine": "cpu",
+        "xc": "b3lyp",
+        "method": "b3lyp",
+        "basis": "def2-svp",
+        "charge": 0,
+        "spin": 0,
+        "multiplicity": 1,
+        "solvent_model": "smd",
+        "solvent_id": "water",
+        "density_fit": True,
+        "aux_basis": "def2-universal-jkfit",
+        "defgrid": "defgrid3",
+        "scf_tol": 1.0e-9,
+        "opt_solver": "geometric",
+        "opt_maxsteps": 100,
+        "stages": ["scf", "hess"],
+        "symbols": ["O", "H", "H"],
+        "settings_digest": "settings-sha256",
+    }
+    provenance = {
+        "pyscf_version": "2.14.0",
+        "gpu4pyscf_version": None,
+        "libxc_version": "7.0.0",
+        "chemsmart_version": "3.1.4",
+        "numpy_version": "1.26.4",
+        "h5py_version": "3.16.0",
+        "python_version": "3.10.20",
+        "interpreter": "/opt/compute/bin/python",
+        "host": "compute-node",
+        "engine": "cpu",
+        "num_threads": 2,
+        "cuda_visible_devices": "",
+        "started_at": "2026-08-02T12:00:00+0000",
+        "ended_at": "2026-08-02T12:00:02+0000",
+        "wall_seconds": 2.0,
+        "core_seconds": 4.0,
+        "settings_digest": "settings-sha256",
+        "project_yaml_digest": "project-sha256",
+    }
+    status = {
+        "normal_termination": True,
+        "stages": {
+            "scf": {"converged": True, "iterations": 7},
+            "hess": {"converged": True},
+        },
+        "failure": None,
+    }
+    results = {
+        "energies": np.asarray([-76.3], dtype=np.float64),
+        "positions": np.asarray(
+            [[0.0, 0.0, 0.0], [0.7, 0.5, 0.0], [-0.7, 0.5, 0.0]],
+            dtype=np.float64,
+        ),
+        "forces": np.asarray(
+            [[0.0, 0.0, 0.0], [1.0e-5, 0.0, 0.0], [-1.0e-5, 0.0, 0.0]],
+            dtype=np.float64,
+        ),
+        "mo_energy": np.asarray([-0.5, 0.1], dtype=np.float64),
+        "mo_occ": np.asarray([2.0, 0.0], dtype=np.float64),
+        "vibrational_frequencies": np.asarray(
+            [1600.0, 3900.0, 4010.0], dtype=np.float64
+        ),
+        "normal_modes": np.arange(27, dtype=np.float64).reshape(3, 3, 3),
+        "mulliken_charges": np.asarray([-0.3, 0.15, 0.15], dtype=np.float64),
+        "dipole_moment": np.asarray([0.0, 1.8, 0.0], dtype=np.float64),
+        "point_group": "C2v",
+    }
+    return spec, provenance, status, results
+
+
 def submit_for_test(server_yaml_file, *args):
     """Run ``chemsmart sub --test`` with ``args``, writing scripts only."""
     return CliRunner().invoke(
@@ -1853,6 +2097,110 @@ def rdkit_embed_and_optimize(smiles, seed=1):
     AllChem.EmbedMolecule(mol, params)
     AllChem.UFFOptimizeMolecule(mol)
     return mol
+
+
+def interatomic_distances(molecule):
+    """Return every interatomic distance of a Molecule, in atom-pair order.
+
+    Invariant to rotation and translation, so structures from different
+    programs compare without alignment.
+    """
+    rows, columns = np.triu_indices(molecule.num_atoms, k=1)
+    return molecule.distance_matrix[rows, columns]
+
+
+def path_end_deviation(path, reference_path):
+    """Return the largest distance deviation between two paths' ends.
+
+    The ends are compared as an unordered pair: which branch an IRC calls
+    forward is the sign an eigensolver gave the imaginary mode.
+    """
+    ends = [interatomic_distances(path[i]) for i in (0, -1)]
+    references = [interatomic_distances(reference_path[i]) for i in (0, -1)]
+    straight = max(
+        np.abs(ends[0] - references[0]).max(),
+        np.abs(ends[1] - references[1]).max(),
+    )
+    crossed = max(
+        np.abs(ends[0] - references[1]).max(),
+        np.abs(ends[1] - references[0]).max(),
+    )
+    return min(straight, crossed)
+
+
+def orca_structures(directory, name, index="-1"):
+    """Return the structure ORCA wrote to ``name`` (``index=":"``: all)."""
+    return Molecule.from_filepath(
+        os.path.join(directory, name),
+        index=index,
+        return_list=index == ":",
+    )
+
+
+def orca_saddle_frequencies(orca_output):
+    """Return the modes ORCA's Freq printed at its optimised HCN saddle.
+
+    An OptTS + Freq output holds two frequency blocks, the initial
+    Hessian's at the guess and the final one; ORCAOutput returns both, so
+    the last three (3N - 6 for bent HCN) are the saddle's.
+    """
+    assert orca_output.normal_termination
+    modes = orca_output.vibrational_frequencies[-3:]
+    assert modes[0] < 0 < modes[1]
+    return modes
+
+
+def pyscf_hartree_fock(atom, basis, spin=0):
+    """Return a converged RHF (closed shell) or ROHF reference.
+
+    Built with PySCF directly, outside CHEMSMART, as an independent
+    reference for the driver's results.
+    """
+    from pyscf import gto
+    from pyscf.scf import hf, rohf
+
+    mol = gto.M(atom=atom, basis=basis, spin=spin, verbose=0)
+    reference = rohf.ROHF if spin else hf.RHF
+    return reference(mol).run(conv_tol=1e-10)
+
+
+def pyscf_rhf_minimum(symbols, positions, basis):
+    """Return the energy and distances of an RHF minimum found by geomeTRIC.
+
+    Optimised with PySCF's own geomeTRIC interface, outside CHEMSMART.
+    """
+    from pyscf import gto
+    from pyscf.geomopt import geometric_solver
+    from pyscf.scf import hf
+
+    mol = gto.M(atom=list(zip(symbols, positions)), basis=basis, verbose=0)
+    mf = hf.RHF(mol)
+    mf.conv_tol = 1e-10
+    converged, optimised = geometric_solver.kernel(mf, maxsteps=100)
+    assert converged
+    energy = hf.RHF(optimised).run(conv_tol=1e-10).e_tot
+    minimum = Molecule(
+        symbols=list(symbols),
+        positions=optimised.atom_coords(unit="Angstrom"),
+    )
+    return energy, interatomic_distances(minimum)
+
+
+def nevpt2_in_final_orbitals(reference, mc, nroots, ss=None):
+    """Return SC-NEVPT2 per root on a CASCI in a CASSCF's final orbitals.
+
+    The CI vectors are converged to 1e-12: NEVPT2 is not variational in
+    them.
+    """
+    from pyscf import mcscf, mrpt
+
+    casci = mcscf.CASCI(reference, mc.ncas, mc.nelecas)
+    if ss is not None:
+        casci.fix_spin_(ss=ss)
+    casci.fcisolver.nroots = nroots
+    casci.fcisolver.conv_tol = 1e-12
+    casci.kernel(mc.mo_coeff)
+    return [mrpt.NEVPT(casci, root=i).kernel() for i in range(nroots)]
 
 
 def make_frequency_analysis(frequencies, **overrides):

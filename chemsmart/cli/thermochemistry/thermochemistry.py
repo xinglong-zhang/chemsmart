@@ -223,7 +223,7 @@ def thermochemistry(
     jobs using the chemsmart framework.
 
     This command allows you to compute thermochemistry for Gaussian, ORCA,
-    or xTB output files.
+    PySCF or xTB output files.
 
     Examples:
     `chemsmart run thermochemistry -f udc3_mCF3_monomer_c9.log
@@ -381,6 +381,7 @@ def thermochemistry(
             supported_program = get_program_type_from_file(file) in {
                 "gaussian",
                 "orca",
+                "pyscf",
                 "xtb",
             }
             if (
@@ -389,7 +390,8 @@ def thermochemistry(
             ):
                 raise ValueError(
                     f"Unsupported output file type for '{file}'. Use Gaussian, "
-                    "ORCA, xTB, or CHEMSMART MECP projected-frequency output files."
+                    "ORCA, PySCF, xTB, or CHEMSMART MECP projected-frequency "
+                    "output files."
                 )
             job = ThermochemistryJob.from_filename(
                 filename=file,

@@ -69,6 +69,18 @@ computational chemistry software.
 
 .. toctree::
    :maxdepth: 2
+   :caption: PySCF Jobs
+
+   pyscf-cli-options
+   pyscf-structure-optimization
+   pyscf-transition-state
+   pyscf-electronic-structure
+   pyscf-frequency-calculations
+   pyscf-gpu-acceleration
+   pyscf-results
+
+.. toctree::
+   :maxdepth: 2
    :caption: xTB Jobs
 
    xtb-cli-options
