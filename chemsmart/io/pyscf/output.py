@@ -714,6 +714,16 @@ class PySCFOutput(FileMixin):
             return None
         return self.all_structures[-1]
 
+    @property
+    def last_structure(self):
+        """Return the final stored structure."""
+        return self.all_structures[-1]
+
+    @property
+    def molecule(self):
+        """Alias for the last molecular structure."""
+        return self.last_structure
+
     def get_molecule(self, index="-1", return_list=False):
         """Return the stored structures selected by a 1-based index."""
         selector = parse_index_specification(str(index))
