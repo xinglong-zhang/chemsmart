@@ -33,6 +33,7 @@ from chemsmart.utils.cluster import (
     is_pubchem_network_available,
 )
 from chemsmart.utils.utils import cmp_with_ignore
+from tests.fixtures.structures import MINIMAL_TEST_CIF_CONTENT
 from tests.helpers import (
     cxsmiles_core,
     load_last_molecule,
@@ -8016,40 +8017,6 @@ class TestPKaAndQMMMEdgeCases:
             qmmm._write_gaussian_coordinates(StringIO())
 
 
-# Minimal valid CIF content shared by the mocked CCDC tests below.
-MINIMAL_TEST_CIF_CONTENT = """data_test
-_chemical_name_common 'test'
-_cell_length_a 5.0
-_cell_length_b 5.0
-_cell_length_c 5.0
-_cell_angle_alpha 90.00
-_cell_angle_beta 90.00
-_cell_angle_gamma 90.00
-_space_group_name_H-M_alt 'P 1'
-
-loop_
-_atom_site_label
-_atom_site_type_symbol
-_atom_site_fract_x
-_atom_site_fract_y
-_atom_site_fract_z
-C1 C 0.0 0.0 0.0
-"""
-
-
-@pytest.fixture()
-def minimal_cif_file():
-    """Write the minimal test CIF content to a temporary file."""
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".cif", delete=False
-    ) as f:
-        f.write(MINIMAL_TEST_CIF_CONTENT)
-        temp_path = f.name
-    yield temp_path
-    if os.path.exists(temp_path):
-        os.unlink(temp_path)
-
-
 class TestCIFFileReading:
     """Tests for reading CIF files.
 
@@ -8081,6 +8048,14 @@ class TestCIFFileReading:
         assert isinstance(mols, list)
         assert len(mols) == 1
         assert mols[0].chemical_formula == "C3H3"
+
+    def test_read_cif_file_int_index(self, benzene_cif_file):
+        """Test CIF file reading with an integer 1-based index."""
+        mol = Molecule.from_cif_file(benzene_cif_file, index=1)
+
+        assert mol is not None
+        assert isinstance(mol, Molecule)
+        assert mol.chemical_formula == "C3H3"
 
     def test_from_filepath_recognizes_cif(self, benzene_cif_file):
         """Test that from_filepath recognizes .cif extension."""

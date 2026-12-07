@@ -123,7 +123,7 @@ class CIFFile(FileMixin):
             return molecules if return_list else molecules[0]
 
         # supplied index is 1-indexed; "-1" selects the last block
-        index = string2index_1based(index)
+        index = string2index_1based(str(index))
         molecule = self._molecule_from_block(blocks[index])
         return [molecule] if return_list else molecule
 
