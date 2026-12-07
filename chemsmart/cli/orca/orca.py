@@ -759,8 +759,6 @@ def orca(
     if append_label is not None:
         if filename:
             label = os.path.splitext(os.path.basename(filename))[0]
-        elif pubchem:
-            label = f"pubchem_{pubchem}"
         elif ccdc:
             label = f"ccdc_{ccdc}"
         if is_chemsmart_db:
@@ -775,8 +773,6 @@ def orca(
     if label is None and append_label is None:
         if filename:
             label = os.path.splitext(os.path.basename(filename))[0]
-        elif pubchem:
-            label = f"pubchem_{pubchem}"
         elif ccdc:
             label = f"ccdc_{ccdc}"
         else:
