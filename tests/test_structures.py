@@ -8137,6 +8137,154 @@ class TestCIFFileReading:
         assert mol.chemical_symbols.count("H") == 3
 
 
+class TestCIFFileEdgeCases:
+    """Edge cases for CIFFile block splitting, row parsing and symbols."""
+
+    MULTI_BLOCK_CIF = (
+        "data_first\n"
+        "loop_\n"
+        "_atom_site_type_symbol\n"
+        "_atom_site_Cartn_x\n"
+        "_atom_site_Cartn_y\n"
+        "_atom_site_Cartn_z\n"
+        "C 0.0 0.0 0.0\n"
+        "data_second\n"
+        "loop_\n"
+        "_atom_site_type_symbol\n"
+        "_atom_site_Cartn_x\n"
+        "_atom_site_Cartn_y\n"
+        "_atom_site_Cartn_z\n"
+        "O 1.0 1.0 1.0\n"
+    )
+
+    def test_multiple_data_blocks_all_and_first(self, tmp_path):
+        """index ':' gives one molecule per block; False gives the first."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "multi.cif"
+        path.write_text(self.MULTI_BLOCK_CIF)
+        cif = CIFFile(path)
+
+        molecules = cif.get_molecules(index=":", return_list=True)
+        assert len(molecules) == 2
+        assert molecules[0].chemical_symbols == ["C"]
+        assert molecules[1].chemical_symbols == ["O"]
+
+        # return_list=False returns the first molecule
+        first = cif.get_molecules(index=":", return_list=False)
+        assert first.chemical_symbols == ["C"]
+        # integer indices are 1-based
+        second = cif.get_molecules(index=2)
+        assert second.chemical_symbols == ["O"]
+
+    def test_fractional_coordinates_without_cell_raise(self, tmp_path):
+        """Fractional coordinates without cell parameters raise ValueError."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "nocell.cif"
+        path.write_text(
+            "data_nocell\n"
+            "loop_\n"
+            "_atom_site_type_symbol\n"
+            "_atom_site_fract_x\n"
+            "_atom_site_fract_y\n"
+            "_atom_site_fract_z\n"
+            "C 0.0 0.0 0.0\n"
+        )
+        with pytest.raises(ValueError, match="no unit cell parameters"):
+            CIFFile(path).molecule
+
+    def test_loop_without_coordinates_raises(self, tmp_path):
+        """An atom loop without coordinate columns raises ValueError."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "nocoords.cif"
+        path.write_text(
+            "data_nocoords\n"
+            "loop_\n"
+            "_atom_site_label\n"
+            "_atom_site_type_symbol\n"
+            "C1 C\n"
+        )
+        with pytest.raises(ValueError, match="No atomic coordinates"):
+            CIFFile(path).molecule
+
+    def test_non_loop_atom_site_key_still_requires_loop(self, tmp_path):
+        """A block with _atom_site keys outside a loop has no coordinates."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "noloop.cif"
+        path.write_text(
+            "data_noloop\n" "_atom_site_type_symbol C\n" "_cell_length_a 5.0\n"
+        )
+        with pytest.raises(ValueError, match="No atomic coordinates"):
+            CIFFile(path).molecule
+
+    def test_unparseable_symbol_rows_are_skipped(self, tmp_path):
+        """Rows whose symbol cannot be parsed are skipped silently."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "unknown.cif"
+        path.write_text(
+            "data_unknown\n"
+            "loop_\n"
+            "_atom_site_type_symbol\n"
+            "_atom_site_Cartn_x\n"
+            "_atom_site_Cartn_y\n"
+            "_atom_site_Cartn_z\n"
+            "? 0.0 0.0 0.0\n"
+            "Cl 1.0 1.0 1.0\n"
+        )
+        molecule = CIFFile(path).molecule
+        assert molecule.chemical_symbols == ["Cl"]
+
+    def test_invalid_numeric_token_raises(self, tmp_path):
+        """A non-numeric coordinate raises ValueError."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "badnum.cif"
+        path.write_text(
+            "data_badnum\n"
+            "loop_\n"
+            "_atom_site_type_symbol\n"
+            "_atom_site_Cartn_x\n"
+            "_atom_site_Cartn_y\n"
+            "_atom_site_Cartn_z\n"
+            "C abc 0.0 0.0\n"
+        )
+        with pytest.raises(ValueError, match="Invalid numeric value"):
+            CIFFile(path).molecule
+
+    def test_invalid_cell_parameter_makes_cell_unavailable(self, tmp_path):
+        """An unparseable cell parameter discards the cell; Cartesian
+        coordinates are unaffected."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "badcell.cif"
+        path.write_text(
+            "data_badcell\n"
+            "_cell_length_a abc\n"
+            "loop_\n"
+            "_atom_site_type_symbol\n"
+            "_atom_site_Cartn_x\n"
+            "_atom_site_Cartn_y\n"
+            "_atom_site_Cartn_z\n"
+            "C 0.0 0.0 0.0\n"
+        )
+        molecule = CIFFile(path).molecule
+        assert molecule.chemical_symbols == ["C"]
+
+    def test_clean_element_symbol_edge_cases(self):
+        """None/non-letter symbols give None; two-letter symbols are kept."""
+        from chemsmart.io.file import CIFFile
+
+        assert CIFFile._clean_element_symbol(None) is None
+        assert CIFFile._clean_element_symbol("123") is None
+        assert CIFFile._clean_element_symbol("Fe3+") == "Fe"
+        assert CIFFile._clean_element_symbol("Cl1") == "Cl"
+        assert CIFFile._clean_element_symbol("C") == "C"
+
+
 class TestCCDCIntegration:
     """Tests for CCDC database integration."""
 
@@ -8436,6 +8584,423 @@ class TestCCDCIntegration:
                     reader
                 )
         assert get.call_count == 3
+
+    def test_configure_csd_environment_skips_none_values(self, monkeypatch):
+        """None values in the CCDC mapping are skipped, not exported."""
+        from chemsmart.io.molecules.ccdc import configure_csd_environment
+
+        monkeypatch.delenv("CHEMSMART_CSD_TEST_NONE", raising=False)
+        env = configure_csd_environment(
+            envars={"CHEMSMART_CSD_TEST_NONE": None}
+        )
+        assert env == {}
+        assert "CHEMSMART_CSD_TEST_NONE" not in os.environ
+
+    def test_csd_api_available_licence_failure(self, monkeypatch):
+        """An installed but unlicensed ccdc package returns False."""
+        import builtins
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.configure_csd_environment",
+            lambda *args, **kwargs: {},
+        )
+        monkeypatch.delitem(sys.modules, "ccdc", raising=False)
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "ccdc":
+                raise RuntimeError("CSD licence not activated")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        assert CCDCReader.csd_api_available() is False
+
+    def test_csd_api_available_success(self, monkeypatch):
+        """An installed and licensed ccdc package returns True."""
+        import types
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.configure_csd_environment",
+            lambda *args, **kwargs: {},
+        )
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        assert CCDCReader.csd_api_available() is True
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_get_molecule_via_csd_api(self, mock_available):
+        """The CSD route returns the discrete molecule of the entry."""
+        molecule = MagicMock(name="csd_molecule")
+        entry = MagicMock(name="csd_entry")
+        reader = CCDCReader(725244)
+        with (
+            patch.object(
+                reader, "_search_csd_entries", return_value=[entry]
+            ) as search,
+            patch.object(
+                reader, "_molecule_from_csd_entry", return_value=molecule
+            ) as build,
+        ):
+            assert reader.get_molecule() is molecule
+        search.assert_called_once_with()
+        build.assert_called_once_with(entry)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_fetch_cif_uses_cached_csd_file(self, mock_available, tmp_path):
+        """A cached CSD-exported CIF is reused without re-exporting."""
+        cache_dir = tmp_path / "cache"
+        cache_dir.mkdir()
+        reader = CCDCReader(725244, cache_dir=cache_dir)
+        reader._csd_cached_file.write_text("cached")
+        with patch.object(reader, "_export_cif_via_csd_api") as export:
+            assert reader.fetch_cif() == str(reader._csd_cached_file)
+            export.assert_not_called()
+
+    def test_search_csd_entries_returns_entries(self, monkeypatch):
+        """CSD hits are returned as entry objects."""
+        import types
+
+        hit = MagicMock()
+        searcher = MagicMock()
+        searcher.search.return_value = [hit]
+        csd_search = types.ModuleType("ccdc.search")
+        csd_search.TextNumericSearch = MagicMock(return_value=searcher)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.search", csd_search)
+
+        reader = CCDCReader(725244)
+        assert reader._search_csd_entries() == [hit.entry]
+        searcher.add_ccdc_number.assert_called_once_with(725244)
+
+    def test_search_csd_entries_no_hits(self, monkeypatch):
+        """No CSD hits raise a clear ValueError."""
+        import types
+
+        searcher = MagicMock()
+        searcher.search.return_value = []
+        csd_search = types.ModuleType("ccdc.search")
+        csd_search.TextNumericSearch = MagicMock(return_value=searcher)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.search", csd_search)
+
+        with pytest.raises(ValueError, match="No structure found"):
+            CCDCReader(725244)._search_csd_entries()
+
+    def test_search_csd_entries_multiple_hits_uses_first(self, monkeypatch):
+        """Multiple CSD hits are logged and the first entry is used."""
+        import types
+
+        hits = [MagicMock(), MagicMock()]
+        searcher = MagicMock()
+        searcher.search.return_value = hits
+        csd_search = types.ModuleType("ccdc.search")
+        csd_search.TextNumericSearch = MagicMock(return_value=searcher)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.search", csd_search)
+
+        entries = CCDCReader(725244)._search_csd_entries()
+        assert entries == [hit.entry for hit in hits]
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_cached_local_export_writes_cache_file(
+        self, mock_available, monkeypatch, tmp_path
+    ):
+        """Cached export writes the CIF to the CSD cache path."""
+        import types
+
+        entry = MagicMock()
+        writer = MagicMock()
+        writer.__enter__.return_value = writer
+        csd_io = types.ModuleType("ccdc.io")
+        csd_io.CrystalWriter = MagicMock(return_value=writer)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.io", csd_io)
+        reader = CCDCReader(725244, cache=True, cache_dir=tmp_path / "cache")
+        with patch.object(reader, "_search_csd_entries", return_value=[entry]):
+            path = Path(reader.fetch_cif())
+        assert path == reader._csd_cached_file
+        writer.write.assert_called_once_with(entry.crystal)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_uncached_local_export_cleans_up_on_write_failure(
+        self, mock_available, monkeypatch, tmp_path
+    ):
+        """A failed uncached export removes the temporary CIF file."""
+        import types
+
+        entry = MagicMock()
+        writer = MagicMock()
+        writer.__enter__.return_value = writer
+        writer.write.side_effect = RuntimeError("write failed")
+        csd_io = types.ModuleType("ccdc.io")
+        csd_io.CrystalWriter = MagicMock(return_value=writer)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.io", csd_io)
+
+        created = []
+        real_named_temporary_file = tempfile.NamedTemporaryFile
+
+        def recording_named_temporary_file(*args, **kwargs):
+            handle = real_named_temporary_file(*args, **kwargs)
+            created.append(handle.name)
+            return handle
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.tempfile.NamedTemporaryFile",
+            recording_named_temporary_file,
+        )
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path)
+        with patch.object(reader, "_search_csd_entries", return_value=[entry]):
+            with pytest.raises(RuntimeError, match="write failed"):
+                reader.fetch_cif()
+        assert created and not Path(created[0]).exists()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_cached_local_export_failure_keeps_cache_path(
+        self, mock_available, monkeypatch, tmp_path
+    ):
+        """A failed cached export propagates; the cache path is untouched."""
+        import types
+
+        entry = MagicMock()
+        writer = MagicMock()
+        writer.__enter__.return_value = writer
+        writer.write.side_effect = RuntimeError("write failed")
+        csd_io = types.ModuleType("ccdc.io")
+        csd_io.CrystalWriter = MagicMock(return_value=writer)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.io", csd_io)
+        reader = CCDCReader(725244, cache=True, cache_dir=tmp_path / "cache")
+        with patch.object(reader, "_search_csd_entries", return_value=[entry]):
+            with pytest.raises(RuntimeError, match="write failed"):
+                reader.fetch_cif()
+        assert not reader._csd_cached_file.exists()
+
+    def test_molecule_from_csd_entry_builds_molecule(self):
+        """A discrete molecule is built from the CSD entry atoms."""
+        atom_c = MagicMock(atomic_symbol="C", coordinates=(0.0, 0.0, 0.0))
+        atom_o = MagicMock(atomic_symbol="O", coordinates=(0.0, 0.0, 1.2))
+        entry = MagicMock()
+        entry.molecule.atoms = [atom_c, atom_o]
+
+        molecule = CCDCReader._molecule_from_csd_entry(entry)
+
+        assert molecule.chemical_symbols == ["C", "O"]
+        np.testing.assert_allclose(
+            molecule.positions, [[0.0, 0.0, 0.0], [0.0, 0.0, 1.2]]
+        )
+
+    def test_molecule_from_csd_entry_without_coordinates(self):
+        """Atoms without 3D coordinates raise a clear ValueError."""
+        atom = MagicMock(atomic_symbol="C", coordinates=None)
+        entry = MagicMock()
+        entry.molecule.atoms = [atom]
+
+        with pytest.raises(ValueError, match="no 3D coordinates"):
+            CCDCReader._molecule_from_csd_entry(entry)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_download_empty_response(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """An empty HTTP response raises a clear ValueError."""
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        mock_get.return_value.text = ""
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        # only timeouts are retried; a ValueError propagates immediately
+        with pytest.raises(ValueError, match="Empty response"):
+            reader._download_cif_via_http()
+        assert mock_get.call_count == 1
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_fetch_cif_handles_403(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """HTTP 403 raises an access-denied ValueError."""
+        from requests.exceptions import HTTPError
+        from tenacity import wait_none
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        response = MagicMock()
+        response.status_code = 403
+        response.raise_for_status.side_effect = HTTPError(response=response)
+        mock_get.return_value = response
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        with pytest.raises(ValueError, match="Access denied"):
+            reader._download_cif_via_http.retry_with(wait=wait_none())(reader)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_fetch_cif_other_http_error_reraised(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """Other HTTP errors are logged and re-raised."""
+        from requests.exceptions import HTTPError
+        from tenacity import wait_none
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        response = MagicMock()
+        response.status_code = 500
+        response.raise_for_status.side_effect = HTTPError(response=response)
+        mock_get.return_value = response
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        with pytest.raises(HTTPError):
+            reader._download_cif_via_http.retry_with(wait=wait_none())(reader)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_download_network_error_reraised(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """Network errors are logged and re-raised."""
+        from requests.exceptions import ConnectionError as ReqConnectionError
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        mock_get.side_effect = ReqConnectionError("no network")
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        # only timeouts are retried; network errors propagate immediately
+        with pytest.raises(ReqConnectionError):
+            reader._download_cif_via_http()
+        assert mock_get.call_count == 1
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_download_invalid_cif_content(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """Unparseable CIF content raises a clear ValueError."""
+        from tenacity import wait_none
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        mock_get.return_value.text = "this is not a cif"
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        with pytest.raises(ValueError, match="Invalid CIF data"):
+            reader._download_cif_via_http.retry_with(wait=wait_none())(reader)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_download_uncached_cleans_up_on_write_failure(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """A failed temporary-file write removes the partial file."""
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        mock_get.return_value.text = MINIMAL_TEST_CIF_CONTENT
+
+        created = []
+        call_count = {"n": 0}
+        real_named_temporary_file = tempfile.NamedTemporaryFile
+
+        class FailingWrite:
+            """Fail on the second temp file: the first is the download
+            validator's own scratch file, the second is the download's."""
+
+            def __init__(self, *args, **kwargs):
+                self._handle = real_named_temporary_file(*args, **kwargs)
+                self.name = self._handle.name
+                call_count["n"] += 1
+                self._fail = call_count["n"] > 1
+                if self._fail:
+                    created.append(self.name)
+
+            def write(self, content):
+                if self._fail:
+                    raise OSError("disk full")
+                return self._handle.write(content)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                self._handle.close()
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.tempfile.NamedTemporaryFile",
+            FailingWrite,
+        )
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path)
+        with pytest.raises(OSError, match="disk full"):
+            reader._download_cif_via_http()
+        assert created and not Path(created[0]).exists()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_download_uncached_returns_temporary_file(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """With cache=False the downloaded CIF goes to a temporary file."""
+        from tenacity import wait_none
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        mock_get.return_value.text = MINIMAL_TEST_CIF_CONTENT
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path / "cache")
+        path = Path(
+            reader._download_cif_via_http.retry_with(wait=wait_none())(reader)
+        )
+        try:
+            assert path.is_file()
+            assert path.suffix == ".cif"
+            assert path.read_text() == MINIMAL_TEST_CIF_CONTENT
+            assert not reader.cache_dir.exists()
+        finally:
+            path.unlink()
 
 
 @pytest.mark.skipif(

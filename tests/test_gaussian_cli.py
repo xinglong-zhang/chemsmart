@@ -150,6 +150,76 @@ class TestGaussianCLIPubChemOptCommand:
         )
 
 
+class TestGaussianCLICcdcOptCommand:
+    """CLI tests for the ``-CC/--ccdc`` deposition-number input path."""
+
+    def test_ccdc_only_opt_passes_molecule_to_job(
+        self,
+        gaussian_jobrunner_no_scratch,
+    ):
+        """``--ccdc <deposition> opt`` loads a structure for the job."""
+        ccdc_molecule = MagicMock(name="ccdc_molecule")
+
+        with patch(
+            "chemsmart.io.molecules.structure.Molecule.from_ccdc",
+            return_value=[ccdc_molecule],
+        ) as mock_from_ccdc:
+            result, settings = run_gaussian_and_capture_settings(
+                "chemsmart.jobs.gaussian.opt.GaussianOptJob",
+                [
+                    "-p",
+                    "gas_solv",
+                    "-CC",
+                    "725244",
+                    "-l",
+                    "benzene",
+                    "-c",
+                    "0",
+                    "-m",
+                    "1",
+                    "opt",
+                ],
+                make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+            )
+
+        assert result.exit_code == 0, result.output
+        mock_from_ccdc.assert_called_once_with(
+            deposition_number="725244", return_list=True
+        )
+        assert settings is not None, "GaussianOptJob was never instantiated"
+
+    def test_ccdc_default_label_uses_ccdc_prefix(
+        self,
+        gaussian_jobrunner_no_scratch,
+    ):
+        """A CCDC-only job without ``-l/-a`` gets a ``ccdc_`` label."""
+        ccdc_molecule = MagicMock(name="ccdc_molecule")
+        mock = MagicMock(name="mock")
+        with patch(
+            "chemsmart.io.molecules.structure.Molecule.from_ccdc",
+            return_value=[ccdc_molecule],
+        ):
+            result, _ = run_gaussian_and_capture_settings(
+                "chemsmart.jobs.gaussian.opt.GaussianOptJob",
+                [
+                    "-p",
+                    "gas_solv",
+                    "-CC",
+                    "725244",
+                    "-c",
+                    "0",
+                    "-m",
+                    "1",
+                    "opt",
+                ],
+                make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+                job_cls=mock,
+            )
+
+        assert result.exit_code == 0, result.output
+        assert mock.call_args.kwargs["label"] == "ccdc_725244_opt"
+
+
 class TestGaussianCLIOptCommand:
     """CLI tests for the ``opt`` subcommand's freeze-atoms and
     multi-molecule (index-selected) job-creation branches."""
