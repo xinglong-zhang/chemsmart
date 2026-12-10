@@ -8027,6 +8027,42 @@ class TestCIFFileReading:
     molecule (C3H3, 6 atoms), not a discrete molecule.
     """
 
+    @pytest.mark.parametrize("separator", ["\n", "# atom comment\n"])
+    def test_atom_loop_ignores_blank_lines_and_comments(
+        self, benzene_cif_file, tmp_path, separator
+    ):
+        source = Path(benzene_cif_file).read_text()
+        from chemsmart.io.file import CIFFile
+
+        lines = source.splitlines(keepends=True)
+        headers_end = next(
+            i
+            for i, line in enumerate(lines)
+            if line.strip().lower().startswith("_atom_site_")
+        )
+        while lines[headers_end].strip().startswith("_"):
+            headers_end += 1
+        lines.insert(headers_end + 1, separator)
+        path = tmp_path / "separated.cif"
+        path.write_text("".join(lines))
+        original = CIFFile(benzene_cif_file).molecule
+        result = CIFFile(path).molecule
+        assert result.chemical_symbols == original.chemical_symbols
+        np.testing.assert_allclose(result.positions, original.positions)
+
+    def test_cartesian_atom_site_headers(self, tmp_path):
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "cartesian.cif"
+        path.write_text(
+            "data_cartesian\nloop_\n_atom_site_type_symbol\n"
+            "_atom_site_Cartn_x\n_atom_site_Cartn_y\n_atom_site_Cartn_z\n"
+            "C 1.0 2.0 3.0\nO 4.0 5.0 6.0\n"
+        )
+        molecule = CIFFile(path).molecule
+        assert molecule.chemical_symbols == ["C", "O"]
+        np.testing.assert_allclose(molecule.positions, [[1, 2, 3], [4, 5, 6]])
+
     def test_from_cif_file_exists(self, benzene_cif_file):
         """Test that from_cif_file method exists and is callable."""
         assert hasattr(Molecule, "from_cif_file")

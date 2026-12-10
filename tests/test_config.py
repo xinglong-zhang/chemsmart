@@ -18,6 +18,59 @@ from tests.helpers import invoke_config_server
 
 
 class TestConfig:
+    @pytest.mark.parametrize("folder_name", ["CCDC software", "O'Brien CCDC"])
+    def test_configure_ccdc_preserves_mappings_and_special_paths(
+        self, tmp_path, monkeypatch, folder_name
+    ):
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        folder = tmp_path / folder_name
+        folder.mkdir()
+        cfg = Config()
+        cfg.chemsmart_dest.mkdir()
+        path = cfg.chemsmart_usersettings
+        path.write_text(
+            "# keep this comment\nOTHER: {CSDHOME: /other}\n"
+            "CCDC: {CSDHOME: /old, GOLD_DIR: /keep} # keep this too\n"
+        )
+        cfg.configure_ccdc(str(folder))
+        text = path.read_text()
+        data = YAML().load(text)
+        assert data["OTHER"]["CSDHOME"] == "/other"
+        assert data["CCDC"] == {"CSDHOME": str(folder), "GOLD_DIR": "/keep"}
+        assert "# keep this comment" in text
+        assert "# keep this too" in text
+
+    def test_configure_ccdc_windows_path(self, tmp_path, monkeypatch):
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        monkeypatch.setattr(
+            "chemsmart.cli.config.os.path.exists", lambda _: True
+        )
+        cfg = Config()
+        folder = r"C:\Program Files\O'Brien\CCDC"
+        cfg.configure_ccdc(folder)
+        data = YAML().load(cfg.chemsmart_usersettings.read_text())
+        assert data["CCDC"]["CSDHOME"] == folder
+
+    def test_configure_ccdc_adds_section_without_folder(
+        self, tmp_path, monkeypatch
+    ):
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        cfg = Config()
+        cfg.chemsmart_dest.mkdir()
+        cfg.chemsmart_usersettings.write_text(
+            "# retain\nEMAIL: user@example.com\n"
+        )
+        cfg.configure_ccdc()
+        text = cfg.chemsmart_usersettings.read_text()
+        assert YAML().load(text) == {"EMAIL": "user@example.com", "CCDC": {}}
+        assert "# retain" in text
+
     def test_chemsmart_template_returns_traversable(self):
         """chemsmart_template should return an importlib.resources Traversable."""
         cfg = Config()

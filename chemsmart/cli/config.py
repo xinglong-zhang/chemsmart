@@ -1,8 +1,9 @@
+import io
 import logging
 import os
 import platform
-import re
 import shutil
+from collections.abc import MutableMapping
 from importlib import resources
 from pathlib import Path
 
@@ -82,6 +83,39 @@ class Config:
     def chemsmart_usersettings(self):
         """Path to the main ``usersettings.yaml`` user configuration."""
         return self.chemsmart_dest / "usersettings.yaml"
+
+    def configure_ccdc(self, folder=None):
+        """Create user settings if needed and configure the CCDC mapping."""
+        from chemsmart.io.yaml import round_trip_yaml
+
+        if folder is not None:
+            csdhome = os.path.expanduser(folder)
+            if not os.path.exists(os.path.abspath(csdhome)):
+                raise ValueError(f"CCDC software folder not found: {csdhome}")
+
+        path = self.chemsmart_usersettings
+        if path.exists():
+            original = path.read_text(encoding="utf-8")
+        else:
+            original = (
+                self.chemsmart_template / "usersettings.yaml"
+            ).read_text(encoding="utf-8")
+        parser = round_trip_yaml()
+        data = parser.load(original)
+        if data is None:
+            data = {}
+        if not isinstance(data, MutableMapping):
+            raise ValueError(f"{path} must contain a YAML mapping")
+        if "CCDC" not in data or data["CCDC"] is None:
+            data["CCDC"] = {}
+        if not isinstance(data["CCDC"], MutableMapping):
+            raise ValueError(f"CCDC in {path} must be a YAML mapping")
+        if folder is not None:
+            data["CCDC"]["CSDHOME"] = folder
+        output = io.StringIO()
+        parser.dump(data, output)
+        self.chemsmart_dest.mkdir(parents=True, exist_ok=True)
+        path.write_text(output.getvalue(), encoding="utf-8")
 
     @property
     def chemsmart_package_path(self):
@@ -638,8 +672,8 @@ def ccdc(ctx, folder):
     Configure the environment for the licensed CSD Python API.
 
     Creates ~/.chemsmart/usersettings.yaml from the bundled template if
-    it does not exist yet. If --folder is given, sets CSDHOME in the
-    CCDC mapping of that file.
+    it does not exist yet. Ensures a CCDC mapping exists and, if --folder
+    is given, sets CSDHOME in that mapping.
 
     Note that using CCDC deposition numbers additionally requires the
     csd-python-api package to be installed in the Python environment
@@ -650,50 +684,8 @@ def ccdc(ctx, folder):
         chemsmart config ccdc --folder <CCDC_SOFTWARE_FOLDER>
     """
     cfg = ctx.obj["cfg"]
+    cfg.configure_ccdc(folder)
     usersettings = cfg.chemsmart_usersettings
-
-    if not usersettings.exists():
-        cfg.chemsmart_dest.mkdir(parents=True, exist_ok=True)
-        template = cfg.chemsmart_template / "usersettings.yaml"
-        with resources.as_file(template) as src:
-            shutil.copy(src, usersettings)
-        logger.info(f"Copied user settings template to {usersettings}")
-    else:
-        logger.info(f"User settings file already exists: {usersettings}")
-
-    if folder is not None:
-        csdhome = os.path.expanduser(folder)
-        assert os.path.exists(
-            os.path.abspath(csdhome)
-        ), f"CCDC software folder not found: {csdhome}"
-        logger.info(f"Configuring CSDHOME with folder: {folder}")
-        csdhome_line = f"  CSDHOME: '{folder}'"
-        text = usersettings.read_text()
-        if re.search(r"^CCDC:\s*(?:#.*)?$", text, flags=re.MULTILINE):
-            if re.search(r"^\s+CSDHOME:.*$", text, flags=re.MULTILINE):
-                # Update the existing value in the active CCDC mapping.
-                text = re.sub(
-                    r"^\s+CSDHOME:.*$",
-                    lambda m: csdhome_line,
-                    text,
-                    count=1,
-                    flags=re.MULTILINE,
-                )
-            else:
-                # Insert CSDHOME directly below the CCDC mapping key.
-                text = re.sub(
-                    r"^CCDC:\s*(?:#.*)?$",
-                    lambda m: f"CCDC:\n{csdhome_line}",
-                    text,
-                    count=1,
-                    flags=re.MULTILINE,
-                )
-            usersettings.write_text(text)
-        else:
-            # No active CCDC mapping yet; append one without modifying
-            # the user's other settings or the commented examples.
-            with open(usersettings, "a") as f:
-                f.write(f"\nCCDC:\n{csdhome_line}\n")
 
     logger.info(
         "To use CCDC deposition numbers, install and activate the "

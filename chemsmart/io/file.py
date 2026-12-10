@@ -138,7 +138,7 @@ class CIFFile(FileMixin):
         blocks = []
         current = []
         for line in self.contents:
-            if line.startswith("data_"):
+            if line.strip().lower().startswith("data_"):
                 if self._block_has_atom_sites(current):
                     blocks.append(current)
                 current = []
@@ -149,7 +149,9 @@ class CIFFile(FileMixin):
 
     @staticmethod
     def _block_has_atom_sites(lines):
-        return any(line.strip().startswith("_atom_site_") for line in lines)
+        return any(
+            line.strip().lower().startswith("_atom_site_") for line in lines
+        )
 
     def _molecule_from_block(self, lines):
         """
@@ -214,7 +216,7 @@ class CIFFile(FileMixin):
         i = 0
         n = len(lines)
         while i < n:
-            if lines[i].strip() != "loop_":
+            if lines[i].strip().lower() != "loop_":
                 i += 1
                 continue
             # collect loop column headers
@@ -223,7 +225,7 @@ class CIFFile(FileMixin):
             while j < n and lines[j].strip().startswith("_"):
                 headers.append(lines[j].strip())
                 j += 1
-            if not any(h.startswith("_atom_site_") for h in headers):
+            if not any(h.lower().startswith("_atom_site_") for h in headers):
                 i = j
                 continue
 
@@ -232,12 +234,14 @@ class CIFFile(FileMixin):
             tokens = []
             while j < n:
                 stripped = lines[j].strip()
+                if not stripped or stripped.startswith("#"):
+                    j += 1
+                    continue
                 first = stripped.split()[0] if stripped else ""
                 if (
-                    not stripped
-                    or stripped.startswith("#")
-                    or first.startswith("_")
-                    or first in cls._CIF_RESERVED
+                    first.startswith("_")
+                    or first.lower() in cls._CIF_RESERVED
+                    or first.lower().startswith(("data_", "save_"))
                 ):
                     break
                 tokens.extend(shlex.split(stripped, posix=True))
@@ -253,7 +257,7 @@ class CIFFile(FileMixin):
         """Map loop headers to values, converting coordinates to float."""
         row = {}
         for header, value in zip(headers, values):
-            key = header.replace("_atom_site_", "")
+            key = header.lower().removeprefix("_atom_site_")
             if key.startswith(("fract_", "cartn_")):
                 row[key] = CIFFile._to_float(value)
             else:
@@ -296,7 +300,7 @@ class CIFFile(FileMixin):
         """
         params = {}
         for line in lines:
-            stripped = line.strip()
+            stripped = line.strip().lower()
             for key in (
                 "_cell_length_a",
                 "_cell_length_b",
