@@ -19,7 +19,7 @@ from rdkit.Chem.rdchem import Mol as RDKitMolecule
 import chemsmart.io.molecules.structure as structure_module
 from chemsmart.io.file import CDXFile, PKaCDXFile
 from chemsmart.io.gaussian.input import Gaussian16Input
-from chemsmart.io.molecules.ccdc import csd_api_available
+from chemsmart.io.molecules.ccdc import CCDCReader
 from chemsmart.io.molecules.structure import (
     CoordinateBlock,
     Molecule,
@@ -8147,29 +8147,37 @@ class TestCCDCIntegration:
 
     # Force the HTTP/CIF route so the mocked fetch is exercised even on
     # machines with a licensed local CSD Python API installation.
-    @patch("chemsmart.io.molecules.ccdc.csd_api_available", return_value=False)
-    @patch("chemsmart.io.molecules.ccdc.CCDCReader.fetch_cif")
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.CCDCReader._fetch_http_cif")
     def test_from_ccdc_basic_mock(
         self, mock_fetch, mock_csd_unavailable, minimal_cif_file
     ):
         """Test from_ccdc with mocked download."""
         mock_fetch.return_value = minimal_cif_file
 
-        mol = Molecule.from_ccdc(1428476)
+        mol = Molecule.from_ccdc(1428476, allow_asymmetric_unit=True)
 
         assert mol is not None
         assert isinstance(mol, Molecule)
         mock_fetch.assert_called_once_with()
 
-    @patch("chemsmart.io.molecules.ccdc.csd_api_available", return_value=False)
-    @patch("chemsmart.io.molecules.ccdc.CCDCReader.fetch_cif")
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.CCDCReader._fetch_http_cif")
     def test_from_ccdc_return_list(
         self, mock_fetch, mock_csd_unavailable, minimal_cif_file
     ):
         """Test from_ccdc with return_list=True."""
         mock_fetch.return_value = minimal_cif_file
 
-        mols = Molecule.from_ccdc(1428476, return_list=True)
+        mols = Molecule.from_ccdc(
+            1428476, return_list=True, allow_asymmetric_unit=True
+        )
 
         assert isinstance(mols, list)
         assert len(mols) == 1
@@ -8266,76 +8274,172 @@ class TestCCDCIntegration:
             "CCDC_MOGUL_DATA": "/path/to/mogul",
         }
 
-    def test_fetch_cif_validates_deposition_number(self):
-        """Test that fetch_cif_from_ccdc validates deposition number."""
-        from chemsmart.io.molecules.ccdc import fetch_cif_from_ccdc
-
+    @pytest.mark.parametrize(
+        "number", ["invalid", "", "abc123", "0", "１２３"]
+    )
+    def test_invalid_deposition_number(self, number):
         with pytest.raises(ValueError, match="Invalid CCDC deposition number"):
-            fetch_cif_from_ccdc("invalid")
+            CCDCReader(number)
 
-        with pytest.raises(ValueError, match="Invalid CCDC deposition number"):
-            fetch_cif_from_ccdc("")
+    def test_cache_path_is_normalized_and_lazy(self, tmp_path):
+        reader = CCDCReader("000725244", cache_dir=tmp_path / "cache")
+        assert reader.cached_file.name == "725244.cif"
+        assert not reader.cache_dir.exists()
 
-        with pytest.raises(ValueError, match="Invalid CCDC deposition number"):
-            fetch_cif_from_ccdc("abc123")
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    def test_asymmetric_unit_requires_opt_in(self, mock_available):
+        with patch("chemsmart.io.molecules.ccdc.requests.get") as get:
+            with pytest.raises(ValueError, match="asymmetric unit"):
+                Molecule.from_ccdc(725244)
+            get.assert_not_called()
+        assert CCDCReader(725244).get_molecule(fail_silently=True) is None
 
-    @patch("chemsmart.io.molecules.ccdc.csd_api_available", return_value=False)
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
     @patch("chemsmart.io.molecules.ccdc.requests.get")
-    def test_fetch_cif_handles_404(self, mock_get, mock_csd_unavailable):
-        """Test that fetch_cif_from_ccdc handles 404 errors."""
+    def test_fetch_cif_handles_404(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
         from requests.exceptions import HTTPError
 
-        from chemsmart.io.molecules.ccdc import fetch_cif_from_ccdc
-
-        # Mock a 404 response
-        mock_response = MagicMock()
-        mock_response.status_code = 404
-        mock_response.raise_for_status.side_effect = HTTPError(
-            response=mock_response
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
         )
-        mock_get.return_value = mock_response
-
+        response = MagicMock()
+        response.status_code = 404
+        response.raise_for_status.side_effect = HTTPError(response=response)
+        mock_get.return_value = response
         with pytest.raises(ValueError, match="not found"):
-            fetch_cif_from_ccdc(9999999)
+            CCDCReader(9999999, cache_dir=tmp_path).fetch_cif()
 
-    @patch("chemsmart.io.molecules.ccdc.csd_api_available", return_value=False)
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
     @patch("chemsmart.io.molecules.ccdc.requests.get")
-    def test_fetch_cif_caching(self, mock_get, mock_csd_unavailable):
-        """Test that fetch_cif_from_ccdc caches downloads."""
-        from chemsmart.io.molecules.ccdc import (
-            fetch_cif_from_ccdc,
-            get_ccdc_cache_dir,
+    def test_fetch_cif_caching(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
         )
+        mock_get.return_value.text = MINIMAL_TEST_CIF_CONTENT
+        reader = CCDCReader(123456, cache_dir=tmp_path / "cache")
+        assert reader.fetch_cif() == reader.fetch_cif()
+        assert reader.cached_file.is_file()
+        assert mock_get.call_count == 1
 
-        mock_response = MagicMock()
-        mock_response.text = MINIMAL_TEST_CIF_CONTENT
-        mock_response.status_code = 200
-        mock_get.return_value = mock_response
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_local_backend_precedes_http_cache(self, mock_available, tmp_path):
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        reader.cached_file.write_text("http cache")
+        with patch.object(
+            reader, "_export_cif_via_csd_api", return_value="local.cif"
+        ) as export:
+            assert reader.fetch_cif() == "local.cif"
+            export.assert_called_once_with()
 
-        # Clean up any pre-existing cache file for this test
-        cache_dir = get_ccdc_cache_dir()
-        cache_file = os.path.join(cache_dir, "123456.cif")
-        if os.path.exists(cache_file):
-            os.unlink(cache_file)
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    def test_uncached_molecule_cleans_temporary_cif(
+        self, mock_available, tmp_path
+    ):
+        path = tmp_path / "temporary.cif"
+        path.write_text(MINIMAL_TEST_CIF_CONTENT)
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path)
+        with patch.object(reader, "_fetch_http_cif", return_value=str(path)):
+            assert reader.get_molecule(allow_asymmetric_unit=True) is not None
+        assert not path.exists()
 
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    def test_uncached_molecule_cleans_cif_on_parse_failure(
+        self, mock_available, tmp_path
+    ):
+        path = tmp_path / "invalid.cif"
+        path.write_text("invalid")
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path)
+        with patch.object(reader, "_fetch_http_cif", return_value=str(path)):
+            with pytest.raises(ValueError):
+                reader.get_molecule(allow_asymmetric_unit=True)
+        assert not path.exists()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    def test_unconfigured_endpoint_fails_clearly(
+        self, mock_available, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE", None
+        )
+        with pytest.raises(
+            ValueError, match="No direct CIF download endpoint"
+        ):
+            CCDCReader(725244, cache_dir=tmp_path).fetch_cif()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_uncached_local_export_does_not_write_cache(
+        self, mock_available, monkeypatch, tmp_path
+    ):
+        import types
+
+        entry = MagicMock()
+        writer = MagicMock()
+        writer.__enter__.return_value = writer
+        csd_io = types.ModuleType("ccdc.io")
+        csd_io.CrystalWriter = MagicMock(return_value=writer)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.io", csd_io)
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path / "cache")
+        with patch.object(reader, "_search_csd_entries", return_value=[entry]):
+            path = Path(reader.fetch_cif())
         try:
-            # First call should fetch from network
-            result1 = fetch_cif_from_ccdc(123456, cache=True)
-            assert result1 is not None
-            assert mock_get.call_count == 1
-
-            # Second call should use cached file (no new network request)
-            result2 = fetch_cif_from_ccdc(123456, cache=True)
-            assert result2 is not None
-            # Still only 1 call because file is cached on disk
-            assert mock_get.call_count == 1
+            assert path.is_file()
+            assert not reader.cache_dir.exists()
+            writer.write.assert_called_once_with(entry.crystal)
         finally:
-            if os.path.exists(cache_file):
-                os.unlink(cache_file)
+            path.unlink()
+
+    def test_download_timeout_is_reraised(self, monkeypatch, tmp_path):
+        from requests.exceptions import Timeout
+        from tenacity import wait_none
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        with patch(
+            "chemsmart.io.molecules.ccdc.requests.get", side_effect=Timeout
+        ) as get:
+            with pytest.raises(Timeout):
+                reader._download_cif_via_http.retry_with(wait=wait_none())(
+                    reader
+                )
+        assert get.call_count == 3
 
 
 @pytest.mark.skipif(
-    not csd_api_available(),
+    not CCDCReader.csd_api_available(),
     reason="requires an installed and activated local CSD Python API",
 )
 class TestCCDCRealCSDAPI:
@@ -8357,14 +8461,13 @@ class TestCCDCRealCSDAPI:
 
     def test_fetch_cif_from_ccdc_real(self):
         """The CSD API route should export a cached CIF file."""
-        from chemsmart.io.molecules.ccdc import fetch_cif_from_ccdc
-
-        cif_path = fetch_cif_from_ccdc(725244)
+        reader = CCDCReader(725244)
+        cif_path = reader.fetch_cif()
         assert os.path.exists(cif_path)
         assert cif_path.endswith(".cif")
 
         # Cached file is reused on the second call
-        assert fetch_cif_from_ccdc(725244) == cif_path
+        assert reader.fetch_cif() == cif_path
 
     def test_from_ccdc_real_invalid_number(self):
         """A deposition number with no CSD entry raises ValueError."""

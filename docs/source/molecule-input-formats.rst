@@ -418,15 +418,15 @@ deposition number.
 
 **Retrieval routes:**
 
-Two retrieval routes are supported, tried in order:
+The following retrieval routes are available:
 
 #. **Local CSD Python API (preferred).** If the licensed ``ccdc`` package (CSD Python API) is installed and activated,
    the structure is retrieved directly from the local CSD installation and the deposited *discrete molecule* is returned
    (e.g., one benzene molecule, C6H6, for CCDC 725244). This is the recommended route for users with a CSD licence.
 
-#. **HTTP download (fallback).** Otherwise the CIF file is downloaded from the CCDC web service and parsed with
-   ``CIFFile``. Note that this route returns the crystallographic **asymmetric unit** read from the CIF, without
-   applying space-group symmetry; for molecules on special positions this may be only part of the discrete molecule.
+#. **HTTP CIF retrieval (explicit opt-in).** If a verified direct CIF endpoint is configured, Python callers may pass
+   ``allow_asymmetric_unit=True`` to ``Molecule.from_ccdc``. This parses the crystallographic **asymmetric unit**, which
+   may contain only part of a molecule. The command line requires the local CSD Python API.
 
 **CSD Python API requirement and configuration:**
 
@@ -461,8 +461,8 @@ If your installation also uses ``CSDHOME`` for the CCDC software root, it can be
 
 CHEMSMART loads this mapping and exports the variables into the environment before importing the ``ccdc`` package;
 variables already set in the shell take precedence and are not overwritten. If the CSD Python API is not installed or
-not activated, CHEMSMART issues a warning explaining the requirement and reminding you to configure the ``CCDC``
-section, then falls back to the HTTP route.
+not activated, molecule retrieval fails with guidance unless the Python caller explicitly opts into the asymmetric-unit
+fallback and has configured a direct CIF endpoint.
 
 .. warning::
 
@@ -479,33 +479,31 @@ section, then falls back to the HTTP route.
    The CCDC option ``-CC`` works similarly to the PubChem option ``-P``:
 
    -  Use ``-l`` to specify a custom output filename
-   -  Downloaded structures are automatically cached to avoid repeated downloads
-   -  Cache location: ``chemsmart_ccdc_cache`` inside the system temporary directory (e.g., ``/tmp`` on Linux/macOS,
-      ``%TEMP%`` on Windows)
+   -  CCDC molecule retrieval through the CLI requires the licensed local CSD Python API
 
-**Configuring CCDC URL:**
+**Configuring an HTTP CIF endpoint:**
 
-The CCDC base URL for the HTTP fallback route can be configured via environment variable if you need to use a different
-endpoint:
+CCDC's Access Structures search page is not a direct CIF endpoint. No endpoint is configured by default. If you have
+access to a verified direct CIF endpoint, set ``CCDC_CIF_URL_TEMPLATE`` to its URL with a literal
+``{deposition_number}`` placeholder. Set this before starting Python. For example:
 
 .. code:: bash
 
-   export CCDC_BASE_URL="https://your-ccdc-endpoint.com"
-   chemsmart sub -s server gaussian -p project -CC 1428476 -c 0 -m 1 opt
+   export CCDC_CIF_URL_TEMPLATE='https://example.org/cif/{deposition_number}'
 
-.. warning::
+.. code:: python
 
-   The default CCDC URL is a placeholder. Users should verify and configure the actual CCDC API endpoint based on their
-   institutional access and licensing requirements. Users with a CSD licence should rely on the local CSD Python API
-   route instead.
+   # May return an incomplete molecule; inspect the resulting structure.
+   mol = Molecule.from_ccdc(725244, allow_asymmetric_unit=True)
+
+Alternatively, download a CIF through CCDC's Access Structures website and read it with ``Molecule.from_cif_file``. The
+same asymmetric-unit limitation applies.
 
 **Caching:**
 
-CCDC structures are automatically cached to improve performance:
-
--  Default cache location: ``chemsmart_ccdc_cache`` inside the system temporary directory
--  Cache files are named by deposition number (e.g., ``1428476.cif``)
--  Cached files are reused across sessions to minimize repeated queries
+``CCDCReader`` accepts an optional ``cache_dir``. Local CSD exports and HTTP CIF downloads use separate cache files.
+When ``cache=False``, callers of ``fetch_cif()`` own the returned temporary file and must delete it. Files created by
+``get_molecule()`` are removed automatically after parsing.
 
 **Error Handling:**
 

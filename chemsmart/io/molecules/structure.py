@@ -1994,23 +1994,26 @@ class Molecule:
         return None
 
     @classmethod
-    def from_ccdc(cls, deposition_number, return_list=False):
+    def from_ccdc(
+        cls, deposition_number, return_list=False, allow_asymmetric_unit=False
+    ):
         """
         Create molecule object from CCDC database.
 
         Uses the local, licensed CSD Python API when available (returns the
-        deposited discrete molecule); otherwise falls back to downloading
-        the CIF file from the CCDC web service (returns the
-        crystallographic structure read from the CIF).
+        deposited discrete molecule). An HTTP CIF fallback is available only
+        with explicit asymmetric-unit opt-in and a configured CIF endpoint.
 
         Note: no in-memory caching is applied here, since caching the
         Molecule object would also cache the ``return_list``
         transformation; retrieved CIF files are instead cached on disk by
-        :func:`chemsmart.io.molecules.ccdc.fetch_cif_from_ccdc`.
+        :class:`chemsmart.io.molecules.ccdc.CCDCReader`.
 
         Args:
             deposition_number (str or int): CCDC deposition number (e.g., 1428476)
             return_list (bool): Whether to return list format. Default False
+            allow_asymmetric_unit (bool): Permit CIF fallback even though it
+                may return an incomplete molecule. Default False.
 
         Returns:
             Molecule or list or None: Molecule object from CCDC, None if not found
@@ -2023,9 +2026,11 @@ class Molecule:
             >>> mol = Molecule.from_ccdc(1428476)
             >>> mols = Molecule.from_ccdc(1428476, return_list=True)
         """
-        from chemsmart.io.molecules.ccdc import ccdc_search
+        from chemsmart.io.molecules.ccdc import CCDCReader
 
-        molecule = ccdc_search(deposition_number, fail_silently=False)
+        molecule = CCDCReader(deposition_number).get_molecule(
+            allow_asymmetric_unit=allow_asymmetric_unit
+        )
         if molecule is not None:
             logger.info(
                 f"Structure successfully created from CCDC deposition {deposition_number}"
