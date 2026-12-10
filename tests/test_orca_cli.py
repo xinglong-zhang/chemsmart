@@ -1118,6 +1118,37 @@ class TestORCACLIGroupValidation:
         label = mock_job_cls.call_args[1]["label"]
         assert label == "output_opt"
 
+    def test_ccdc_only_without_label_uses_ccdc_prefix(self):
+        """A CCDC-only job without ``-l/-a`` gets a ``ccdc_`` label."""
+        ccdc_molecule = MagicMock(name="ccdc_molecule")
+        mock_job_cls = MagicMock()
+        with patch(
+            "chemsmart.io.molecules.structure.Molecule.from_ccdc",
+            return_value=[ccdc_molecule],
+        ) as mock_from_ccdc:
+            result, _ = run_orca_and_capture_settings(
+                "chemsmart.jobs.orca.opt.ORCAOptJob",
+                [
+                    "-p",
+                    "gas_solv",
+                    "-CC",
+                    "725244",
+                    "-c",
+                    "0",
+                    "-m",
+                    "1",
+                    "opt",
+                ],
+                job_cls=mock_job_cls,
+                catch_exceptions=True,
+            )
+        assert result.exit_code == 0, result.output
+        mock_from_ccdc.assert_called_once_with(
+            deposition_number="725244", return_list=True
+        )
+        label = mock_job_cls.call_args[1]["label"]
+        assert label == "ccdc_725244_opt"
+
     def test_default_label_appends_subcommand_once(
         self, single_molecule_xyz_file
     ):

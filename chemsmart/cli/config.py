@@ -1,7 +1,9 @@
+import io
 import logging
 import os
 import platform
 import shutil
+from collections.abc import MutableMapping
 from importlib import resources
 from pathlib import Path
 
@@ -76,6 +78,44 @@ class Config:
     def chemsmart_orca(self):
         """Path to the ``orca`` sub-directory of the user config."""
         return self.chemsmart_dest / "orca"
+
+    @property
+    def chemsmart_usersettings(self):
+        """Path to the main ``usersettings.yaml`` user configuration."""
+        return self.chemsmart_dest / "usersettings.yaml"
+
+    def configure_ccdc(self, folder=None):
+        """Create user settings if needed and configure the CCDC mapping."""
+        from chemsmart.io.yaml import round_trip_yaml
+
+        if folder is not None:
+            csdhome = os.path.expanduser(folder)
+            if not os.path.exists(os.path.abspath(csdhome)):
+                raise ValueError(f"CCDC software folder not found: {csdhome}")
+
+        path = self.chemsmart_usersettings
+        if path.exists():
+            original = path.read_text(encoding="utf-8")
+        else:
+            original = (
+                self.chemsmart_template / "usersettings.yaml"
+            ).read_text(encoding="utf-8")
+        parser = round_trip_yaml()
+        data = parser.load(original)
+        if data is None:
+            data = {}
+        if not isinstance(data, MutableMapping):
+            raise ValueError(f"{path} must contain a YAML mapping")
+        if "CCDC" not in data or data["CCDC"] is None:
+            data["CCDC"] = {}
+        if not isinstance(data["CCDC"], MutableMapping):
+            raise ValueError(f"CCDC in {path} must be a YAML mapping")
+        if folder is not None:
+            data["CCDC"]["CSDHOME"] = folder
+        output = io.StringIO()
+        parser.dump(data, output)
+        self.chemsmart_dest.mkdir(parents=True, exist_ok=True)
+        path.write_text(output.getvalue(), encoding="utf-8")
 
     @property
     def chemsmart_package_path(self):
@@ -618,11 +658,51 @@ def scratch(ctx, folder):
     update_yaml_files(cfg.chemsmart_server, "~/scratch", folder)
 
 
+@config.command()
+@click.pass_context
+@click.option(
+    "-f",
+    "--folder",
+    type=str,
+    default=None,
+    help="Path to the CCDC software installation folder (CSDHOME).",
+)
+def ccdc(ctx, folder):
+    """
+    Configure the environment for the licensed CSD Python API.
+
+    Creates ~/.chemsmart/usersettings.yaml from the bundled template if
+    it does not exist yet. Ensures a CCDC mapping exists and, if --folder
+    is given, sets CSDHOME in that mapping.
+
+    Note that using CCDC deposition numbers additionally requires the
+    csd-python-api package to be installed in the Python environment
+    running CHEMSMART, and an activated CSD licence.
+
+    Examples:
+        chemsmart config ccdc
+        chemsmart config ccdc --folder <CCDC_SOFTWARE_FOLDER>
+    """
+    cfg = ctx.obj["cfg"]
+    cfg.configure_ccdc(folder)
+    usersettings = cfg.chemsmart_usersettings
+
+    logger.info(
+        "To use CCDC deposition numbers, install and activate the "
+        "*licensed* CSD Python API (csd-python-api) in the Python "
+        "environment running CHEMSMART. If your CSD installation needs "
+        "environment variables, edit the CCDC section in "
+        f"{usersettings}; see https://downloads.ccdc.cam.ac.uk/"
+        "documentation/API/installation_notes.html"
+    )
+
+
 config.add_command(server)
 config.add_command(gaussian)
 config.add_command(orca)
 config.add_command(nciplot)
 config.add_command(scratch)
+config.add_command(ccdc)
 
 if __name__ == "__main__":
     config()
