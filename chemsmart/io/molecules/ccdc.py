@@ -21,20 +21,16 @@ Two retrieval routes are supported, tried in order:
    in ``chemsmart/settings/templates/.chemsmart/usersettings.yaml``);
    the variables are exported into the environment before the ``ccdc``
    package is imported.
-2. HTTP download (fallback): otherwise the CIF file is downloaded from
-   the CCDC web service (base URL configurable via the ``CCDC_BASE_URL``
-   environment variable) and parsed with
-   :class:`chemsmart.io.file.CIFFile`. Note that this route returns the
-   crystallographic *asymmetric unit* read from the CIF, without
-   applying space-group symmetry; for molecules lying on special
-   positions this may be only part of the discrete molecule (e.g.,
-   half a benzene molecule for CCDC 725244, which sits on an
-   inversion centre in Pbca).
+2. HTTP CIF retrieval is available only with a configured direct CIF
+   endpoint. Molecule retrieval additionally requires explicit opt-in to
+   asymmetric-unit parsing, which can return an incomplete molecule.
+
 """
 
 import logging
 import os
 import tempfile
+from pathlib import Path
 from tempfile import gettempdir
 
 import requests
@@ -49,65 +45,17 @@ from tenacity import (
 
 logger = logging.getLogger(__name__)
 
-# CCDC base URL for structure retrieval via HTTP (fallback route).
-# NOTE: This is a placeholder URL. The actual CCDC web endpoint should be
-# configured based on the specific CCDC web service being used, via the
-# CCDC_BASE_URL environment variable. Users with a CSD licence are
-# encouraged to use the local CSD Python API instead (preferred route).
-CCDC_BASE_URL = os.environ.get(
-    "CCDC_BASE_URL", "https://www.ccdc.cam.ac.uk/structures"
-)
+# An automated CIF endpoint must be explicitly configured. The CCDC Access
+# Structures search page is not a direct CIF download API.
+CCDC_CIF_URL_TEMPLATE = os.environ.get("CCDC_CIF_URL_TEMPLATE")
 
-# Message shown when the licensed local CSD Python API is not usable.
 CSD_API_UNAVAILABLE_HINT = (
-    "The local CSD Python API (ccdc package) is not available in this "
-    "Python environment. Using a CCDC deposition number requires the "
-    "*licensed* CSD Python API: (1) install csd-python-api in the Python "
-    "environment running CHEMSMART, (2) activate your CSD licence with "
-    "the CCDC Software Activation tool, and (3) if your installation "
-    "needs them, set the CSD environment variables in the CCDC section "
-    "of ~/.chemsmart/usersettings.yaml (run `chemsmart config ccdc` to "
-    "set up this section, and see "
-    "https://downloads.ccdc.cam.ac.uk/documentation/API/installation_notes.html). "
-    "Falling back to downloading the CIF file from the CCDC web service, "
-    "which returns the crystallographic asymmetric unit rather than "
-    "the discrete molecule."
+    "The licensed CSD Python API is unavailable. Install and activate it "
+    "and configure CCDC settings with `chemsmart config ccdc`. "
+    "Alternatively download a CIF from https://www.ccdc.cam.ac.uk/structures/ "
+    "and read it explicitly with Molecule.from_cif_file; it represents an "
+    "asymmetric unit and may be an incomplete molecule."
 )
-
-
-def get_ccdc_cache_dir():
-    """
-    Get the cache directory for CCDC CIF files.
-
-    Returns:
-        str: Path to cache directory.
-    """
-    cache_dir = os.path.join(gettempdir(), "chemsmart_ccdc_cache")
-    os.makedirs(cache_dir, exist_ok=True)
-    return cache_dir
-
-
-def validate_deposition_number(deposition_number):
-    """
-    Validate and normalize a CCDC deposition number.
-
-    Args:
-        deposition_number (str or int): CCDC deposition number
-            (e.g., 1428476).
-
-    Returns:
-        str: Normalized deposition number string.
-
-    Raises:
-        ValueError: If the deposition number is not a positive integer.
-    """
-    dep_num = str(deposition_number).strip()
-    if not dep_num.isdigit() or int(dep_num) <= 0:
-        raise ValueError(
-            f"Invalid CCDC deposition number: {deposition_number}. "
-            "Must be a positive integer."
-        )
-    return dep_num
 
 
 def configure_csd_environment(envars=None):
@@ -181,32 +129,6 @@ def configure_csd_environment(envars=None):
     return env
 
 
-def csd_api_available():
-    """
-    Check whether the local CSD Python API is installed and licensed.
-
-    Environment variables from the CHEMSMART user configuration
-    (the ``CCDC`` mapping in ``~/.chemsmart/usersettings.yaml``) are
-    loaded before the check, see :func:`configure_csd_environment`.
-
-    Returns:
-        bool: True if the ``ccdc`` package can be imported and its
-            licence check passes, False otherwise.
-    """
-    configure_csd_environment()
-    try:
-        import ccdc  # noqa: F401
-    except ImportError as e:
-        # csd-python-api is not installed in this Python environment
-        logger.debug(f"CSD Python API (ccdc package) is not installed: {e}")
-        return False
-    except RuntimeError as e:
-        # csd-python-api is installed, but the CSD licence check failed
-        logger.debug(f"CSD Python API licence check failed: {e}")
-        return False
-    return True
-
-
 class CCDCReader:
     """
     Reader for structures deposited in the CCDC/CSD, identified by
@@ -224,6 +146,7 @@ class CCDCReader:
             on disk. Default is True.
         timeout (int): Request timeout in seconds (HTTP route only).
             Default is 30.
+        cache_dir (str or Path, optional): Directory for cached CIF files.
 
     Example:
         >>> reader = CCDCReader(725244)  # benzene
@@ -231,109 +154,119 @@ class CCDCReader:
         >>> print(molecule.chemical_formula)  # 'C6H6'
     """
 
-    def __init__(self, deposition_number, cache=True, timeout=30):
-        self.deposition_number = validate_deposition_number(deposition_number)
+    DEFAULT_CACHE_DIR = Path(gettempdir()) / "chemsmart_ccdc_cache"
+
+    def __init__(
+        self, deposition_number, cache=True, timeout=30, cache_dir=None
+    ):
+        self.deposition_number = self._validate_deposition_number(
+            deposition_number
+        )
         self.cache = cache
         self.timeout = timeout
+        self.cache_dir = (
+            Path(cache_dir)
+            if cache_dir is not None
+            else self.DEFAULT_CACHE_DIR
+        )
 
     @property
     def cached_file(self):
-        """str: Path of the cached CIF file for this deposition."""
-        return os.path.join(
-            get_ccdc_cache_dir(), f"{self.deposition_number}.cif"
-        )
+        """Path for the HTTP CIF cache; accessing it creates no files."""
+        return self.cache_dir / f"{self.deposition_number}.cif"
 
-    def get_molecule(self, fail_silently=False):
+    @property
+    def _csd_cached_file(self):
+        return self.cache_dir / f"{self.deposition_number}.csd.cif"
+
+    @staticmethod
+    def csd_api_available():
         """
-        Retrieve the structure and return a Molecule object.
+        Check whether the local CSD Python API is installed and licensed.
 
-        If the local CSD Python API is available, the deposited discrete
-        molecule is returned (preferred). Otherwise the CIF file is
-        downloaded via HTTP and parsed with
-        :class:`chemsmart.io.file.CIFFile`, which returns the
-        crystallographic asymmetric unit contained in the CIF.
-
-        Args:
-            fail_silently (bool): If True, return None on failure
-                instead of raising. Default is False.
+        Environment variables from the CHEMSMART user configuration
+        (the ``CCDC`` mapping in ``~/.chemsmart/usersettings.yaml``) are
+        loaded before the check, see :func:`configure_csd_environment`.
 
         Returns:
-            Molecule or None: The molecule object, or None if retrieval
-                fails and fail_silently=True.
+            bool: True if the ``ccdc`` package can be imported and its
+                licence check passes, False otherwise.
+        """
+        configure_csd_environment()
+        try:
+            import ccdc  # noqa: F401
+        except ImportError as e:
+            # csd-python-api is not installed in this Python environment
+            logger.debug(
+                f"CSD Python API (ccdc package) is not installed: {e}"
+            )
+            return False
+        except RuntimeError as e:
+            # csd-python-api is installed, but the CSD licence check failed
+            logger.debug(f"CSD Python API licence check failed: {e}")
+            return False
+        return True
 
-        Raises:
-            ValueError: If the structure cannot be retrieved and
-                fail_silently=False.
+    @staticmethod
+    def _validate_deposition_number(deposition_number):
+        number = str(deposition_number).strip()
+        if not number.isascii() or not number.isdecimal() or int(number) <= 0:
+            raise ValueError(
+                f"Invalid CCDC deposition number: {deposition_number}. "
+                "Must be a positive integer."
+            )
+        return str(int(number))
+
+    def get_molecule(self, fail_silently=False, allow_asymmetric_unit=False):
+        """Retrieve a discrete molecule, or explicitly opt into CIF parsing.
+
+        The CIF fallback returns an asymmetric unit, which may contain only
+        part of a molecule. Uncached temporary files are removed after parsing.
         """
         from chemsmart.io.molecules.structure import Molecule
 
         try:
-            if csd_api_available():
-                # Preferred route: discrete molecule from local CSD
-                entries = self.search_csd_entries()
-                molecule = self.molecule_from_csd_entry(entries[0])
-            else:
-                # Fallback route: CIF download + CIFFile parsing
-                logger.warning(CSD_API_UNAVAILABLE_HINT)
-                cif_path = self.fetch_cif()
-                molecule = Molecule.from_cif_file(cif_path)
-
-            if molecule is not None:
-                logger.info(
-                    f"Successfully created molecule from CCDC "
-                    f"deposition {self.deposition_number}"
-                )
-            return molecule
-
-        except (ValueError, RequestException) as e:
+            if self.csd_api_available():
+                entries = self._search_csd_entries()
+                return self._molecule_from_csd_entry(entries[0])
+            if not allow_asymmetric_unit:
+                raise ValueError(CSD_API_UNAVAILABLE_HINT)
+            logger.warning(
+                "Reading an asymmetric unit; the molecule may be incomplete."
+            )
+            cif_path = self._fetch_http_cif()
+            try:
+                return Molecule.from_cif_file(cif_path)
+            finally:
+                if not self.cache:
+                    Path(cif_path).unlink(missing_ok=True)
+        except (ValueError, RequestException) as exc:
             if fail_silently:
-                logger.info(
-                    f"Error getting structure from CCDC "
-                    f"{self.deposition_number}. "
-                    "Returning None as fail_silently=True"
-                )
+                logger.info("CCDC retrieval failed: %s", exc)
                 return None
             raise ValueError(
                 f"Failed to retrieve structure from CCDC deposition "
-                f"{self.deposition_number}: {e}"
-            ) from e
+                f"{self.deposition_number}: {exc}"
+            ) from exc
 
     def fetch_cif(self):
+        """Return a CIF path, preferring the local CSD over HTTP.
+
+        With cache=False the caller owns the returned temporary file and must
+        delete it when finished. Local and HTTP cache files are kept separate.
         """
-        Obtain a CIF file for this deposition from the CCDC.
+        if self.csd_api_available():
+            if self.cache and self._csd_cached_file.is_file():
+                return str(self._csd_cached_file)
+            return self._export_cif_via_csd_api()
+        return self._fetch_http_cif()
 
-        Uses the local CSD Python API if it is installed and licensed;
-        otherwise falls back to downloading from the CCDC web service.
-        Files are cached on disk so that repeated lookups do not
-        repeat the query.
-
-        Returns:
-            str: Path to the CIF file.
-
-        Raises:
-            ValueError: If the deposition number is invalid, the
-                structure is not found, or the retrieved data is not a
-                valid CIF file.
-            requests.exceptions.Timeout: If the request times out.
-            requests.exceptions.RequestException: For other network
-                issues.
-        """
-        # Check cache first
-        if self.cache and os.path.exists(self.cached_file):
-            logger.info(
-                f"Using cached CIF file for CCDC {self.deposition_number}"
-            )
-            return self.cached_file
-
-        # Preferred route: local licensed CSD Python API
-        if csd_api_available():
-            return self.export_cif_via_csd_api()
-
-        # Fallback route: HTTP download from the CCDC web service
-        logger.debug(CSD_API_UNAVAILABLE_HINT)
+    def _fetch_http_cif(self):
+        if self.cache and self.cached_file.is_file():
+            return str(self.cached_file)
         return self._download_cif_via_http()
 
-    def search_csd_entries(self):
+    def _search_csd_entries(self):
         """
         Search the local CSD for entries matching this deposition
         number.
@@ -367,7 +300,7 @@ class CCDCReader:
             )
         return [hit.entry for hit in hits]
 
-    def export_cif_via_csd_api(self):
+    def _export_cif_via_csd_api(self):
         """
         Export the crystal structure of the matching CSD entry to a
         CIF file using the local CSD Python API.
@@ -377,20 +310,28 @@ class CCDCReader:
         """
         from ccdc.io import CrystalWriter
 
-        entries = self.search_csd_entries()
+        entries = self._search_csd_entries()
         entry = entries[0]
 
-        with CrystalWriter(self.cached_file) as writer:
-            writer.write(entry.crystal)
-
-        logger.info(
-            f"Exported CIF file for CCDC {self.deposition_number} "
-            f"({entry.identifier}) to {self.cached_file}"
-        )
-        return self.cached_file
+        if self.cache:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            path = self._csd_cached_file
+        else:
+            with tempfile.NamedTemporaryFile(
+                suffix=".cif", delete=False
+            ) as tmp:
+                path = Path(tmp.name)
+        try:
+            with CrystalWriter(str(path)) as writer:
+                writer.write(entry.crystal)
+        except Exception:
+            if not self.cache:
+                path.unlink(missing_ok=True)
+            raise
+        return str(path)
 
     @staticmethod
-    def molecule_from_csd_entry(entry):
+    def _molecule_from_csd_entry(entry):
         """
         Build a Molecule object from the discrete molecule of a CSD
         entry.
@@ -433,6 +374,7 @@ class CCDCReader:
         return AtomsChargeMultiplicity.from_atoms(ase_atoms).to_molecule()
 
     @retry(
+        reraise=True,
         stop=stop_after_attempt(3),  # Retry up to 3 times
         wait=wait_exponential(
             multiplier=1, min=2, max=10
@@ -459,9 +401,18 @@ class CCDCReader:
             requests.exceptions.RequestException: For other network
                 issues.
         """
-        url = (
-            f"{CCDC_BASE_URL}/Search?Ccdcid={self.deposition_number}"
-            "&DatabaseToSearch=Published"
+        if (
+            not CCDC_CIF_URL_TEMPLATE
+            or "{deposition_number}" not in CCDC_CIF_URL_TEMPLATE
+        ):
+            raise ValueError(
+                "No direct CIF download endpoint is configured. Set "
+                "CCDC_CIF_URL_TEMPLATE to a verified CIF endpoint containing "
+                "{deposition_number}, or download the CIF manually from "
+                "https://www.ccdc.cam.ac.uk/structures/."
+            )
+        url = CCDC_CIF_URL_TEMPLATE.format(
+            deposition_number=self.deposition_number
         )
 
         logger.info(
@@ -482,23 +433,28 @@ class CCDCReader:
                 )
 
             # Validate CIF format by attempting to parse it
-            self._validate_cif_content(content, self.deposition_number)
+            self._validate_cif_content(content)
 
             if self.cache:
-                with open(self.cached_file, "w") as f:
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+                with open(self.cached_file, "w", encoding="utf-8") as f:
                     f.write(content)
                 logger.info(
                     f"Cached CIF file for CCDC {self.deposition_number} "
                     f"at {self.cached_file}"
                 )
-                return self.cached_file
+                return str(self.cached_file)
 
             # Save to temporary file
             temp_file = tempfile.NamedTemporaryFile(
-                mode="w", suffix=".cif", delete=False
+                mode="w", suffix=".cif", delete=False, encoding="utf-8"
             )
-            temp_file.write(content)
-            temp_file.close()
+            try:
+                with temp_file:
+                    temp_file.write(content)
+            except Exception:
+                Path(temp_file.name).unlink(missing_ok=True)
+                raise
             return temp_file.name
 
         except RequestsHTTPError as e:
@@ -534,15 +490,12 @@ class CCDCReader:
             )
             raise
 
-    @staticmethod
-    def _validate_cif_content(content, deposition_number):
+    def _validate_cif_content(self, content):
         """
         Validate that downloaded content is parseable as a CIF file.
 
         Args:
             content (str): Text content to validate.
-            deposition_number (str): CCDC deposition number (for error
-                messages).
 
         Raises:
             ValueError: If the content cannot be parsed as CIF.
@@ -560,70 +513,7 @@ class CCDCReader:
         except Exception as e:
             raise ValueError(
                 f"Invalid CIF data received for deposition "
-                f"{deposition_number}. CIF validation failed: {str(e)}"
+                f"{self.deposition_number}. CIF validation failed: {str(e)}"
             ) from e
         finally:
             os.unlink(tmp_path)
-
-
-def fetch_cif_from_ccdc(deposition_number, cache=True, timeout=30):
-    """
-    Download a CIF file from CCDC database by deposition number.
-
-    Convenience wrapper around :class:`CCDCReader`; see
-    :meth:`CCDCReader.fetch_cif` for details.
-
-    Args:
-        deposition_number (str or int): CCDC deposition number
-            (e.g., 1428476).
-        cache (bool): Whether to cache the downloaded file.
-            Default is True.
-        timeout (int): Request timeout in seconds (HTTP route only).
-            Default is 30.
-
-    Returns:
-        str: Path to the downloaded CIF file.
-
-    Example:
-        >>> cif_path = fetch_cif_from_ccdc(1428476)
-        >>> mol = Molecule.from_cif_file(cif_path)
-    """
-    return CCDCReader(
-        deposition_number, cache=cache, timeout=timeout
-    ).fetch_cif()
-
-
-def ccdc_search(deposition_number, fail_silently=False, **kwargs):
-    """
-    Search CCDC for structure and return a Molecule object.
-
-    Convenience wrapper around :class:`CCDCReader`; see
-    :meth:`CCDCReader.get_molecule` for details. If the local CSD
-    Python API is available, the deposited discrete molecule is
-    returned (preferred). Otherwise the CIF file is downloaded via
-    HTTP and parsed with :class:`chemsmart.io.file.CIFFile`, which
-    returns the crystallographic asymmetric unit contained in the CIF.
-
-    Args:
-        deposition_number (str or int): CCDC deposition number.
-        fail_silently (bool): If True, return None on failure instead of
-            raising. Default is False.
-        **kwargs: Additional arguments passed to
-            :class:`CCDCReader` (cache, timeout).
-
-    Returns:
-        Molecule or None: The molecule object or None if retrieval fails
-            and fail_silently=True.
-
-    Raises:
-        ValueError: If structure cannot be retrieved and
-            fail_silently=False.
-
-    Example:
-        >>> mol = ccdc_search(725244)  # benzene
-        >>> if mol:
-        ...     print(mol.chemical_formula)  # 'C6H6'
-    """
-    return CCDCReader(deposition_number, **kwargs).get_molecule(
-        fail_silently=fail_silently
-    )
