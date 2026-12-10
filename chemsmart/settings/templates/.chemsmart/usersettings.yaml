@@ -14,7 +14,7 @@ EMAIL: abc@gmail.com
 # https://downloads.ccdc.cam.ac.uk/documentation/API/installation_notes.html
 #
 # To use this section:
-#   1. Uncomment the CCDC mapping below
+#   1. Uncomment the CCDC mapping below, or run `chemsmart config ccdc`
 #   2. Adapt the paths to your local CSD installation
 #   3. Uncomment only the variables you need
 #
