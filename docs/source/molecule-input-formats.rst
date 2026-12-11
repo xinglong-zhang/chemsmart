@@ -282,6 +282,54 @@ with aromatic ligands such as Cp, Cp\*, and benzene rings.
 
 For full details on organometallic complex support and its restrictions, see :doc:`chemdraw-organometallic`.
 
+CIF Files (Crystallographic Information Files)
+==============================================
+
+**NEW**: CHEMSMART now supports reading molecular structures from CIF (Crystallographic Information File) format,
+commonly used for crystal structures from databases like the Cambridge Crystallographic Data Centre (CCDC).
+
+Reading Local CIF Files
+-----------------------
+
+CIF files contain crystallographic data including atomic coordinates and unit cell parameters:
+
+.. code:: bash
+
+   # Gaussian job with CIF file
+   chemsmart sub -s server gaussian -p project -f structure.cif -c 0 -m 1 opt
+
+   # ORCA job with CIF file
+   chemsmart sub -s server orca -p project -f structure.cif -c 0 -m 1 opt
+
+**Python API:**
+
+.. code:: python
+
+   from chemsmart.io.molecules.structure import Molecule
+
+   # Read a single structure from a CIF file
+   mol = Molecule.from_cif_file('structure.cif')
+
+   # Read with return_list option
+   mols = Molecule.from_cif_file('structure.cif', return_list=True)
+
+   # Also works with from_filepath (auto-detects .cif extension)
+   mol = Molecule.from_filepath('structure.cif')
+
+.. note::
+
+   -  CIF files are commonly used for crystallographic data
+
+   -  CHEMSMART parses CIF files with its own ``CIFFile`` reader, which reads the **crystallographic asymmetric unit**
+      without applying space-group symmetry. For molecules lying on special positions this may be only part of the
+      discrete molecule (e.g., benzene, CCDC 725244, sits on an inversion centre in Pbca, so its asymmetric unit
+      contains half a benzene molecule, C3H3). To obtain the deposited discrete molecule from a CCDC deposition number,
+      use ``Molecule.from_ccdc()`` with a licensed local CSD Python API installation (see below).
+
+   -  For multi-structure CIF files, use ``-i`` to select a specific structure
+
+   -  Charge and multiplicity must be specified with ``-c`` and ``-m`` flags
+
 *********************
  Molecular Databases
 *********************
@@ -334,6 +382,137 @@ Query PubChem directly by name, CID, or SMILES:
    -  When using ``-P`` (PubChem), the ``-l`` flag specifies the output filename.
    -  PubChem queries support compound names, CIDs (Compound IDs), and SMILES strings.
    -  SMILES strings are processed by PubChem to retrieve 3D structures and generate coordinates.
+
+CCDC Database Integration
+=========================
+
+**NEW**: Retrieve crystal structures directly from the Cambridge Crystallographic Data Centre (CCDC) database by
+deposition number.
+
+.. code:: bash
+
+   # Gaussian optimization with CCDC structure
+   chemsmart sub -s server gaussian -p project -CC 1428476 -c 0 -m 1 opt
+
+   # ORCA single point with CCDC structure
+   chemsmart sub -s server orca -p project -CC 1428476 -c 0 -m 1 sp
+
+   # With custom label
+   chemsmart sub -s server gaussian -p project -CC 1428476 -l complex -c 0 -m 1 opt
+
+.. note::
+
+   The short flag is ``-CC`` (not ``-C``), because ``-C`` is already used for ``--custom-solvent`` in Gaussian jobs.
+
+**Python API:**
+
+.. code:: python
+
+   from chemsmart.io.molecules.structure import Molecule
+
+   # Retrieve structure from CCDC by deposition number
+   mol = Molecule.from_ccdc(1428476)
+
+   # With return_list option
+   mols = Molecule.from_ccdc(1428476, return_list=True)
+
+**Retrieval routes:**
+
+The following retrieval routes are available:
+
+#. **Local CSD Python API (preferred).** If the licensed ``ccdc`` package (CSD Python API) is installed and activated,
+   the structure is retrieved directly from the local CSD installation and the deposited *discrete molecule* is returned
+   (e.g., one benzene molecule, C6H6, for CCDC 725244). This is the recommended route for users with a CSD licence.
+
+#. **HTTP CIF retrieval (explicit opt-in).** If a verified direct CIF endpoint is configured, Python callers may pass
+   ``allow_asymmetric_unit=True`` to ``Molecule.from_ccdc``. This parses the crystallographic **asymmetric unit**, which
+   may contain only part of a molecule. The command line requires the local CSD Python API.
+
+**CSD Python API requirement and configuration:**
+
+Using CCDC deposition numbers requires the **licensed** `CSD Python API
+<https://www.ccdc.cam.ac.uk/solutions/csd-core/components/csd-python-api/>`_ (the ``ccdc`` package) in the Python
+environment running CHEMSMART:
+
+#. Install ``csd-python-api`` into the CHEMSMART environment (a CSD licence is required).
+
+#. Activate the licence with the *CCDC Software Activation* tool.
+
+#. Depending on the installation, environment variables may be required so that the API can locate the CSD data and
+   files (see the `CSD Python API installation notes
+   <https://downloads.ccdc.cam.ac.uk/documentation/API/installation_notes.html>`_). Run ``chemsmart config ccdc`` to
+   create ``~/.chemsmart/usersettings.yaml`` from the bundled template if needed, then edit the ``CCDC`` mapping and
+   adapt the paths to your local CSD installation. The official installation notes list the following six variables;
+   configure only those required by your installation:
+
+.. code:: yaml
+
+   # ~/.chemsmart/usersettings.yaml
+   CCDC:
+     CCDC_ISOSTAR_DATA_DIRECTORY: /home/user/CCDC/ccdc-data/isostar
+     CCDC_MOGUL_DATA: /home/user/CCDC/ccdc-data/mogul
+     CCDC_MOGUL_INITIALISATION_FILE: $PYTHONHOME/lib/python3.10/site-packages/ccdc/parameter_files/mogul.ini
+     CCDC_CROSSMINER_DATABASE: /home/user/CCDC/ccdc-data/crossminer/csd_pdb_crossminer.feat
+     CCDC_CROSSMINER_FEATURE_DEFINITIONS: /home/user/CCDC/ccdc-data/crossminer/feature_definitions
+     GOLD_DIR: /home/user/CCDC/ccdc-software/gold/GOLD
+
+If your installation also uses ``CSDHOME`` for the CCDC software root, it can be set with ``chemsmart config ccdc
+--folder <CCDC_SOFTWARE_FOLDER>`` or added to the same ``CCDC`` mapping.
+
+CHEMSMART loads this mapping and exports the variables into the environment before importing the ``ccdc`` package;
+variables already set in the shell take precedence and are not overwritten. If the CSD Python API is not installed or
+not activated, molecule retrieval fails with guidance unless the Python caller explicitly opts into the asymmetric-unit
+fallback and has configured a direct CIF endpoint.
+
+.. warning::
+
+   **Version compatibility:** match ``csd-python-api`` with both the Python version and the other packages in the
+   environment. The CCDC conda packages for csd-python-api 3.7.2 and 3.8.x require ``scipy<1.15`` and
+   ``scikit-learn<1.6``, whereas CHEMSMART currently pins ``scipy==1.15.2`` and ``scikit-learn>=1.6.1``. The scipy
+   constraint can be resolved with scipy 1.14.1, but there is no scikit-learn version satisfying both constraints.
+   Downgrading csd-python-api to 3.7.2 therefore does **not** resolve the scikit-learn conflict. Check the dependencies
+   before installing the CSD Python API into an existing CHEMSMART environment; use a separate environment or adjust the
+   version pins only after testing the affected functionality.
+
+.. tip::
+
+   The CCDC option ``-CC`` works similarly to the PubChem option ``-P``:
+
+   -  Use ``-l`` to specify a custom output filename
+   -  CCDC molecule retrieval through the CLI requires the licensed local CSD Python API
+
+**Configuring an HTTP CIF endpoint:**
+
+CCDC's Access Structures search page is not a direct CIF endpoint. No endpoint is configured by default. If you have
+access to a verified direct CIF endpoint, set ``CCDC_CIF_URL_TEMPLATE`` to its URL with a literal
+``{deposition_number}`` placeholder. Set this before starting Python. For example:
+
+.. code:: bash
+
+   export CCDC_CIF_URL_TEMPLATE='https://example.org/cif/{deposition_number}'
+
+.. code:: python
+
+   # May return an incomplete molecule; inspect the resulting structure.
+   mol = Molecule.from_ccdc(725244, allow_asymmetric_unit=True)
+
+Alternatively, download a CIF through CCDC's Access Structures website and read it with ``Molecule.from_cif_file``. The
+same asymmetric-unit limitation applies.
+
+**Caching:**
+
+``CCDCReader`` accepts an optional ``cache_dir``. Local CSD exports and HTTP CIF downloads use separate cache files.
+When ``cache=False``, callers of ``fetch_cif()`` own the returned temporary file and must delete it. Files created by
+``get_molecule()`` are removed automatically after parsing.
+
+**Error Handling:**
+
+Clear error messages are provided for common issues:
+
+-  Invalid deposition numbers
+-  Network failures (with automatic retry)
+-  Missing or restricted structures
+-  CIF parsing errors
 
 ASE Database and Trajectory Files (.db, .traj)
 ==============================================
@@ -439,8 +618,10 @@ Always specify charge and multiplicity for:
 -  XYZ files
 -  SDF files
 -  PDB files
+-  CIF files
 -  ASE database/trajectory files
 -  PubChem queries
+-  CCDC queries
 -  ChemDraw files
 
 .. code:: bash
@@ -470,6 +651,7 @@ CHEMSMART automatically detects file formats based on extensions:
 -  ``.xyz`` → XYZ format
 -  ``.sdf`` → SDF format
 -  ``.pdb`` → PDB format
+-  ``.cif`` → CIF (Crystallographic Information File) format
 -  ``.com``, ``.gjf`` → Gaussian input
 -  ``.log`` → Gaussian output
 -  ``.inp`` → ORCA input

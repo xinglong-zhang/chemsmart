@@ -394,6 +394,8 @@ Other Jobs
       -  Multi-step link jobs
    -  -  ``fragment``
       -  Build a fragment initial guess, check stability and run a continuation task.
+   -  -  ``mecp``
+      -  Self-contained Minimum Energy Crossing Point (MECP) optimizer
    -  -  ``userjob``
       -  Custom user-defined jobs
 
@@ -414,6 +416,7 @@ For detailed information on each job type:
 -  :doc:`gaussian-conformational-sampling`
 -  :doc:`gaussian-qrc`
 -  :doc:`gaussian-electronic-structure`
+-  :doc:`gaussian-mecp`
 -  :doc:`gaussian-other-jobs`
 -  :ref:`gaussian-fragment-jobs`
 -  :doc:`gaussian-qmmm-jobs`

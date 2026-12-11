@@ -5,6 +5,8 @@
 This page covers broken-symmetry link jobs, fragment guesses, custom user-defined calculations, and direct input file
 execution.
 
+For minimum energy crossing-point optimization and analysis, see :doc:`gaussian-mecp`.
+
 ***********
  Link Jobs
 ***********
