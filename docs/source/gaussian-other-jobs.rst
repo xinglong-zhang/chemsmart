@@ -142,8 +142,8 @@ For two separated hydrogen atoms in an open-shell singlet, use total multiplicit
 
 For the triplet, use ``-m 3`` and ``-fm '[2,2]'``.
 
-For ``.com``, ``.gjf``, and ``.inp`` files, ``frag`` reads the ``Element(Fragment=N)`` labels and charge/multiplicity
-pairs from the first geometry block. Each explicit fragment option overrides its corresponding field.
+For ``.com`` and ``.gjf`` files, ``frag`` reads the ``Element(Fragment=N)`` labels and charge/multiplicity pairs from
+the first geometry block. Each explicit fragment option overrides its corresponding field.
 
 .. code:: bash
 

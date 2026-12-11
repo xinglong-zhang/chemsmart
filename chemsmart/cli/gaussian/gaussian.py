@@ -11,6 +11,7 @@ from chemsmart.cli.job import (
     click_pubchem_options,
 )
 from chemsmart.database.utils import is_chemsmart_database
+from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.cli import MyGroup
 from chemsmart.utils.io import clean_label, get_program_type_from_file
@@ -602,11 +603,9 @@ def gaussian(
             f"No filename is supplied and Gaussian default settings are used:\n"
             f"{job_settings.__dict__} "
         )
-    elif ctx.invoked_subcommand == "frag" and filename.endswith(
-        (".com", ".gjf")
+    elif ctx.invoked_subcommand == "frag" and filename.lower().endswith(
+        Gaussian16Input.EXTENSIONS
     ):
-        from chemsmart.io.gaussian.input import Gaussian16Input
-
         # The source provides the molecule; frag builds a new route.
         source = Gaussian16Input(filename)
         job_settings = GaussianJobSettings(

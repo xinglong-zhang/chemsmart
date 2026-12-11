@@ -854,19 +854,14 @@ class IRMSDGrouper(RMSDGrouper):
         self, mol: Molecule
     ) -> Tuple[np.ndarray, np.ndarray]:
         """Return atomic numbers and coordinates for direct iRMSD calls."""
-        from ase.data import atomic_numbers
-
-        symbols = list(mol.chemical_symbols)
+        numbers = np.asarray(mol.atomic_numbers, dtype=np.int32)
         positions = np.asarray(mol.positions, dtype=np.float64)
 
         if self.ignore_hydrogens:
-            keep = [idx for idx, symbol in enumerate(symbols) if symbol != "H"]
-            symbols = [symbols[idx] for idx in keep]
+            keep = numbers != 1
+            numbers = numbers[keep]
             positions = positions[keep]
 
-        numbers = np.asarray(
-            [atomic_numbers[symbol] for symbol in symbols], dtype=np.int32
-        )
         return numbers, positions
 
     def _calculate_rmsd_direct(self, mol_idx_pair: Tuple[int, int]) -> float:

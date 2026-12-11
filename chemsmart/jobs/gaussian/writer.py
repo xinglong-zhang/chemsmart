@@ -127,19 +127,6 @@ class GaussianInputWriter(InputWriter):
             values.extend([charge, multiplicity])
         f.write(" ".join(map(str, values)) + "\n")
 
-    def _write_fragment_coordinates(self, f, fragment_ids):
-        """Write the coordinate block for the fragment guess."""
-        molecule = self.job.molecule
-        frozen_atoms = molecule.frozen_atoms
-        for index, (symbol, fragment, (x, y, z)) in enumerate(
-            zip(molecule.chemical_symbols, fragment_ids, molecule.positions)
-        ):
-            label = f"{symbol}(Fragment={fragment})"
-            if frozen_atoms is not None and len(frozen_atoms):
-                label += f" {frozen_atoms[index]:5}"
-            f.write(f"{label} {x:15.10f} {y:15.10f} {z:15.10f}\n")
-        f.write("\n")
-
     def _write_calculation(
         self, f, fragment_settings=None, read_geometry=False
     ):
@@ -157,10 +144,15 @@ class GaussianInputWriter(InputWriter):
             self._write_charge_and_multiplicity(f)
         if read_geometry:
             f.write("\n")
-        elif fragment_settings is not None:
-            self._write_fragment_coordinates(f, fragment_settings.fragment_ids)
         else:
-            self._write_cartesian_coordinates(f)
+            self._write_cartesian_coordinates(
+                f,
+                fragment_ids=(
+                    fragment_settings.fragment_ids
+                    if fragment_settings is not None
+                    else None
+                ),
+            )
         if isinstance(self.settings, GaussianQMMMJobSettings):
             self._append_qmmm_connectivity(f)
 
@@ -360,7 +352,7 @@ class GaussianInputWriter(InputWriter):
             f"Molecular charge: {charge}, multiplicity: {multiplicity}"
         )
 
-    def _write_cartesian_coordinates(self, f):
+    def _write_cartesian_coordinates(self, f, fragment_ids=None):
         """
         Write molecular Cartesian coordinates to the input file.
 
@@ -370,6 +362,8 @@ class GaussianInputWriter(InputWriter):
 
         Args:
             f (file): Open file object to write to.
+            fragment_ids (list[int], optional): Per-atom fragment IDs for a
+                ``Guess=Fragment`` step, written as ``Element(Fragment=n)``.
 
         Raises:
             AssertionError: If no molecular geometry is found.
@@ -449,7 +443,9 @@ class GaussianInputWriter(InputWriter):
             f"{self.job.molecule.chemical_formula}"
         )
 
-        self.job.molecule.write_coordinates(f, program="gaussian")
+        self.job.molecule.write_coordinates(
+            f, program="gaussian", fragment_ids=fragment_ids
+        )
         f.write("\n")
 
     def _append_qmmm_connectivity(self, f):

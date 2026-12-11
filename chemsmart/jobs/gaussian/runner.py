@@ -24,9 +24,6 @@ from shutil import copy
 from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import GaussianExecutable
-from chemsmart.utils.periodictable import PeriodicTable
-
-pt = PeriodicTable()
 
 logger = logging.getLogger(__name__)
 
@@ -673,7 +670,7 @@ class FakeGaussian:
         Returns:
             list: List of atomic numbers corresponding to the atoms.
         """
-        return [pt.to_atomic_number(s) for s in self.atomic_symbols]
+        return self.molecule.atomic_numbers
 
     @property
     def atomic_coordinates(self):

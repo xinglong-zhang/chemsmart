@@ -20,13 +20,10 @@ from shutil import copy
 from chemsmart.io.orca.input import ORCAInput
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import ORCAExecutable
-from chemsmart.utils.periodictable import PeriodicTable
 from chemsmart.utils.repattern import (
     allxyz_filename_pattern,
     solventfilename_block_pattern,
 )
-
-pt = PeriodicTable()
 
 logger = logging.getLogger(__name__)
 
@@ -719,7 +716,7 @@ class FakeORCA:
         Returns:
             list: List of atomic numbers
         """
-        return [pt.to_atomic_number(s) for s in self.atomic_symbols]
+        return self.molecule.atomic_numbers
 
     @property
     def atomic_coordinates(self):

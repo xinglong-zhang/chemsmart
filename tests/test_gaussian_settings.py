@@ -9,6 +9,7 @@ from chemsmart.io.molecules.structure import Molecule, QMMMMolecule
 from chemsmart.jobs.gaussian.opt import GaussianOptJob
 from chemsmart.jobs.gaussian.pka import GaussianpKaJob
 from chemsmart.jobs.gaussian.settings import (
+    GaussianFragJobSettings,
     GaussianIRCJobSettings,
     GaussianJobSettings,
     GaussianLinkJobSettings,
@@ -3472,6 +3473,8 @@ class TestFromDatabase:
             {"additional_route_parameters": "scrf=(smd,solvent=water)"},
             "frag controls",
         ),
+        ({"guess": "mix"}, "guess and link_route are unsupported"),
+        ({"link_route": "opt"}, "guess and link_route are unsupported"),
     ],
 )
 def test_invalid_fragments(fragment_settings, updates, match):
@@ -3502,3 +3505,8 @@ def test_fragment_steps_accept_functional_starting_with_r(fragment_settings):
     fragment_settings.validate_fragments(molecule)
     steps = fragment_settings.calculation_steps()
     assert all(step.functional == "uRevTPSSRevTPSS" for step in steps)
+
+
+def test_fragment_settings_do_not_inherit_link_guess():
+    assert GaussianLinkJobSettings().guess == "mix"
+    assert GaussianFragJobSettings().guess is None

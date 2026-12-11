@@ -37,10 +37,10 @@ from .wbi import GaussianWBIJob
 jobs = GaussianJob.subclasses()
 
 __all__ = [
-    "GaussianFragJob",
     "GaussianCrestJob",
     "GaussianCustomJob",
     "GaussianDIASJob",
+    "GaussianFragJob",
     "GaussianIRCJob",
     "GaussianComJob",
     "GaussianGeneralJob",

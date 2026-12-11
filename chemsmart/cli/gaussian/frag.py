@@ -2,7 +2,6 @@
 
 import ast
 import re
-from pathlib import Path
 
 import click
 from click.core import ParameterSource
@@ -142,7 +141,7 @@ def frag(
 ):
     """Fragment guess -> stability step -> task.
 
-    Read fragments from .com/.gjf/.inp, or supply all three fragment options.
+    Read fragments from .com/.gjf, or supply all three fragment options.
     Every continuation uses the same checkpoint and Guess=Read.
 
     Supported continuations: opt, ts, modred, scan, sp, irc, td, wbi, nci.
@@ -180,7 +179,7 @@ def frag(
     )
     filename = ctx.obj.get("filename")
     source = None
-    if filename and Path(filename).suffix.lower() in {".com", ".gjf", ".inp"}:
+    if filename and filename.lower().endswith(Gaussian16Input.EXTENSIONS):
         source = Gaussian16Input(filename)
         try:
             if fragment_ids is None:

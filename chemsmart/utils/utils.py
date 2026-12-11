@@ -338,13 +338,12 @@ def get_list_from_string_range(string_of_range, *, max_index=None):
                 start, end = int(start_s), int(end_s)
             else:
                 start = end = int(token)
-            if max_index is None and (start < 1 or start > end):
-                raise ValueError
         except ValueError:
             raise ValueError(
                 f"Invalid atom index token {token!r} in {original!r}. "
                 "Expected 1-indexed ranges such as '1-10,15' or '1:10 15'."
             ) from None
+        # Check bounds before expanding, so a huge range is never built.
         if start > end:
             raise ValueError(
                 f"Invalid atom index token {token!r}. "
@@ -353,7 +352,12 @@ def get_list_from_string_range(string_of_range, *, max_index=None):
         if max_index is not None and (start < 1 or end > max_index):
             raise ValueError(
                 f"Atom index or range {token!r} is out of bounds. "
-                f"This structure has {max_index} atoms (valid indices 1 through {max_index})."
+                f"This structure has {max_index} atoms "
+                f"(valid indices 1 through {max_index})."
+            )
+        if start < 1:
+            raise ValueError(
+                f"Invalid atom index token {token!r}. Atom indices start at 1."
             )
         indices.extend(range(start, end + 1))
 

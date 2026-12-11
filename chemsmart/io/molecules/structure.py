@@ -2006,7 +2006,7 @@ class Molecule:
 
         return rdkit_mol
 
-    def write_coordinates(self, f, program=None):
+    def write_coordinates(self, f, program=None, fragment_ids=None):
         """
         Write molecular coordinates to file in specified format.
 
@@ -2014,6 +2014,9 @@ class Molecule:
             f (file): File object to write coordinates to
             program (str, optional): Format to use
             ('gaussian' or 'orca'). Default 'gaussian'
+            fragment_ids (list[int], optional): Per-atom fragment IDs,
+                written as Gaussian ``Element(Fragment=n)`` labels for
+                ``Guess=Fragment``. Gaussian format only.
 
         Raises:
             ValueError: If program format is not supported
@@ -2024,9 +2027,13 @@ class Molecule:
         if program is None:
             program = "gaussian"  # use gaussian format by default
         if program.lower() == "gaussian":
-            self._write_gaussian_coordinates(f)
+            self._write_gaussian_coordinates(f, fragment_ids=fragment_ids)
             self._write_gaussian_pbc_coordinates(f)
         elif program.lower() == "orca":
+            if fragment_ids is not None:
+                raise ValueError(
+                    "Fragment labels are only written in Gaussian format."
+                )
             self._write_orca_coordinates(f)
             self._write_orca_pbc_coordinates(f)
         # elif program.lower() == "gromacs":
@@ -2372,23 +2379,35 @@ class Molecule:
                     f"{filename}: {exc}"
                 ) from exc
 
-    def _write_gaussian_coordinates(self, f):
+    def _write_gaussian_coordinates(self, f, fragment_ids=None):
         """
         Write coordinates in Gaussian format.
+
+        Args:
+            f (file): File object to write coordinates to.
+            fragment_ids (list[int], optional): Per-atom fragment IDs,
+                written as ``Element(Fragment=n)`` atom labels.
         """
         assert self.symbols is not None, "Symbols to write should not be None!"
         assert (
             self.positions is not None
         ), "Positions to write should not be None!"
+        labels = self.chemical_symbols
+        if fragment_ids is not None:
+            if len(fragment_ids) != self.num_atoms:
+                raise ValueError(
+                    f"Expected {self.num_atoms} fragment IDs, "
+                    f"got {len(fragment_ids)}."
+                )
+            labels = [
+                f"{symbol}(Fragment={fragment_id})"
+                for symbol, fragment_id in zip(labels, fragment_ids)
+            ]
         if self.frozen_atoms is None or len(self.frozen_atoms) == 0:
-            for i, (s, (x, y, z)) in enumerate(
-                zip(self.chemical_symbols, self.positions)
-            ):
+            for i, (s, (x, y, z)) in enumerate(zip(labels, self.positions)):
                 f.write(f"{s:5} {x:15.10f} {y:15.10f} {z:15.10f}\n")
         else:
-            for i, (s, (x, y, z)) in enumerate(
-                zip(self.chemical_symbols, self.positions)
-            ):
+            for i, (s, (x, y, z)) in enumerate(zip(labels, self.positions)):
                 f.write(
                     f"{s:6} {self.frozen_atoms[i]:5} {x:15.10f} {y:15.10f} {z:15.10f}\n"
                 )
@@ -4264,8 +4283,9 @@ class QMMMMolecule(Molecule):
             return None
         return partition_level_strings
 
-    def _write_gaussian_coordinates(self, f):
-
+    def _write_gaussian_coordinates(self, f, fragment_ids=None):
+        if fragment_ids is not None:
+            raise ValueError("Fragment labels are not supported for ONIOM.")
         assert self.symbols is not None, "Symbols to write should not be None!"
         assert (
             self.positions is not None

@@ -13,6 +13,9 @@ class Gaussian16Input(GaussianFileMixin):
     Parser for Gaussian 16 input files.
     """
 
+    # ``.inp`` is not listed: in CHEMSMART it denotes an ORCA input file.
+    EXTENSIONS = (".com", ".gjf")
+
     def __init__(self, filename):
         """
         Initialize Gaussian input file parser.

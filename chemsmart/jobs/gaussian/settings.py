@@ -2358,6 +2358,11 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
 
     Fragment multiplicities may be negative to orient unpaired electrons beta.
     These specify an initial guess, not persistent charge/spin constraints.
+
+    The link base class supplies ``stable``, the IRC options and
+    ``unrestricted_functional``. The fragment workflow writes its own
+    ``Guess`` keywords and continuation route, so ``guess`` and
+    ``link_route`` must stay unset.
     """
 
     CONTINUATION_TYPES = (
@@ -2382,9 +2387,13 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
         root=1,
         nstates=3,
         eqsolv=None,
+        guess=None,
+        link_route=None,
         **kwargs,
     ):
-        super().__init__(stable=stable, **kwargs)
+        super().__init__(
+            stable=stable, guess=guess, link_route=link_route, **kwargs
+        )
         self.fragment_ids = list(fragment_ids or [])
         self.fragment_charges = list(fragment_charges or [])
         self.fragment_multiplicities = list(fragment_multiplicities or [])
@@ -2473,6 +2482,11 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
         if self.route_to_be_written or self.input_string:
             raise ValueError(
                 "Fragment jobs generate their own routes; raw input/route is unsupported."
+            )
+        if self.guess is not None or self.link_route is not None:
+            raise ValueError(
+                "Fragment jobs write their own Guess and continuation route; "
+                "guess and link_route are unsupported."
             )
         if not self.functional or self.ab_initio or self.semiempirical:
             raise ValueError(
@@ -2582,7 +2596,7 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
         steps = [initial]
         stable = self._stability_option()
         if stable is not None:
-            stability = single_point
+            stability = single_point.copy()
             stability.additional_route_parameters = (
                 f"{extra} stable={stable} geom=check guess=read"
             ).strip()
