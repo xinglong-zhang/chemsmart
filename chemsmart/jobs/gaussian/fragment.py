@@ -1,10 +1,10 @@
 """Gaussian fragment-guess jobs, for parallel or antiparallel fragment spins."""
 
 from chemsmart.jobs.gaussian.link import GaussianLinkJob
-from chemsmart.jobs.gaussian.settings import GaussianFragJobSettings
+from chemsmart.jobs.gaussian.settings import GaussianFragmentJobSettings
 
 
-class GaussianFragJob(GaussianLinkJob):
+class GaussianFragmentJob(GaussianLinkJob):
     """One Gaussian execution containing fragment guess and continuation steps."""
 
     def __init__(
@@ -17,15 +17,17 @@ class GaussianFragJob(GaussianLinkJob):
         submission_index=None,
         **kwargs,
     ):
-        if not isinstance(settings, GaussianFragJobSettings):
-            raise ValueError("Fragment jobs require GaussianFragJobSettings.")
+        if not isinstance(settings, GaussianFragmentJobSettings):
+            raise ValueError(
+                "Fragment jobs require GaussianFragmentJobSettings."
+            )
         super().__init__(molecule, settings, label, jobrunner, **kwargs)
         self.submission_index = submission_index
         self.settings.validate_fragments(self.molecule)
 
     @classmethod
     def settings_class(cls):
-        return GaussianFragJobSettings
+        return GaussianFragmentJobSettings
 
     def _create_irc_subjob(self, direction):
         """Retain fragment settings when the shared link lifecycle splits IRC."""
@@ -35,7 +37,7 @@ class GaussianFragJob(GaussianLinkJob):
         settings.jobtype = f"irc{direction}"
         label = self.label
         if settings.direction is None:
-            suffix = "_frag" if label.endswith("_irc_frag") else ""
+            suffix = "_fragment" if label.endswith("_irc_fragment") else ""
             label = label.removesuffix(suffix)
             if not label.endswith("_irc"):
                 label += "_irc"
@@ -43,7 +45,7 @@ class GaussianFragJob(GaussianLinkJob):
             if settings.flat_irc:
                 label += "_flat"
             label += suffix
-        job = GaussianFragJob(
+        job = GaussianFragmentJob(
             molecule=self.molecule,
             settings=settings,
             label=label,

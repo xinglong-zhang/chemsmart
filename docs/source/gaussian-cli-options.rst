@@ -392,7 +392,7 @@ Other Jobs
       -  Run Gaussian input file as-is
    -  -  ``link``
       -  Multi-step link jobs
-   -  -  ``frag``
+   -  -  ``fragment``
       -  Build a fragment initial guess, check stability and run a continuation task.
    -  -  ``userjob``
       -  Custom user-defined jobs

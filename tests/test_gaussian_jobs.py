@@ -10,7 +10,7 @@ from chemsmart.jobs.gaussian import GaussianOptJob
 from chemsmart.jobs.gaussian.crest import GaussianCrestJob
 from chemsmart.jobs.gaussian.custom import GaussianCustomJob
 from chemsmart.jobs.gaussian.dias import GaussianDIASJob
-from chemsmart.jobs.gaussian.frag import GaussianFragJob
+from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
 from chemsmart.jobs.gaussian.irc import GaussianIRCJob
 from chemsmart.jobs.gaussian.job import (
     GaussianComJob,
@@ -3942,11 +3942,11 @@ class TestGaussianTDDFTJob:
         assert job.jobrunner is sentinel_runner
 
 
-def test_frag_fake_runner_writes_complete_linked_job(
+def test_fragment_fake_runner_writes_complete_linked_job(
     fragment_settings, pbs_server, tmp_path
 ):
     molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
-    job = GaussianFragJob(molecule, fragment_settings)
+    job = GaussianFragmentJob(molecule, fragment_settings)
     runner = JobRunner.from_job(job, pbs_server, fake=True, scratch=False)
     job.jobrunner = runner
     job.folder = str(tmp_path)
@@ -3962,21 +3962,21 @@ def test_fragment_irc_keeps_fragments_and_runs_both_directions(
     fragment_settings.jobtype = "irc"
     fragment_settings.flat_irc = flat_irc
     molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
-    job = GaussianFragJob(
-        molecule, fragment_settings, label="hydrogen_irc_frag"
+    job = GaussianFragmentJob(
+        molecule, fragment_settings, label="hydrogen_irc_fragment"
     )
     jobs = job._get_irc_jobs()
     assert [child.settings.jobtype for child in jobs] == ["ircf", "ircr"]
     suffix = "_flat" if flat_irc else ""
     assert [child.label for child in jobs] == [
-        f"hydrogen_ircf{suffix}_frag",
-        f"hydrogen_ircr{suffix}_frag",
+        f"hydrogen_ircf{suffix}_fragment",
+        f"hydrogen_ircr{suffix}_fragment",
     ]
-    assert all(isinstance(child, GaussianFragJob) for child in jobs)
+    assert all(isinstance(child, GaussianFragmentJob) for child in jobs)
     assert all(
         child.settings.fragment_multiplicities == [2, -2] for child in jobs
     )
     assert jobs[0].chkfile != jobs[1].chkfile
-    run_job = mocker.patch.object(GaussianFragJob, "run")
+    run_job = mocker.patch.object(GaussianFragmentJob, "run")
     job._run()
     assert run_job.call_count == 2

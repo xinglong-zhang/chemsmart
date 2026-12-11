@@ -14,8 +14,8 @@ from chemsmart.cli.gaussian.gaussian import (
 )
 from chemsmart.cli.job import click_job_options
 from chemsmart.io.gaussian.input import Gaussian16Input
-from chemsmart.jobs.gaussian.frag import GaussianFragJob
-from chemsmart.jobs.gaussian.settings import GaussianFragJobSettings
+from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
+from chemsmart.jobs.gaussian.settings import GaussianFragmentJobSettings
 from chemsmart.utils.cli import (
     MyCommand,
     get_setting_from_jobtype_for_gaussian,
@@ -98,7 +98,7 @@ def _parse_fragment_ids(value, num_atoms):
     return [ids_by_atom[index] for index in range(1, num_atoms + 1)]
 
 
-@gaussian.command("frag", cls=MyCommand)
+@gaussian.command("fragment", cls=MyCommand)
 @click_job_options
 @click_gaussian_jobtype_options
 @click_gaussian_irc_options
@@ -119,7 +119,7 @@ def _parse_fragment_ids(value, num_atoms):
 )
 @click_gaussian_stability_option
 @click.pass_context
-def frag(
+def fragment(
     ctx,
     jobtype,
     fragment_ids,
@@ -151,7 +151,7 @@ def frag(
             "Provide -j/--jobtype, as for a link job.", param_hint="--jobtype"
         )
     jobtype = jobtype.lower()
-    if jobtype not in GaussianFragJobSettings.CONTINUATION_TYPES:
+    if jobtype not in GaussianFragmentJobSettings.CONTINUATION_TYPES:
         raise click.BadParameter(
             f"Unsupported job type: {jobtype}", param_hint="--jobtype"
         )
@@ -215,7 +215,9 @@ def frag(
                 settings_kwargs[name] = value
     molecules = ctx.obj["molecules"]
     if not molecules:
-        raise click.UsageError("Select at least one structure for frag.")
+        raise click.UsageError(
+            "Select at least one structure for the fragment job."
+        )
     indices = ctx.obj.get("molecule_indices")
     selected = (
         list(zip(molecules, indices))
@@ -231,7 +233,7 @@ def frag(
                 if fragment_ids is None
                 else _parse_fragment_ids(fragment_ids, molecule.num_atoms)
             )
-            frag_settings = GaussianFragJobSettings(
+            fragment_settings = GaussianFragmentJobSettings(
                 fragment_ids=ids,
                 fragment_charges=charges,
                 fragment_multiplicities=multiplicities,
@@ -243,17 +245,17 @@ def frag(
             if jobtype == "irc":
                 label = update_irc_label(
                     label=f"{label}{index_suffix}_irc",
-                    direction=frag_settings.direction,
-                    flat_irc=frag_settings.flat_irc
-                    and frag_settings.direction is not None,
+                    direction=fragment_settings.direction,
+                    flat_irc=fragment_settings.flat_irc
+                    and fragment_settings.direction is not None,
                 )
-                label += "_frag"
+                label += "_fragment"
             else:
-                label = f"{label}_{jobtype}_frag{index_suffix}"
+                label = f"{label}_{jobtype}_fragment{index_suffix}"
             jobs.append(
-                GaussianFragJob(
+                GaussianFragmentJob(
                     molecule=molecule,
-                    settings=frag_settings,
+                    settings=fragment_settings,
                     label=label,
                     jobrunner=ctx.obj["jobrunner"],
                     submission_index=index,

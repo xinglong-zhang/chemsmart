@@ -17,7 +17,7 @@ import os.path
 
 from chemsmart.io.molecules.structure import QMMMMolecule
 from chemsmart.jobs.gaussian.settings import (
-    GaussianFragJobSettings,
+    GaussianFragmentJobSettings,
     GaussianLinkJobSettings,
     GaussianQMMMJobSettings,
 )
@@ -98,7 +98,7 @@ class GaussianInputWriter(InputWriter):
         Args:
             f (file): Open file object to write to.
         """
-        if isinstance(self.settings, GaussianFragJobSettings):
+        if isinstance(self.settings, GaussianFragmentJobSettings):
             self._write_fragment_sections(f)
             return
 

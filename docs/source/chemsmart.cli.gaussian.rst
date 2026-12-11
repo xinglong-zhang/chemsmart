@@ -42,11 +42,11 @@
    :undoc-members:
    :show-inheritance:
 
-************************************
- chemsmart.cli.gaussian.frag module
-************************************
+****************************************
+ chemsmart.cli.gaussian.fragment module
+****************************************
 
-.. automodule:: chemsmart.cli.gaussian.frag
+.. automodule:: chemsmart.cli.gaussian.fragment
    :members:
    :undoc-members:
    :show-inheritance:

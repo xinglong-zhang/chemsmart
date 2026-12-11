@@ -2353,7 +2353,7 @@ class GaussianTDDFTJobSettings(GaussianJobSettings):
         return route_string
 
 
-class GaussianFragJobSettings(GaussianLinkJobSettings):
+class GaussianFragmentJobSettings(GaussianLinkJobSettings):
     """Settings for a fragment guess followed by an ordinary Gaussian task.
 
     Fragment multiplicities may be negative to orient unpaired electrons beta.
@@ -2420,7 +2420,7 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
             molecule.num_atoms,
         ):
             raise ValueError(
-                "Provide exactly one freeze flag per atom for frag."
+                "Provide exactly one freeze flag per atom for fragment jobs."
             )
         for name, values in (
             ("charges", self.fragment_charges),
@@ -2530,7 +2530,7 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
             re.IGNORECASE,
         ):
             raise ValueError(
-                "frag controls Guess, Geom, Stable and SCRF. "
+                "Fragment jobs control Guess, Geom, Stable and SCRF. "
                 "Use solvent settings to specify SCRF."
             )
         return extra

@@ -309,10 +309,10 @@ def process_pipeline(ctx, *args, **kwargs):  # noqa: PLR0915
         for job submission purposes.
         """
         commands = ctx.obj["subcommand"]
-        from chemsmart.jobs.gaussian.frag import GaussianFragJob
+        from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
 
         if (
-            isinstance(job, GaussianFragJob)
+            isinstance(job, GaussianFragmentJob)
             and job.submission_index is not None
         ):
             # A script for one structure must replay only that selection.

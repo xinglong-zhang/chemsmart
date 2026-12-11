@@ -603,10 +603,10 @@ def gaussian(
             f"No filename is supplied and Gaussian default settings are used:\n"
             f"{job_settings.__dict__} "
         )
-    elif ctx.invoked_subcommand == "frag" and filename.lower().endswith(
+    elif ctx.invoked_subcommand == "fragment" and filename.lower().endswith(
         Gaussian16Input.EXTENSIONS
     ):
-        # The source provides the molecule; frag builds a new route.
+        # The source provides the molecule; fragment builds a new route.
         source = Gaussian16Input(filename)
         job_settings = GaussianJobSettings(
             charge=source.charge, multiplicity=source.multiplicity
@@ -813,7 +813,7 @@ def gaussian(
             elif record_index is not None:
                 label = f"{label}_RI-{record_index}"
         # The fragment command places its workflow suffix after the job type.
-        if ctx.invoked_subcommand != "frag":
+        if ctx.invoked_subcommand != "fragment":
             label = f"{label}_{ctx.invoked_subcommand}"
     label = clean_label(label)
 

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from chemsmart.jobs.gaussian.settings import GaussianFragJobSettings
+from chemsmart.jobs.gaussian.settings import GaussianFragmentJobSettings
 from chemsmart.jobs.nciplot.settings import NCIPLOTJobSettings
 from tests.helpers import (
     ConcreteGaussianProjectSettings,
@@ -1034,7 +1034,7 @@ def fragment_input(tmp_path):
 
 @pytest.fixture
 def fragment_settings():
-    return GaussianFragJobSettings(
+    return GaussianFragmentJobSettings(
         functional="mn15",
         basis="def2svp",
         charge=0,

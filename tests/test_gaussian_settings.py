@@ -9,7 +9,7 @@ from chemsmart.io.molecules.structure import Molecule, QMMMMolecule
 from chemsmart.jobs.gaussian.opt import GaussianOptJob
 from chemsmart.jobs.gaussian.pka import GaussianpKaJob
 from chemsmart.jobs.gaussian.settings import (
-    GaussianFragJobSettings,
+    GaussianFragmentJobSettings,
     GaussianIRCJobSettings,
     GaussianJobSettings,
     GaussianLinkJobSettings,
@@ -3467,11 +3467,14 @@ class TestFromDatabase:
         ({"fragment_multiplicities": [2, 2]}, "total multiplicity"),
         ({"chk": False}, "checkpoint"),
         ({"stable": "opt scrf=water"}, "Use one Stable option"),
-        ({"additional_route_parameters": "guess(mix)"}, "frag controls"),
-        ({"additional_route_parameters": "Stable"}, "frag controls"),
+        (
+            {"additional_route_parameters": "guess(mix)"},
+            "Fragment jobs control",
+        ),
+        ({"additional_route_parameters": "Stable"}, "Fragment jobs control"),
         (
             {"additional_route_parameters": "scrf=(smd,solvent=water)"},
-            "frag controls",
+            "Fragment jobs control",
         ),
         ({"guess": "mix"}, "guess and link_route are unsupported"),
         ({"link_route": "opt"}, "guess and link_route are unsupported"),
@@ -3509,4 +3512,4 @@ def test_fragment_steps_accept_functional_starting_with_r(fragment_settings):
 
 def test_fragment_settings_do_not_inherit_link_guess():
     assert GaussianLinkJobSettings().guess == "mix"
-    assert GaussianFragJobSettings().guess is None
+    assert GaussianFragmentJobSettings().guess is None

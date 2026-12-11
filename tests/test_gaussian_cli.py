@@ -28,10 +28,10 @@ import pytest
 from click.testing import CliRunner
 
 import chemsmart.cli.gaussian.traj  # noqa: F401 - ensures module is cached
-from chemsmart.cli.gaussian.frag import frag
+from chemsmart.cli.gaussian.fragment import fragment
 from chemsmart.cli.gaussian.gaussian import gaussian
 from chemsmart.io.gaussian.input import Gaussian16Input
-from chemsmart.jobs.gaussian.frag import GaussianFragJob
+from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
 from chemsmart.jobs.gaussian.settings import GaussianJobSettings
 from tests.helpers import (
     make_cli_ctx_obj,
@@ -3112,12 +3112,12 @@ class TestQmmmMoleculeConversionBlockInGaussianGroup:
         ("irc", ["--direction", "reverse", "--stepsize", "8"]),
     ],
 )
-def test_frag_reads_input_with_default_stability(
+def test_fragment_reads_input_with_default_stability(
     fragment_input, concrete_gaussian_project_settings, jobtype, options
 ):
     source = Gaussian16Input(str(fragment_input))
     result = CliRunner().invoke(
-        frag,
+        fragment,
         ["-j", jobtype, *options],
         obj={
             "project_settings": concrete_gaussian_project_settings,
@@ -3125,13 +3125,13 @@ def test_frag_reads_input_with_default_stability(
             "keywords": ("charge", "multiplicity"),
             "filename": str(fragment_input),
             "molecules": [source.molecule],
-            "label": "hydrogen_frag",
+            "label": "hydrogen_fragment",
             "jobrunner": None,
         },
         standalone_mode=False,
     )
     assert result.exit_code == 0, result.exception
-    assert isinstance(result.return_value, GaussianFragJob)
+    assert isinstance(result.return_value, GaussianFragmentJob)
     assert result.return_value.settings.stable == "opt"
     assert result.return_value.settings.fragment_multiplicities == [2, -2]
     assert result.return_value.settings.jobtype == jobtype
@@ -3144,7 +3144,7 @@ def test_frag_reads_input_with_default_stability(
         assert jobs[0].settings.stepsize == 8
 
 
-def test_frag_irc_preserves_project_settings_unless_overridden(
+def test_fragment_irc_preserves_project_settings_unless_overridden(
     fragment_input, concrete_gaussian_project_settings, mocker
 ):
     project = concrete_gaussian_project_settings
@@ -3158,7 +3158,7 @@ def test_frag_irc_preserves_project_settings_unless_overridden(
     mocker.patch.object(project, "irc_settings", return_value=irc_settings)
 
     result = CliRunner().invoke(
-        frag,
+        fragment,
         ["-j", "irc", "--stepsize", "8"],
         obj={
             "project_settings": project,
@@ -3173,7 +3173,7 @@ def test_frag_irc_preserves_project_settings_unless_overridden(
     )
     assert result.exit_code == 0, result.exception
     job = result.return_value
-    assert job.label == "hydrogen_ircf_flat_frag"
+    assert job.label == "hydrogen_ircf_flat_fragment"
     (child,) = job._get_irc_jobs()
     assert child.label == job.label
     assert child.settings.predictor == "HPC"
@@ -3215,7 +3215,7 @@ def test_frag_irc_preserves_project_settings_unless_overridden(
         ),
     ],
 )
-def test_frag_reports_invalid_fragment_options(
+def test_fragment_reports_invalid_fragment_options(
     fragment_input,
     concrete_gaussian_project_settings,
     option,
@@ -3224,7 +3224,7 @@ def test_frag_reports_invalid_fragment_options(
     message,
 ):
     result = CliRunner().invoke(
-        frag,
+        fragment,
         ["-j", "sp", option, value],
         obj={
             "project_settings": concrete_gaussian_project_settings,
@@ -3232,7 +3232,7 @@ def test_frag_reports_invalid_fragment_options(
             "keywords": ("charge", "multiplicity"),
             "filename": str(fragment_input),
             "molecules": [Gaussian16Input(str(fragment_input)).molecule],
-            "label": "hydrogen_frag",
+            "label": "hydrogen_fragment",
             "jobrunner": None,
         },
     )
@@ -3241,7 +3241,7 @@ def test_frag_reports_invalid_fragment_options(
 
 
 @pytest.mark.usefixtures("chemsmart_templates_config")
-def test_frag_submission_reports_invalid_structure_index(
+def test_fragment_submission_reports_invalid_structure_index(
     tmp_path,
     monkeypatch,
     server_yaml_file,
@@ -3266,7 +3266,7 @@ def test_frag_submission_reports_invalid_structure_index(
         "0",
         "-m",
         "1",
-        "frag",
+        "fragment",
         "-j",
         "sp",
         "-fi",
@@ -3283,7 +3283,7 @@ def test_frag_submission_reports_invalid_structure_index(
 
 
 @pytest.mark.usefixtures("chemsmart_templates_config")
-def test_frag_submission_reuses_linked_modred_input(
+def test_fragment_submission_reuses_linked_modred_input(
     fragment_input,
     tmp_path,
     monkeypatch,
@@ -3307,7 +3307,7 @@ def test_frag_submission_reuses_linked_modred_input(
         gaussian_yaml_settings_gas_solv_project_name,
         "-f",
         fragment_input,
-        "frag",
+        "fragment",
         "-j",
         "modred",
         "-c",
@@ -3315,7 +3315,7 @@ def test_frag_submission_reuses_linked_modred_input(
     )
     assert result.exit_code == 0, (result.output, result.exception)
     (script,) = tmp_path.glob("chemsmart_run_*.py")
-    run_job = mocker.patch.object(GaussianFragJob, "run", autospec=True)
+    run_job = mocker.patch.object(GaussianFragmentJob, "run", autospec=True)
     node = run_generated_script_command(script)
     assert node.exit_code == 0, (node.output, node.exception)
     run_job.assert_called_once()
@@ -3330,17 +3330,22 @@ def test_frag_submission_reuses_linked_modred_input(
 @pytest.mark.parametrize(
     "label_options,expected_label,stable_options,expected_stable",
     [
-        ([], "fragments_opt_frag", [], "opt"),
+        ([], "fragments_opt_fragment", [], "opt"),
         (
             ["-l", "custom"],
-            "custom_opt_frag",
+            "custom_opt_fragment",
             ["--stable", "(opt,xqc)"],
             "(opt,xqc)",
         ),
-        (["-a", "oss"], "fragments_oss_opt_frag", ["-st", "noopt"], "noopt"),
+        (
+            ["-a", "oss"],
+            "fragments_oss_opt_fragment",
+            ["-st", "noopt"],
+            "noopt",
+        ),
     ],
 )
-def test_sub_preserves_frag_options_and_label(
+def test_sub_preserves_fragment_options_and_label(
     fragment_input,
     tmp_path,
     monkeypatch,
@@ -3366,7 +3371,7 @@ def test_sub_preserves_frag_options_and_label(
         "-f",
         fragment_input,
         *label_options,
-        "frag",
+        "fragment",
         "-j",
         "opt",
         *stable_options,
@@ -3374,7 +3379,7 @@ def test_sub_preserves_frag_options_and_label(
     assert result.exit_code == 0, (result.output, result.exception)
     scripts = list(tmp_path.glob("chemsmart_run_*.py"))
     assert len(scripts) == 1
-    run_job = mocker.patch.object(GaussianFragJob, "run", autospec=True)
+    run_job = mocker.patch.object(GaussianFragmentJob, "run", autospec=True)
     node = run_generated_script_command(scripts[0])
     assert node.exit_code == 0, (node.output, node.exception)
     run_job.assert_called_once()
@@ -3388,7 +3393,7 @@ def test_sub_preserves_frag_options_and_label(
 
 
 @pytest.mark.usefixtures("chemsmart_templates_config")
-def test_frag_irc_submission_uses_distinct_directional_scripts(
+def test_fragment_irc_submission_uses_distinct_directional_scripts(
     fragment_input,
     tmp_path,
     monkeypatch,
@@ -3416,7 +3421,7 @@ def test_frag_irc_submission_uses_distinct_directional_scripts(
             str(tmp_path / "project"),
             "-f",
             fragment_input,
-            "frag",
+            "fragment",
             "-j",
             "irc",
             "--direction",
@@ -3427,7 +3432,7 @@ def test_frag_irc_submission_uses_distinct_directional_scripts(
 
     scripts = sorted(tmp_path.glob("chemsmart_run_*.py"))
     assert len(scripts) == 2
-    run_job = mocker.patch.object(GaussianFragJob, "run", autospec=True)
+    run_job = mocker.patch.object(GaussianFragmentJob, "run", autospec=True)
     for script, (jobtype, stepsize, flat_irc) in zip(
         scripts, [("ircf", 20, False), ("ircr", 12, True)]
     ):
@@ -3437,7 +3442,7 @@ def test_frag_irc_submission_uses_distinct_directional_scripts(
         run_job.assert_called_once()
         job = run_job.call_args.args[0]
         suffix = "_flat" if flat_irc else ""
-        assert job.label == f"fragments_{jobtype}{suffix}_frag"
+        assert job.label == f"fragments_{jobtype}{suffix}_fragment"
         assert script.stem == f"chemsmart_run_{job.execution_name}"
         (child,) = job._get_irc_jobs()
         assert child.settings.jobtype == jobtype
@@ -3462,7 +3467,7 @@ def test_frag_irc_submission_uses_distinct_directional_scripts(
     ],
     ids=["grouped-indices", "legacy-per-atom-ids"],
 )
-def test_frag_submission_replays_one_structure_per_script(
+def test_fragment_submission_replays_one_structure_per_script(
     tmp_path,
     monkeypatch,
     server_yaml_file,
@@ -3492,7 +3497,7 @@ def test_frag_submission_replays_one_structure_per_script(
         "0",
         "-m",
         "1",
-        "frag",
+        "fragment",
         "-j",
         "opt",
         *fragment_options,
@@ -3500,7 +3505,7 @@ def test_frag_submission_replays_one_structure_per_script(
     assert result.exit_code == 0, result.exception
     scripts = sorted(tmp_path.glob("chemsmart_run_*.py"))
     assert len(scripts) == 2
-    run_job = mocker.patch.object(GaussianFragJob, "run", autospec=True)
+    run_job = mocker.patch.object(GaussianFragmentJob, "run", autospec=True)
     for index, (separation, script) in enumerate(
         zip((2, 3), scripts), start=1
     ):
@@ -3513,5 +3518,5 @@ def test_frag_submission_replays_one_structure_per_script(
         assert job.settings.fragment_ids == [1, 2, 2] + [1] * 7
         assert job.settings.fragment_charges == [-1, 1]
         assert job.settings.fragment_multiplicities == [2, -2]
-        assert job.label == f"fragments_opt_frag_idx{index}"
+        assert job.label == f"fragments_opt_fragment_idx{index}"
         assert script.stem == f"chemsmart_run_{job.execution_name}"

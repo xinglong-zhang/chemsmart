@@ -97,8 +97,8 @@ This sets ``guess=(mix,always)`` in the route string:
  Fragment Guess Jobs
 *********************
 
-``frag`` generates an unrestricted DFT guess from fragments, checks wavefunction stability, and runs the selected task.
-Fragment charges and signed multiplicities apply to the initial guess.
+``fragment`` generates an unrestricted DFT guess from fragments, checks wavefunction stability, and runs the selected
+task. Fragment charges and signed multiplicities apply to the initial guess.
 
 Fragment Options
 ================
@@ -126,8 +126,8 @@ Fragment Options
       -  One signed multiplicity per group. A negative sign assigns the fragment's unpaired electrons to beta orbitals.
          The signed spins must agree with the total multiplicity.
 
-Put Gaussian options such as total charge (``-c``), total multiplicity (``-m``), and solvent before ``frag``. Put the
-options above after ``frag``.
+Put Gaussian options such as total charge (``-c``), total multiplicity (``-m``), and solvent before ``fragment``. Put
+the options above after ``fragment``.
 
 Input Examples
 ==============
@@ -137,17 +137,17 @@ For two separated hydrogen atoms in an open-shell singlet, use total multiplicit
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f h2.xyz -c 0 -m 1 frag -j sp \
+   chemsmart sub gaussian -p project -f h2.xyz -c 0 -m 1 fragment -j sp \
        -fi '[[1],[2]]' -fc '[0,0]' -fm '[2,-2]'
 
 For the triplet, use ``-m 3`` and ``-fm '[2,2]'``.
 
-For ``.com`` and ``.gjf`` files, ``frag`` reads the ``Element(Fragment=N)`` labels and charge/multiplicity pairs from
-the first geometry block. Each explicit fragment option overrides its corresponding field.
+For ``.com`` and ``.gjf`` files, ``fragment`` reads the ``Element(Fragment=N)`` labels and charge/multiplicity pairs
+from the first geometry block. Each explicit fragment option overrides its corresponding field.
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f fragments.com frag -j opt
+   chemsmart sub gaussian -p project -f fragments.com fragment -j opt
 
 Generated Workflow
 ==================
