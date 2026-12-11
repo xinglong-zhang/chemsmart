@@ -1,8 +1,5 @@
 """Build Gaussian fragment guesses with optional wavefunction stabilization."""
 
-import ast
-import re
-
 import click
 from click.core import ParameterSource
 
@@ -13,6 +10,7 @@ from chemsmart.cli.gaussian.gaussian import (
     gaussian,
 )
 from chemsmart.cli.job import click_job_options
+from chemsmart.cli.utils import parse_fragment_ids, parse_fragment_option
 from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
 from chemsmart.jobs.gaussian.settings import GaussianFragmentJobSettings
@@ -21,81 +19,6 @@ from chemsmart.utils.cli import (
     get_setting_from_jobtype_for_gaussian,
     update_irc_label,
 )
-from chemsmart.utils.utils import (
-    get_list_from_string_range,
-    get_range_from_list,
-)
-
-
-def _parse_fragment_option(value, name):
-    """Parse a CLI list of integers, such as '[1,-1]' or '1,-1'."""
-    if value is None:
-        return None
-    try:
-        values = ast.literal_eval(value.strip())
-    except (ValueError, SyntaxError) as exc:
-        raise click.BadParameter(
-            f"Expected a list of integers such as '[1,-1]'. Got {value!r}.",
-            param_hint=name,
-        ) from exc
-    if type(values) is int:
-        values = [values]
-    if not isinstance(values, (list, tuple)) or not values:
-        raise click.BadParameter(
-            "Expected at least one integer.", param_hint=name
-        )
-    for index, item in enumerate(values, start=1):
-        if type(item) is not int:
-            raise click.BadParameter(
-                f"Value {index} ({str(item)!r}) must be an integer.",
-                param_hint=name,
-            )
-    return list(values)
-
-
-def _parse_fragment_ids(value, num_atoms):
-    """Convert ordered atom groups to fragment IDs in the input atom order."""
-    if not value.lstrip().startswith("["):
-        return _parse_fragment_option(value, "--fragment-ids")
-
-    value = value.strip()
-    if not re.fullmatch(
-        r"\[\s*\[[^\[\]]*\](?:\s*,\s*\[[^\[\]]*\])*\s*\]", value
-    ):
-        raise click.BadParameter(
-            "Expected atom groups such as '[[1,4-10],[2,3]]'.",
-            param_hint="--fragment-ids",
-        )
-    ids_by_atom = {}
-    groups = re.findall(r"\[([^\[\]]*)\]", value)
-    for fragment_id, group in enumerate(groups, start=1):
-        try:
-            atom_indices = get_list_from_string_range(
-                group, max_index=num_atoms
-            )
-        except ValueError as exc:
-            raise click.BadParameter(
-                f"Fragment {fragment_id} has invalid atom indices. {exc}",
-                param_hint="--fragment-ids",
-            ) from exc
-        for atom_index in atom_indices:
-            if atom_index in ids_by_atom:
-                raise click.BadParameter(
-                    f"Atom {atom_index} is listed more than once.",
-                    param_hint="--fragment-ids",
-                )
-            ids_by_atom[atom_index] = fragment_id
-    missing = [
-        index for index in range(1, num_atoms + 1) if index not in ids_by_atom
-    ]
-    if missing:
-        missing_indices = ", ".join(get_range_from_list(missing))
-        raise click.BadParameter(
-            f"Missing atom indices {missing_indices}. "
-            f"Assign all {num_atoms} atoms to fragment groups.",
-            param_hint="--fragment-ids",
-        )
-    return [ids_by_atom[index] for index in range(1, num_atoms + 1)]
 
 
 @gaussian.command("fragment", cls=MyCommand)
@@ -173,8 +96,8 @@ def fragment(
         ctx.obj["job_settings"], keywords=ctx.obj["keywords"]
     )
     input_ids = None
-    charges = _parse_fragment_option(fragment_charges, "--fragment-charges")
-    multiplicities = _parse_fragment_option(
+    charges = parse_fragment_option(fragment_charges, "--fragment-charges")
+    multiplicities = parse_fragment_option(
         fragment_multiplicities, "--fragment-multiplicities"
     )
     filename = ctx.obj.get("filename")
@@ -231,7 +154,7 @@ def fragment(
             ids = (
                 input_ids
                 if fragment_ids is None
-                else _parse_fragment_ids(fragment_ids, molecule.num_atoms)
+                else parse_fragment_ids(fragment_ids, molecule.num_atoms)
             )
             fragment_settings = GaussianFragmentJobSettings(
                 fragment_ids=ids,
