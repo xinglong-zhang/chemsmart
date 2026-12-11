@@ -25,6 +25,7 @@ from chemsmart.utils.repattern import (
     gaussian_opt_keywords_pattern,
     multiple_spaces_pattern,
 )
+from chemsmart.utils.utils import check_charge_and_multiplicity
 
 pt = PeriodicTable()
 
@@ -2161,6 +2162,18 @@ class GaussianLinkJobSettings(GaussianJobSettings):
         self.flat_irc = flat_irc
 
     @property
+    def unrestricted_functional(self):
+        """Return the functional with Gaussian's ``U`` (unrestricted) prefix.
+
+        Linked open-shell steps need an unrestricted reference. A functional
+        that already starts with ``u`` is returned unchanged; an unset
+        functional is returned as is.
+        """
+        if not self.functional or self.functional.lower().startswith("u"):
+            return self.functional
+        return "u" + self.functional
+
+    @property
     def link_route_string(self):
         """
         Generate the route string for the link calculation step.
@@ -2411,15 +2424,14 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
             if any(type(value) is not int for value in values):
                 raise ValueError(f"Fragment {name} must be integers.")
 
-        if self.charge is None:
-            raise ValueError("Specify the total molecular charge.")
+        check_charge_and_multiplicity(self)
         charge_sum = sum(self.fragment_charges)
         if charge_sum != self.charge:
             raise ValueError(
                 f"Fragment charges sum to {charge_sum}. "
                 f"The total molecular charge is {self.charge}."
             )
-        if self.multiplicity is None or self.multiplicity < 1:
+        if self.multiplicity < 1:
             raise ValueError("Total multiplicity must be a positive integer.")
         atomic_numbers = molecule.atomic_numbers
         spin = 0
@@ -2462,7 +2474,10 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
             raise ValueError(
                 "Fragment jobs generate their own routes; raw input/route is unsupported."
             )
-        self._unrestricted_functional()
+        if not self.functional or self.ab_initio or self.semiempirical:
+            raise ValueError(
+                "Fragment jobs currently require a DFT functional."
+            )
         self._extra_route_parameters()
         self._stability_option()
 
@@ -2491,19 +2506,6 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
         if count < 2:
             raise ValueError(f"Provide at least two fragments. Got {count}.")
         return count
-
-    def _unrestricted_functional(self):
-        """Resolve the DFT method used by each fragment calculation step."""
-        if not self.functional or self.ab_initio or self.semiempirical:
-            raise ValueError(
-                "Fragment jobs currently require a DFT functional."
-            )
-        prefix = self.functional[0].lower()
-        if prefix == "r":
-            raise ValueError(
-                "Specify an unrestricted DFT functional for fragment jobs."
-            )
-        return self.functional if prefix == "u" else "u" + self.functional
 
     def _extra_route_parameters(self):
         """Check keywords managed by the fragment workflow."""
@@ -2555,7 +2557,7 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
             target = GaussianTDDFTJobSettings(**self.__dict__)
         else:
             target = GaussianJobSettings(**self.__dict__)
-        target.functional = self._unrestricted_functional()
+        target.functional = self.unrestricted_functional
         single_point = GaussianJobSettings(**target.__dict__).merge(
             {
                 "jobtype": "sp",

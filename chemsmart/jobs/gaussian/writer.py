@@ -106,7 +106,6 @@ class GaussianInputWriter(InputWriter):
 
     def _write_fragment_sections(self, f):
         """Write fragment guess and checkpoint continuations with shared sections."""
-        self.settings.validate_fragments(self.job.molecule)
         for index, settings in enumerate(self.settings.calculation_steps()):
             if index:
                 f.write("\n--Link1--\n")

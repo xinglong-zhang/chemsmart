@@ -3479,3 +3479,26 @@ def test_invalid_fragments(fragment_settings, updates, match):
     molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
     with pytest.raises(ValueError, match=match):
         settings.validate_fragments(molecule)
+
+
+@pytest.mark.parametrize(
+    "functional, expected",
+    [
+        ("b3lyp", "ub3lyp"),
+        ("UB3LYP", "UB3LYP"),
+        # Functional names starting with "r" are not restricted markers.
+        ("RevTPSSRevTPSS", "uRevTPSSRevTPSS"),
+        (None, None),
+    ],
+)
+def test_link_settings_unrestricted_functional(functional, expected):
+    settings = GaussianLinkJobSettings(functional=functional)
+    assert settings.unrestricted_functional == expected
+
+
+def test_fragment_steps_accept_functional_starting_with_r(fragment_settings):
+    fragment_settings.functional = "RevTPSSRevTPSS"
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    fragment_settings.validate_fragments(molecule)
+    steps = fragment_settings.calculation_steps()
+    assert all(step.functional == "uRevTPSSRevTPSS" for step in steps)

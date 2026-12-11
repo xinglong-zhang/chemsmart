@@ -1,5 +1,6 @@
 """Build Gaussian fragment guesses with optional wavefunction stabilization."""
 
+import ast
 import re
 from pathlib import Path
 
@@ -28,27 +29,29 @@ from chemsmart.utils.utils import (
 
 
 def _parse_fragment_option(value, name):
-    """Convert a CLI fragment override to integers."""
+    """Parse a CLI list of integers, such as '[1,-1]' or '1,-1'."""
     if value is None:
         return None
-    value = value.strip()
-    if value.startswith("[") and value.endswith("]"):
-        value = value[1:-1]
-    tokens = value.replace(",", " ").split()
-    if not tokens:
+    try:
+        values = ast.literal_eval(value.strip())
+    except (ValueError, SyntaxError) as exc:
+        raise click.BadParameter(
+            f"Expected a list of integers such as '[1,-1]'. Got {value!r}.",
+            param_hint=name,
+        ) from exc
+    if type(values) is int:
+        values = [values]
+    if not isinstance(values, (list, tuple)) or not values:
         raise click.BadParameter(
             "Expected at least one integer.", param_hint=name
         )
-    values = []
-    for index, token in enumerate(tokens, start=1):
-        try:
-            values.append(int(token))
-        except ValueError as exc:
+    for index, item in enumerate(values, start=1):
+        if type(item) is not int:
             raise click.BadParameter(
-                f"Value {index} ({token!r}) must be an integer.",
+                f"Value {index} ({str(item)!r}) must be an integer.",
                 param_hint=name,
-            ) from exc
-    return values
+            )
+    return list(values)
 
 
 def _parse_fragment_ids(value, num_atoms):
