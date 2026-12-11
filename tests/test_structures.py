@@ -6511,6 +6511,21 @@ class TestCoordinateBlockEdgeCasesExtra:
         cb = CoordinateBlock(coordinate_block=block)
         assert cb.constrained_atoms == [-1, 0, 0, -1]
 
+    def test_fragment_ids_skip_charge_line_and_keep_atom_order(self):
+        block = [
+            "0 1 0 2 0 -2",
+            "O(Fragment=2)  -1  0.000  0.000  0.000",
+            "H(fragment=1)      0.000  0.000  0.970",
+            "H                  0.940  0.000 -0.240",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb.fragment_ids == [2, 1, None]
+        assert cb.molecule.atomic_numbers == [8, 1, 1]
+
+    def test_fragment_ids_none_without_fragment_labels(self):
+        block = ["C 0.0 0.0 0.0", "H 0.0 0.0 1.089"]
+        assert CoordinateBlock(coordinate_block=block).fragment_ids is None
+
     def test_non_integer_atomic_number_token_raises(self):
         # First token "6.5" is a non-integer float -> hits the explicit
         # `raise ValueError` inside the float-parsing branch, then falls

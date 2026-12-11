@@ -1,4 +1,3 @@
-import re
 from functools import cached_property
 
 from chemsmart.io.gaussian.gengenecp import GenGenECPSection
@@ -60,14 +59,8 @@ class Gaussian16Input(GaussianFileMixin):
 
     @property
     def fragment_ids(self):
-        """Return per-atom fragment IDs from the first geometry block."""
-        ids = []
-        for line in self.content_groups[2][1:]:
-            if not line.strip():
-                continue
-            match = re.search(r"\bfragment\s*=\s*(\d+)", line, re.IGNORECASE)
-            ids.append(int(match.group(1)) if match else None)
-        return ids if any(value is not None for value in ids) else None
+        """Return per-atom fragment IDs from the coordinate block."""
+        return self.coordinate_block.fragment_ids
 
     @property
     def fragment_charge_multiplicities(self):

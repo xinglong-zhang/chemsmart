@@ -29,6 +29,7 @@ from chemsmart.io.molecules import get_bond_cutoff
 from chemsmart.utils.geometry import canonicalize_positions, is_collinear
 from chemsmart.utils.periodictable import PeriodicTable as pt
 from chemsmart.utils.repattern import (
+    gaussian_fragment_id_pattern,
     gaussian_mm_element_type_charge_neg_pattern,
     gaussian_mm_element_type_charge_pos_pattern,
 )
@@ -568,6 +569,12 @@ class Molecule:
         """
         if self.symbols is not None:
             return list(self.symbols)
+
+    @property
+    def atomic_numbers(self):
+        """Return the atomic number of each atom, in atom order."""
+        if self.symbols is not None:
+            return [p.to_atomic_number(s) for s in self.chemical_symbols]
 
     @property
     def atomic_radii_list(self):
@@ -3532,6 +3539,21 @@ class CoordinateBlock:
         """Returns a list of partition levels for the atoms."""
         return self._get_partitions()
 
+    @property
+    def fragment_ids(self):
+        """Return per-atom Gaussian ``Fragment=n`` IDs, or None if unlabelled.
+
+        Atoms without a label get None, so a partial assignment can be
+        reported by the caller instead of being silently renumbered.
+        """
+        ids = []
+        for line_elements in self._atom_line_elements():
+            match = re.search(
+                gaussian_fragment_id_pattern, line_elements[0], re.IGNORECASE
+            )
+            ids.append(int(match.group(1)) if match else None)
+        return ids if any(i is not None for i in ids) else None
+
     def convert_coordinate_block_list_to_molecule(self):
         """
         Function to convert coordinate block
@@ -3627,26 +3649,28 @@ class CoordinateBlock:
             )
         return symbols
 
+    def _atom_line_elements(self):
+        """Yield the tokens of each atom line, in atom order.
+
+        Skips PBC translation vectors (``TV``), lines too short to hold
+        coordinates, and charge/multiplicity lines, including the extended
+        ONIOM and fragment-guess forms.
+        """
+        for line in self.coordinate_block:
+            if line.startswith("TV"):
+                continue
+            line_elements = line.split()
+            if len(line_elements) < 4:
+                continue
+            if QMMMMolecule._is_charge_multiplicity_line(line_elements):
+                continue
+            yield line_elements
+
     def _get_atomic_numbers_positions_and_constraints(self):
         atomic_numbers = []
         positions = []
         constraints = []
-        for line in self.coordinate_block:
-            if line.startswith(
-                "TV"
-            ):  # cases where PBC system occurs in Gaussian
-                continue
-
-            line_elements = line.split()
-            if (
-                len(line_elements) < 4 or len(line_elements) == 0
-            ):  # skip lines that do not contain coordinates
-                continue
-            if QMMMMolecule._is_charge_multiplicity_line(line_elements):
-                # skip the charge and multiplicity
-                # line of QM/MM coordinate block
-                continue
-
+        for line_elements in self._atom_line_elements():
             token = str(line_elements[0]).strip()
             try:
                 atomic_number = int(token)
@@ -3781,19 +3805,7 @@ class CoordinateBlock:
         medium_level_atoms = []
         low_level_atoms = []
         i = 1
-        for line in self.coordinate_block:
-            if line.startswith(
-                "TV"
-            ):  # cases where PBC system occurs in Gaussian
-                continue
-
-            line_elements = line.strip().split()
-            if (
-                len(line_elements) < 4 or len(line_elements) == 0
-            ):  # skip lines that do not contain coordinates
-                continue
-            if QMMMMolecule._is_charge_multiplicity_line(line_elements):
-                continue
+        for line_elements in self._atom_line_elements():
             if len(line_elements) > 5 and all(
                 line_elements[i]
                 .strip()

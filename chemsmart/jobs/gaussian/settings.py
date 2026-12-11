@@ -16,8 +16,6 @@ import logging
 import os
 import re
 
-from ase.data import atomic_numbers
-
 from chemsmart.io.gaussian import GAUSSIAN_SOLVATION_MODELS
 from chemsmart.io.gaussian.gengenecp import GenGenECPSection
 from chemsmart.jobs.settings import MolecularJobSettings
@@ -2423,6 +2421,7 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
             )
         if self.multiplicity is None or self.multiplicity < 1:
             raise ValueError("Total multiplicity must be a positive integer.")
+        atomic_numbers = molecule.atomic_numbers
         spin = 0
         for index, (charge, multiplicity) in enumerate(
             zip(self.fragment_charges, self.fragment_multiplicities), start=1
@@ -2434,9 +2433,9 @@ class GaussianFragJobSettings(GaussianLinkJobSettings):
                 )
             electrons = (
                 sum(
-                    atomic_numbers[str(symbol)]
-                    for symbol, fragment in zip(
-                        molecule.symbols, self.fragment_ids
+                    atomic_number
+                    for atomic_number, fragment in zip(
+                        atomic_numbers, self.fragment_ids
                     )
                     if fragment == index
                 )
