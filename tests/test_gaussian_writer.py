@@ -1734,8 +1734,7 @@ def test_fragment_writer_preserves_frozen_atom_flags(
     )
     source = Gaussian16Input(str(fragment_input))
     molecule = source.molecule
-    assert molecule.frozen_atoms == [-1]
-    molecule.frozen_atoms = source.coordinate_block.atom_aligned_constraints
+    assert molecule.frozen_atoms == [0, -1]
 
     buffer = io.StringIO()
     make_gaussian_writer(fragment_settings, molecule)._write_all(buffer)

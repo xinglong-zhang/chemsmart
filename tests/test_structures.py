@@ -6501,6 +6501,16 @@ class TestCoordinateBlockEdgeCasesExtra:
         cb = CoordinateBlock(coordinate_block=block)
         assert cb.constrained_atoms is None
 
+    def test_get_constraints_fills_omitted_flags_in_atom_order(self):
+        block = [
+            "C  -1      0.000  0.000  0.000",
+            "H          0.000  0.000  1.089",
+            "H   0      1.027  0.000 -0.363",
+            "H  -1     -0.513  0.889 -0.363",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb.constrained_atoms == [-1, 0, 0, -1]
+
     def test_non_integer_atomic_number_token_raises(self):
         # First token "6.5" is a non-integer float -> hits the explicit
         # `raise ValueError` inside the float-parsing branch, then falls

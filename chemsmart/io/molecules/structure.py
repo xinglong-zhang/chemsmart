@@ -3528,11 +3528,6 @@ class CoordinateBlock:
         return self._get_constraints()
 
     @property
-    def atom_aligned_constraints(self):
-        """Return freeze flags aligned with atom order, filling omitted flags."""
-        return self._get_constraints(align_atoms=True)
-
-    @property
     def partitions(self):
         """Returns a list of partition levels for the atoms."""
         return self._get_partitions()
@@ -3632,9 +3627,7 @@ class CoordinateBlock:
             )
         return symbols
 
-    def _get_atomic_numbers_positions_and_constraints(
-        self, *, align_atoms=False
-    ):
+    def _get_atomic_numbers_positions_and_constraints(self):
         atomic_numbers = []
         positions = []
         constraints = []
@@ -3747,7 +3740,8 @@ class CoordinateBlock:
                 z_coordinate = float(line_elements[3])
             position = [x_coordinate, y_coordinate, z_coordinate]
             positions.append(position)
-            if align_atoms and len(constraints) < len(positions):
+            if len(constraints) < len(positions):
+                # Atoms without an explicit freeze flag are unconstrained.
                 constraints.append(0)
         if any(len(i) == 0 for i in [atomic_numbers, positions]):
             raise ValueError(
@@ -3771,9 +3765,9 @@ class CoordinateBlock:
         _, positions, _ = self._get_atomic_numbers_positions_and_constraints()
         return positions
 
-    def _get_constraints(self, *, align_atoms=False):
-        _, _, constraints = self._get_atomic_numbers_positions_and_constraints(
-            align_atoms=align_atoms
+    def _get_constraints(self):
+        _, _, constraints = (
+            self._get_atomic_numbers_positions_and_constraints()
         )
         if len(constraints) == 0:
             return None

@@ -224,15 +224,6 @@ def frag(
     for molecule, index in selected:
         prefix = f"Structure {index}. " if index is not None else ""
         try:
-            if (
-                source is not None
-                and molecule.frozen_atoms is not None
-                and 0 < len(molecule.frozen_atoms) < molecule.num_atoms
-            ):
-                molecule = molecule.copy()
-                molecule.frozen_atoms = (
-                    source.coordinate_block.atom_aligned_constraints
-                )
             ids = (
                 input_ids
                 if fragment_ids is None
