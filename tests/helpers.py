@@ -704,8 +704,9 @@ def make_gaussian_writer(settings, molecule=None, label="testjob"):
 
     Bypasses full Job construction so private writer methods can be
     tested directly. The fake job exposes only ``settings``,
-    ``jobrunner`` (``num_cores=4``, ``mem_gb=8``), ``label`` and
-    ``molecule``.
+    ``jobrunner`` (``num_cores=4``, ``mem_gb=8``), ``label``,
+    ``molecule`` and ``chkfile`` (``<label>.chk``, as
+    ``GaussianJob.chkfile`` gives without a checkpoint filename).
     """
     from types import SimpleNamespace
 
@@ -716,6 +717,7 @@ def make_gaussian_writer(settings, molecule=None, label="testjob"):
         jobrunner=SimpleNamespace(num_cores=4, mem_gb=8),
         label=label,
         molecule=molecule,
+        chkfile=f"{label}.chk",
     )
     return GaussianInputWriter(job=job)
 

@@ -392,6 +392,8 @@ Other Jobs
       -  Run Gaussian input file as-is
    -  -  ``link``
       -  Multi-step link jobs
+   -  -  ``fragment``
+      -  Build a fragment initial guess, check stability and run a continuation task.
    -  -  ``mecp``
       -  Self-contained Minimum Energy Crossing Point (MECP) optimizer
    -  -  ``userjob``
@@ -416,4 +418,5 @@ For detailed information on each job type:
 -  :doc:`gaussian-electronic-structure`
 -  :doc:`gaussian-mecp`
 -  :doc:`gaussian-other-jobs`
+-  :ref:`gaussian-fragment-jobs`
 -  :doc:`gaussian-qmmm-jobs`

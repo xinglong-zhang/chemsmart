@@ -12,6 +12,7 @@ from chemsmart.cli.job import (
     click_pubchem_options,
 )
 from chemsmart.database.utils import is_chemsmart_database
+from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.cli import MyGroup
 from chemsmart.utils.io import clean_label, get_program_type_from_file
@@ -226,6 +227,18 @@ def click_gaussian_jobtype_options(f):
         return f(*args, **kwargs)
 
     return wrapper_common_options
+
+
+def click_gaussian_stability_option(f):
+    """Select the value of Gaussian's Stable keyword."""
+    return click.option(
+        "-st",
+        "--stable",
+        type=str,
+        default="opt",
+        show_default=True,
+        help="Gaussian stability options. See https://gaussian.com/stable/.",
+    )(f)
 
 
 def click_gaussian_solvent_options(f):
@@ -593,6 +606,14 @@ def gaussian(
             f"No filename is supplied and Gaussian default settings are used:\n"
             f"{job_settings.__dict__} "
         )
+    elif ctx.invoked_subcommand == "fragment" and filename.lower().endswith(
+        Gaussian16Input.EXTENSIONS
+    ):
+        # The source provides the molecule; fragment builds a new route.
+        source = Gaussian16Input(filename)
+        job_settings = GaussianJobSettings(
+            charge=source.charge, multiplicity=source.multiplicity
+        )
     elif filename.endswith((".com", ".gjf", ".inp", ".out", ".log")):
         # filename supplied - we would want to use the settings from here
         #  and do not use any defaults!
@@ -804,7 +825,9 @@ def gaussian(
             label = f"{label}_{append_label}"
         else:
             default_label_base = clean_label(label)
-            label = f"{label}_{ctx.invoked_subcommand}"
+            # The fragment command adds its own suffix after the job type.
+            if ctx.invoked_subcommand != "fragment":
+                label = f"{label}_{ctx.invoked_subcommand}"
     label = clean_label(label)
 
     # if user has specified an index to use to access particular structure
