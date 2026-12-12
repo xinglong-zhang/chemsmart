@@ -756,21 +756,8 @@ def orca(
             "Only give ORCA input filename or name to be appended, "
             "but not both!"
         )
-    if append_label is not None:
-        if filename:
-            label = os.path.splitext(os.path.basename(filename))[0]
-        elif ccdc:
-            label = f"ccdc_{ccdc}"
-        if is_chemsmart_db:
-            if structure_id is not None:
-                label = f"{label}_SID-{structure_id}"
-            elif record_id is not None:
-                label = f"{label}_RID-{record_id}"
-            elif record_index is not None:
-                label = f"{label}_RI-{record_index}"
-        label = f"{label}_{append_label}"
-        logger.debug(f"Created label with append: {label}")
-    if label is None and append_label is None:
+    if label is None:
+        # -a/--append-label replaces the subcommand suffix on the same base.
         if filename:
             label = os.path.splitext(os.path.basename(filename))[0]
         elif ccdc:
@@ -784,8 +771,12 @@ def orca(
                 label = f"{label}_RID-{record_id}"
             elif record_index is not None:
                 label = f"{label}_RI-{record_index}"
-        label = f"{label}_{ctx.invoked_subcommand}"
-        logger.debug(f"Created default label: {label}")
+        if append_label is not None:
+            label = f"{label}_{append_label}"
+            logger.debug(f"Created label with append: {label}")
+        else:
+            label = f"{label}_{ctx.invoked_subcommand}"
+            logger.debug(f"Created default label: {label}")
 
     label = clean_label(label)
 
