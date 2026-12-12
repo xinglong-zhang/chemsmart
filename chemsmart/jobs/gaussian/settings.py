@@ -2398,6 +2398,12 @@ class GaussianLinkJobSettings(GaussianJobSettings):
             index += 1
         return " ".join(kept)
 
+    def _without_task_route_options(self, route):
+        """Leave task keywords to the selected continuation settings."""
+        return self._without_route_options(
+            route, {"opt", "freq", "force", "irc"}
+        )
+
     def _continuation_route(self, route):
         """The writer supplies a title and charge line, requiring geom=check."""
         route = self._without_route_options(
@@ -2493,9 +2499,10 @@ class GaussianLinkJobSettings(GaussianJobSettings):
         # Remove inherited task keywords before generating the requested task;
         # otherwise e.g. a project opt/freq route leaks into MECP force jobs.
         settings = self.copy()
-        settings.additional_route_parameters = self._without_route_options(
-            self.additional_route_parameters or "",
-            {"opt", "freq", "force", "irc"},
+        settings.additional_route_parameters = (
+            self._without_task_route_options(
+                self.additional_route_parameters or ""
+            )
         )
         if self.jobtype in ["ircf", "ircr"]:
             irc_settings = GaussianIRCJobSettings(**settings.__dict__)
@@ -2811,7 +2818,9 @@ class GaussianFragmentJobSettings(GaussianLinkJobSettings):
             None
         )
         initial.additional_solvent_options = None
-        extra = self._extra_route_parameters()
+        extra = self._without_task_route_options(
+            self._extra_route_parameters()
+        )
         initial.additional_route_parameters = (
             f"{extra} guess=(fragment={len(self.fragment_charges)},only)"
         ).strip()

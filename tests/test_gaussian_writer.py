@@ -1722,6 +1722,35 @@ def test_fragment_input_steps(
     assert settings.link_route_string in sections[-1]
 
 
+def test_fragment_writer_filters_inherited_task_options(fragment_settings):
+    fragment_settings.additional_route_parameters = (
+        "OPT = (tight,maxcycle=31) freq=(noraman) irc=(forward) force "
+        "scf=(xqc,maxcycle=120)"
+    )
+    fragment_settings.additional_opt_options_in_route = "calcfc"
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    buffer = io.StringIO()
+    make_gaussian_writer(fragment_settings, molecule)._write_all(buffer)
+
+    guess, stability, target = [
+        line.lower()
+        for line in buffer.getvalue().splitlines()
+        if line.startswith("#")
+    ]
+    for route in (guess, stability, target):
+        assert "scf=(xqc,maxcycle=120)" in route
+        assert all(
+            option not in route
+            for option in ("tight", "noraman", "irc=", "force")
+        )
+    assert " opt=" not in guess
+    assert " opt=" not in stability
+    assert " freq" not in guess
+    assert " freq" not in stability
+    assert target.count("opt=(calcfc)") == 1
+    assert " freq " in target
+
+
 def test_fragment_writer_preserves_frozen_atom_flags(
     fragment_settings, fragment_input
 ):
