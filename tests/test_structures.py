@@ -8356,6 +8356,20 @@ class TestCCDCIntegration:
         assert len(mols) == 1
         assert isinstance(mols[0], Molecule)
 
+    @pytest.mark.parametrize("return_list", [False, True])
+    def test_from_ccdc_returns_none_when_reader_finds_nothing(
+        self, return_list
+    ):
+        """from_ccdc returns None, not [None], when no molecule is found."""
+        with patch(
+            "chemsmart.io.molecules.ccdc.CCDCReader.get_molecule",
+            return_value=None,
+        ) as mock_get_molecule:
+            result = Molecule.from_ccdc(1428476, return_list=return_list)
+
+        assert result is None
+        mock_get_molecule.assert_called_once_with(allow_asymmetric_unit=False)
+
     def test_configure_csd_environment_from_usersettings(
         self, tmp_path, monkeypatch
     ):

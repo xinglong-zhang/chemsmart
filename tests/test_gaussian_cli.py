@@ -86,9 +86,15 @@ class TestGaussianCLIPubChemOptCommand:
         )
         assert settings is not None, "GaussianOptJob was never instantiated"
 
+    @pytest.mark.parametrize(
+        "label_options, expected",
+        [([], "output_opt"), (["-a", "tag"], "output_tag")],
+    )
     def test_pubchem_default_label_uses_output_prefix(
         self,
         gaussian_jobrunner_no_scratch,
+        label_options,
+        expected,
     ):
         pubchem_molecule = MagicMock(name="pubchem_molecule")
         mock = MagicMock(name="mock")
@@ -103,6 +109,7 @@ class TestGaussianCLIPubChemOptCommand:
                     "gas_solv",
                     "--pubchem",
                     "222",
+                    *label_options,
                     "-c",
                     "0",
                     "-m",
@@ -114,7 +121,7 @@ class TestGaussianCLIPubChemOptCommand:
             )
 
         assert result.exit_code == 0, result.output
-        assert mock.call_args.kwargs["label"] == "output_opt"
+        assert mock.call_args.kwargs["label"] == expected
 
     def test_database_sid_preserved_in_default_label(
         self,
@@ -195,11 +202,17 @@ class TestGaussianCLICcdcOptCommand:
         )
         assert settings is not None, "GaussianOptJob was never instantiated"
 
+    @pytest.mark.parametrize(
+        "label_options, expected",
+        [([], "ccdc_725244_opt"), (["-a", "tag"], "ccdc_725244_tag")],
+    )
     def test_ccdc_default_label_uses_ccdc_prefix(
         self,
         gaussian_jobrunner_no_scratch,
+        label_options,
+        expected,
     ):
-        """A CCDC-only job without ``-l/-a`` gets a ``ccdc_`` label."""
+        """A CCDC job without ``-l`` gets a ``ccdc_`` label base."""
         ccdc_molecule = MagicMock(name="ccdc_molecule")
         mock = MagicMock(name="mock")
         with patch(
@@ -213,6 +226,7 @@ class TestGaussianCLICcdcOptCommand:
                     "gas_solv",
                     "-CC",
                     "725244",
+                    *label_options,
                     "-c",
                     "0",
                     "-m",
@@ -224,7 +238,7 @@ class TestGaussianCLICcdcOptCommand:
             )
 
         assert result.exit_code == 0, result.output
-        assert mock.call_args.kwargs["label"] == "ccdc_725244_opt"
+        assert mock.call_args.kwargs["label"] == expected
 
 
 class TestGaussianCLIOptCommand:

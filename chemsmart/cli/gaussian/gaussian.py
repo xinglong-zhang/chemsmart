@@ -806,20 +806,8 @@ def gaussian(
             "Only give Gaussian input filename or name to be be appended,"
             "but not both!"
         )
-    if append_label is not None:
-        if filename:
-            label = os.path.splitext(os.path.basename(filename))[0]
-        elif ccdc:
-            label = f"ccdc_{ccdc}"
-        if is_chemsmart_db:
-            if structure_id is not None:
-                label = f"{label}_SID-{structure_id}"
-            elif record_id is not None:
-                label = f"{label}_RID-{record_id}"
-            elif record_index is not None:
-                label = f"{label}_RI-{record_index}"
-        label = f"{label}_{append_label}"
-    if label is None and append_label is None:
+    if label is None:
+        # -a/--append-label replaces the subcommand suffix on the same base.
         if filename:
             label = os.path.splitext(os.path.basename(filename))[0]
         elif ccdc:
@@ -833,9 +821,10 @@ def gaussian(
                 label = f"{label}_RID-{record_id}"
             elif record_index is not None:
                 label = f"{label}_RI-{record_index}"
-        default_label_base = clean_label(label)
-        # The fragment command places its workflow suffix after the job type.
-        if ctx.invoked_subcommand != "fragment":
+        if append_label is not None:
+            label = f"{label}_{append_label}"
+        else:
+            default_label_base = clean_label(label)
             label = f"{label}_{ctx.invoked_subcommand}"
     label = clean_label(label)
 
