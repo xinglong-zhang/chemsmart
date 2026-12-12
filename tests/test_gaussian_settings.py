@@ -9,6 +9,7 @@ from chemsmart.io.molecules.structure import Molecule, QMMMMolecule
 from chemsmart.jobs.gaussian.opt import GaussianOptJob
 from chemsmart.jobs.gaussian.pka import GaussianpKaJob
 from chemsmart.jobs.gaussian.settings import (
+    GaussianFragmentJobSettings,
     GaussianIRCJobSettings,
     GaussianJobSettings,
     GaussianLinkJobSettings,
@@ -3453,6 +3454,90 @@ class TestFromDatabase:
                     record_index=1,
                     structure_index="5",
                 )
+
+
+@pytest.mark.parametrize(
+    "updates,match",
+    [
+        ({"fragment_ids": [1]}, "one fragment ID"),
+        ({"fragment_ids": [1, 3]}, "consecutive"),
+        ({"fragment_ids": [None, 2]}, "Atom 1 is missing a fragment ID"),
+        ({"fragment_ids": ["1", 2]}, "atom 1 must be an integer"),
+        ({"fragment_charges": [0.0, 0]}, "charges must be integers"),
+        ({"fragment_charges": [1, 0]}, "sum"),
+        ({"multiplicity": 0}, "must be a positive integer"),
+        ({"jobtype": "neb"}, "Unsupported fragment continuation"),
+        ({"input_string": "raw input"}, "generate their own routes"),
+        ({"functional": None}, "require a DFT functional"),
+        ({"stable": 5}, "Stable options must be a string"),
+        ({"fragment_multiplicities": [1, -1]}, "incompatible"),
+        ({"fragment_multiplicities": [2, 2]}, "total multiplicity"),
+        ({"chk": False}, "checkpoint"),
+        ({"stable": "opt scrf=water"}, "Use one Stable option"),
+        (
+            {"additional_route_parameters": "guess(mix)"},
+            "Fragment jobs control",
+        ),
+        ({"additional_route_parameters": "Stable"}, "Fragment jobs control"),
+        (
+            {"additional_route_parameters": "scrf=(smd,solvent=water)"},
+            "Fragment jobs control",
+        ),
+        ({"guess": "mix"}, "guess and link_route are unsupported"),
+        ({"link_route": "opt"}, "guess and link_route are unsupported"),
+    ],
+)
+def test_invalid_fragments(fragment_settings, updates, match):
+    settings = fragment_settings.merge(updates, merge_all=True)
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    with pytest.raises(ValueError, match=match):
+        settings.validate_fragments(molecule)
+
+
+@pytest.mark.parametrize(
+    "molecule_cls,kwargs,match",
+    [
+        (QMMMMolecule, {}, "non-ONIOM"),
+        (Molecule, {"pbc_conditions": [1, 0, 0]}, "nonperiodic"),
+        (Molecule, {"frozen_atoms": [-1]}, "one freeze flag per atom"),
+    ],
+)
+def test_fragments_reject_unsupported_molecules(
+    fragment_settings, molecule_cls, kwargs, match
+):
+    molecule = molecule_cls(
+        symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]], **kwargs
+    )
+    with pytest.raises(ValueError, match=match):
+        fragment_settings.validate_fragments(molecule)
+
+
+@pytest.mark.parametrize(
+    "functional, expected",
+    [
+        ("b3lyp", "ub3lyp"),
+        ("UB3LYP", "UB3LYP"),
+        # Functional names starting with "r" are not restricted markers.
+        ("RevTPSSRevTPSS", "uRevTPSSRevTPSS"),
+        (None, None),
+    ],
+)
+def test_link_settings_unrestricted_functional(functional, expected):
+    settings = GaussianLinkJobSettings(functional=functional)
+    assert settings.unrestricted_functional == expected
+
+
+def test_fragment_steps_accept_functional_starting_with_r(fragment_settings):
+    fragment_settings.functional = "RevTPSSRevTPSS"
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    fragment_settings.validate_fragments(molecule)
+    steps = fragment_settings.calculation_steps()
+    assert all(step.functional == "uRevTPSSRevTPSS" for step in steps)
+
+
+def test_fragment_settings_do_not_inherit_link_guess():
+    assert GaussianLinkJobSettings().guess == "mix"
+    assert GaussianFragmentJobSettings().guess is None
 
 
 class TestGaussianLinkRouteConflicts:

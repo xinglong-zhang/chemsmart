@@ -43,6 +43,15 @@
    :show-inheritance:
 
 ****************************************
+ chemsmart.cli.gaussian.fragment module
+****************************************
+
+.. automodule:: chemsmart.cli.gaussian.fragment
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+****************************************
  chemsmart.cli.gaussian.gaussian module
 ****************************************
 

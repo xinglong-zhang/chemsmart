@@ -177,6 +177,9 @@ gaussian_mm_element_type_charge_pos_pattern = (
     r"^([A-Za-z][a-z]?)-(.+)-(\d+(?:\.\d+)?)$"
 )
 
+# Gaussian fragment-guess atom label, e.g. C(Fragment=1); match case-insensitively
+gaussian_fragment_id_pattern = r"\bfragment\s*=\s*(\d+)"
+
 # Pattern to find multiple consecutive spaces in strings
 element_partition_split_pattern = r"[\s:_-]+"
 element_non_alpha_pattern = r"[^A-Za-z]"

@@ -24,6 +24,7 @@ from chemsmart.jobs.mecp import (
 )
 from chemsmart.jobs.settings import MolecularJobSettings
 from chemsmart.utils.periodictable import PeriodicTable
+from chemsmart.utils.utils import check_charge_and_multiplicity
 
 pt = PeriodicTable()
 
@@ -2397,12 +2398,30 @@ class GaussianLinkJobSettings(GaussianJobSettings):
             index += 1
         return " ".join(kept)
 
+    def _without_task_route_options(self, route):
+        """Leave task keywords to the selected continuation settings."""
+        return self._without_route_options(
+            route, {"opt", "freq", "force", "irc"}
+        )
+
     def _continuation_route(self, route):
         """The writer supplies a title and charge line, requiring geom=check."""
         route = self._without_route_options(
             route, {"guess", "geom", "geometry", "stable", "stability"}
         )
         return f"{route} geom=check guess=read"
+
+    @property
+    def unrestricted_functional(self):
+        """Return the functional with Gaussian's ``U`` (unrestricted) prefix.
+
+        Linked open-shell steps need an unrestricted reference. A functional
+        that already starts with ``u`` is returned unchanged; an unset
+        functional is returned as is.
+        """
+        if not self.functional or self.functional.lower().startswith("u"):
+            return self.functional
+        return "u" + self.functional
 
     @property
     def link_route_string(self):
@@ -2480,9 +2499,10 @@ class GaussianLinkJobSettings(GaussianJobSettings):
         # Remove inherited task keywords before generating the requested task;
         # otherwise e.g. a project opt/freq route leaks into MECP force jobs.
         settings = self.copy()
-        settings.additional_route_parameters = self._without_route_options(
-            self.additional_route_parameters or "",
-            {"opt", "freq", "force", "irc"},
+        settings.additional_route_parameters = (
+            self._without_task_route_options(
+                self.additional_route_parameters or ""
+            )
         )
         if self.jobtype in ["ircf", "ircr"]:
             irc_settings = GaussianIRCJobSettings(**settings.__dict__)
@@ -2560,6 +2580,263 @@ class GaussianTDDFTJobSettings(GaussianJobSettings):
         route_string += f" TD({self.states},nstates={self.nstates},root={self.root}{eqsolv})"
 
         return route_string
+
+
+class GaussianFragmentJobSettings(GaussianLinkJobSettings):
+    """Settings for a fragment guess followed by an ordinary Gaussian task.
+
+    Fragment multiplicities may be negative to orient unpaired electrons beta.
+    These specify an initial guess, not persistent charge/spin constraints.
+
+    The link base class supplies ``stable``, the IRC options and
+    ``unrestricted_functional``. The fragment workflow writes its own
+    ``Guess`` keywords and continuation route, so ``guess`` and
+    ``link_route`` must stay unset.
+    """
+
+    CONTINUATION_TYPES = (
+        "sp",
+        "opt",
+        "ts",
+        "modred",
+        "scan",
+        "irc",
+        "td",
+        "wbi",
+        "nci",
+    )
+
+    def __init__(
+        self,
+        fragment_ids=None,
+        fragment_charges=None,
+        fragment_multiplicities=None,
+        stable="opt",
+        states="singlets",
+        root=1,
+        nstates=3,
+        eqsolv=None,
+        guess=None,
+        link_route=None,
+        **kwargs,
+    ):
+        super().__init__(
+            stable=stable, guess=guess, link_route=link_route, **kwargs
+        )
+        self.fragment_ids = list(fragment_ids or [])
+        self.fragment_charges = list(fragment_charges or [])
+        self.fragment_multiplicities = list(fragment_multiplicities or [])
+        self.states = states
+        self.root = root
+        self.nstates = nstates
+        self.eqsolv = eqsolv
+
+    def validate_fragments(self, molecule):
+        """Reject incomplete partitions and incompatible electron/spin counts."""
+        from chemsmart.io.molecules.structure import QMMMMolecule
+
+        if isinstance(molecule, QMMMMolecule):
+            raise ValueError("Fragment jobs require a non-ONIOM molecule.")
+        if molecule.pbc_conditions is not None and any(
+            molecule.pbc_conditions
+        ):
+            raise ValueError("Fragment jobs require a nonperiodic molecule.")
+
+        count = self._validate_fragment_assignments(molecule.num_atoms)
+        frozen_atoms = molecule.frozen_atoms
+        if frozen_atoms is not None and len(frozen_atoms) not in (
+            0,
+            molecule.num_atoms,
+        ):
+            raise ValueError(
+                "Provide exactly one freeze flag per atom for fragment jobs."
+            )
+        for name, values in (
+            ("charges", self.fragment_charges),
+            ("multiplicities", self.fragment_multiplicities),
+        ):
+            if len(values) != count:
+                raise ValueError(
+                    f"Expected {count} fragment {name}, got {len(values)}."
+                )
+            if any(type(value) is not int for value in values):
+                raise ValueError(f"Fragment {name} must be integers.")
+
+        check_charge_and_multiplicity(self)
+        charge_sum = sum(self.fragment_charges)
+        if charge_sum != self.charge:
+            raise ValueError(
+                f"Fragment charges sum to {charge_sum}. "
+                f"The total molecular charge is {self.charge}."
+            )
+        if self.multiplicity < 1:
+            raise ValueError("Total multiplicity must be a positive integer.")
+        atomic_numbers = molecule.atomic_numbers
+        spin = 0
+        for index, (charge, multiplicity) in enumerate(
+            zip(self.fragment_charges, self.fragment_multiplicities), start=1
+        ):
+            if multiplicity == 0:
+                raise ValueError(
+                    f"Fragment {index} has multiplicity 0. "
+                    "Use a nonzero signed integer."
+                )
+            electrons = (
+                sum(
+                    atomic_number
+                    for atomic_number, fragment in zip(
+                        atomic_numbers, self.fragment_ids
+                    )
+                    if fragment == index
+                )
+                - charge
+            )
+            unpaired = abs(multiplicity) - 1
+            if electrons < unpaired or (electrons - unpaired) % 2:
+                raise ValueError(
+                    f"Fragment {index} has incompatible charge and multiplicity. "
+                    f"Charge {charge} gives {electrons} electrons for "
+                    f"multiplicity {multiplicity}."
+                )
+            spin += unpaired if multiplicity > 0 else -unpaired
+        if abs(spin) != self.multiplicity - 1:
+            raise ValueError(
+                f"Signed fragment spins imply total multiplicity {abs(spin) + 1}. "
+                f"The requested total multiplicity is {self.multiplicity}."
+            )
+        if not self.chk:
+            raise ValueError("Fragment jobs require a checkpoint file.")
+        if self.jobtype not in (*self.CONTINUATION_TYPES, "ircf", "ircr"):
+            raise ValueError("Unsupported fragment continuation job type.")
+        if self.route_to_be_written or self.input_string:
+            raise ValueError(
+                "Fragment jobs generate their own routes; raw input/route is unsupported."
+            )
+        if self.guess is not None or self.link_route is not None:
+            raise ValueError(
+                "Fragment jobs write their own Guess and continuation route; "
+                "guess and link_route are unsupported."
+            )
+        if not self.functional or self.ab_initio or self.semiempirical:
+            raise ValueError(
+                "Fragment jobs currently require a DFT functional."
+            )
+        self._extra_route_parameters()
+        self._stability_option()
+
+    def _validate_fragment_assignments(self, num_atoms):
+        """Check per-atom fragment assignments and return the fragment count."""
+        count = len(self.fragment_ids)
+        if count != num_atoms:
+            raise ValueError(
+                "Provide one fragment ID per atom. "
+                f"Got {count} IDs for a structure with {num_atoms} atoms."
+            )
+        for atom, fragment_id in enumerate(self.fragment_ids, start=1):
+            if fragment_id is None:
+                raise ValueError(f"Atom {atom} is missing a fragment ID.")
+            if type(fragment_id) is not int:
+                raise ValueError(
+                    f"The fragment ID for atom {atom} must be an integer."
+                )
+        fragment_ids = set(self.fragment_ids)
+        count = len(fragment_ids)
+        if fragment_ids != set(range(1, count + 1)):
+            raise ValueError(
+                "Fragment IDs must be consecutive integers starting at 1. "
+                f"Got {sorted(fragment_ids)}."
+            )
+        if count < 2:
+            raise ValueError(f"Provide at least two fragments. Got {count}.")
+        return count
+
+    def _extra_route_parameters(self):
+        """Check keywords managed by the fragment workflow."""
+        extra = self.additional_route_parameters or ""
+        if re.search(
+            r"(?<!\S)(?:guess|geom(?:etry)?|stable|scrf)(?=\s|[=(]|$)",
+            extra,
+            re.IGNORECASE,
+        ):
+            raise ValueError(
+                "Fragment jobs control Guess, Geom, Stable and SCRF. "
+                "Use solvent settings to specify SCRF."
+            )
+        return extra
+
+    def _stability_option(self):
+        """Return a Stable keyword value, including the legacy boolean form."""
+        if self.stable is True:
+            return "opt"
+        if self.stable is False or self.stable is None:
+            return None
+        if not isinstance(self.stable, str):
+            raise ValueError("Stable options must be a string.")
+        option = self.stable.strip()
+        if not re.fullmatch(
+            r"[A-Za-z0-9]+|\(\s*[A-Za-z0-9]+(?:\s*,\s*[A-Za-z0-9]+)*\s*\)",
+            option,
+        ):
+            raise ValueError(
+                "Use one Stable option or a parenthesized list, "
+                "such as 'noopt' or '(opt,xqc)'."
+            )
+        return option
+
+    def _get_route_string_from_jobtype(self):
+        """Return the first step's route, like other linked settings."""
+        return self.calculation_steps()[0].route_string
+
+    @property
+    def link_route_string(self):
+        """Return the target step's route after the fragment guess."""
+        return self.calculation_steps()[-1].route_string
+
+    def calculation_steps(self):
+        """Build independent settings for guess, stability and continuation."""
+        if self.jobtype in {"ircf", "ircr"}:
+            target = GaussianIRCJobSettings(**self.__dict__)
+        elif self.jobtype == "td":
+            target = GaussianTDDFTJobSettings(**self.__dict__)
+        else:
+            target = GaussianJobSettings(**self.__dict__)
+        target.functional = self.unrestricted_functional
+        single_point = GaussianJobSettings(**target.__dict__).merge(
+            {
+                "jobtype": "sp",
+                "freq": False,
+                "numfreq": False,
+                "additional_opt_options_in_route": None,
+                "modred": None,
+                "forces": False,
+                "append_additional_info": None,
+            },
+            merge_all=True,
+        )
+        initial = single_point.copy()
+        initial.solvent_model = initial.solvent_id = initial.custom_solvent = (
+            None
+        )
+        initial.additional_solvent_options = None
+        extra = self._without_task_route_options(
+            self._extra_route_parameters()
+        )
+        initial.additional_route_parameters = (
+            f"{extra} guess=(fragment={len(self.fragment_charges)},only)"
+        ).strip()
+        steps = [initial]
+        stable = self._stability_option()
+        if stable is not None:
+            stability = single_point.copy()
+            stability.additional_route_parameters = (
+                f"{extra} stable={stable} geom=check guess=read"
+            ).strip()
+            steps.append(stability)
+        target.additional_route_parameters = (
+            f"{extra} geom=check guess=read".strip()
+        )
+        steps.append(target)
+        return steps
 
 
 class GaussianQMMMJobSettings(GaussianJobSettings):

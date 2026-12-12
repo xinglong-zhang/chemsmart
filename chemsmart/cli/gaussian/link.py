@@ -6,6 +6,7 @@ from chemsmart.cli.gaussian.gaussian import (
     click_gaussian_irc_options,
     click_gaussian_jobtype_options,
     click_gaussian_solvent_options,
+    click_gaussian_stability_option,
     gaussian,
 )
 from chemsmart.cli.gaussian.mecp import MECPCommand
@@ -31,14 +32,7 @@ logger = logging.getLogger(__name__)
 @click_gaussian_jobtype_options
 @click_gaussian_solvent_options
 @click_gaussian_irc_options
-@click.option(
-    "-st",
-    "--stable",
-    type=str,
-    default="opt",
-    help="Gaussian stability test. See https://gaussian.com/stable/ for "
-    'options. Defaults to "stable=opt".',
-)
+@click_gaussian_stability_option
 @click.option(
     "-g",
     "--guess",
@@ -303,8 +297,7 @@ def link(
     logger.debug(f"Label for job: {label}")
 
     # automatically use unrestricted dft if link job
-    if not link_settings.functional.lower().startswith("u"):
-        link_settings.functional = "u" + link_settings.functional
+    link_settings.functional = link_settings.unrestricted_functional
 
     logger.info(
         f"Link job {jobtype} settings from project: {link_settings.__dict__}"

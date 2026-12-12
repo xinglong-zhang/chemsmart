@@ -6044,6 +6044,25 @@ class TestMoleculeWriteMethods:
         content = outfile.read_text()
         assert "O" in content
 
+    @pytest.mark.parametrize(
+        "molecule_cls,program,fragment_ids,match",
+        [
+            (Molecule, "orca", [1, 2], "only written in Gaussian format"),
+            (Molecule, "gaussian", [1], "Expected 2 fragment IDs, got 1"),
+            (QMMMMolecule, "gaussian", [1, 2], "not supported for ONIOM"),
+        ],
+    )
+    def test_write_coordinates_rejects_invalid_fragment_ids(
+        self, molecule_cls, program, fragment_ids, match
+    ):
+        molecule = molecule_cls(
+            symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]]
+        )
+        with pytest.raises(ValueError, match=match):
+            molecule.write_coordinates(
+                StringIO(), program=program, fragment_ids=fragment_ids
+            )
+
     def test_write_unsupported_format_raises(self, water_molecule, tmp_path):
         # Formats with no native writer now fall back to Open Babel; "foo"
         # isn't a real Open Babel format either, so that fallback raises.
@@ -6503,6 +6522,31 @@ class TestCoordinateBlockEdgeCasesExtra:
         ]
         cb = CoordinateBlock(coordinate_block=block)
         assert cb.constrained_atoms is None
+
+    def test_get_constraints_fills_omitted_flags_in_atom_order(self):
+        block = [
+            "C  -1      0.000  0.000  0.000",
+            "H          0.000  0.000  1.089",
+            "H   0      1.027  0.000 -0.363",
+            "H  -1     -0.513  0.889 -0.363",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb.constrained_atoms == [-1, 0, 0, -1]
+
+    def test_fragment_ids_skip_charge_line_and_keep_atom_order(self):
+        block = [
+            "0 1 0 2 0 -2",
+            "O(Fragment=2)  -1  0.000  0.000  0.000",
+            "H(fragment=1)      0.000  0.000  0.970",
+            "H                  0.940  0.000 -0.240",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb.fragment_ids == [2, 1, None]
+        assert cb.molecule.atomic_numbers == [8, 1, 1]
+
+    def test_fragment_ids_none_without_fragment_labels(self):
+        block = ["C 0.0 0.0 0.0", "H 0.0 0.0 1.089"]
+        assert CoordinateBlock(coordinate_block=block).fragment_ids is None
 
     def test_non_integer_atomic_number_token_raises(self):
         # First token "6.5" is a non-integer float -> hits the explicit

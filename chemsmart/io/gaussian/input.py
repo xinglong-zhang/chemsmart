@@ -13,6 +13,9 @@ class Gaussian16Input(GaussianFileMixin):
     Parser for Gaussian 16 input files.
     """
 
+    # ``.inp`` is not listed: in CHEMSMART it denotes an ORCA input file.
+    EXTENSIONS = (".com", ".gjf")
+
     def __init__(self, filename):
         """
         Initialize Gaussian input file parser.
@@ -56,6 +59,26 @@ class Gaussian16Input(GaussianFileMixin):
 
         cb = CoordinateBlock(coordinate_block=self.content_groups[2])
         return cb
+
+    @property
+    def fragment_ids(self):
+        """Return per-atom fragment IDs from the coordinate block."""
+        return self.coordinate_block.fragment_ids
+
+    @property
+    def fragment_charge_multiplicities(self):
+        """Read fragment charge/signed-multiplicity pairs, excluding total."""
+        if self.fragment_ids is None:
+            return None
+        try:
+            values = list(map(int, self.content_groups[2][0].split()))
+        except ValueError as exc:
+            raise ValueError(
+                "Fragment charges and multiplicities must be integers."
+            ) from exc
+        if len(values) < 6 or len(values) % 2:
+            raise ValueError("Incomplete fragment charge/multiplicity line.")
+        return list(zip(values[2::2], values[3::2]))
 
     @property
     def modredundant_group(self):

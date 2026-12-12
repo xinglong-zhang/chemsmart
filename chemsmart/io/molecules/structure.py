@@ -29,6 +29,7 @@ from chemsmart.io.molecules import get_bond_cutoff
 from chemsmart.utils.geometry import canonicalize_positions, is_collinear
 from chemsmart.utils.periodictable import PeriodicTable as pt
 from chemsmart.utils.repattern import (
+    gaussian_fragment_id_pattern,
     gaussian_mm_element_type_charge_neg_pattern,
     gaussian_mm_element_type_charge_pos_pattern,
 )
@@ -568,6 +569,11 @@ class Molecule:
         """
         if self.symbols is not None:
             return list(self.symbols)
+
+    @property
+    def atomic_numbers(self):
+        """Return the atomic number of each atom, in atom order."""
+        return [p.to_atomic_number(s) for s in self.chemical_symbols]
 
     @property
     def atomic_radii_list(self):
@@ -2125,7 +2131,7 @@ class Molecule:
 
         return rdkit_mol
 
-    def write_coordinates(self, f, program=None):
+    def write_coordinates(self, f, program=None, fragment_ids=None):
         """
         Write molecular coordinates to file in specified format.
 
@@ -2133,6 +2139,9 @@ class Molecule:
             f (file): File object to write coordinates to
             program (str, optional): Format to use
             ('gaussian' or 'orca'). Default 'gaussian'
+            fragment_ids (list[int], optional): Per-atom fragment IDs,
+                written as Gaussian ``Element(Fragment=n)`` labels for
+                ``Guess=Fragment``. Gaussian format only.
 
         Raises:
             ValueError: If program format is not supported
@@ -2143,9 +2152,13 @@ class Molecule:
         if program is None:
             program = "gaussian"  # use gaussian format by default
         if program.lower() == "gaussian":
-            self._write_gaussian_coordinates(f)
+            self._write_gaussian_coordinates(f, fragment_ids=fragment_ids)
             self._write_gaussian_pbc_coordinates(f)
         elif program.lower() == "orca":
+            if fragment_ids is not None:
+                raise ValueError(
+                    "Fragment labels are only written in Gaussian format."
+                )
             self._write_orca_coordinates(f)
             self._write_orca_pbc_coordinates(f)
         # elif program.lower() == "gromacs":
@@ -2491,23 +2504,35 @@ class Molecule:
                     f"{filename}: {exc}"
                 ) from exc
 
-    def _write_gaussian_coordinates(self, f):
+    def _write_gaussian_coordinates(self, f, fragment_ids=None):
         """
         Write coordinates in Gaussian format.
+
+        Args:
+            f (file): File object to write coordinates to.
+            fragment_ids (list[int], optional): Per-atom fragment IDs,
+                written as ``Element(Fragment=n)`` atom labels.
         """
         assert self.symbols is not None, "Symbols to write should not be None!"
         assert (
             self.positions is not None
         ), "Positions to write should not be None!"
+        labels = self.chemical_symbols
+        if fragment_ids is not None:
+            if len(fragment_ids) != self.num_atoms:
+                raise ValueError(
+                    f"Expected {self.num_atoms} fragment IDs, "
+                    f"got {len(fragment_ids)}."
+                )
+            labels = [
+                f"{symbol}(Fragment={fragment_id})"
+                for symbol, fragment_id in zip(labels, fragment_ids)
+            ]
         if self.frozen_atoms is None or len(self.frozen_atoms) == 0:
-            for i, (s, (x, y, z)) in enumerate(
-                zip(self.chemical_symbols, self.positions)
-            ):
+            for i, (s, (x, y, z)) in enumerate(zip(labels, self.positions)):
                 f.write(f"{s:5} {x:15.10f} {y:15.10f} {z:15.10f}\n")
         else:
-            for i, (s, (x, y, z)) in enumerate(
-                zip(self.chemical_symbols, self.positions)
-            ):
+            for i, (s, (x, y, z)) in enumerate(zip(labels, self.positions)):
                 f.write(
                     f"{s:6} {self.frozen_atoms[i]:5} {x:15.10f} {y:15.10f} {z:15.10f}\n"
                 )
@@ -3658,6 +3683,21 @@ class CoordinateBlock:
         """Returns a list of partition levels for the atoms."""
         return self._get_partitions()
 
+    @property
+    def fragment_ids(self):
+        """Return per-atom Gaussian ``Fragment=n`` IDs, or None if unlabelled.
+
+        Atoms without a label get None, so a partial assignment can be
+        reported by the caller instead of being silently renumbered.
+        """
+        ids = []
+        for line_elements in self._atom_line_elements():
+            match = re.search(
+                gaussian_fragment_id_pattern, line_elements[0], re.IGNORECASE
+            )
+            ids.append(int(match.group(1)) if match else None)
+        return ids if any(i is not None for i in ids) else None
+
     def convert_coordinate_block_list_to_molecule(self):
         """
         Function to convert coordinate block
@@ -3753,26 +3793,28 @@ class CoordinateBlock:
             )
         return symbols
 
+    def _atom_line_elements(self):
+        """Yield the tokens of each atom line, in atom order.
+
+        Skips PBC translation vectors (``TV``), lines too short to hold
+        coordinates, and charge/multiplicity lines, including the extended
+        ONIOM and fragment-guess forms.
+        """
+        for line in self.coordinate_block:
+            if line.startswith("TV"):
+                continue
+            line_elements = line.split()
+            if len(line_elements) < 4:
+                continue
+            if QMMMMolecule._is_charge_multiplicity_line(line_elements):
+                continue
+            yield line_elements
+
     def _get_atomic_numbers_positions_and_constraints(self):
         atomic_numbers = []
         positions = []
         constraints = []
-        for line in self.coordinate_block:
-            if line.startswith(
-                "TV"
-            ):  # cases where PBC system occurs in Gaussian
-                continue
-
-            line_elements = line.split()
-            if (
-                len(line_elements) < 4 or len(line_elements) == 0
-            ):  # skip lines that do not contain coordinates
-                continue
-            if QMMMMolecule._is_charge_multiplicity_line(line_elements):
-                # skip the charge and multiplicity
-                # line of QM/MM coordinate block
-                continue
-
+        for line_elements in self._atom_line_elements():
             token = str(line_elements[0]).strip()
             try:
                 atomic_number = int(token)
@@ -3866,6 +3908,9 @@ class CoordinateBlock:
                 z_coordinate = float(line_elements[3])
             position = [x_coordinate, y_coordinate, z_coordinate]
             positions.append(position)
+            if len(constraints) < len(positions):
+                # Atoms without an explicit freeze flag are unconstrained.
+                constraints.append(0)
         if any(len(i) == 0 for i in [atomic_numbers, positions]):
             raise ValueError(
                 f"No atomic numbers or positions found in the coordinate block: {self.coordinate_block}!"
@@ -3904,19 +3949,7 @@ class CoordinateBlock:
         medium_level_atoms = []
         low_level_atoms = []
         i = 1
-        for line in self.coordinate_block:
-            if line.startswith(
-                "TV"
-            ):  # cases where PBC system occurs in Gaussian
-                continue
-
-            line_elements = line.strip().split()
-            if (
-                len(line_elements) < 4 or len(line_elements) == 0
-            ):  # skip lines that do not contain coordinates
-                continue
-            if QMMMMolecule._is_charge_multiplicity_line(line_elements):
-                continue
+        for line_elements in self._atom_line_elements():
             if len(line_elements) > 5 and all(
                 line_elements[i]
                 .strip()
@@ -4375,8 +4408,9 @@ class QMMMMolecule(Molecule):
             return None
         return partition_level_strings
 
-    def _write_gaussian_coordinates(self, f):
-
+    def _write_gaussian_coordinates(self, f, fragment_ids=None):
+        if fragment_ids is not None:
+            raise ValueError("Fragment labels are not supported for ONIOM.")
         assert self.symbols is not None, "Symbols to write should not be None!"
         assert (
             self.positions is not None
