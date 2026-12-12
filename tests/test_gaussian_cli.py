@@ -30,9 +30,7 @@ from click.testing import CliRunner
 import chemsmart.cli.gaussian.traj  # noqa: F401 - ensures module is cached
 from chemsmart.cli.gaussian.fragment import fragment
 from chemsmart.cli.gaussian.gaussian import gaussian
-from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
-from chemsmart.jobs.gaussian.settings import GaussianJobSettings
 from tests.helpers import (
     make_cli_ctx_obj,
     run_gaussian_and_capture_settings,
@@ -3199,21 +3197,12 @@ class TestQmmmMoleculeConversionBlockInGaussianGroup:
     ],
 )
 def test_fragment_reads_input_with_default_stability(
-    fragment_input, concrete_gaussian_project_settings, jobtype, options
+    fragment_cli_obj, jobtype, options
 ):
-    source = Gaussian16Input(str(fragment_input))
     result = CliRunner().invoke(
         fragment,
         ["-j", jobtype, *options],
-        obj={
-            "project_settings": concrete_gaussian_project_settings,
-            "job_settings": GaussianJobSettings(charge=0, multiplicity=1),
-            "keywords": ("charge", "multiplicity"),
-            "filename": str(fragment_input),
-            "molecules": [source.molecule],
-            "label": "hydrogen_fragment",
-            "jobrunner": None,
-        },
+        obj=fragment_cli_obj,
         standalone_mode=False,
     )
     assert result.exit_code == 0, result.exception
@@ -3231,9 +3220,9 @@ def test_fragment_reads_input_with_default_stability(
 
 
 def test_fragment_irc_preserves_project_settings_unless_overridden(
-    fragment_input, concrete_gaussian_project_settings, mocker
+    fragment_cli_obj, mocker
 ):
-    project = concrete_gaussian_project_settings
+    project = fragment_cli_obj["project_settings"]
     irc_settings = project.irc_settings()
     irc_settings.direction = "forward"
     irc_settings.predictor = "HPC"
@@ -3246,15 +3235,7 @@ def test_fragment_irc_preserves_project_settings_unless_overridden(
     result = CliRunner().invoke(
         fragment,
         ["-j", "irc", "--stepsize", "8"],
-        obj={
-            "project_settings": project,
-            "job_settings": GaussianJobSettings(charge=0, multiplicity=1),
-            "keywords": ("charge", "multiplicity"),
-            "filename": str(fragment_input),
-            "molecules": [Gaussian16Input(str(fragment_input)).molecule],
-            "label": "hydrogen",
-            "jobrunner": None,
-        },
+        obj={**fragment_cli_obj, "label": "hydrogen"},
         standalone_mode=False,
     )
     assert result.exit_code == 0, result.exception
@@ -3289,6 +3270,8 @@ def test_fragment_irc_preserves_project_settings_unless_overridden(
         ("-fc", "[1,0]", 1, "Fragment charges sum to 1"),
         ("-fc", "[0,1.5]", 2, "Value 2 ('1.5') must be an integer"),
         ("-fc", "[]", 2, "Expected at least one integer"),
+        ("-fc", "[0,x]", 2, "Expected a list of integers"),
+        ("-fc", "0", 1, "Expected 2 fragment charges, got 1"),
         ("-fm", "[2]", 1, "Expected 2 fragment multiplicities, got 1"),
         ("-fm", "[2,-2,2]", 1, "Expected 2 fragment multiplicities, got 3"),
         ("-fm", "[2,0]", 1, "Fragment 2 has multiplicity 0"),
@@ -3302,28 +3285,87 @@ def test_fragment_irc_preserves_project_settings_unless_overridden(
     ],
 )
 def test_fragment_reports_invalid_fragment_options(
-    fragment_input,
-    concrete_gaussian_project_settings,
-    option,
-    value,
-    exit_code,
-    message,
+    fragment_cli_obj, option, value, exit_code, message
 ):
     result = CliRunner().invoke(
-        fragment,
-        ["-j", "sp", option, value],
-        obj={
-            "project_settings": concrete_gaussian_project_settings,
-            "job_settings": GaussianJobSettings(charge=0, multiplicity=1),
-            "keywords": ("charge", "multiplicity"),
-            "filename": str(fragment_input),
-            "molecules": [Gaussian16Input(str(fragment_input)).molecule],
-            "label": "hydrogen_fragment",
-            "jobrunner": None,
-        },
+        fragment, ["-j", "sp", option, value], obj=fragment_cli_obj
     )
     assert result.exit_code == exit_code
     assert message in result.output
+
+
+@pytest.mark.parametrize(
+    "options,message",
+    [
+        ([], "Provide -j/--jobtype"),
+        (["-j", "neb"], "Unsupported job type: neb"),
+        (["-j", "modred"], "Coordinates must be provided for modred job"),
+    ],
+)
+def test_fragment_reports_invalid_jobtype_options(
+    fragment_cli_obj, options, message
+):
+    result = CliRunner().invoke(fragment, options, obj=fragment_cli_obj)
+    assert result.exit_code == 2
+    assert message in result.output
+
+
+def test_fragment_reports_jobtype_missing_from_project(
+    fragment_cli_obj, mocker
+):
+    """A project YAML without a ``td`` section has no td settings."""
+    project = fragment_cli_obj["project_settings"]
+    # Only the YAML project settings class defines td_settings.
+    mocker.patch.object(project, "td_settings", return_value=None, create=True)
+    result = CliRunner().invoke(fragment, ["-j", "td"], obj=fragment_cli_obj)
+    assert result.exit_code == 2
+    assert "project has no settings for 'td'" in result.output
+
+
+def test_fragment_reports_empty_structure_selection(fragment_cli_obj):
+    """An index such as ``-i 3:2`` selects no structures."""
+    obj = {**fragment_cli_obj, "molecules": [], "molecule_indices": []}
+    result = CliRunner().invoke(fragment, ["-j", "sp"], obj=obj)
+    assert result.exit_code == 2
+    assert "Select at least one structure" in result.output
+
+
+def test_fragment_reports_invalid_input_charge_line(
+    fragment_cli_obj, fragment_input
+):
+    text = fragment_input.read_text()
+    fragment_input.write_text(text.replace("0 1 0 2 0 -2", "0 1 0 2"))
+    result = CliRunner().invoke(fragment, ["-j", "sp"], obj=fragment_cli_obj)
+    assert result.exit_code == 1
+    assert "Incomplete fragment charge/multiplicity line" in result.output
+
+
+def test_fragment_options_replace_input_fragments(fragment_cli_obj):
+    """With all three options given, nothing is read from the input file."""
+    result = CliRunner().invoke(
+        fragment,
+        ["-j", "sp", "-fi", "[[2],[1]]", "-fc", "[1,-1]", "-fm", "[1,1]"],
+        obj=fragment_cli_obj,
+        standalone_mode=False,
+    )
+    assert result.exit_code == 0, result.exception
+    settings = result.return_value.settings
+    assert settings.fragment_ids == [2, 1]
+    assert settings.fragment_charges == [1, -1]
+    assert settings.fragment_multiplicities == [1, 1]
+
+
+def test_fragment_requires_options_for_unlabelled_input(
+    fragment_cli_obj, fragment_input
+):
+    """An ordinary .com file supplies no fragment charges or IDs."""
+    text = fragment_input.read_text().replace("0 1 0 2 0 -2", "0 1")
+    for label in ("(Fragment=1)", "(Fragment=2)"):
+        text = text.replace(label, "")
+    fragment_input.write_text(text)
+    result = CliRunner().invoke(fragment, ["-j", "sp"], obj=fragment_cli_obj)
+    assert result.exit_code == 1
+    assert "Got 0 IDs for a structure with 2 atoms" in result.output
 
 
 @pytest.mark.usefixtures("chemsmart_templates_config")

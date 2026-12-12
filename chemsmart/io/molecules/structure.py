@@ -573,8 +573,7 @@ class Molecule:
     @property
     def atomic_numbers(self):
         """Return the atomic number of each atom, in atom order."""
-        if self.symbols is not None:
-            return [p.to_atomic_number(s) for s in self.chemical_symbols]
+        return [p.to_atomic_number(s) for s in self.chemical_symbols]
 
     @property
     def atomic_radii_list(self):

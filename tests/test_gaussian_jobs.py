@@ -27,6 +27,7 @@ from chemsmart.jobs.gaussian.pka import (
 from chemsmart.jobs.gaussian.qrc import GaussianQRCJob
 from chemsmart.jobs.gaussian.resp import GaussianRESPJob
 from chemsmart.jobs.gaussian.settings import (
+    GaussianFragmentJobSettings,
     GaussianIRCJobSettings,
     GaussianJobSettings,
     GaussianLinkJobSettings,
@@ -3980,3 +3981,26 @@ def test_fragment_irc_keeps_fragments_and_runs_both_directions(
     run_job = mocker.patch.object(GaussianFragmentJob, "run")
     job._run()
     assert run_job.call_count == 2
+
+
+def test_fragment_job_requires_fragment_settings(gaussian_settings):
+    assert GaussianFragmentJob.settings_class() is GaussianFragmentJobSettings
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    with pytest.raises(ValueError, match="GaussianFragmentJobSettings"):
+        GaussianFragmentJob(molecule, gaussian_settings)
+
+
+def test_fragment_irc_subjob_requires_irc_job(fragment_settings):
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    job = GaussianFragmentJob(molecule, fragment_settings)
+    with pytest.raises(ValueError, match="only for IRC fragment jobs"):
+        job._create_irc_subjob("f")
+
+
+def test_fragment_irc_label_without_irc_suffix(fragment_settings):
+    """Labels not produced by the CLI still get an ``_irc`` suffix."""
+    fragment_settings.jobtype = "irc"
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    job = GaussianFragmentJob(molecule, fragment_settings, label="hydrogen")
+    labels = [child.label for child in job._get_irc_jobs()]
+    assert labels == ["hydrogen_ircf", "hydrogen_ircr"]

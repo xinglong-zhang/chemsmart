@@ -825,7 +825,9 @@ def gaussian(
             label = f"{label}_{append_label}"
         else:
             default_label_base = clean_label(label)
-            label = f"{label}_{ctx.invoked_subcommand}"
+            # The fragment command adds its own suffix after the job type.
+            if ctx.invoked_subcommand != "fragment":
+                label = f"{label}_{ctx.invoked_subcommand}"
     label = clean_label(label)
 
     # if user has specified an index to use to access particular structure

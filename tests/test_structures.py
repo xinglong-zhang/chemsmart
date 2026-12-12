@@ -6044,6 +6044,25 @@ class TestMoleculeWriteMethods:
         content = outfile.read_text()
         assert "O" in content
 
+    @pytest.mark.parametrize(
+        "molecule_cls,program,fragment_ids,match",
+        [
+            (Molecule, "orca", [1, 2], "only written in Gaussian format"),
+            (Molecule, "gaussian", [1], "Expected 2 fragment IDs, got 1"),
+            (QMMMMolecule, "gaussian", [1, 2], "not supported for ONIOM"),
+        ],
+    )
+    def test_write_coordinates_rejects_invalid_fragment_ids(
+        self, molecule_cls, program, fragment_ids, match
+    ):
+        molecule = molecule_cls(
+            symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]]
+        )
+        with pytest.raises(ValueError, match=match):
+            molecule.write_coordinates(
+                StringIO(), program=program, fragment_ids=fragment_ids
+            )
+
     def test_write_unsupported_format_raises(self, water_molecule, tmp_path):
         # Formats with no native writer now fall back to Open Babel; "foo"
         # isn't a real Open Babel format either, so that fallback raises.

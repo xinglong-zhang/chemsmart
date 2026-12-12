@@ -6053,3 +6053,21 @@ def test_read_fragment_metadata(fragment_input):
     assert source.fragment_ids == [1, 2]
     assert source.fragment_charge_multiplicities == [(0, 2), (0, -2)]
     assert source.molecule.num_atoms == 2
+
+
+@pytest.mark.parametrize(
+    "charge_line,message",
+    [
+        ("0 1 0 2.5 0 -2", "must be integers"),
+        ("0 1 0 2", "Incomplete fragment"),
+        ("0 1 0 2 0", "Incomplete fragment"),
+    ],
+)
+def test_invalid_fragment_charge_line_raises(
+    fragment_input, charge_line, message
+):
+    text = fragment_input.read_text()
+    fragment_input.write_text(text.replace("0 1 0 2 0 -2", charge_line))
+    source = Gaussian16Input(str(fragment_input))
+    with pytest.raises(ValueError, match=message):
+        source.fragment_charge_multiplicities

@@ -6,10 +6,12 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
+from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
 from chemsmart.jobs.gaussian.settings import (
     GaussianFragmentJobSettings,
+    GaussianJobSettings,
     GaussianMECPJobSettings,
 )
 from chemsmart.jobs.nciplot.settings import NCIPLOTJobSettings
@@ -1099,6 +1101,20 @@ def fragment_input(tmp_path):
         "H(Fragment=1) 0.0 0.0 0.0\nH(Fragment=2) 0.0 0.0 2.0\n\n"
     )
     return path
+
+
+@pytest.fixture
+def fragment_cli_obj(fragment_input, concrete_gaussian_project_settings):
+    """Click context object for invoking ``fragment`` on ``fragment_input``."""
+    return {
+        "project_settings": concrete_gaussian_project_settings,
+        "job_settings": GaussianJobSettings(charge=0, multiplicity=1),
+        "keywords": ("charge", "multiplicity"),
+        "filename": str(fragment_input),
+        "molecules": [Gaussian16Input(str(fragment_input)).molecule],
+        "label": "hydrogen_fragment",
+        "jobrunner": None,
+    }
 
 
 @pytest.fixture

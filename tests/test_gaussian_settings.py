@@ -3462,7 +3462,14 @@ class TestFromDatabase:
         ({"fragment_ids": [1]}, "one fragment ID"),
         ({"fragment_ids": [1, 3]}, "consecutive"),
         ({"fragment_ids": [None, 2]}, "Atom 1 is missing a fragment ID"),
+        ({"fragment_ids": ["1", 2]}, "atom 1 must be an integer"),
+        ({"fragment_charges": [0.0, 0]}, "charges must be integers"),
         ({"fragment_charges": [1, 0]}, "sum"),
+        ({"multiplicity": 0}, "must be a positive integer"),
+        ({"jobtype": "neb"}, "Unsupported fragment continuation"),
+        ({"input_string": "raw input"}, "generate their own routes"),
+        ({"functional": None}, "require a DFT functional"),
+        ({"stable": 5}, "Stable options must be a string"),
         ({"fragment_multiplicities": [1, -1]}, "incompatible"),
         ({"fragment_multiplicities": [2, 2]}, "total multiplicity"),
         ({"chk": False}, "checkpoint"),
@@ -3485,6 +3492,24 @@ def test_invalid_fragments(fragment_settings, updates, match):
     molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
     with pytest.raises(ValueError, match=match):
         settings.validate_fragments(molecule)
+
+
+@pytest.mark.parametrize(
+    "molecule_cls,kwargs,match",
+    [
+        (QMMMMolecule, {}, "non-ONIOM"),
+        (Molecule, {"pbc_conditions": [1, 0, 0]}, "nonperiodic"),
+        (Molecule, {"frozen_atoms": [-1]}, "one freeze flag per atom"),
+    ],
+)
+def test_fragments_reject_unsupported_molecules(
+    fragment_settings, molecule_cls, kwargs, match
+):
+    molecule = molecule_cls(
+        symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]], **kwargs
+    )
+    with pytest.raises(ValueError, match=match):
+        fragment_settings.validate_fragments(molecule)
 
 
 @pytest.mark.parametrize(
