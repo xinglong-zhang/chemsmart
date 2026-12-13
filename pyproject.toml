@@ -50,7 +50,8 @@ dependencies = [
 
 [project.optional-dependencies]
 pyscf = [
-    "pyscf>=2.14.0",
+    # 2.15.1 has no Apple Silicon wheel, and its source archive does not build.
+    "pyscf>=2.14.0,!=2.15.1",
     "geometric",
 ]
 test = [
@@ -59,7 +60,7 @@ test = [
     "coverage",
     "pytest-cov",
     # Real driver tests. PySCF publishes no Windows wheels; they skip there.
-    "pyscf>=2.14.0; sys_platform != 'win32'",
+    "pyscf>=2.14.0,!=2.15.1; sys_platform != 'win32'",
     "geometric; sys_platform != 'win32'",
 ]
 dev = [
