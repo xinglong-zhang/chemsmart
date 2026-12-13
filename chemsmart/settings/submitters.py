@@ -6,11 +6,13 @@ import sys
 from abc import abstractmethod
 from typing import Optional
 
-from chemsmart.settings.executable import (
+from chemsmart.settings.executable import (  # noqa: F401
     CRESTExecutable,
+    Executable,
     GaussianExecutable,
     NCIPLOTExecutable,
     ORCAExecutable,
+    PySCFExecutable,
     XTBExecutable,
 )
 from chemsmart.settings.user import CHEMSMARTUserSettings
@@ -255,31 +257,29 @@ class Submitter(RegistryMixin):
         Get the executable configuration for the job's program.
 
         Returns:
-            Executable | None: Instance of the appropriate executable handler
-            (GaussianExecutable, ORCAExecutable, XTBExecutable, or
-            NCIPLOTExecutable)
-            based on `job.PROGRAM`, or None for a job that runs in Python.
+            Executable | None: Instance of the ``Executable`` subclass
+            whose ``PROGRAM`` matches ``job.PROGRAM``, or None for a job
+            that runs in Python.
 
         Raises:
-            ValueError: If the job's program is not supported.
+            ValueError: If no executable is registered for the job's program.
+
+        Resolved from the ``Executable`` registry rather than a hardcoded
+        if/elif chain, so a newly registered program works under ``sub`` as
+        soon as it works under ``run``.
         """
-        if self.job.PROGRAM.lower() == "gaussian":
-            executable = GaussianExecutable.from_servername(self.server.name)
-        elif self.job.PROGRAM.lower() == "orca":
-            executable = ORCAExecutable.from_servername(self.server.name)
-        elif self.job.PROGRAM.lower() == "xtb":
-            executable = XTBExecutable.from_servername(self.server.name)
-        elif self.job.PROGRAM.lower() == "crest":
-            executable = CRESTExecutable.from_servername(self.server.name)
-        elif self.job.PROGRAM.lower() == "nciplot":
-            executable = NCIPLOTExecutable.from_servername(self.server.name)
-        elif self.job.PROGRAM.lower() in PYTHON_PROGRAMS:
-            executable = None
-        else:
-            # Need to add programs here to be
-            # supported for other types of programs
-            raise ValueError(f"Program {self.job.PROGRAM} not supported.")
-        return executable
+        if str(self.job.PROGRAM or "").lower() in PYTHON_PROGRAMS:
+            return None
+        program = str(self.job.PROGRAM or "").upper()
+        for executable_class in Executable.subclasses():
+            if str(executable_class.PROGRAM or "").upper() == program:
+                return executable_class.from_servername(self.server.name)
+        raise ValueError(
+            f"Program {self.job.PROGRAM} not supported: no Executable "
+            f"subclass registered with PROGRAM={program!r}. Registered "
+            f"programs: "
+            f"{sorted(str(c.PROGRAM) for c in Executable.subclasses())}"
+        )
 
     def write(self, cli_args):
         """
