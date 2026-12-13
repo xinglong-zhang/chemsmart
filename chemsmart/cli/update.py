@@ -632,15 +632,12 @@ class ConfigurationUpdater(Updater):
     @staticmethod
     def _yaml():
         """Create the round-trip YAML parser/emitter used for config files."""
-        from ruamel.yaml import YAML
+        from chemsmart.io.yaml import round_trip_yaml
 
-        yaml_parser = YAML()
+        yaml_parser = round_trip_yaml()
         yaml_parser.representer.add_representer(
             _ExplicitYamlNull, _represent_explicit_yaml_null
         )
-        yaml_parser.preserve_quotes = True
-        yaml_parser.indent(mapping=4, sequence=4, offset=2)
-        yaml_parser.width = 4096
         return yaml_parser
 
     def _load_server_template(self) -> Mapping:

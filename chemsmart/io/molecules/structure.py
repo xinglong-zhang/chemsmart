@@ -29,6 +29,7 @@ from chemsmart.io.molecules import get_bond_cutoff
 from chemsmart.utils.geometry import canonicalize_positions, is_collinear
 from chemsmart.utils.periodictable import PeriodicTable as pt
 from chemsmart.utils.repattern import (
+    gaussian_fragment_id_pattern,
     gaussian_mm_element_type_charge_neg_pattern,
     gaussian_mm_element_type_charge_pos_pattern,
 )
@@ -568,6 +569,11 @@ class Molecule:
         """
         if self.symbols is not None:
             return list(self.symbols)
+
+    @property
+    def atomic_numbers(self):
+        """Return the atomic number of each atom, in atom order."""
+        return [p.to_atomic_number(s) for s in self.chemical_symbols]
 
     @property
     def atomic_radii_list(self):
@@ -1503,6 +1509,13 @@ class Molecule:
                 filepath, index, return_list=return_list, **kwargs
             )
 
+        if basename.endswith(".cif"):
+            return cls._read_cif_file(
+                filepath=filepath,
+                index=index,
+                return_list=return_list,
+            )
+
         return cls._read_other(filepath, index, **kwargs)
 
     @classmethod
@@ -1730,6 +1743,74 @@ class Molecule:
                 return_list=return_list,
             )
         return database_file.get_all_molecules(return_list=return_list)
+
+    @classmethod
+    def _read_cif_file(cls, filepath, index="-1", return_list=False):
+        """
+        Read CIF (Crystallographic Information File) format.
+
+        Args:
+            filepath (str): Path to CIF file
+            index (str or int): Index for multi-block files (one structure
+                per data block). Use "-1" for last structure, ":" for all,
+                or 1-based integer.
+            return_list (bool): If True, return a list of molecules.
+
+        Returns:
+            Molecule or list[Molecule]: Molecule object(s) from CIF file.
+
+        Note:
+            - The file is parsed directly (elements and coordinates),
+              without relying on ASE and without symmetry expansion, so
+              the returned structure is the *asymmetric unit* of the data
+              block. If the molecule lies on a symmetry element (e.g., an
+              inversion centre), the asymmetric unit may contain only part
+              of the molecule. Use ``Molecule.from_ccdc()`` with a
+              licensed local CSD Python API installation to obtain the
+              deposited discrete molecule.
+            - For multi-block CIF files, use index to select specific
+              structures.
+        """
+        from chemsmart.io.file import CIFFile
+
+        cif_file = CIFFile(filepath)
+        logger.debug(f"Read CIF file: {filepath} at index {index}")
+        return cif_file.get_molecules(index=index, return_list=return_list)
+
+    @classmethod
+    def from_cif_file(cls, filepath, index="-1", return_list=False):
+        """
+        Create molecule from CIF (Crystallographic Information File).
+
+        Args:
+            filepath (str): Path to CIF file
+            index (str or int): Index for multi-structure files.
+                Use "-1" for last molecule, ":" for all, or 1-based integer.
+                Default is "-1" (last structure).
+            return_list (bool): If True, return a list of molecules.
+                Default is False.
+
+        Returns:
+            Molecule or list[Molecule]: Molecule object(s) from CIF file.
+
+        Raises:
+            FileNotFoundError: If the file does not exist
+            ValueError: If the file cannot be parsed
+
+        Example:
+            >>> mol = Molecule.from_cif_file('structure.cif')
+            >>> mols = Molecule.from_cif_file('structure.cif', index=':', return_list=True)
+        """
+        filepath = os.path.abspath(filepath)
+        if not os.path.exists(filepath):
+            raise FileNotFoundError(f"{filepath} could not be found!")
+
+        if os.path.getsize(filepath) == 0:
+            raise ValueError(f"{filepath} is empty!")
+
+        return cls._read_cif_file(
+            filepath, index=index, return_list=return_list
+        )
 
     # @staticmethod
     # @file_cache()
@@ -1961,6 +2042,57 @@ class Molecule:
         return None
 
     @classmethod
+    def from_ccdc(
+        cls, deposition_number, return_list=False, allow_asymmetric_unit=False
+    ):
+        """
+        Create molecule object from CCDC database.
+
+        Uses the local, licensed CSD Python API when available (returns the
+        deposited discrete molecule). An HTTP CIF fallback is available only
+        with explicit asymmetric-unit opt-in and a configured CIF endpoint.
+
+        Note: no in-memory caching is applied here, since caching the
+        Molecule object would also cache the ``return_list``
+        transformation; retrieved CIF files are instead cached on disk by
+        :class:`chemsmart.io.molecules.ccdc.CCDCReader`.
+
+        Args:
+            deposition_number (str or int): CCDC deposition number (e.g., 1428476)
+            return_list (bool): Whether to return list format. Default False
+            allow_asymmetric_unit (bool): Permit CIF fallback even though it
+                may return an incomplete molecule. Default False.
+
+        Returns:
+            Molecule or list or None: Molecule object from CCDC, None if not found
+
+        Raises:
+            ValueError: If deposition number is invalid or structure cannot be retrieved
+            requests.exceptions.RequestException: For network or HTTP-related issues
+
+        Example:
+            >>> mol = Molecule.from_ccdc(1428476)
+            >>> mols = Molecule.from_ccdc(1428476, return_list=True)
+        """
+        from chemsmart.io.molecules.ccdc import CCDCReader
+
+        molecule = CCDCReader(deposition_number).get_molecule(
+            allow_asymmetric_unit=allow_asymmetric_unit
+        )
+        if molecule is not None:
+            logger.info(
+                f"Structure successfully created from CCDC deposition {deposition_number}"
+            )
+            if return_list:
+                return [molecule]
+            return molecule
+
+        logger.debug(
+            f"Could not create structure from CCDC deposition {deposition_number}."
+        )
+        return None
+
+    @classmethod
     def from_molecule(cls, molecule):
         """
         Create molecule from another molecule object.
@@ -2041,7 +2173,7 @@ class Molecule:
 
         return rdkit_mol
 
-    def write_coordinates(self, f, program=None):
+    def write_coordinates(self, f, program=None, fragment_ids=None):
         """
         Write molecular coordinates to file in specified format.
 
@@ -2049,6 +2181,9 @@ class Molecule:
             f (file): File object to write coordinates to
             program (str, optional): Format to use
             ('gaussian' or 'orca'). Default 'gaussian'
+            fragment_ids (list[int], optional): Per-atom fragment IDs,
+                written as Gaussian ``Element(Fragment=n)`` labels for
+                ``Guess=Fragment``. Gaussian format only.
 
         Raises:
             ValueError: If program format is not supported
@@ -2059,9 +2194,13 @@ class Molecule:
         if program is None:
             program = "gaussian"  # use gaussian format by default
         if program.lower() == "gaussian":
-            self._write_gaussian_coordinates(f)
+            self._write_gaussian_coordinates(f, fragment_ids=fragment_ids)
             self._write_gaussian_pbc_coordinates(f)
         elif program.lower() == "orca":
+            if fragment_ids is not None:
+                raise ValueError(
+                    "Fragment labels are only written in Gaussian format."
+                )
             self._write_orca_coordinates(f)
             self._write_orca_pbc_coordinates(f)
         # elif program.lower() == "gromacs":
@@ -2407,23 +2546,35 @@ class Molecule:
                     f"{filename}: {exc}"
                 ) from exc
 
-    def _write_gaussian_coordinates(self, f):
+    def _write_gaussian_coordinates(self, f, fragment_ids=None):
         """
         Write coordinates in Gaussian format.
+
+        Args:
+            f (file): File object to write coordinates to.
+            fragment_ids (list[int], optional): Per-atom fragment IDs,
+                written as ``Element(Fragment=n)`` atom labels.
         """
         assert self.symbols is not None, "Symbols to write should not be None!"
         assert (
             self.positions is not None
         ), "Positions to write should not be None!"
+        labels = self.chemical_symbols
+        if fragment_ids is not None:
+            if len(fragment_ids) != self.num_atoms:
+                raise ValueError(
+                    f"Expected {self.num_atoms} fragment IDs, "
+                    f"got {len(fragment_ids)}."
+                )
+            labels = [
+                f"{symbol}(Fragment={fragment_id})"
+                for symbol, fragment_id in zip(labels, fragment_ids)
+            ]
         if self.frozen_atoms is None or len(self.frozen_atoms) == 0:
-            for i, (s, (x, y, z)) in enumerate(
-                zip(self.chemical_symbols, self.positions)
-            ):
+            for i, (s, (x, y, z)) in enumerate(zip(labels, self.positions)):
                 f.write(f"{s:5} {x:15.10f} {y:15.10f} {z:15.10f}\n")
         else:
-            for i, (s, (x, y, z)) in enumerate(
-                zip(self.chemical_symbols, self.positions)
-            ):
+            for i, (s, (x, y, z)) in enumerate(zip(labels, self.positions)):
                 f.write(
                     f"{s:6} {self.frozen_atoms[i]:5} {x:15.10f} {y:15.10f} {z:15.10f}\n"
                 )
@@ -3574,6 +3725,21 @@ class CoordinateBlock:
         """Returns a list of partition levels for the atoms."""
         return self._get_partitions()
 
+    @property
+    def fragment_ids(self):
+        """Return per-atom Gaussian ``Fragment=n`` IDs, or None if unlabelled.
+
+        Atoms without a label get None, so a partial assignment can be
+        reported by the caller instead of being silently renumbered.
+        """
+        ids = []
+        for line_elements in self._atom_line_elements():
+            match = re.search(
+                gaussian_fragment_id_pattern, line_elements[0], re.IGNORECASE
+            )
+            ids.append(int(match.group(1)) if match else None)
+        return ids if any(i is not None for i in ids) else None
+
     def convert_coordinate_block_list_to_molecule(self):
         """
         Function to convert coordinate block
@@ -3669,26 +3835,28 @@ class CoordinateBlock:
             )
         return symbols
 
+    def _atom_line_elements(self):
+        """Yield the tokens of each atom line, in atom order.
+
+        Skips PBC translation vectors (``TV``), lines too short to hold
+        coordinates, and charge/multiplicity lines, including the extended
+        ONIOM and fragment-guess forms.
+        """
+        for line in self.coordinate_block:
+            if line.startswith("TV"):
+                continue
+            line_elements = line.split()
+            if len(line_elements) < 4:
+                continue
+            if QMMMMolecule._is_charge_multiplicity_line(line_elements):
+                continue
+            yield line_elements
+
     def _get_atomic_numbers_positions_and_constraints(self):
         atomic_numbers = []
         positions = []
         constraints = []
-        for line in self.coordinate_block:
-            if line.startswith(
-                "TV"
-            ):  # cases where PBC system occurs in Gaussian
-                continue
-
-            line_elements = line.split()
-            if (
-                len(line_elements) < 4 or len(line_elements) == 0
-            ):  # skip lines that do not contain coordinates
-                continue
-            if QMMMMolecule._is_charge_multiplicity_line(line_elements):
-                # skip the charge and multiplicity
-                # line of QM/MM coordinate block
-                continue
-
+        for line_elements in self._atom_line_elements():
             token = str(line_elements[0]).strip()
             try:
                 atomic_number = int(token)
@@ -3782,6 +3950,9 @@ class CoordinateBlock:
                 z_coordinate = float(line_elements[3])
             position = [x_coordinate, y_coordinate, z_coordinate]
             positions.append(position)
+            if len(constraints) < len(positions):
+                # Atoms without an explicit freeze flag are unconstrained.
+                constraints.append(0)
         if any(len(i) == 0 for i in [atomic_numbers, positions]):
             raise ValueError(
                 f"No atomic numbers or positions found in the coordinate block: {self.coordinate_block}!"
@@ -3820,19 +3991,7 @@ class CoordinateBlock:
         medium_level_atoms = []
         low_level_atoms = []
         i = 1
-        for line in self.coordinate_block:
-            if line.startswith(
-                "TV"
-            ):  # cases where PBC system occurs in Gaussian
-                continue
-
-            line_elements = line.strip().split()
-            if (
-                len(line_elements) < 4 or len(line_elements) == 0
-            ):  # skip lines that do not contain coordinates
-                continue
-            if QMMMMolecule._is_charge_multiplicity_line(line_elements):
-                continue
+        for line_elements in self._atom_line_elements():
             if len(line_elements) > 5 and all(
                 line_elements[i]
                 .strip()
@@ -4291,8 +4450,9 @@ class QMMMMolecule(Molecule):
             return None
         return partition_level_strings
 
-    def _write_gaussian_coordinates(self, f):
-
+    def _write_gaussian_coordinates(self, f, fragment_ids=None):
+        if fragment_ids is not None:
+            raise ValueError("Fragment labels are not supported for ONIOM.")
         assert self.symbols is not None, "Symbols to write should not be None!"
         assert (
             self.positions is not None

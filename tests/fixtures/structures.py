@@ -1,6 +1,7 @@
 """Structure-file fixtures (xyz, ChemDraw, InChIKey, CXSMILES, canonical geometry, SOAP)."""
 
 import os
+import tempfile
 
 import numpy as np
 import pytest
@@ -577,3 +578,51 @@ def sterimol_toluene_xyz_file(tmp_path, sterimol_toluene_molecule):
         sterimol_toluene_molecule.chemical_symbols,
         [sterimol_toluene_molecule.positions],
     )
+
+
+############ CIF File Fixtures ##################
+
+# Minimal valid CIF content shared by the mocked CCDC tests.
+MINIMAL_TEST_CIF_CONTENT = """data_test
+_chemical_name_common 'test'
+_cell_length_a 5.0
+_cell_length_b 5.0
+_cell_length_c 5.0
+_cell_angle_alpha 90.00
+_cell_angle_beta 90.00
+_cell_angle_gamma 90.00
+_space_group_name_H-M_alt 'P 1'
+
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+C1 C 0.0 0.0 0.0
+"""
+
+
+@pytest.fixture()
+def cif_test_directory(structure_test_directory):
+    """Directory containing CIF test files."""
+    return os.path.join(structure_test_directory, "cif")
+
+
+@pytest.fixture()
+def benzene_cif_file(cif_test_directory):
+    """Path to benzene CIF test file."""
+    return os.path.join(cif_test_directory, "benzene.cif")
+
+
+@pytest.fixture()
+def minimal_cif_file():
+    """Write the minimal test CIF content to a temporary file."""
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".cif", delete=False
+    ) as f:
+        f.write(MINIMAL_TEST_CIF_CONTENT)
+        temp_path = f.name
+    yield temp_path
+    if os.path.exists(temp_path):
+        os.unlink(temp_path)

@@ -1083,7 +1083,13 @@ class TestORCACLIGroupValidation:
         assert isinstance(result.exception, ValueError)
         assert "not both" in str(result.exception)
 
-    def test_pubchem_only_without_label_falls_back_to_output(self):
+    @pytest.mark.parametrize(
+        "label_options, expected",
+        [([], "output_opt"), (["-a", "tag"], "output_tag")],
+    )
+    def test_pubchem_only_without_label_falls_back_to_output(
+        self, label_options, expected
+    ):
         """Previously BUG (see BUGS_FOUND.md #30): the "output" label
         fallback for a filename-less (PubChem-only) job with no -l/-a
         was unreachable because os.path.basename(filename) was called
@@ -1105,6 +1111,7 @@ class TestORCACLIGroupValidation:
                     "gas_solv",
                     "--pubchem",
                     "222",
+                    *label_options,
                     "-c",
                     "0",
                     "-m",
@@ -1116,7 +1123,45 @@ class TestORCACLIGroupValidation:
             )
         assert result.exit_code == 0, result.output
         label = mock_job_cls.call_args[1]["label"]
-        assert label == "output_opt"
+        assert label == expected
+
+    @pytest.mark.parametrize(
+        "label_options, expected",
+        [([], "ccdc_725244_opt"), (["-a", "tag"], "ccdc_725244_tag")],
+    )
+    def test_ccdc_only_without_label_uses_ccdc_prefix(
+        self, label_options, expected
+    ):
+        """A CCDC job without ``-l`` gets a ``ccdc_`` label base."""
+        ccdc_molecule = MagicMock(name="ccdc_molecule")
+        mock_job_cls = MagicMock()
+        with patch(
+            "chemsmart.io.molecules.structure.Molecule.from_ccdc",
+            return_value=[ccdc_molecule],
+        ) as mock_from_ccdc:
+            result, _ = run_orca_and_capture_settings(
+                "chemsmart.jobs.orca.opt.ORCAOptJob",
+                [
+                    "-p",
+                    "gas_solv",
+                    "-CC",
+                    "725244",
+                    *label_options,
+                    "-c",
+                    "0",
+                    "-m",
+                    "1",
+                    "opt",
+                ],
+                job_cls=mock_job_cls,
+                catch_exceptions=True,
+            )
+        assert result.exit_code == 0, result.output
+        mock_from_ccdc.assert_called_once_with(
+            deposition_number="725244", return_list=True
+        )
+        label = mock_job_cls.call_args[1]["label"]
+        assert label == expected
 
     def test_default_label_appends_subcommand_once(
         self, single_molecule_xyz_file

@@ -6,9 +6,14 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
+from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
-from chemsmart.jobs.gaussian.settings import GaussianMECPJobSettings
+from chemsmart.jobs.gaussian.settings import (
+    GaussianFragmentJobSettings,
+    GaussianJobSettings,
+    GaussianMECPJobSettings,
+)
 from chemsmart.jobs.nciplot.settings import NCIPLOTJobSettings
 from tests.helpers import (
     ConcreteGaussianProjectSettings,
@@ -1085,3 +1090,47 @@ def concrete_gaussian_project_settings():
     """A fresh hardcoded (non-YAML) :class:`ConcreteGaussianProjectSettings`
     instance, exercising ``GaussianProjectSettings``' default methods."""
     return ConcreteGaussianProjectSettings()
+
+
+@pytest.fixture
+def fragment_input(tmp_path):
+    path = tmp_path / "fragments.com"
+    path.write_text(
+        "%chk=fragments.chk\n#p umn15/def2svp Guess=(Fragment=2,Only)\n\n"
+        "Fragment guess\n\n0 1 0 2 0 -2\n"
+        "H(Fragment=1) 0.0 0.0 0.0\nH(Fragment=2) 0.0 0.0 2.0\n\n"
+    )
+    return path
+
+
+@pytest.fixture
+def fragment_cli_obj(fragment_input, concrete_gaussian_project_settings):
+    """Click context object for invoking ``fragment`` on ``fragment_input``."""
+    return {
+        "project_settings": concrete_gaussian_project_settings,
+        "job_settings": GaussianJobSettings(charge=0, multiplicity=1),
+        "keywords": ("charge", "multiplicity"),
+        "filename": str(fragment_input),
+        "molecules": [Gaussian16Input(str(fragment_input)).molecule],
+        "label": "hydrogen_fragment",
+        "jobrunner": None,
+    }
+
+
+@pytest.fixture
+def fragment_settings():
+    return GaussianFragmentJobSettings(
+        functional="mn15",
+        basis="def2svp",
+        charge=0,
+        multiplicity=1,
+        jobtype="opt",
+        freq=True,
+        title="Fragment test",
+        fragment_ids=[1, 2],
+        fragment_charges=[0, 0],
+        fragment_multiplicities=[2, -2],
+        solvent_model="smd",
+        solvent_id="generic",
+        custom_solvent="eps=7.55\n",
+    )
