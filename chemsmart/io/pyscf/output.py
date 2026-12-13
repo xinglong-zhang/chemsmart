@@ -1127,9 +1127,8 @@ def rotational_symmetry_number_from_point_group(point_group):
             return order
         if family == "D":
             return 2 * order
-        if family == "S":
-            # Sn only exists for even n; its rotational subgroup is C(n/2).
-            return max(order // 2, 1)
+        # Sn only exists for even n; its rotational subgroup is C(n/2).
+        return max(order // 2, 1)
 
     logger.warning(
         f"Unrecognised point group {point_group!r}; using rotational "

@@ -139,9 +139,7 @@ class PySCFJobRunner(JobRunner):
 
     def _set_up_variables_in_scratch(self, job):
         scratch_job_dir = os.path.join(self.scratch_dir, job.label)
-        if not os.path.exists(scratch_job_dir):
-            with suppress(FileExistsError):
-                os.makedirs(scratch_job_dir)
+        os.makedirs(scratch_job_dir, exist_ok=True)
         self.running_directory = scratch_job_dir
         self._set_file_paths(job, scratch_job_dir)
 

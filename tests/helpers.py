@@ -1877,13 +1877,14 @@ def run_pyscf_active_space_sp(
     method="casscf",
     multiplicity=1,
     label=None,
+    **settings,
 ):
     """Run a cc-pVDZ CASCI or CASSCF single point for a PySCF atom string."""
     from pyscf import gto
 
     from chemsmart.jobs.pyscf.singlepoint import PySCFSinglePointJob
 
-    mol = gto.M(atom=atom, unit="Angstrom")
+    mol = gto.M(atom=atom, unit="Angstrom", spin=multiplicity - 1)
     molecule = Molecule(
         symbols=[mol.atom_symbol(i) for i in range(mol.natm)],
         positions=mol.atom_coords(unit="Angstrom"),
@@ -1901,6 +1902,7 @@ def run_pyscf_active_space_sp(
         scf_tol=1e-10,
         multiplicity=multiplicity,
         active_space=active_space,
+        **settings,
     )[1]
 
 

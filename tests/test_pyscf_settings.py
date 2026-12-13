@@ -490,6 +490,8 @@ class TestPySCFProjectResolution:
             ("sp_settings", "sp"),
             ("opt_settings", "opt"),
             ("hess_settings", "hess"),
+            ("ts_settings", "ts"),
+            ("irc_settings", "irc"),
         ],
     )
     def test_base_project_defines_each_jobtype(self, method, jobtype):
@@ -582,6 +584,20 @@ CAS66 = {
             },
             {},
             "below index_base 1",
+        ),
+        (
+            {**CAS66, "orbitals": {**CAS66["orbitals"], "mo_list": "5-10"}},
+            {},
+            "must be a list of orbital numbers",
+        ),
+        ({**CAS66, "ncas": 0}, {}, "ncas must be a positive integer"),
+        ({**CAS66, "nelecas": "six"}, {}, "nelecas must be an electron count"),
+        ({**CAS66, "conv_tol": 0}, {}, "Invalid active_space conv_tol: 0"),
+        # Without a multiplicity only the total can be checked.
+        (
+            {**CAS66, "nelecas": 14},
+            {"multiplicity": None},
+            "14 active electrons do not fit in 6 orbitals",
         ),
         ({**CAS66, "nelecas": [4, 2]}, {}, "2 unpaired electrons"),
         ({**CAS66, "nelecas": 5}, {}, "cannot have multiplicity 1"),
@@ -684,6 +700,14 @@ def test_active_spaces_pyscf_would_not_compute_as_written_are_refused(
 )
 def test_explicit_active_spaces_pass_validation(active_space):
     make_pyscf_casscf_settings(active_space).validate()
+
+
+@pytest.mark.parametrize("nelecas", [6, [4, 2]])
+def test_active_space_is_accepted_before_the_multiplicity_is_known(nelecas):
+    """A project YAML sets no multiplicity; the structure supplies it."""
+    make_pyscf_casscf_settings(
+        {**CAS66, "nelecas": nelecas}, multiplicity=None
+    ).validate()
 
 
 def test_open_shell_active_space_must_match_the_multiplicity():

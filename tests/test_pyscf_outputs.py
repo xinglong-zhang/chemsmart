@@ -272,7 +272,11 @@ class TestPySCFUnrestrictedOutput:
         output = read_pyscf_output_folder(pyscf_oh_radical_outfolder)
         assert output.reference is None
         assert output.spin_square is None
+        assert output.spin_contamination is None
         assert output.spin == "unrestricted"
+        # Written before post-SCF methods, whose energies differ from these.
+        assert output.scf_energies == output.energies
+        assert output.leading_determinants is None
 
     def test_orbital_energies_are_in_ev(self, pyscf_oh_radical_outfolder):
         output = read_pyscf_output_folder(pyscf_oh_radical_outfolder)
@@ -407,6 +411,13 @@ class TestPySCFFailureReason:
         ).failure_reason
         assert reason.startswith("RuntimeError at stage 'scf'")
         assert "SMD module is not available" in reason
+
+    def test_run_without_orbitals_has_no_frontier_orbitals(
+        self, pyscf_water_smd_failed_outfolder
+    ):
+        output = read_pyscf_output_folder(pyscf_water_smd_failed_outfolder)
+        assert output.alpha_occ_eigenvalues == []
+        assert output.beta_virtual_eigenvalues == []
 
     def test_unconverged_stages_are_named(
         self, pyscf_water_opt_unconverged_outfolder

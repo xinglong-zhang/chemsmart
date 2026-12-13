@@ -6,7 +6,9 @@ Every number here comes from an actual calculation.
 
 import importlib.util
 import os
+import sys
 from importlib import metadata
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -16,7 +18,7 @@ pytest.importorskip("pyscf")
 
 from pyscf import __config__, cc, fci, gto, mcscf, mp, mrpt, symm  # noqa: E402
 from pyscf.mcscf import avas  # noqa: E402
-from pyscf.scf import hf  # noqa: E402
+from pyscf.scf import ghf, hf, rohf  # noqa: E402
 
 from chemsmart.database.assemble import PySCFAssembler  # noqa: E402
 from chemsmart.io.gaussian.output import Gaussian16Output  # noqa: E402
@@ -263,6 +265,25 @@ class TestExecutedEngine:
             == "pyscf.scf.hf.RHF"
         )
 
+    def test_gpu_object_under_a_cpu_request_is_refused(self):
+        gpu_class = type("RHF", (), {"__module__": "gpu4pyscf.scf.hf"})
+        with pytest.raises(RuntimeError, match="engine cpu was requested"):
+            driver._check_executed_engine({"engine": "cpu"}, gpu_class())
+
+    def test_visible_gpus_are_named(self, monkeypatch):
+        """No GPU in CI: ``cupy`` is replaced. It returns names as bytes."""
+        names = [b"NVIDIA A100", "NVIDIA H100"]
+        runtime = SimpleNamespace(
+            getDeviceCount=lambda: len(names),
+            getDeviceProperties=lambda index: {"name": names[index]},
+        )
+        cupy = SimpleNamespace(cuda=SimpleNamespace(runtime=runtime))
+        monkeypatch.setitem(sys.modules, "cupy", cupy)
+        assert driver._visible_gpus() == ["NVIDIA A100", "NVIDIA H100"]
+        names.clear()
+        with pytest.raises(RuntimeError, match="no CUDA device is visible"):
+            driver._visible_gpus()
+
 
 class TestOptimizerProvenance:
     """A geometry search records the optimizer version that produced it."""
@@ -352,6 +373,83 @@ class TestFailureHandling:
         assert returncode == 1
         assert message in output.failure["message"]
 
+    def test_unknown_basis_is_reported_by_the_orbital_basis(
+        self, run_pyscf_driver, pyscf_h2_molecule
+    ):
+        """The core-potential lookup must not hide the basis error."""
+        returncode, output = run_pyscf_driver(
+            PySCFSinglePointJob,
+            pyscf_h2_molecule,
+            "sp",
+            **{**HF_MINIMAL, "basis": "not_a_basis_set"},
+        )
+        assert returncode == 1
+        assert "not_a_basis_set" in output.failure["message"]
+
+    @pytest.mark.parametrize(
+        ("job_class", "jobtype", "stage", "settings"),
+        [
+            (PySCFIRCJob, "irc", "irc", {"ab_initio": "hf"}),
+            (PySCFSinglePointJob, "sp", "correlation", {"ab_initio": "mp2"}),
+            (
+                PySCFSinglePointJob,
+                "sp",
+                "mcscf",
+                {
+                    "ab_initio": "casscf",
+                    "active_space": {
+                        "ncas": 2,
+                        "nelecas": 2,
+                        "orbitals": {"selection": "frontier"},
+                    },
+                },
+            ),
+        ],
+    )
+    def test_stage_after_an_unconverged_scf_is_skipped(
+        self,
+        run_pyscf_driver,
+        pyscf_water_molecule,
+        job_class,
+        jobtype,
+        stage,
+        settings,
+    ):
+        _, output = run_pyscf_driver(
+            job_class,
+            pyscf_water_molecule,
+            jobtype,
+            scf_maxiter=1,
+            scf_stability=True,
+            **{**HF_MINIMAL, **settings},
+        )
+        assert not output.normal_termination
+        assert output.status["stages"][stage] == {
+            "converged": False,
+            "skipped_because": "an earlier stage failed",
+        }
+        assert output.scf_stability is None
+        assert "scf_stability" in output.status["skipped_properties"]
+
+    def test_unsupported_reference_is_not_guessed(self):
+        mol = gto.M(atom="H 0 0 0; H 0 0 0.74", basis="sto-3g", verbose=0)
+        with pytest.raises(ValueError, match="SCF reference of GHF"):
+            driver._reference_family(ghf.GHF(mol))
+
+    def test_method_without_an_iteration_count_records_none(self):
+        assert driver._iteration_count(object(), "iterations") == {}
+
+
+def test_memory_budget_reaches_pyscf(
+    pyscf_driver_config, pyscf_h2_molecule, tmp_path
+):
+    config = pyscf_driver_config(
+        PySCFSinglePointJob, pyscf_h2_molecule, "sp", **HF_MINIMAL
+    )
+    config["max_memory_mb"] = 1234.0
+    mol = driver._build_mole(config, str(tmp_path / "h2.out"))
+    assert mol.max_memory == 1234.0
+
 
 class TestOptimisation:
     def test_geometric_lowers_the_energy_and_converges(
@@ -421,6 +519,30 @@ class TestOptimisation:
             **HF_MINIMAL,
         )
         assert output.normal_termination
+
+    def test_berny_request_is_passed_to_pyscfs_berny_solver(self, monkeypatch):
+        """pyberny is not installed in CI, so its PySCF wrapper is replaced."""
+        calls = []
+
+        def kernel(method, **options):
+            calls.append((method, options))
+            return True, "optimised"
+
+        monkeypatch.setitem(
+            sys.modules,
+            "pyscf.geomopt.berny_solver",
+            SimpleNamespace(kernel=kernel),
+        )
+        monkeypatch.delattr("pyscf.geomopt.berny_solver", raising=False)
+        config = {
+            "opt_solver": "berny",
+            "opt_maxsteps": 7,
+            "correlation": None,
+        }
+        assert driver._run_opt(config, "method") == (True, "optimised")
+        assert calls == [
+            ("method", {"assert_convergence": False, "maxsteps": 7})
+        ]
 
 
 def test_imaginary_modes_are_stored_as_negative_wavenumbers(
@@ -969,6 +1091,12 @@ class TestCorrelatedMethods:
         assert output.correlation_energy == pytest.approx(
             expected - output.scf_energies[-1], abs=1e-8
         )
+        # Recorded separately only where a triples correction is added to it.
+        assert output.ccsd_correlation_energy == (
+            pytest.approx(solver.e_corr, abs=1e-8)
+            if method == "ccsd(t)"
+            else None
+        )
         # The SCF density would describe the reference, not this result.
         assert "dipole_moment" in output.status["skipped_properties"]
 
@@ -989,16 +1117,19 @@ class TestCorrelatedMethods:
         assert output.status["stages"]["correlation"]["solver"] == "UCCSD"
         assert output.triples_correction < 0
 
+    # PySCF offers no forces for CCSD(T) here, so CCSD requests them.
+    @pytest.mark.parametrize("method", ["ccsd", "ccsd(t)"])
     def test_unconverged_coupled_cluster_reports_no_energy(
-        self, run_pyscf_driver, pyscf_water_molecule
+        self, run_pyscf_driver, pyscf_water_molecule, method
     ):
         _, output = run_pyscf_driver(
             PySCFSinglePointJob,
             pyscf_water_molecule,
             "sp",
-            ab_initio="ccsd(t)",
+            ab_initio=method,
             basis="cc-pvdz",
             correlation={"max_cycle": 1, "conv_tol": 1e-12},
+            forces=(method == "ccsd"),
             **CORRELATED,
         )
         assert output.normal_termination is False
@@ -1178,6 +1309,15 @@ class TestSCFStability:
             output.scf_stability["external"]["question"]
             == "UHF/UKS -> GHF/GKS"
         )
+
+    def test_restricted_open_shell_has_no_external_analysis(self):
+        mol = gto.M(atom="O 0 0 0; H 0 0 0.97", basis="sto-3g", spin=1)
+        mol.verbose = 0
+        record = driver._scf_stability(rohf.ROHF(mol).run())
+        assert record["reference"] == "ROHF"
+        assert record["internal"]["stable"] is True
+        assert record["external"] is None
+        assert record["real_to_complex"] is None
 
     def test_not_requested_is_not_reported_as_stable(
         self, run_pyscf_driver, pyscf_h2_molecule
@@ -1364,19 +1504,87 @@ class TestIntrinsicReactionCoordinate:
 
     def test_one_branch_is_the_same_branch_of_both(self, run_pyscf_driver):
         both = self._irc(run_pyscf_driver, self.SADDLE_POINT, "both")
-        forward = self._irc(
+        # The backward branch is stored reversed, ending at the saddle point.
+        for direction, end in (("forward", -1), ("backward", 0)):
+            branch = self._irc(
+                run_pyscf_driver,
+                self.SADDLE_POINT,
+                direction,
+                irc_direction=direction,
+            )
+            assert branch.normal_termination, branch.failure_reason
+            assert branch.spec["irc_direction"] == direction
+            stage = branch.status["stages"]["irc"]
+            assert list(stage["branches"]) == [direction]
+            start = 0 if direction == "forward" else len(branch.irc_path) - 1
+            assert branch.irc_ts_index == start
+            assert np.abs(
+                branch.irc_path[end].positions - both.irc_path[end].positions
+            ).max() == pytest.approx(0.0, abs=1e-6)
+
+    def test_branch_that_fails_gives_its_reason(
+        self, run_pyscf_driver, monkeypatch
+    ):
+        """An SCF failing along the path ends the branch, not the record."""
+        geometric = pytest.importorskip("geometric")
+
+        def run_optimizer(**kwargs):
+            raise RuntimeError("SCF not converged")
+
+        monkeypatch.setattr(geometric.optimize, "run_optimizer", run_optimizer)
+        output = self._irc(run_pyscf_driver, self.SADDLE_POINT, "failed")
+        assert not output.normal_termination
+        assert output.failure is None
+        assert (
+            "forward: RuntimeError: SCF not converged" in output.failure_reason
+        )
+        assert output.irc_path is None
+
+    def test_path_starting_elsewhere_is_refused(
+        self, run_pyscf_driver, monkeypatch
+    ):
+        geometric = pytest.importorskip("geometric")
+        shifted = np.array(self.SADDLE_POINT) + 1.0
+        monkeypatch.setattr(
+            geometric.optimize,
+            "run_optimizer",
+            lambda **kwargs: SimpleNamespace(xyzs=[shifted], qm_energies=[0]),
+        )
+        output = self._irc(run_pyscf_driver, self.SADDLE_POINT, "shifted")
+        assert not output.normal_termination
+        assert "does not begin at the start structure" in (
+            output.failure["message"]
+        )
+
+    @pytest.mark.parametrize("packaged", [True, False])
+    def test_logging_configuration_is_supplied_only_when_missing(
+        self, run_pyscf_driver, monkeypatch, tmp_path, packaged
+    ):
+        """geomeTRIC from PyPI lacks ``log.ini``; from conda it has one."""
+        geometric = pytest.importorskip("geometric")
+        package = tmp_path / "geometric"
+        package.mkdir()
+        if packaged:
+            (package / "log.ini").touch()
+        monkeypatch.setattr(
+            geometric.optimize, "__file__", str(package / "optimize.py")
+        )
+        options_used = []
+
+        def run_optimizer(**kwargs):
+            options_used.append(kwargs)
+            raise RuntimeError("stopped before the first step")
+
+        monkeypatch.setattr(geometric.optimize, "run_optimizer", run_optimizer)
+        self._irc(
             run_pyscf_driver,
             self.SADDLE_POINT,
-            "forward",
+            "logging",
             irc_direction="forward",
         )
-        assert forward.normal_termination, forward.failure_reason
-        assert forward.spec["irc_direction"] == "forward"
-        assert list(forward.status["stages"]["irc"]["branches"]) == ["forward"]
-        assert forward.irc_ts_index == 0
-        assert np.abs(
-            forward.irc_path[-1].positions - both.irc_path[-1].positions
-        ).max() == pytest.approx(0.0, abs=1e-6)
+        (options,) = options_used
+        assert ("logIni" in options) is not packaged
+        assert packaged or os.path.exists(options["logIni"])
 
     def test_branch_out_of_steps_is_not_reported_as_a_path(
         self, run_pyscf_driver
@@ -1656,27 +1864,116 @@ class TestMulticonfigurational:
         mc.fix_spin_(ss=2)
         assert output.energies == pytest.approx([mc.kernel()[0]], abs=1e-8)
 
-    def test_avas_sizes_the_active_space(self, run_pyscf_driver):
+    @pytest.mark.parametrize(
+        ("requested", "threshold", "method", "pyscf_class"),
+        [
+            ({}, 0.2, "casscf", mcscf.CASSCF),
+            ({"threshold": 0.5}, 0.5, "casci", mcscf.CASCI),
+        ],
+    )
+    def test_avas_sizes_the_active_space(
+        self, run_pyscf_driver, requested, threshold, method, pyscf_class
+    ):
+        selection = {"selection": "avas", "ao_labels": ["N 2p"], **requested}
         output = run_pyscf_active_space_sp(
-            run_pyscf_driver,
-            self.N2,
-            {"orbitals": {"selection": "avas", "ao_labels": ["N 2p"]}},
+            run_pyscf_driver, self.N2, {"orbitals": selection}, method=method
         )
         assert output.normal_termination, output.failure_reason
         ncas, nelecas, orbitals = avas.avas(
             pyscf_hartree_fock(self.N2, "cc-pvdz"),
             ["N 2p"],
-            threshold=0.2,
+            threshold=threshold,
             verbose=0,
         )
         applied = output.active_space_applied
         assert (applied["ncas"], sum(applied["nelecas"])) == (ncas, nelecas)
-        assert applied["threshold"] == 0.2
-        mc = mcscf.CASSCF(
-            pyscf_hartree_fock(self.N2, "cc-pvdz"), ncas, nelecas
-        )
+        assert applied["threshold"] == threshold
+        mc = pyscf_class(pyscf_hartree_fock(self.N2, "cc-pvdz"), ncas, nelecas)
         assert output.energies == pytest.approx(
             [mc.kernel(orbitals)[0]], abs=1e-8
+        )
+
+    def test_electrons_can_be_given_per_spin(self, run_pyscf_driver):
+        outputs = [
+            run_pyscf_active_space_sp(
+                run_pyscf_driver,
+                self.N2,
+                {**self.CAS66, "nelecas": nelecas},
+                method="casci",
+                label=label,
+            )
+            for label, nelecas in (("total", 6), ("pair", [3, 3]))
+        ]
+        for output in outputs:
+            assert output.normal_termination, output.failure_reason
+            assert output.active_space_applied["nelecas"] == [3, 3]
+        assert outputs[1].energies == pytest.approx(
+            outputs[0].energies, abs=1e-9
+        )
+
+    @pytest.mark.parametrize(
+        ("atom", "multiplicity", "active_space", "message"),
+        [
+            # Only the basis or AVAS shows that these do not fit.
+            (
+                N2,
+                1,
+                {
+                    "ncas": 40,
+                    "nelecas": 6,
+                    "orbitals": {"selection": "frontier"},
+                },
+                "6 active electrons in 40 orbitals do not fit",
+            ),
+            (
+                N2,
+                1,
+                {
+                    "ncas": 2,
+                    "nelecas": 2,
+                    "orbitals": {
+                        "selection": "mo_list",
+                        "mo_list": [7, 99],
+                        "index_base": 1,
+                    },
+                },
+                "names an orbital beyond the 28 this basis has",
+            ),
+            (
+                "N 0 0 0",
+                4,
+                {"orbitals": {"selection": "avas", "ao_labels": ["N 2pz"]}},
+                "active electrons do not fit in 1 orbitals",
+            ),
+        ],
+    )
+    def test_space_that_does_not_fit_the_molecule_is_refused(
+        self, run_pyscf_driver, atom, multiplicity, active_space, message
+    ):
+        output = run_pyscf_active_space_sp(
+            run_pyscf_driver, atom, active_space, multiplicity=multiplicity
+        )
+        assert not output.normal_termination
+        assert message in output.failure["message"]
+
+    def test_nevpt2_needs_casci_to_reproduce_the_casscf_roots(
+        self, run_pyscf_driver, monkeypatch
+    ):
+        """A CASCI that lands on other roots must not be corrected."""
+        kernel = mcscf.casci.CASCI.kernel
+
+        def shifted(self, *args, **kwargs):
+            result = kernel(self, *args, **kwargs)
+            self.e_tot = self.e_tot + 0.1
+            return result
+
+        monkeypatch.setattr(mcscf.casci.CASCI, "kernel", shifted)
+        output = run_pyscf_active_space_sp(
+            run_pyscf_driver, self.N2, {**self.CAS66, "nevpt2": True}
+        )
+        assert not output.normal_termination
+        assert "did not reproduce the CASSCF roots" in (
+            output.failure["message"]
         )
 
     def test_unconverged_casscf_reports_no_energy(self, run_pyscf_driver):

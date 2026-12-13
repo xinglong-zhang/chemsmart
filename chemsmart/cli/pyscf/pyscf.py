@@ -404,12 +404,10 @@ def pyscf(
             )
         )
 
+    # A single index selects one structure and its index, not lists of them.
     if not isinstance(molecules, list):
         molecules = [molecules]
-        if molecule_indices is not None and not isinstance(
-            molecule_indices, list
-        ):
-            molecule_indices = [molecule_indices]
+        molecule_indices = [molecule_indices]
 
     ctx.obj["project_settings"] = project_settings
     ctx.obj["job_settings"] = job_settings

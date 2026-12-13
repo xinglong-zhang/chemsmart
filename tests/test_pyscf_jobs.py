@@ -57,6 +57,18 @@ class TestPySCFJobConstruction:
         assert not os.path.exists(job.resultsfile)
         assert job.is_complete() is False
 
+    def test_job_with_unreadable_results_is_not_complete(
+        self, pyscf_water_molecule, temporary_working_dir
+    ):
+        job = PySCFSinglePointJob(
+            molecule=pyscf_water_molecule,
+            settings=make_pyscf_settings("sp"),
+            label="water_sp",
+        )
+        with open(job.resultsfile, "wb") as f:
+            f.write(b"not an hdf5 file")
+        assert job.is_complete() is False
+
     def test_settings_must_be_pyscf_settings(
         self, pyscf_water_molecule, temporary_working_dir
     ):
@@ -171,6 +183,10 @@ class TestFakePySCFJobRunner:
         assert os.path.exists(job.resultsfile)
         assert os.path.exists(job.outputfile)
         assert PySCFOutput(job.outputfile).version == "fake"
+        # A rerun finds the scratch directory already there.
+        job.skip_completed = False
+        job.run()
+        assert job.is_complete()
 
     def test_preview_records_the_requested_solvent(
         self,
@@ -510,6 +526,33 @@ class TestPySCFJobRunner:
         )
         env = runner._update_os_environ(job)
         assert env["CUDA_VISIBLE_DEVICES"] == expected
+
+    @pytest.mark.parametrize(
+        ("configured", "expected"), [(None, "unchanged"), (True, True)]
+    )
+    def test_unset_local_run_leaves_the_jobs_own_choice(
+        self,
+        configured,
+        expected,
+        pbs_server,
+        pyscf_water_molecule,
+        temporary_working_dir,
+    ):
+        """``LOCAL_RUN:`` without a value in server.yaml reads as None."""
+        runner = PySCFJobRunner(server=pbs_server, scratch=False)
+        job = PySCFSinglePointJob(
+            molecule=pyscf_water_molecule,
+            settings=make_pyscf_settings("sp"),
+            label="local",
+            jobrunner=runner,
+        )
+        job.local = "unchanged"
+        executable = PySCFExecutable(local_run=configured)
+        with patch.object(
+            PySCFExecutable, "from_servername", return_value=executable
+        ):
+            runner._assign_variables(job)
+        assert job.local == expected
 
     def test_missing_server_file_is_reported(self, pbs_server, caplog):
         runner = PySCFJobRunner(server=pbs_server, scratch=False)

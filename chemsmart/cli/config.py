@@ -561,12 +561,10 @@ def set_program_exefolder(target_directory, program, folder):
                     updated[-1] += "\n"
                 updated.append(f"\n{program_header}\n")
             updated.append(f"    EXEFOLDER: {rendered_folder}\n")
-            field_written = True
-        if field_written:
-            yaml_file.write_text("".join(updated))
-            logger.info(
-                f"Configured {program_header[:-1]} EXEFOLDER in {yaml_file}"
-            )
+        yaml_file.write_text("".join(updated))
+        logger.info(
+            f"Configured {program_header[:-1]} EXEFOLDER in {yaml_file}"
+        )
 
 
 @click.group(name="config", invoke_without_command=True)

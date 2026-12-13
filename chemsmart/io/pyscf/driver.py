@@ -335,9 +335,7 @@ def _build_method(config, mol):
         mf.with_solvent.method = config["solvent_method"]
         # PySCF's PCM defaults eps to water regardless of the requested
         # solvent, so it must be set explicitly or every PCM run is aqueous.
-        eps = config["solvent_eps"]
-        if eps is None:
-            eps = _solvent_dielectric(config["solvent_id"])
+        eps = _solvent_dielectric(config["solvent_id"])
         mf.with_solvent.eps = eps
         config["solvent_eps"] = eps
     elif call == "SMD":
@@ -1129,6 +1127,17 @@ def _run_mcscf(mf, mol, block):
     return stage_status, quantities, applied, total
 
 
+def _iteration_count(mf, *names):
+    """Return the SCF iteration count under each name.
+
+    Empty when the mean-field object does not report one.
+    """
+    cycles = getattr(mf, "cycles", None)
+    if cycles is None:
+        return {}
+    return dict.fromkeys(names, int(cycles))
+
+
 def _scf_stability(mf):
     """Return PySCF's stability analysis of the converged reference.
 
@@ -1180,8 +1189,7 @@ def _scf_stability(mf):
         match = pattern.match(line.strip())
         if match:
             numbers = re.findall(r"-?\d+\.?\d*(?:[eE][-+]?\d+)?", match[2])
-            if numbers:
-                lowest[match[1]] = min(float(n) for n in numbers)
+            lowest[match[1]] = min((float(n) for n in numbers), default=None)
 
     def answer(name, stable):
         eigenvalue = lowest.get(f"{prefix}_{name}")
@@ -1266,11 +1274,10 @@ def main(config):
                 energy = mf.kernel()
                 energies.append(float(energy))
                 stage_status = {"converged": bool(mf.converged)}
-                cycles = getattr(mf, "cycles", None)
-                if cycles is not None:
-                    stage_status["iterations"] = int(cycles)
-                    # Historical alias retained for existing consumers.
-                    stage_status["cycles"] = int(cycles)
+                # "cycles" is an alias retained for existing consumers.
+                stage_status.update(
+                    _iteration_count(mf, "iterations", "cycles")
+                )
                 status["stages"]["scf"] = stage_status
             elif stage in ("opt", "ts"):
                 search = _run_opt if stage == "opt" else _run_ts
@@ -1294,9 +1301,9 @@ def main(config):
                     "optimizer_converged": bool(optimizer_converged),
                     "final_scf_converged": final_scf_converged,
                 }
-                cycles = getattr(mf, "cycles", None)
-                if cycles is not None:
-                    stage_status["final_scf_iterations"] = int(cycles)
+                stage_status.update(
+                    _iteration_count(mf, "final_scf_iterations")
+                )
                 if stage == "ts":
                     # Set from the Hessian when one is computed; until then
                     # the structure is not known to be a saddle point.

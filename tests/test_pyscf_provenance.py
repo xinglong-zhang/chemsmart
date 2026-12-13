@@ -302,7 +302,8 @@ def test_missing_pyscf_still_produces_a_failure_record(
         functional="b3lyp",
         basis="sto-3g",
     )
-    with patch.dict(sys.modules, {"pyscf": None}):
+    absent = {"pyscf": None, "pyscf.dft": None}
+    with patch.dict(sys.modules, absent):
         assert driver.main(config) == 1
 
     output = PySCFOutput(tmp_path / "absent.out")
@@ -310,3 +311,4 @@ def test_missing_pyscf_still_produces_a_failure_record(
     assert output.failure["stage"] == "initialization"
     assert output.failure["type"] == "ModuleNotFoundError"
     assert output.version is None
+    assert output.provenance["libxc_version"] is None

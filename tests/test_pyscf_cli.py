@@ -2,6 +2,7 @@
 
 import glob
 import logging
+import os
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -61,6 +62,7 @@ def test_group_and_all_leaves_expose_help(pyscf_water_xyz, jobtype):
         (["--defgrid", "defgrid3"], "defgrid", "defgrid3"),
         (["--scf-tol", "1e-10"], "scf_tol", 1e-10),
         (["--scf-maxiter", "75"], "scf_maxiter", 75),
+        (["--density-fit"], "density_fit", True),
         (["--no-density-fit"], "density_fit", False),
         (["--opt-solver", "geometric"], "opt_solver", "geometric"),
         (["--opt-maxsteps", "40"], "opt_maxsteps", 40),
@@ -708,6 +710,15 @@ class TestHessianLevelOfTheory:
             self._settings(
                 "-p", "test", "-f", pyscf_water_xyz, "-c", "0", "-m", "1"
             )
+        assert "stationary" not in caplog.text
+
+    def test_output_of_another_program_does_not_warn(
+        self, orca_outputs_directory, caplog
+    ):
+        """Only a PySCF result states a level this check can compare."""
+        path = os.path.join(orca_outputs_directory, "CO2.out")
+        with caplog.at_level(logging.WARNING):
+            self._settings("-p", "test", "-f", path, "-c", "0", "-m", "1")
         assert "stationary" not in caplog.text
 
     def test_real_hessian_at_the_same_level_reproduces_the_frequencies(

@@ -140,13 +140,11 @@ class PySCFJob(Job):
             logger.debug(f"Results file not found: {self.resultsfile}")
             return None
 
-        try:
-            from chemsmart.io.pyscf.output import PySCFOutput
+        from chemsmart.io.pyscf.output import PySCFOutput
 
-            return PySCFOutput(self.outputfile)
-        except (OSError, KeyError, ValueError) as e:
-            logger.error(f"Error creating PySCFOutput object: {e}")
-            return None
+        # The results are read on access; an unreadable file reads as not
+        # terminated.
+        return PySCFOutput(self.outputfile)
 
     def _run(self, **kwargs):
         logger.info(f"Running PySCFJob {self} with jobrunner {self.jobrunner}")
