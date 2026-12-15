@@ -50,6 +50,50 @@ from tests.helpers import (
 
 
 class TestThermochemistry:
+    @pytest.mark.parametrize(
+        "root,excitation_hartree", [(1, 0.1), (2, 0.15), (3, 0.2)]
+    )
+    def test_td_thermochemistry_uses_target_state_energy(
+        self,
+        gaussian_co2_opt_outfile,
+        write_tmp_file,
+        root,
+        excitation_hartree,
+    ):
+        """Keep the frequency corrections while shifting E and G to TD."""
+        lines = []
+        with open(gaussian_co2_opt_outfile, encoding="utf-8") as source:
+            for line in source:
+                if line.lstrip().startswith("#"):
+                    line = f"{line.rstrip()} TD=(NStates=3,Root={root})\n"
+                lines.append(line)
+                if "SCF Done:" in line:
+                    scf_energy = float(line.split("=")[1].split()[0])
+                    lines.append(
+                        " Total Energy, E(TD-HF/TD-DFT) = "
+                        f"{scf_energy + excitation_hartree:.9f}\n"
+                    )
+        td_file = write_tmp_file("co2_td.log", "".join(lines))
+        options = dict(
+            temperature=298.15, s_freq_cutoff=100, h_freq_cutoff=100
+        )
+        ground = thermochemistry_from_file(gaussian_co2_opt_outfile, **options)
+        excited = thermochemistry_from_file(td_file, **options)
+
+        shift = excitation_hartree * hartree_to_joules * units._Nav
+        assert ground.file_object.td_root is None
+        assert excited.file_object.td_root == root
+        assert (
+            excited.electronic_energy - ground.electronic_energy
+        ) == pytest.approx(shift)
+        assert (
+            excited.gibbs_free_energy - ground.gibbs_free_energy
+        ) == pytest.approx(shift)
+        assert (
+            excited.qrrho_gibbs_free_energy - ground.qrrho_gibbs_free_energy
+            == pytest.approx(shift)
+        )
+
     def test_thermochemistry_from_gaussian_output(
         self, gaussian_singlet_opt_outfile
     ):

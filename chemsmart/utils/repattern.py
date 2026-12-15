@@ -33,6 +33,10 @@ frozen_coordinates_pattern = (
     r"\s*([A-Z][a-z]?)\s+(-1|0)\s+(-?\d+\.\d*)\s+(-?\d+\.\d*)\s+(-?\d+\.\d*)"
 )
 scf_energy_pattern = r"SCF Done:\s+E\([^)]*\)\s*=\s*([-.\d]+)"
+td_energy_pattern = (
+    r"^Total Energy,\s*E\(TD-HF/TD-DFT\)\s*=\s*"
+    r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][+-]?\d+)?)\s*$"
+)
 spin_squared_pattern = (
     r"S\*\*2 before annihilation\s+([-+0-9.DEde]+),"
     r"\s+after\s+([-+0-9.DEde]+)"
