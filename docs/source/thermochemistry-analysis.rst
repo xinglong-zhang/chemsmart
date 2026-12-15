@@ -181,6 +181,25 @@ Output:
    ================================================================================
    water_opt               -76.323311   0.021581  -76.297951   0.021430  -76.319381
 
+**Gaussian TD-DFT excited-state thermochemistry**
+
+Run a Gaussian TD-DFT frequency calculation at the desired excited-state geometry. Set ``Root`` in the Gaussian input
+and pass the resulting log to CHEMSMART using the usual thermochemistry command.
+
+.. code:: bash
+
+   chemsmart run thermochemistry -T 298.15 -f excited_state_opt_freq.log -csg 100 -ch 100
+
+CHEMSMART uses the last valid ``Total Energy, E(TD-HF/TD-DFT)`` from the TD frequency step as the electronic energy. For
+a linked calculation, the electronic energy comes from the same step as the frequency calculation, even if a later
+single-point step is present. Reading the electronic energy of a TD or TDA step, including a separate single-point
+correction, raises an error if the target-state total energy is missing or invalid. Vertical excitation energies remain
+available through ``Gaussian16Output.excitation_energies_eV``.
+
+The standard imaginary-frequency checks apply on the excited-state surface. Vertical excitation output alone lacks the
+vibrational data required for thermochemistry. In Python, ``Gaussian16Output.td_root`` reports the selected state index
+when Gaussian marks it in the output or the corresponding route specifies ``Root``.
+
 **Multiple files:**
 
 Analyze multiple Gaussian, ORCA, PySCF, or xTB output files in a single run.

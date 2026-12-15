@@ -7372,6 +7372,38 @@ class TestExtractEnergyBasedOnEnergyType:
         result = _extract_energy_based_on_energy_type(thermo, "SP_QHG")
         assert result == -6.0 - (-5.0) + (-4.0)
 
+    @pytest.mark.parametrize("has_total", [True, False])
+    def test_sp_qhg_uses_matched_gaussian_td_energy(self, tmp_path, has_total):
+        source = tmp_path / "conformer_opt.log"
+        sp_folder = tmp_path / "sp"
+        sp_folder.mkdir()
+        total = " Total Energy, E(TD-HF/TD-DFT) = -75.9\n" if has_total else ""
+        (sp_folder / "conformer_opt_sp.log").write_text(
+            " Entering Gaussian System\n"
+            " #p MN15/def2TZVP TD=(Root=2)\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -76.0\n"
+            f"{total}"
+            " Normal termination of Gaussian 16\n",
+            encoding="utf-8",
+        )
+        thermo = MagicMock()
+        thermo.filename = str(source)
+        thermo.qrrho_gibbs_free_energy = None
+        thermo.file_object = MagicMock(
+            gibbs_free_energy=-74.7, energies=[-74.8]
+        )
+
+        if has_total:
+            assert _extract_energy_based_on_energy_type(
+                thermo, "SP_QHG"
+            ) == pytest.approx(-75.8)
+        else:
+            with pytest.raises(
+                ValueError, match="no target-state total electronic energy"
+            ):
+                _extract_energy_based_on_energy_type(thermo, "SP_QHG")
+
     def test_sp_qhg_no_filename_returns_qh_gibbs(self):
         thermo = MagicMock(spec=["file_object", "qrrho_gibbs_free_energy"])
         thermo.qrrho_gibbs_free_energy = None

@@ -1260,6 +1260,7 @@ class TestGaussian16Output:
             == "# cam-b3lyp gen td(singlets,nstates=50,root=1)"
         )
         assert g16_output.spin == "unrestricted"
+        assert g16_output.td_root == 1
         assert g16_output.num_atoms == 49
         assert g16_output.tddft_transitions[0] == (0.7744, 1601.13, 0.0084)
         assert g16_output.tddft_transitions[1] == (1.0201, 1215.37, 0.0632)
@@ -5468,6 +5469,144 @@ class TestGaussian16OutputAdditionalCoverage:
         assert g16.scf_energies == [-76.0]
         assert g16.mp2_energies == [-76.35026712]
         assert g16.energies == [-76.35026712]
+
+    @pytest.mark.parametrize(
+        "task,td,reference,multiplicity,root,energy",
+        [
+            ("Opt", "TD=(NStates=3,Root=1)", "R", 1, 1, -1401.02498182),
+            ("Opt", "TD=(NStates=3,Root=2)", "R", 1, 2, -1401.00764751),
+            ("Opt", "TD=(NStates=3,Root=3)", "R", 1, 3, -1400.99915467),
+            ("Opt=(TS,CalcFC)", "TD(Root=1)", "R", 1, 1, -1401.02498186),
+            ("Opt", "TD(Root=1)", "U", 3, 1, -1401.01859305),
+            ("Opt", "TDA=(Root=1)", "R", 1, 1, -1401.02498181),
+        ],
+    )
+    def test_td_energies_use_gaussians_selected_root(
+        self, write_tmp_file, task, td, reference, multiplicity, root, energy
+    ):
+        fortran_energy = f"{energy:.15E}".replace("E", "D")
+        logfile = write_tmp_file(
+            "excited_state.log",
+            f" #p {task} Freq MN15/def2SVP {td}\n"
+            " --------------------\n"
+            f" Charge = 0 Multiplicity = {multiplicity}\n"
+            f" SCF Done: E({reference}MN15) = -1401.13404338\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1401.01\n"
+            f" Excited State {root}: 2.00 eV\n"
+            " This state for optimization and/or second-order correction.\n"
+            f" Total Energy, E(TD-HF/TD-DFT) = {fortran_energy}\n"
+            " Excited State 4: 3.00 eV\n"
+            " This state for optimization and/or second-order correction.\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1401.99D+\n"
+            " Total Energy, E(TD-HF/TD-DFT) = ********\n",
+        )
+        output = Gaussian16Output(logfile)
+        assert output.multiplicity == multiplicity
+        assert output.td_root == root
+        assert output.scf_energies == [-1401.13404338]
+        assert output.energies == pytest.approx(
+            [-1401.01, energy], abs=1e-9, rel=0
+        )
+
+    @pytest.mark.parametrize("has_frequency_energy", [True, False])
+    def test_td_frequency_link_uses_its_own_energy(
+        self, write_tmp_file, has_frequency_energy
+    ):
+        frequency_energy = (
+            " Excited State 2: 2.00 eV\n"
+            " This state for optimization and/or second-order correction.\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1401.02\n"
+            if has_frequency_energy
+            else ""
+        )
+        logfile = write_tmp_file(
+            "excited_state_links.log",
+            " #p MN15/def2SVP Stable=Opt\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -1401.05\n"
+            " #p Opt Freq MN15/def2SVP TD(Root=2)\n"
+            " --------------------\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1401.01\n"
+            " Link1: Proceeding to internal job step number 3.\n"
+            " #N Geom=AllCheck Guess=TCheck RMN15 TD(FC,Read)/def2\n"
+            " SVP Freq\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -1401.1\n"
+            + frequency_energy
+            + " #p MN15/def2SVP TD(Root=3)\n"
+            " --------------------\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1401.03\n",
+        )
+        output = Gaussian16Output(logfile)
+        if has_frequency_energy:
+            assert output.energies == [-1401.05, -1401.01, -1401.02]
+            assert output.td_root == 2
+        else:
+            assert output.td_root is None
+            with pytest.raises(
+                ValueError, match="no target-state total electronic energy"
+            ):
+                _ = output.energies
+
+    @pytest.mark.parametrize("route", ["TD(Root=2)", "SP TDA(Root=2)"])
+    def test_td_missing_total_preserves_transitions(
+        self, write_tmp_file, route
+    ):
+        logfile = write_tmp_file(
+            "vertical.log",
+            f" # MN15/def2SVP {route}\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -76.0\n"
+            " Excited State   2:  Singlet-A  2.0 eV  620.0 nm  f=0.2\n",
+        )
+        output = Gaussian16Output(logfile)
+        with pytest.raises(
+            ValueError, match="no target-state total electronic energy"
+        ):
+            _ = output.energies
+        assert output.scf_energies == [-76.0]
+        assert output.td_root == 2
+        assert output.tddft_transitions == [(2.0, 620.0, 0.2)]
+
+    @pytest.mark.parametrize(
+        "route,expected,root",
+        [
+            ("Opt Freq MN15/def2SVP", -76.0, None),
+            ("Opt Freq MP2/6-31G", -76.35026712, None),
+            ("MN15/def2SVP TD=(Root=2)", -75.9, 2),
+            ("MN15/def2SVP T\n D=(Root=2)", -75.9, 2),
+            ("MN15/def2SVP TD", -75.9, None),
+        ],
+    )
+    def test_td_energy_does_not_change_other_energy_types(
+        self, write_tmp_file, route, expected, root
+    ):
+        lines = [
+            f" # {route}",
+            " --------------------",
+            " TD/TDA Root=3 mentioned in the title",
+            " SCF Done: E(RHF) = -76.0",
+            " Total Energy, E(TD-HF/TD-DFT) = -75.9",
+        ]
+        if "MP2" in route:
+            lines.append(" EUMP2 = -0.7635026712D+02")
+        logfile = write_tmp_file("energy.log", "\n".join(lines) + "\n")
+        output = Gaussian16Output(logfile)
+        assert output.energies == [expected]
+        assert output.td_root == root
+
+    def test_td_root_prefers_gaussians_selected_state(self, write_tmp_file):
+        logfile = write_tmp_file(
+            "selected_state.log",
+            " #p MN15/def2SVP TD=(NStates=3,Root=3)\n"
+            " --------------------\n"
+            " Excited State 1: 1.50 eV\n"
+            " Excited State 2: 2.00 eV\n"
+            " This state for optimization and/or second-order correction.\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -75.9\n"
+            " Excited State 3: 2.50 eV\n",
+        )
+        assert Gaussian16Output(logfile).td_root == 2
 
     def test_modredundant_group_none_when_route_has_no_modred(
         self, write_tmp_file
