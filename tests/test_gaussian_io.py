@@ -5498,6 +5498,7 @@ class TestGaussian16OutputAdditionalCoverage:
             " Excited State 4: 3.00 eV\n"
             " This state for optimization and/or second-order correction.\n"
             " Total Energy, E(TD-HF/TD-DFT) = -1401.99D+\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1.0D+999\n"
             " Total Energy, E(TD-HF/TD-DFT) = ********\n",
         )
         output = Gaussian16Output(logfile)
@@ -5507,6 +5508,37 @@ class TestGaussian16OutputAdditionalCoverage:
         assert output.energies == pytest.approx(
             [-1401.01, energy], abs=1e-9, rel=0
         )
+
+    def test_td_link_followed_by_ground_state_frequency(self, write_tmp_file):
+        logfile = write_tmp_file(
+            "ground_state_freq.log",
+            " #p MN15/def2SVP TD(Root=2)\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -75.8\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -75.7\n"
+            " Link1: Proceeding to internal job step number 2.\n"
+            " #p MN15/def2TZVP Freq Geom=Check\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -76.0\n",
+        )
+        output = Gaussian16Output(logfile)
+        assert output.td_root is None
+        assert output.energies[-1] == -76.0
+
+    def test_td_link_without_preceding_scf_energy(self, write_tmp_file):
+        logfile = write_tmp_file(
+            "stable_td.log",
+            " #p MN15/def2SVP Stable=Opt\n"
+            " --------------------\n"
+            " Link1: Proceeding to internal job step number 2.\n"
+            " #p MN15/def2SVP TD(Root=2)\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -76.0\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -75.9\n",
+        )
+        output = Gaussian16Output(logfile)
+        assert output.is_link
+        assert output.energies == [-75.9]
 
     @pytest.mark.parametrize("has_frequency_energy", [True, False])
     def test_td_frequency_link_uses_its_own_energy(
