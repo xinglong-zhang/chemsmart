@@ -1478,7 +1478,7 @@ class Gaussian16Output(GaussianFileMixin):
                 layer_energies[formatted_layer] = float(line.split()[-1])
         return layer_energies
 
-    @cached_property
+    @property
     def _td_sections(self):
         """Return the TD route sections through the selected calculation."""
         # Gaussian can wrap a route within a keyword or between keywords.
@@ -1543,7 +1543,7 @@ class Gaussian16Output(GaussianFileMixin):
                         yield energy, selected_root
                 selected_root = None
 
-    @cached_property
+    @property
     def td_root(self):
         """Return the root for the final TD energy, or an explicit route root.
 
@@ -1551,9 +1551,10 @@ class Gaussian16Output(GaussianFileMixin):
         selected route has no Root option. Root is relative to the reference
         state used by Gaussian.
         """
-        if self._td_sections is None:
+        sections = self._td_sections
+        if sections is None:
             return None
-        start, end, forms = self._td_sections[-1]
+        start, end, forms = sections[-1]
         records = list(self._td_energy_records(start, end))
         if records and records[-1][1] is not None:
             return records[-1][1]
@@ -1567,22 +1568,18 @@ class Gaussian16Output(GaussianFileMixin):
                 return int(match[1])
         return None
 
-    def _td_energies(self):
-        """Read Gaussian's selected-root energies from the relevant TD steps."""
+    @property
+    def td_energies(self):
+        """Return selected-root totals in Hartree through the selected step.
+
+        Return None for a non-TD step. Raise ValueError if the selected
+        TD step has no valid total energy.
+        """
         sections = self._td_sections
         if sections is None:
             return None
 
         energies = []
-        first_td_line = sections[0][0]
-        if first_td_line > 0 and self.is_link:
-            # The existing Link1 geometry parser drops the leading stability
-            # frame and its energy together.
-            for line in reversed(self.contents[:first_td_line]):
-                match = re.search(scf_energy_pattern, line)
-                if match:
-                    energies.append(float(match[1]))
-                    break
         for start, end, _ in sections:
             step_energies = [
                 energy for energy, _ in self._td_energy_records(start, end)
@@ -1600,8 +1597,15 @@ class Gaussian16Output(GaussianFileMixin):
         """
         Return energies of the system.
         """
-        td_energies = self._td_energies()
+        td_energies = self.td_energies
         if td_energies is not None:
+            if self.is_link:
+                # Keep the stability energy aligned with its geometry frame.
+                first_td_line = self._td_sections[0][0]
+                for line in reversed(self.contents[:first_td_line]):
+                    match = re.search(scf_energy_pattern, line)
+                    if match:
+                        return [float(match[1]), *td_energies]
             return td_energies
         if len(self.mp2_energies) == 0 and len(self.oniom_energies) == 0:
             return self.scf_energies

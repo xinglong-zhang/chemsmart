@@ -5523,6 +5523,7 @@ class TestGaussian16OutputAdditionalCoverage:
         )
         output = Gaussian16Output(logfile)
         assert output.td_root is None
+        assert output.td_energies is None
         assert output.energies[-1] == -76.0
 
     def test_td_link_without_preceding_scf_energy(self, write_tmp_file):
@@ -5571,6 +5572,7 @@ class TestGaussian16OutputAdditionalCoverage:
         )
         output = Gaussian16Output(logfile)
         if has_frequency_energy:
+            assert output.td_energies == [-1401.01, -1401.02]
             assert output.energies == [-1401.05, -1401.01, -1401.02]
             assert output.td_root == 2
         else:
@@ -5579,6 +5581,27 @@ class TestGaussian16OutputAdditionalCoverage:
                 ValueError, match="no target-state total electronic energy"
             ):
                 _ = output.energies
+
+    def test_td_properties_follow_repeated_td_steps(self, write_tmp_file):
+        logfile = write_tmp_file(
+            "repeated_td.log",
+            " #p MN15/def2SVP TD(Root=1)\n"
+            " --------------------\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -75.9\n",
+        )
+        output = Gaussian16Output(logfile)
+        assert output.td_energies == [-75.9]
+        assert output.td_root == 1
+
+        output.contents.extend(
+            [
+                "#p MN15/def2SVP TD(Root=2)",
+                "--------------------",
+                "Total Energy, E(TD-HF/TD-DFT) = -75.8",
+            ]
+        )
+        assert output.td_energies == [-75.9, -75.8]
+        assert output.td_root == 2
 
     @pytest.mark.parametrize("route", ["TD(Root=2)", "SP TDA(Root=2)"])
     def test_td_missing_total_preserves_transitions(
