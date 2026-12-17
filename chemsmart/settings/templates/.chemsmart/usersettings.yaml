@@ -9,3 +9,4 @@ CCDC:
 #  CCDC_CROSSMINER_DATABASE: /path/to/CCDC/ccdc-data/crossminer/csd_pdb_crossminer.feat
 #  CCDC_CROSSMINER_FEATURE_DEFINITIONS: /path/to/CCDC/ccdc-data/crossminer/feature_definitions
 #  GOLD_DIR: /path/to/CCDC/ccdc-software/gold/GOLD
+#  CCDC_LICENSING_CONFIGURATION: lf-server;http://SERVER-NAME:PORT

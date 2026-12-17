@@ -431,20 +431,47 @@ The following retrieval routes are available:
 **CSD Python API requirement and configuration:**
 
 Using CCDC deposition numbers requires the **licensed** `CSD Python API
-<https://www.ccdc.cam.ac.uk/solutions/csd-core/components/csd-python-api/>`_ (the ``ccdc`` package) in the Python
-environment running CHEMSMART:
+<https://www.ccdc.cam.ac.uk/solutions/csd-core/components/csd-python-api/>`_ (the ``ccdc`` package). Follow CCDC's `CSD
+Python API installation notes <https://downloads.ccdc.cam.ac.uk/documentation/API/installation_notes.html>`_, with the
+CHEMSMART-specific points below.
 
-#. Install ``csd-python-api`` into the CHEMSMART environment (a CSD licence is required).
+#. **Install csd-python-api into the CHEMSMART environment.** CHEMSMART imports ``ccdc`` in its own process, so the
+   package must be installed in the environment that runs ``chemsmart``, not in a separate environment such as the
+   ``my_env`` used in CCDC's examples, nor only in the Python bundled with the CSD Portfolio. Activate the CHEMSMART
+   environment first, then use one of CCDC's routes:
 
-#. Activate the licence with the *CCDC Software Activation* tool.
+   .. code:: bash
 
-#. Depending on the installation, environment variables may be required so that the API can locate the CSD data and
-   files (see the `CSD Python API installation notes
-   <https://downloads.ccdc.cam.ac.uk/documentation/API/installation_notes.html>`_). Run ``chemsmart config ccdc --folder
-   <CCDC_FOLDER>`` to create ``~/.chemsmart/usersettings.yaml`` from the bundled template if needed and set ``CSDHOME``,
-   then edit the ``CCDC`` mapping and adapt the paths to your local CSD installation. ``--folder`` (``-f``) is required.
-   The official installation notes list the following six variables; the template includes them commented out under
-   ``CCDC``, so uncomment and adapt only those required by your installation:
+      conda activate chemsmart
+
+      # conda, from CCDC's channel (dependencies from conda-forge, not the default channel)
+      conda install --channel=https://conda.ccdc.cam.ac.uk csd-python-api
+
+      # or pip, from CCDC's package index
+      python -m pip install --extra-index-url https://pip.ccdc.cam.ac.uk/ csd-python-api
+
+      # or offline, from the downloaded and unzipped CSD Python API conda package
+      conda install -c <PATH to ccdc_conda_channel> csd-python-api
+
+   CCDC provides packages for Python 3.10 to 3.13 (fully supported on 3.11 to 3.13); CHEMSMART uses Python 3.10. On
+   macOS, CCDC supports only its conda package with the x86_64 Miniforge installer (run under Rosetta on Apple Silicon).
+   The ``csd-python-api`` package cannot be listed in CHEMSMART's ``environment.yml`` or ``pyproject.toml``: it is
+   licensed, served from CCDC's own channel or index, and its dependency pins may conflict with CHEMSMART's (see the
+   warning below).
+
+#. **Activate the licence.** If the CSD Portfolio is installed and activated, the CSD Python API picks up that licence
+   automatically. For a standalone installation, set ``CCDC_LICENSING_CONFIGURATION`` to ``la-code;ACTIVATION-KEY`` (a
+   node-locked activation key) or ``lf-server;http://SERVER-NAME:PORT`` (a licence server, common on HPC clusters),
+   either in the shell or in the ``CCDC`` mapping below.
+
+#. **Check the data location.** A standard installation writes ``CSD.ini`` (``~/.config/CCDC/CSD.ini`` on Linux and
+   macOS, ``%HOMEPATH%\AppData\Roaming\CCDC\CSD.ini`` on Windows), whose ``root`` points to the ``ccdc-data`` folder.
+   With a standard installation, no further settings are needed.
+
+#. **Only for components in non-standard locations: configure CHEMSMART.** Run ``chemsmart config ccdc --folder
+   <CCDC_FOLDER>`` (``--folder``/``-f`` is required) to create ``~/.chemsmart/usersettings.yaml`` from the bundled
+   template if needed, set ``CSDHOME`` and fill in the paths of the commented variables. Then uncomment and adapt only
+   those your installation needs. The installation notes list these six variables:
 
 .. code:: yaml
 
@@ -465,10 +492,15 @@ folder as the placeholder ``/path/to/CCDC``, so ``CSDHOME`` is ``/path/to/CCDC/c
 installation is usually ``/Applications/CCDC``) and replaces ``/path/to/CCDC`` with it in every line, so ``CSDHOME``
 becomes ``<CCDC_FOLDER>/ccdc-software`` and the commented ``GOLD_DIR`` and data paths point into the same installation.
 The folder must contain ``ccdc-software``; giving the ``ccdc-software`` folder itself is reported as an error.
-``CCDC_MOGUL_INITIALISATION_FILE`` points into the CHEMSMART Python environment and is not filled in.
+``CCDC_MOGUL_INITIALISATION_FILE`` points to ``mogul.ini`` inside the ``ccdc`` package. The template's
+``$PYTHONHOME/lib/python3.10/...`` value fails when ``PYTHONHOME`` is unset (the usual case in conda environments), so
+the same command replaces it with the real path. That path is taken from the installed ``ccdc`` package, or, before
+``ccdc`` is installed, from the ``site-packages`` of the Python running CHEMSMART. It does not come from whichever
+``python`` is first on ``PATH``.
 
-The commented variables stay commented; uncomment only those your installation needs. Values still under
-``/path/to/CCDC`` are never exported.
+The template also has a commented ``CCDC_LICENSING_CONFIGURATION`` line for a licence server (step 2); replace
+``SERVER-NAME:PORT`` before uncommenting it. The commented variables stay commented; uncomment only those your
+installation needs. Values still under ``/path/to/CCDC`` are never exported.
 
 On Windows, quote values that contain backslashes or spaces:
 
@@ -483,6 +515,17 @@ variables already set in the shell take precedence and are not overwritten. Valu
 and ``$VARIABLES``, which are expanded when the settings are loaded. If the CSD Python API is not installed or not
 activated, molecule retrieval fails with guidance unless the Python caller explicitly opts into the asymmetric-unit
 fallback and has configured a direct CIF endpoint.
+
+Library search paths are different: ``LD_LIBRARY_PATH`` (Linux) and ``DYLD_LIBRARY_PATH`` (macOS) are read when a
+program starts, so they cannot be set from this mapping. Set them in the shell if needed, and make sure they do not
+still reference an older CSD Python API, as CCDC's notes warn.
+
+**Verify the installation** inside the CHEMSMART environment. This runs the same check as ``-CC``: it exports the
+``CCDC`` mapping, imports ``ccdc`` and checks the licence. ``True`` means CCDC deposition numbers can be retrieved.
+
+.. code:: bash
+
+   python -c "from chemsmart.io.molecules.ccdc import CCDCReader; print(CCDCReader.csd_api_available())"
 
 .. warning::
 
