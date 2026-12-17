@@ -173,20 +173,17 @@ class Config:
         if self._ccdc_block(text) is not None:
             if folder is not None:
                 text = self._add_template_ccdc_lines(text, template)
-                text, filled = self._fill_ccdc_placeholders(text, folder)
-                csdhome = _ccdc_path(folder, "/ccdc-software")
-                text = self._set_ccdc_key(text, "CSDHOME", csdhome)
-                filled["CSDHOME"] = csdhome
-                missing = [
-                    f"{key}: {value}"
-                    for key, value in filled.items()
-                    if not os.path.exists(os.path.expanduser(value))
-                ]
+                text, missing = self._fill_ccdc_placeholders(text, folder)
+                text = self._set_ccdc_key(
+                    text, "CSDHOME", _ccdc_path(folder, "/ccdc-software")
+                )
                 if missing:
                     logger.warning(
-                        "These CCDC paths in ~/.chemsmart/usersettings.yaml "
-                        "do not exist; edit them before uncommenting if "
-                        "your installation needs them: " + "; ".join(missing)
+                        "These CCDC paths do not exist, so they are left "
+                        "commented in ~/.chemsmart/usersettings.yaml; edit "
+                        "and uncomment them if your installation needs "
+                        "them: "
+                        + "; ".join(f"{k}: {v}" for k, v in missing.items())
                     )
             for key, value in explicit.items():
                 text = self._set_ccdc_key(text, key, value)
@@ -343,30 +340,50 @@ class Config:
         In every ``KEY: value`` line of the block, commented or not, a value
         starting with ``/path/to/CCDC`` gets ``folder`` in its place, e.g.
         ``/path/to/CCDC/ccdc-software/gold/GOLD`` becomes
-        ``<folder>/ccdc-software/gold/GOLD``. Lines outside the block are
-        left alone.
+        ``<folder>/ccdc-software/gold/GOLD``. A commented line is
+        uncommented if its new path exists, so the variable is exported;
+        otherwise it stays commented, since exporting a nonexistent path
+        would override the CSD Python API's own defaults. Lines a previous
+        run filled with the same ``folder`` are checked again, so a re-run
+        after installing a component uncomments its line. Lines outside the
+        block are left alone.
 
         Returns:
-            tuple: ``(text, filled)``, where ``filled`` maps each key whose
-                placeholder was replaced to its new path.
+            tuple: ``(text, missing)``, where ``missing`` maps each filled
+                key whose path does not exist to that path.
         """
         from chemsmart.io.molecules.ccdc import CCDC_FOLDER_PLACEHOLDER
 
         before, body, after = cls._ccdc_block(text)
+        # Also match lines a previous run already filled with this folder,
+        # so a re-run uncomments those whose path now exists.
+        roots = (CCDC_FOLDER_PLACEHOLDER, folder.rstrip("/\\") or folder)
         line = re.compile(
             ccdc_placeholder_line_pattern.format(
-                placeholder=re.escape(CCDC_FOLDER_PLACEHOLDER)
+                placeholder="(?:" + "|".join(map(re.escape, roots)) + ")"
             ),
             re.MULTILINE,
         )
-        filled = {}
+        indent = next(
+            (
+                body_line[: len(body_line) - len(body_line.lstrip())]
+                for body_line in body.splitlines()
+                if body_line.strip() and body_line.startswith((" ", "\t"))
+            ),
+            "  ",
+        )
+        missing = {}
 
         def fill(match):
+            lead = match.group("lead")
             value = _ccdc_path(folder, match.group("rest") or "")
-            filled[match.group("key")] = value
-            return match.group("lead") + _yaml_scalar(value)
+            if not os.path.exists(os.path.expanduser(value)):
+                missing[match.group("key")] = value
+            elif lead.startswith("#"):
+                lead = indent + lead.lstrip("#").lstrip()
+            return lead + _yaml_scalar(value)
 
-        return before + line.sub(fill, body) + after, filled
+        return before + line.sub(fill, body) + after, missing
 
     @classmethod
     def _set_ccdc_key(cls, text, key, value):

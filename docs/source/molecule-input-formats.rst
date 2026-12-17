@@ -470,9 +470,8 @@ CHEMSMART-specific points below.
 
 #. **Only for components in non-standard locations: configure CHEMSMART.** Run ``chemsmart config ccdc --folder
    <CCDC_FOLDER>`` (``--folder``/``-f`` is required) to create ``~/.chemsmart/usersettings.yaml`` from the bundled
-   template if needed, set ``CSDHOME`` and fill in the paths of the commented variables. Then uncomment and adapt only
-   those your installation needs. The installation notes list these six variables; the template includes all of them
-   commented out:
+   template if needed, set ``CSDHOME`` and fill in the paths of the commented variables, uncommenting those whose path
+   exists. The installation notes list these six variables; the template includes all of them commented out:
 
 .. code:: yaml
 
@@ -491,12 +490,14 @@ folder as the placeholder ``/path/to/CCDC``, so ``CSDHOME`` is ``/path/to/CCDC/c
 
 ``chemsmart config ccdc --folder <CCDC_FOLDER>`` takes this installation folder (e.g. ``~/CCDC``; a system-wide macOS
 installation is usually ``/Applications/CCDC``) and replaces ``/path/to/CCDC`` with it in every line, so ``CSDHOME``
-becomes ``<CCDC_FOLDER>/ccdc-software`` and the commented ``GOLD_DIR`` and data paths point into the same installation.
-The folder must contain ``ccdc-software``; giving the ``ccdc-software`` folder itself is reported as an error. A
-relative folder is saved as an absolute path, and only lines inside the ``CCDC`` section are changed. If the ``CCDC``
-section of an existing settings file lacks some of the template's lines (e.g. one written by an older CHEMSMART
-version), they are added first, commented, so they are filled too. Filled paths that do not exist are reported. Two
-values cannot be derived from the installation folder. ``CCDC_MOGUL_INITIALISATION_FILE`` points to
+becomes ``<CCDC_FOLDER>/ccdc-software`` and the ``GOLD_DIR`` and data paths point into the same installation. Each
+filled line whose path exists is uncommented, so the variable is exported; a line whose path does not exist stays
+commented and is reported, because exporting a nonexistent path would override the CSD Python API's own defaults.
+Running the command again after installing a missing component uncomments its line. The folder must contain
+``ccdc-software``; giving the ``ccdc-software`` folder itself is reported as an error. A relative folder is saved as an
+absolute path, and only lines inside the ``CCDC`` section are changed. If the ``CCDC`` section of an existing settings
+file lacks some of the template's lines (e.g. one written by an older CHEMSMART version), they are added first, so they
+are filled too. Two values cannot be derived from the installation folder. ``CCDC_MOGUL_INITIALISATION_FILE`` points to
 ``ccdc/parameter_files/mogul.ini`` in the Python environment where the CSD Python API is installed, which may be a
 different Python from CHEMSMART's (for example, the one bundled with the CSD Portfolio).
 ``CCDC_LICENSING_CONFIGURATION`` is ``la-code;<ACTIVATION-KEY>`` or ``lf-server;http://SERVER:PORT`` (step 2). Give
@@ -510,8 +511,8 @@ either explicitly with ``--mogul-ini`` (``-m``) or ``--licensing`` (``-l``); it 
        --mogul-ini /path/to/site-packages/ccdc/parameter_files/mogul.ini \
        --licensing "lf-server;http://SERVER:PORT"
 
-The commented variables stay commented; uncomment only those your installation needs. Values that still hold a
-placeholder (``/path/to/CCDC``, ``/path/to/site-packages`` or ``SERVER-NAME:PORT``) are never exported.
+Edit or comment out any filled variable your installation does not need. Values that still hold a placeholder
+(``/path/to/CCDC``, ``/path/to/site-packages`` or ``SERVER-NAME:PORT``) are never exported.
 
 On Windows, quote values that contain backslashes or spaces:
 
