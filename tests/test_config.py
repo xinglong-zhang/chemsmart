@@ -1,5 +1,6 @@
 """Tests for chemsmart.cli.config.Config class."""
 
+import os
 import platform
 import shutil
 import sys
@@ -98,20 +99,21 @@ class TestConfig:
         unchanged = [
             line
             for line in template.splitlines()
-            if CCDC_FOLDER_PLACEHOLDER not in line
+            if CCDC_FOLDER_PLACEHOLDER not in line and "MOGUL_INIT" not in line
         ]
         assert [
             line
             for line in text.splitlines()
-            if root not in line and "ccdc #2" not in line
+            if root not in line
+            and "ccdc #2" not in line
+            and "MOGUL_INIT" not in line
         ] == unchanged
 
     def test_configure_ccdc_real_installation_folder(
         self, tmp_path, monkeypatch, make_ccdc_folder, caplog
     ):
-        """A standard installation fills every path from one folder and
-        leaves the Mogul initialisation file (in the Python environment)
-        alone."""
+        """A standard installation fills every path from one folder; the
+        Mogul initialisation file no longer depends on $PYTHONHOME."""
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         root = make_ccdc_folder()
         cfg = Config()
@@ -125,11 +127,81 @@ class TestConfig:
             in (text)
         )
         assert "ccdc-software/ccdc-data" not in text
-        assert (
-            "#  CCDC_MOGUL_INITIALISATION_FILE: $PYTHONHOME/lib/python3.10/"
-            in text
-        )
+        assert "PYTHONHOME" not in text
         assert "No ccdc-data folder" not in caplog.text
+
+    def test_configure_ccdc_mogul_ini_from_installed_ccdc(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """With the ccdc package installed, mogul.ini is taken from it,
+        found without importing ccdc; the line stays commented."""
+        import importlib
+        import sys
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        site = tmp_path / "site"
+        (site / "ccdc").mkdir(parents=True)
+        (site / "ccdc" / "__init__.py").write_text("raise ImportError\n")
+        monkeypatch.syspath_prepend(str(site))
+        importlib.invalidate_caches()
+
+        cfg = Config()
+        cfg.configure_ccdc(str(make_ccdc_folder()))
+
+        ini = site / "ccdc" / "parameter_files" / "mogul.ini"
+        text = cfg.chemsmart_usersettings.read_text()
+        assert f"#  CCDC_MOGUL_INITIALISATION_FILE: {ini}\n" in text
+        assert "ccdc" not in sys.modules
+
+    def test_configure_ccdc_mogul_ini_without_ccdc(
+        self, tmp_path, monkeypatch, make_ccdc_folder, caplog
+    ):
+        """Without ccdc installed, mogul.ini points into the site-packages
+        of the Python running CHEMSMART, not $PYTHONHOME or PATH."""
+        import importlib.util
+        import sysconfig
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        monkeypatch.delenv("PYTHONHOME", raising=False)
+        find_spec = importlib.util.find_spec
+        monkeypatch.setattr(
+            importlib.util,
+            "find_spec",
+            lambda name, *args: (
+                None if name == "ccdc" else find_spec(name, *args)
+            ),
+        )
+        cfg = Config()
+        cfg.configure_ccdc(str(make_ccdc_folder()))
+
+        ini = os.path.join(
+            sysconfig.get_paths()["purelib"],
+            "ccdc",
+            "parameter_files",
+            "mogul.ini",
+        )
+        text = cfg.chemsmart_usersettings.read_text()
+        assert f"#  CCDC_MOGUL_INITIALISATION_FILE: {ini}\n" in text
+        assert "CSD Python API (ccdc) is not installed" in caplog.text
+
+    def test_configure_ccdc_keeps_edited_mogul_ini(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """A Mogul path the user already set (not $PYTHONHOME-based) is
+        left alone."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        cfg = Config()
+        cfg.chemsmart_dest.mkdir()
+        original = (
+            "CCDC:\n"
+            "  CSDHOME: /path/to/CCDC/ccdc-software\n"
+            "  CCDC_MOGUL_INITIALISATION_FILE: /mine/mogul.ini\n"
+        )
+        cfg.chemsmart_usersettings.write_text(original)
+        cfg.configure_ccdc(str(make_ccdc_folder()))
+        assert "  CCDC_MOGUL_INITIALISATION_FILE: /mine/mogul.ini\n" in (
+            cfg.chemsmart_usersettings.read_text()
+        )
 
     def test_configure_ccdc_warns_without_ccdc_data(
         self, tmp_path, monkeypatch, make_ccdc_folder, caplog
@@ -197,6 +269,7 @@ class TestConfig:
             "CCDC_CROSSMINER_DATABASE",
             "CCDC_CROSSMINER_FEATURE_DEFINITIONS",
             "GOLD_DIR",
+            "CCDC_LICENSING_CONFIGURATION",
         ]
         csdhome = f"{folders[-1]}/ccdc-software"
         assert YAML().load(text)["CCDC"] == {"CSDHOME": csdhome}

@@ -5,6 +5,7 @@ import os
 import platform
 import re
 import shutil
+import sys
 from collections.abc import MutableMapping
 from importlib import resources
 from pathlib import Path
@@ -119,6 +120,7 @@ class Config:
             original, csdhome_filled = self._fill_ccdc_placeholders(
                 original, folder
             )
+            original = self._fill_mogul_initialisation_file(original)
             if csdhome_filled:
                 self.chemsmart_dest.mkdir(parents=True, exist_ok=True)
                 path.write_text(original, encoding="utf-8")
@@ -207,6 +209,47 @@ class Config:
             return match.group("lead") + _yaml_scalar(value)
 
         return line.sub(fill, text), csdhome_filled
+
+    @staticmethod
+    def _fill_mogul_initialisation_file(text):
+        """
+        Replace a ``$PYTHONHOME``-based ``CCDC_MOGUL_INITIALISATION_FILE``.
+
+        ``mogul.ini`` ships inside the ``ccdc`` package, which must be
+        installed in the Python environment running CHEMSMART. The
+        template's ``$PYTHONHOME/lib/python3.X/site-packages/...`` value
+        breaks when ``PYTHONHOME`` is unset (the usual case in conda
+        environments), so it is replaced by the real path: from the
+        installed ``ccdc`` package, found without importing it, or else
+        from this interpreter's ``site-packages`` (``sys.executable``, not
+        whatever ``python`` comes first on ``PATH``). The line stays
+        commented if it was.
+        """
+        import importlib.util
+        import sysconfig
+
+        line = re.compile(
+            r"^(?P<lead>#?[ \t]*CCDC_MOGUL_INITIALISATION_FILE:[ \t]*)"
+            r"\$\{?PYTHONHOME\}?/\S*[ \t]*$",
+            re.MULTILINE,
+        )
+        if not line.search(text):
+            return text
+
+        spec = importlib.util.find_spec("ccdc")
+        if spec is not None and spec.submodule_search_locations:
+            package = list(spec.submodule_search_locations)[0]
+        else:
+            package = os.path.join(sysconfig.get_paths()["purelib"], "ccdc")
+            logger.info(
+                "The CSD Python API (ccdc) is not installed in "
+                f"{sys.executable}; CCDC_MOGUL_INITIALISATION_FILE is set "
+                "to where it will be once installed there."
+            )
+        ini = os.path.join(package, "parameter_files", "mogul.ini")
+        return line.sub(
+            lambda m: m.group("lead") + _yaml_scalar(ini), text, count=1
+        )
 
     @property
     def chemsmart_package_path(self):
