@@ -95,12 +95,12 @@ What ``make configure`` does on Linux and macOS:
    -  Gaussian g16
    -  ORCA
    -  NCIPLOT
-   -  CCDC software (``CSDHOME`` for the CSD Python API)
+   -  CCDC installation folder (e.g. ``~/CCDC``, containing ``ccdc-software`` and ``ccdc-data``)
 
    Press **Enter** to skip any prompt you don't need. The software paths are written to ``~/.chemsmart/server/*.yaml``;
-   the CCDC folder replaces the ``CSDHOME`` placeholder in ``~/.chemsmart/usersettings.yaml``, as ``chemsmart config
-   ccdc --folder <CCDC_SOFTWARE_FOLDER>`` does. A CCDC folder that does not exist is reported and skipped. These prompts
-   use Python's ``click.prompt()`` and work correctly on all platforms.
+   the CCDC folder replaces the ``/path/to/CCDC`` placeholder in ``~/.chemsmart/usersettings.yaml``, as ``chemsmart
+   config ccdc --folder <CCDC_FOLDER>`` does. A CCDC folder that does not exist or has no ``ccdc-software`` is reported
+   and skipped. These prompts use Python's ``click.prompt()`` and work correctly on all platforms.
 
 #. **Configures the conda path** — auto-detects your conda installation via ``which conda`` and updates the
    ``~/.chemsmart/server/*.yaml`` files with the correct conda path for your remote HPC cluster. If conda is not found

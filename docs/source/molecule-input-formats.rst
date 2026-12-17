@@ -441,10 +441,10 @@ environment running CHEMSMART:
 #. Depending on the installation, environment variables may be required so that the API can locate the CSD data and
    files (see the `CSD Python API installation notes
    <https://downloads.ccdc.cam.ac.uk/documentation/API/installation_notes.html>`_). Run ``chemsmart config ccdc --folder
-   <CCDC_SOFTWARE_FOLDER>`` to create ``~/.chemsmart/usersettings.yaml`` from the bundled template if needed and set
-   ``CSDHOME``, then edit the ``CCDC`` mapping and adapt the paths to your local CSD installation. ``--folder`` (``-f``)
-   is required. The official installation notes list the following six variables; the template includes them commented
-   out under ``CCDC``, so uncomment and adapt only those required by your installation:
+   <CCDC_FOLDER>`` to create ``~/.chemsmart/usersettings.yaml`` from the bundled template if needed and set ``CSDHOME``,
+   then edit the ``CCDC`` mapping and adapt the paths to your local CSD installation. ``--folder`` (``-f``) is required.
+   The official installation notes list the following six variables; the template includes them commented out under
+   ``CCDC``, so uncomment and adapt only those required by your installation:
 
 .. code:: yaml
 
@@ -457,27 +457,25 @@ environment running CHEMSMART:
      CCDC_CROSSMINER_FEATURE_DEFINITIONS: /home/user/CCDC/ccdc-data/crossminer/feature_definitions
      GOLD_DIR: /home/user/CCDC/ccdc-software/gold/GOLD
 
-A CCDC installation contains sibling ``ccdc-software`` and ``ccdc-data`` folders (here under ``/home/user/CCDC``).
-``GOLD_DIR`` lies in ``ccdc-software`` and the data variables in ``ccdc-data``; the template writes these folders as
-``/path/to/ccdc-software`` and ``/path/to/ccdc-data``.
+A CCDC installation folder (here ``/home/user/CCDC``) contains sibling ``ccdc-software`` and ``ccdc-data`` folders.
+``GOLD_DIR`` lies in ``ccdc-software`` and the data variables in ``ccdc-data``. The template writes the installation
+folder as the placeholder ``/path/to/CCDC``, so ``CSDHOME`` is ``/path/to/CCDC/ccdc-software``.
 
-``chemsmart config ccdc --folder <CCDC_SOFTWARE_FOLDER>`` fills in these placeholders:
+``chemsmart config ccdc --folder <CCDC_FOLDER>`` takes this installation folder (e.g. ``~/CCDC``; a system-wide macOS
+installation is usually ``/Applications/CCDC``) and replaces ``/path/to/CCDC`` with it in every line, so ``CSDHOME``
+becomes ``<CCDC_FOLDER>/ccdc-software`` and the commented ``GOLD_DIR`` and data paths point into the same installation.
+The folder must contain ``ccdc-software``; giving the ``ccdc-software`` folder itself is reported as an error.
+``CCDC_MOGUL_INITIALISATION_FILE`` points into the CHEMSMART Python environment and is not filled in.
 
--  ``/path/to/ccdc-software`` becomes the given folder, in ``CSDHOME`` (the CCDC software root) and in the commented
-   ``GOLD_DIR``.
--  ``/path/to/ccdc-data`` becomes the ``ccdc-data`` folder *next to* the given folder, but only if that folder exists.
-   Otherwise the data paths are left as placeholders, with a message, for you to edit.
--  ``CCDC_MOGUL_INITIALISATION_FILE`` points into the CHEMSMART Python environment and is not filled in.
-
-The commented variables stay commented; uncomment only those your installation needs. On macOS ``CSDHOME`` is typically
-``/Applications/CCDC``. Values still under a placeholder folder are never exported.
+The commented variables stay commented; uncomment only those your installation needs. Values still under
+``/path/to/CCDC`` are never exported.
 
 On Windows, quote values that contain backslashes or spaces:
 
 .. code:: yaml
 
    CCDC:
-     CSDHOME: 'C:\Program Files\CCDC'
+     CSDHOME: 'C:\Program Files\CCDC\ccdc-software'
      CCDC_MOGUL_DATA: 'C:\ProgramData\CCDC\ccdc-data\mogul'
 
 CHEMSMART loads this mapping and exports the variables into the environment before importing the ``ccdc`` package;

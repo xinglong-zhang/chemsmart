@@ -49,27 +49,25 @@ logger = logging.getLogger(__name__)
 # Structures search page is not a direct CIF download API.
 CCDC_CIF_URL_TEMPLATE = os.environ.get("CCDC_CIF_URL_TEMPLATE")
 
-# Placeholder folders of a CCDC installation (sibling ``ccdc-software`` and
-# ``ccdc-data``) used in the usersettings.yaml template. They are filled in
-# by `chemsmart config ccdc --folder <folder>`, and values still under them
-# are never exported.
-CSDHOME_PLACEHOLDER = "/path/to/ccdc-software"
-CCDC_DATA_PLACEHOLDER = "/path/to/ccdc-data"
+# Placeholder for the CCDC installation folder (containing ``ccdc-software``
+# and ``ccdc-data``) in the usersettings.yaml template. It is replaced by
+# `chemsmart config ccdc --folder <folder>`, and values still under it are
+# never exported.
+CCDC_FOLDER_PLACEHOLDER = "/path/to/CCDC"
 
 
 def is_ccdc_placeholder(value):
-    """Return True if ``value`` is, or lies under, a template placeholder."""
+    """Return True if ``value`` is, or lies under, the template placeholder."""
     value = str(value)
-    return any(
-        value == root or value.startswith(root + "/")
-        for root in (CSDHOME_PLACEHOLDER, CCDC_DATA_PLACEHOLDER)
+    return value == CCDC_FOLDER_PLACEHOLDER or value.startswith(
+        CCDC_FOLDER_PLACEHOLDER + "/"
     )
 
 
 CSD_API_UNAVAILABLE_HINT = (
     "The licensed CSD Python API is unavailable. Install and activate it "
     "and configure CCDC settings with "
-    "`chemsmart config ccdc --folder <CCDC_SOFTWARE_FOLDER>`. "
+    "`chemsmart config ccdc --folder <CCDC_FOLDER>`. "
     "Alternatively download a CIF from https://www.ccdc.cam.ac.uk/structures/ "
     "and read it explicitly with Molecule.from_cif_file; it represents an "
     "asymmetric unit and may be an incomplete molecule."
@@ -113,7 +111,7 @@ def configure_csd_environment(envars=None):
             "Invalid CSD environment configuration in "
             "~/.chemsmart/usersettings.yaml: expected the CCDC section "
             "to be a mapping of environment variable names to values, "
-            "e.g. 'CCDC: {CSDHOME: /path/to/ccdc-software}'."
+            "e.g. 'CCDC: {CSDHOME: /path/to/CCDC/ccdc-software}'."
         )
 
     env = {}

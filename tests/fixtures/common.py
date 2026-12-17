@@ -116,3 +116,23 @@ def chemsmart_templates_config(mocker):
     mocker.patch("chemsmart.settings.executable.user_settings", new_settings)
 
     return template_dir
+
+
+@pytest.fixture()
+def make_ccdc_folder(tmp_path):
+    """
+    Factory for a fake CCDC installation folder under ``tmp_path``.
+
+    ``make_ccdc_folder(name="CCDC", data=True)`` creates
+    ``<tmp_path>/<name>/ccdc-software`` and, if ``data``, the sibling
+    ``ccdc-data``, and returns the installation folder.
+    """
+
+    def make(name="CCDC", data=True):
+        root = tmp_path / name
+        (root / "ccdc-software").mkdir(parents=True)
+        if data:
+            (root / "ccdc-data").mkdir()
+        return root
+
+    return make

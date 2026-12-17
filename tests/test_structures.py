@@ -8470,13 +8470,13 @@ class TestCCDCIntegration:
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(tmp_path))
         (tmp_path / "usersettings.yaml").write_text(
             "CCDC:\n"
-            "  CSDHOME: /path/to/ccdc-software\n"
+            "  CSDHOME: /path/to/CCDC/ccdc-software\n"
             "  CCDC_MOGUL_DATA: /path/to/mogul\n"
         )
 
         settings = CHEMSMARTUserSettings()
         assert settings.ccdc_envars == {
-            "CSDHOME": "/path/to/ccdc-software",
+            "CSDHOME": "/path/to/CCDC/ccdc-software",
             "CCDC_MOGUL_DATA": "/path/to/mogul",
         }
 
@@ -8658,25 +8658,25 @@ class TestCCDCIntegration:
         """Values still under a template placeholder folder are not
         exported, so they cannot override a working CSD installation."""
         from chemsmart.io.molecules.ccdc import (
-            CCDC_DATA_PLACEHOLDER,
-            CSDHOME_PLACEHOLDER,
+            CCDC_FOLDER_PLACEHOLDER,
             configure_csd_environment,
         )
 
         names = ["CSDHOME", "GOLD_DIR", "CCDC_MOGUL_DATA"]
         for name in names + ["CHEMSMART_CSD_TEST_OTHER"]:
             monkeypatch.delenv(name, raising=False)
+        root = CCDC_FOLDER_PLACEHOLDER
         env = configure_csd_environment(
             envars={
-                "CSDHOME": CSDHOME_PLACEHOLDER,
-                "GOLD_DIR": f"{CSDHOME_PLACEHOLDER}/gold/GOLD",
-                "CCDC_MOGUL_DATA": f"{CCDC_DATA_PLACEHOLDER}/mogul",
+                "CSDHOME": f"{root}/ccdc-software",
+                "GOLD_DIR": f"{root}/ccdc-software/gold/GOLD",
+                "CCDC_MOGUL_DATA": f"{root}/ccdc-data/mogul",
                 # a real path that merely starts with the same characters
-                "CHEMSMART_CSD_TEST_OTHER": f"{CSDHOME_PLACEHOLDER}-real",
+                "CHEMSMART_CSD_TEST_OTHER": f"{root}-real/ccdc-software",
             }
         )
         assert env == {
-            "CHEMSMART_CSD_TEST_OTHER": f"{CSDHOME_PLACEHOLDER}-real"
+            "CHEMSMART_CSD_TEST_OTHER": f"{root}-real/ccdc-software"
         }
         assert not any(name in os.environ for name in names)
 
