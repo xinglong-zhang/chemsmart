@@ -249,8 +249,14 @@ def pyscf(
     Resolves the project settings, the molecules and the per-invocation
     overrides, then publishes them on ``ctx.obj`` for the sp/opt/hess leaves.
     """
+    from chemsmart.io.pyscf.driver import require_h5py
     from chemsmart.jobs.pyscf.settings import PySCFJobSettings
     from chemsmart.settings.pyscf import PySCFProjectSettings
+
+    try:
+        require_h5py()
+    except ModuleNotFoundError as exc:
+        raise click.ClickException(str(exc)) from exc
 
     project_settings = PySCFProjectSettings.from_project(project)
     logger.debug(f"Loaded PySCF project settings: {project_settings}")

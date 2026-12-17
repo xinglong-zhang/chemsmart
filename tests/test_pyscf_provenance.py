@@ -211,6 +211,41 @@ def test_settings_digest_ignores_provenance_only_fields_but_not_engine():
     assert PySCFScriptWriter.settings_digest(engine_change) != baseline
 
 
+def test_h5py_import_preserves_missing_dependency_error():
+    error = ModuleNotFoundError("Missing dependency", name="other_module")
+    with patch("builtins.__import__", side_effect=error):
+        with pytest.raises(ModuleNotFoundError) as caught:
+            driver.require_h5py()
+    assert caught.value is error
+
+
+def test_missing_h5py_stops_driver_before_calculation(
+    temporary_working_dir, monkeypatch
+):
+    monkeypatch.setitem(sys.modules, "h5py", None)
+    with pytest.raises(ModuleNotFoundError, match="pip install h5py"):
+        driver.main({"label": "calc"})
+    assert not list(temporary_working_dir.iterdir())
+
+
+def test_missing_h5py_when_reading_results(tmp_path, monkeypatch):
+    path = tmp_path / "calc.h5"
+    path.touch()
+    monkeypatch.setitem(sys.modules, "h5py", None)
+    with pytest.raises(ModuleNotFoundError, match="make install-dev"):
+        _ = PySCFOutput(path).results
+
+
+def test_missing_h5py_preserves_existing_results(tmp_path, monkeypatch):
+    path = tmp_path / "calc.h5"
+    path.write_bytes(b"existing results")
+    monkeypatch.setitem(sys.modules, "h5py", None)
+    with pytest.raises(ModuleNotFoundError, match="pip install h5py"):
+        write_pyscf_h5(path, spec={}, provenance={}, status={}, results={})
+    assert path.read_bytes() == b"existing results"
+    assert list(tmp_path.iterdir()) == [path]
+
+
 def test_generated_driver_never_imports_chemsmart():
     """The driver must run in an environment without chemsmart installed."""
     source = PySCFScriptWriter.render(

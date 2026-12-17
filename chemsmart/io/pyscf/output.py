@@ -23,7 +23,11 @@ from functools import cached_property
 import numpy as np
 from ase import units
 
-from chemsmart.io.pyscf.driver import APPLIED_SPEC_FIELDS, H5_NULL_ATTRIBUTE
+from chemsmart.io.pyscf.driver import (
+    APPLIED_SPEC_FIELDS,
+    H5_NULL_ATTRIBUTE,
+    require_h5py,
+)
 from chemsmart.utils.constants import joule_per_mol_to_hartree
 from chemsmart.utils.mixins import FileMixin
 from chemsmart.utils.utils import parse_index_specification
@@ -958,7 +962,7 @@ class PySCFH5File(FileMixin):
 
     def _read(self):
         """Check the layout and decode every section in one pass."""
-        import h5py
+        h5py = require_h5py()
 
         with h5py.File(self.filename, "r") as handle:
             raw_version = handle.attrs.get("schema_version")
