@@ -8659,10 +8659,17 @@ class TestCCDCIntegration:
         exported, so they cannot override a working CSD installation."""
         from chemsmart.io.molecules.ccdc import (
             CCDC_FOLDER_PLACEHOLDER,
+            SITE_PACKAGES_PLACEHOLDER,
             configure_csd_environment,
         )
 
-        names = ["CSDHOME", "GOLD_DIR", "CCDC_MOGUL_DATA"]
+        names = [
+            "CSDHOME",
+            "GOLD_DIR",
+            "CCDC_MOGUL_DATA",
+            "CCDC_MOGUL_INITIALISATION_FILE",
+            "CCDC_LICENSING_CONFIGURATION",
+        ]
         for name in names + ["CHEMSMART_CSD_TEST_OTHER"]:
             monkeypatch.delenv(name, raising=False)
         root = CCDC_FOLDER_PLACEHOLDER
@@ -8671,6 +8678,12 @@ class TestCCDCIntegration:
                 "CSDHOME": f"{root}/ccdc-software",
                 "GOLD_DIR": f"{root}/ccdc-software/gold/GOLD",
                 "CCDC_MOGUL_DATA": f"{root}/ccdc-data/mogul",
+                "CCDC_MOGUL_INITIALISATION_FILE": (
+                    f"{SITE_PACKAGES_PLACEHOLDER}/ccdc/parameter_files/mogul.ini"
+                ),
+                "CCDC_LICENSING_CONFIGURATION": (
+                    "lf-server;http://SERVER-NAME:PORT"
+                ),
                 # a real path that merely starts with the same characters
                 "CHEMSMART_CSD_TEST_OTHER": f"{root}-real/ccdc-software",
             }

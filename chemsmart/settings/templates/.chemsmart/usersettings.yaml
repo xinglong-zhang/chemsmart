@@ -5,7 +5,7 @@ CCDC:
   CSDHOME: /path/to/CCDC/ccdc-software
 #  CCDC_ISOSTAR_DATA_DIRECTORY: /path/to/CCDC/ccdc-data/isostar
 #  CCDC_MOGUL_DATA: /path/to/CCDC/ccdc-data/mogul
-#  CCDC_MOGUL_INITIALISATION_FILE: $PYTHONHOME/lib/python3.10/site-packages/ccdc/parameter_files/mogul.ini
+#  CCDC_MOGUL_INITIALISATION_FILE: /path/to/site-packages/ccdc/parameter_files/mogul.ini
 #  CCDC_CROSSMINER_DATABASE: /path/to/CCDC/ccdc-data/crossminer/csd_pdb_crossminer.feat
 #  CCDC_CROSSMINER_FEATURE_DEFINITIONS: /path/to/CCDC/ccdc-data/crossminer/feature_definitions
 #  GOLD_DIR: /path/to/CCDC/ccdc-software/gold/GOLD
