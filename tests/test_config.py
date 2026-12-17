@@ -206,6 +206,40 @@ class TestConfig:
             cfg.configure_ccdc(str(make_ccdc_folder()), licensing=licensing)
         assert not cfg.chemsmart_usersettings.exists()
 
+    @pytest.mark.parametrize(
+        "original",
+        [
+            # no trailing newline: the new line must not be glued on
+            "CCDC:\n  CSDHOME: /old",
+            # flow-style mapping: no "CCDC:" header line to insert under,
+            # so the key is added through a YAML round trip instead
+            "EMAIL: a@b.c\nCCDC: {CSDHOME: /old}\n",
+        ],
+    )
+    def test_configure_ccdc_explicit_value_unusual_layout(
+        self, tmp_path, monkeypatch, make_ccdc_folder, original
+    ):
+        """``mogul_ini`` is written correctly into files the template did
+        not produce."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        ini = tmp_path / "mogul.ini"
+        ini.write_text("")
+        root = make_ccdc_folder()
+        cfg = Config()
+        cfg.chemsmart_dest.mkdir()
+        cfg.chemsmart_usersettings.write_text(original)
+
+        cfg.configure_ccdc(str(root), mogul_ini=str(ini))
+
+        text = cfg.chemsmart_usersettings.read_text()
+        assert YAML().load(text)["CCDC"] == {
+            "CSDHOME": f"{root}/ccdc-software",
+            "CCDC_MOGUL_INITIALISATION_FILE": str(ini),
+        }
+        assert text.count("CCDC_MOGUL_INITIALISATION_FILE") == 1
+
     def test_configure_ccdc_missing_mogul_ini_raises(
         self, tmp_path, monkeypatch, make_ccdc_folder
     ):
