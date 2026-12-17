@@ -112,7 +112,7 @@ class Config:
         from chemsmart.io.yaml import round_trip_yaml
 
         if folder is not None:
-            self._check_ccdc_folder(folder)
+            folder = self._check_ccdc_folder(os.fspath(folder))
         if mogul_ini is not None and not os.path.isfile(
             os.path.expanduser(mogul_ini)
         ):
@@ -176,15 +176,20 @@ class Config:
         """
         Check that ``folder`` is a CCDC installation folder.
 
+        Returns:
+            str: The folder to save. A relative path is made absolute, so
+                the saved settings work from any working directory; an
+                absolute or ``~`` path is kept as given.
+
         Raises:
-            FileNotFoundError: If ``folder`` does not exist or has no
-                ``ccdc-software`` folder, e.g. when the ``ccdc-software``
+            FileNotFoundError: If ``folder`` is not a directory or has no
+                ``ccdc-software`` directory, e.g. when the ``ccdc-software``
                 folder itself is given instead of the folder containing it.
         """
         root = os.path.abspath(os.path.expanduser(folder))
-        if not os.path.exists(root):
+        if not os.path.isdir(root):
             raise FileNotFoundError(f"CCDC folder not found: {root}")
-        if not os.path.exists(os.path.join(root, "ccdc-software")):
+        if not os.path.isdir(os.path.join(root, "ccdc-software")):
             hint = ""
             if os.path.basename(root) in ("ccdc-software", "ccdc-data"):
                 hint = f"; use its parent folder {os.path.dirname(root)}"
@@ -193,23 +198,63 @@ class Config:
                 "installation folder that contains ccdc-software and "
                 f"ccdc-data, e.g. ~/CCDC{hint}"
             )
-        if not os.path.exists(os.path.join(root, "ccdc-data")):
+        if not os.path.isdir(os.path.join(root, "ccdc-data")):
             logger.warning(
                 f"No ccdc-data folder in {root}; the commented CCDC data "
                 "paths in ~/.chemsmart/usersettings.yaml point there, so "
                 "edit them before uncommenting if your data lives "
                 "elsewhere."
             )
+        if os.path.isabs(os.path.expanduser(folder)):
+            return folder
+        return root
 
     @staticmethod
-    def _fill_ccdc_placeholders(text, folder):
+    def _ccdc_block(text):
         """
-        Replace the template's ``/path/to/CCDC`` placeholder in ``text``.
+        Split ``text`` around the body of its top-level ``CCDC:`` block.
 
-        In every ``KEY: value`` line, commented or not, a value starting
-        with ``/path/to/CCDC`` gets ``folder`` in its place, e.g.
+        The body is the run of indented, commented or blank lines after a
+        block-style ``CCDC:`` line.
+
+        Returns:
+            tuple or None: ``(before, body, after)`` strings that join back
+                to ``text`` (with a final newline added if it was missing),
+                or None if ``text`` has no block-style ``CCDC:`` line, e.g.
+                a flow-style ``CCDC: {...}`` mapping.
+        """
+        if text and not text.endswith("\n"):
+            text += "\n"
+        lines = text.splitlines(keepends=True)
+        header = re.compile(r"^CCDC:[ \t]*(#.*)?$")
+        start = next(
+            (n for n, line in enumerate(lines) if header.match(line.rstrip())),
+            None,
+        )
+        if start is None:
+            return None
+        end = start + 1
+        while end < len(lines) and (
+            lines[end].startswith((" ", "\t", "#")) or not lines[end].strip()
+        ):
+            end += 1
+        return (
+            "".join(lines[: start + 1]),
+            "".join(lines[start + 1 : end]),
+            "".join(lines[end:]),
+        )
+
+    @classmethod
+    def _fill_ccdc_placeholders(cls, text, folder):
+        """
+        Replace the template's ``/path/to/CCDC`` placeholder in the
+        ``CCDC`` block of ``text``.
+
+        In every ``KEY: value`` line of the block, commented or not, a value
+        starting with ``/path/to/CCDC`` gets ``folder`` in its place, e.g.
         ``/path/to/CCDC/ccdc-software/gold/GOLD`` becomes
-        ``<folder>/ccdc-software/gold/GOLD``.
+        ``<folder>/ccdc-software/gold/GOLD``. Lines outside the block are
+        left alone.
 
         Returns:
             tuple: ``(text, csdhome_filled)``, where ``csdhome_filled``
@@ -217,6 +262,10 @@ class Config:
         """
         from chemsmart.io.molecules.ccdc import CCDC_FOLDER_PLACEHOLDER
 
+        parts = cls._ccdc_block(text)
+        if parts is None:
+            return text, False
+        before, body, after = parts
         line = re.compile(
             r"^(?P<lead>#?[ \t]*(?P<key>[A-Za-z_][A-Za-z0-9_]*):[ \t]*)"
             + re.escape(CCDC_FOLDER_PLACEHOLDER)
@@ -234,10 +283,10 @@ class Config:
             value = _ccdc_path(folder, match.group("rest") or "")
             return match.group("lead") + _yaml_scalar(value)
 
-        return line.sub(fill, text), csdhome_filled
+        return before + line.sub(fill, body) + after, csdhome_filled
 
-    @staticmethod
-    def _set_ccdc_key(text, key, value):
+    @classmethod
+    def _set_ccdc_key(cls, text, key, value):
         """
         Write ``<key>: <value>`` uncommented in the ``CCDC`` block of
         ``text``.
@@ -248,41 +297,37 @@ class Config:
         need not be CHEMSMART's) and ``CCDC_LICENSING_CONFIGURATION``. Any
         existing ``key`` line in the block, commented or not, is removed,
         and the new line is placed after the block's live keys and before
-        its first commented line. The rest of ``text`` is kept as it is.
+        its first commented line, with the indentation of those keys (two
+        spaces if there are none). The rest of ``text`` is kept as it is.
 
         Returns:
             tuple: ``(text, changed)``; ``changed`` is False if ``text`` has
                 no block-style ``CCDC:`` line, in which case the caller adds
                 the key through YAML.
         """
-        if text and not text.endswith("\n"):
-            text += "\n"
-        lines = text.splitlines(keepends=True)
-        header = re.compile(r"^CCDC:[ \t]*(#.*)?$")
-        start = next(
-            (n for n, line in enumerate(lines) if header.match(line.rstrip())),
-            None,
-        )
-        if start is None:
+        parts = cls._ccdc_block(text)
+        if parts is None:
             return text, False
-
+        before, body, after = parts
         existing = re.compile(rf"^#?[ \t]*{re.escape(key)}:")
-        end = start + 1
-        while end < len(lines) and (
-            lines[end].startswith((" ", "\t", "#")) or not lines[end].strip()
-        ):
-            end += 1
-        block = [
-            line for line in lines[start + 1 : end] if not existing.match(line)
+        lines = [
+            line
+            for line in body.splitlines(keepends=True)
+            if not existing.match(line)
         ]
-        insert = 0
-        while insert < len(block) and block[insert].startswith((" ", "\t")):
-            insert += 1
-        block.insert(
-            insert,
-            f"  {key}: {_yaml_scalar(value)}\n",
+        indent = next(
+            (
+                line[: len(line) - len(line.lstrip())]
+                for line in lines
+                if line.strip() and line.startswith((" ", "\t"))
+            ),
+            "  ",
         )
-        return "".join(lines[: start + 1] + block + lines[end:]), True
+        insert = 0
+        while insert < len(lines) and lines[insert].startswith((" ", "\t")):
+            insert += 1
+        lines.insert(insert, f"{indent}{key}: {_yaml_scalar(value)}\n")
+        return before + "".join(lines) + after, True
 
     @property
     def chemsmart_package_path(self):
@@ -622,10 +667,10 @@ def check_ccdc_licensing(value):
     """
     kind, _, setting = str(value).partition(";")
     if kind not in ("la-code", "lf-server") or not setting.strip():
+        # Do not echo ``value``: it may hold an activation key.
         raise ValueError(
             "CCDC licensing configuration must be "
-            "'la-code;<ACTIVATION-KEY>' or 'lf-server;http://SERVER:PORT', "
-            f"got {value!r}"
+            "'la-code;<ACTIVATION-KEY>' or 'lf-server;http://SERVER:PORT'."
         )
     if "SERVER-NAME:PORT" in setting:
         raise ValueError(
