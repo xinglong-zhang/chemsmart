@@ -17,9 +17,9 @@ Two retrieval routes are supported, tried in order:
    software may be needed (see the CSD Python API installation notes:
    https://downloads.ccdc.cam.ac.uk/documentation/API/installation_notes.html).
    These can be provided to CHEMSMART in the ``CCDC`` mapping of
-   ``~/.chemsmart/usersettings.yaml`` (a commented template is shipped
-   in ``chemsmart/settings/templates/.chemsmart/usersettings.yaml``);
-   the variables are exported into the environment before the ``ccdc``
+   ``~/.chemsmart/usersettings.yaml`` (set ``CSDHOME`` with
+   ``chemsmart config ccdc --folder <folder>``; see the documentation
+   for the other variables); the variables are exported into the environment before the ``ccdc``
    package is imported.
 2. HTTP CIF retrieval is available only with a configured direct CIF
    endpoint. Molecule retrieval additionally requires explicit opt-in to
@@ -49,9 +49,27 @@ logger = logging.getLogger(__name__)
 # Structures search page is not a direct CIF download API.
 CCDC_CIF_URL_TEMPLATE = os.environ.get("CCDC_CIF_URL_TEMPLATE")
 
+# Placeholder folders of a CCDC installation (sibling ``ccdc-software`` and
+# ``ccdc-data``) used in the usersettings.yaml template. They are filled in
+# by `chemsmart config ccdc --folder <folder>`, and values still under them
+# are never exported.
+CSDHOME_PLACEHOLDER = "/path/to/ccdc-software"
+CCDC_DATA_PLACEHOLDER = "/path/to/ccdc-data"
+
+
+def is_ccdc_placeholder(value):
+    """Return True if ``value`` is, or lies under, a template placeholder."""
+    value = str(value)
+    return any(
+        value == root or value.startswith(root + "/")
+        for root in (CSDHOME_PLACEHOLDER, CCDC_DATA_PLACEHOLDER)
+    )
+
+
 CSD_API_UNAVAILABLE_HINT = (
     "The licensed CSD Python API is unavailable. Install and activate it "
-    "and configure CCDC settings with `chemsmart config ccdc`. "
+    "and configure CCDC settings with "
+    "`chemsmart config ccdc --folder <CCDC_SOFTWARE_FOLDER>`. "
     "Alternatively download a CIF from https://www.ccdc.cam.ac.uk/structures/ "
     "and read it explicitly with Molecule.from_cif_file; it represents an "
     "asymmetric unit and may be an incomplete molecule."
@@ -101,6 +119,13 @@ def configure_csd_environment(envars=None):
     env = {}
     for key, value in envars.items():
         if value is None:
+            continue
+        if is_ccdc_placeholder(value):
+            logger.debug(
+                f"{key} is still the template placeholder {value}; not "
+                "exporting it. Set it with `chemsmart config ccdc "
+                "--folder <folder>` or edit ~/.chemsmart/usersettings.yaml."
+            )
             continue
         # expand ~ and $VARIABLES in the value
         env[str(key)] = os.path.expandvars(os.path.expanduser(str(value)))

@@ -120,9 +120,12 @@ What ``make configure`` does on Anaconda / Miniconda PowerShell:
    -  Gaussian g16
    -  ORCA
    -  NCIPLOT
+   -  CCDC software (``CSDHOME`` for the CSD Python API)
 
-   Press **Enter** to skip any prompt you don't need. The entered paths are written to ``~\.chemsmart\server\*.yaml``.
-   These prompts use Python's ``click.prompt()`` and work correctly on all platforms.
+   Press **Enter** to skip any prompt you don't need. The software paths are written to ``~\.chemsmart\server\*.yaml``;
+   the CCDC folder replaces the ``CSDHOME`` placeholder in ``~\.chemsmart\usersettings.yaml``, as ``chemsmart config
+   ccdc --folder <CCDC_SOFTWARE_FOLDER>`` does. A CCDC folder that does not exist is reported and skipped. These prompts
+   use Python's ``click.prompt()`` and work correctly on all platforms.
 
 #. **Configures the conda path** — auto-detects your conda installation via ``conda`` in PATH and updates the
    ``~/.chemsmart/server/*.yaml`` files with the correct conda path for your remote HPC cluster. If conda is not found

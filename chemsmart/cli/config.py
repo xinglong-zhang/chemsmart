@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shutil
 from collections.abc import MutableMapping
 from importlib import resources
@@ -91,13 +92,24 @@ class Config:
         return self.chemsmart_dest / "usersettings.yaml"
 
     def configure_ccdc(self, folder=None):
-        """Create user settings if needed and configure the CCDC mapping."""
+        """
+        Create user settings if needed and configure the CCDC mapping.
+
+        Template placeholders are filled in as plain text, leaving the
+        rest of the file untouched (see :meth:`_fill_ccdc_placeholders`):
+        ``/path/to/ccdc-software`` becomes ``folder`` (``CSDHOME``,
+        ``GOLD_DIR``), and ``/path/to/ccdc-data`` becomes the sibling
+        ``ccdc-data`` folder if it exists. If ``CSDHOME`` holds no
+        placeholder, it is set through a round-trip YAML load and dump.
+        """
         from chemsmart.io.yaml import round_trip_yaml
 
         if folder is not None:
             csdhome = os.path.expanduser(folder)
             if not os.path.exists(os.path.abspath(csdhome)):
-                raise ValueError(f"CCDC software folder not found: {csdhome}")
+                raise FileNotFoundError(
+                    f"CCDC software folder not found: {csdhome}"
+                )
 
         path = self.chemsmart_usersettings
         if path.exists():
@@ -106,7 +118,18 @@ class Config:
             original = (
                 self.chemsmart_template / "usersettings.yaml"
             ).read_text(encoding="utf-8")
+        if folder is not None:
+            original, csdhome_filled = self._fill_ccdc_placeholders(
+                original, folder
+            )
+            if csdhome_filled:
+                self.chemsmart_dest.mkdir(parents=True, exist_ok=True)
+                path.write_text(original, encoding="utf-8")
+                return
         parser = round_trip_yaml()
+        # Match the template's 2-space indent, so that uncommenting one of
+        # its commented CCDC variables below CSDHOME keeps the YAML valid.
+        parser.indent(mapping=2, sequence=4, offset=2)
         data = parser.load(original)
         if data is None:
             data = {}
@@ -122,6 +145,58 @@ class Config:
         parser.dump(data, output)
         self.chemsmart_dest.mkdir(parents=True, exist_ok=True)
         path.write_text(output.getvalue(), encoding="utf-8")
+
+    @staticmethod
+    def _fill_ccdc_placeholders(text, folder):
+        """
+        Replace the template's CCDC placeholder folders in ``text``.
+
+        ``/path/to/ccdc-software`` is replaced by ``folder`` in every
+        ``KEY: value`` line, commented or not (``CSDHOME``, ``GOLD_DIR``).
+        A CCDC installation keeps ``ccdc-data`` *beside* ``ccdc-software``,
+        so ``/path/to/ccdc-data`` is replaced only if ``ccdc-data`` exists
+        next to ``folder``; it is never derived as a sub-folder of it.
+
+        Returns:
+            tuple: ``(text, csdhome_filled)``, where ``csdhome_filled``
+                tells whether the ``CSDHOME`` placeholder was replaced.
+        """
+        from chemsmart.io.molecules.ccdc import (
+            CCDC_DATA_PLACEHOLDER,
+            CSDHOME_PLACEHOLDER,
+        )
+
+        software = folder.rstrip("/\\") or folder
+        data = os.path.join(os.path.dirname(software), "ccdc-data")
+        roots = {CSDHOME_PLACEHOLDER: software}
+        if os.path.isdir(os.path.expanduser(data)):
+            roots[CCDC_DATA_PLACEHOLDER] = data
+        elif CCDC_DATA_PLACEHOLDER in text:
+            logger.info(
+                f"No ccdc-data folder found next to {software} (looked for "
+                f"{data}); leaving the {CCDC_DATA_PLACEHOLDER} paths in "
+                "~/.chemsmart/usersettings.yaml for you to edit."
+            )
+
+        line = re.compile(
+            r"^(?P<lead>#?[ \t]*(?P<key>[A-Za-z_][A-Za-z0-9_]*):[ \t]*)"
+            r"(?P<root>"
+            + "|".join(re.escape(root) for root in roots)
+            + r")(?P<rest>/[^\s#]*)?[ \t]*$",
+            re.MULTILINE,
+        )
+        csdhome_filled = False
+
+        def fill(match):
+            nonlocal csdhome_filled
+            if match.group("key") == "CSDHOME" and not match.group(
+                "lead"
+            ).startswith("#"):
+                csdhome_filled = True
+            value = roots[match.group("root")] + (match.group("rest") or "")
+            return match.group("lead") + _yaml_scalar(value)
+
+        return line.sub(fill, text), csdhome_filled
 
     @property
     def chemsmart_package_path(self):
@@ -344,13 +419,23 @@ class Config:
         """Interactively prompt for optional software folder paths.
 
         Prompts the user for the Gaussian g16, ORCA, NCIPLOT, and customized
-        scratch folders.
+        scratch folders, and the CCDC software folder (``CSDHOME`` in
+        ``usersettings.yaml``, as set by ``chemsmart config ccdc -f``).
         Pressing Enter skips a prompt.
 
         Uses :func:`click.prompt` so the prompts work correctly on all
         platforms — Linux, macOS, Windows Git Bash, and Conda PowerShell —
         without any shell-specific ``read`` syntax in the Makefile.
         """
+
+        def ask(label):
+            try:
+                return click.prompt(
+                    f"  {label}", default="", show_default=False
+                ).strip()
+            except (click.exceptions.Abort, EOFError):
+                return ""
+
         click.echo(
             "\nConfigure optional software and scratch paths "
             "(press Enter to skip each):"
@@ -361,17 +446,28 @@ class Config:
             ("NCIPLOT", "~/bin/nciplot", "NCIPLOT folder"),
             ("scratch", "~/scratch", "SCRATCH folder"),
         ]:
-            try:
-                folder = click.prompt(
-                    f"  {label}", default="", show_default=False
-                ).strip()
-            except (click.exceptions.Abort, EOFError):
-                folder = ""
+            folder = ask(label)
             if folder:
                 update_yaml_files(self.chemsmart_server, placeholder, folder)
                 logger.info(f"Configured {sw_name} with folder: {folder}")
             else:
                 logger.info(f"Skipping {sw_name} configuration.")
+
+        folder = ask("CCDC software folder (CSDHOME)")
+        if not folder:
+            logger.info("Skipping CCDC configuration.")
+            return
+        try:
+            self.configure_ccdc(folder)
+        except FileNotFoundError as e:
+            # Do not abort the installation; CCDC can be set up later.
+            logger.warning(
+                f"{e}. Skipping CCDC configuration; run "
+                "`chemsmart config ccdc --folder <CCDC_SOFTWARE_FOLDER>` "
+                "later."
+            )
+        else:
+            logger.info(f"Configured CCDC with folder: {folder}")
 
     def setup_environment(self):
         """
@@ -425,6 +521,22 @@ class Config:
                 "[System.Environment]::GetEnvironmentVariable("
                 "'PATH', 'User')"
             )
+
+
+def _yaml_scalar(value):
+    """
+    Return ``value`` as a YAML scalar for one ``key: value`` line.
+
+    The value is written plain when YAML reads it back unchanged (e.g.
+    ``/Applications/CCDC`` or ``C:\\Program Files\\CCDC``), otherwise
+    single-quoted with embedded quotes doubled.
+    """
+    try:
+        if yaml.safe_load(f"key: {value}") == {"key": value}:
+            return value
+    except yaml.YAMLError:
+        pass
+    return "'" + value.replace("'", "''") + "'"
 
 
 def update_yaml_files(target_directory, value_in_file, user_value):
@@ -764,7 +876,7 @@ def scratch(ctx, folder):
     "-f",
     "--folder",
     type=str,
-    default=None,
+    required=True,
     help="Path to the CCDC software installation folder (CSDHOME).",
 )
 def ccdc(ctx, folder):
@@ -772,19 +884,21 @@ def ccdc(ctx, folder):
     Configure the environment for the licensed CSD Python API.
 
     Creates ~/.chemsmart/usersettings.yaml from the bundled template if
-    it does not exist yet. Ensures a CCDC mapping exists and, if --folder
-    is given, sets CSDHOME in that mapping.
+    it does not exist yet, ensures a CCDC mapping exists and sets CSDHOME
+    in that mapping to --folder.
 
     Note that using CCDC deposition numbers additionally requires the
     csd-python-api package to be installed in the Python environment
     running CHEMSMART, and an activated CSD licence.
 
     Examples:
-        chemsmart config ccdc
         chemsmart config ccdc --folder <CCDC_SOFTWARE_FOLDER>
     """
     cfg = ctx.obj["cfg"]
-    cfg.configure_ccdc(folder)
+    try:
+        cfg.configure_ccdc(folder)
+    except FileNotFoundError as e:
+        raise click.BadParameter(str(e), param_hint="'-f' / '--folder'")
     usersettings = cfg.chemsmart_usersettings
 
     logger.info(
