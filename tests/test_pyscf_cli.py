@@ -3,6 +3,7 @@
 import glob
 import logging
 import os
+import subprocess
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch
@@ -14,12 +15,53 @@ from click.testing import CliRunner
 from chemsmart.cli.pyscf import pyscf
 from chemsmart.cli.pyscf.common import resolve_engine, settings_for_molecule
 from chemsmart.cli.run import run
+from chemsmart.cli.sub import sub
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.io.pyscf.output import PySCFH5File, PySCFOutput
 from chemsmart.jobs.pyscf.runner import PySCFJobRunner
 from chemsmart.jobs.pyscf.settings import PySCFJobSettings
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from tests.helpers import run_pyscf_and_capture_settings
+
+
+def test_thermochemistry_starts_without_h5py(
+    tmp_path, gaussian_co2_opt_outfile
+):
+    """Start a fresh interpreter before any PySCF module has been imported."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "sys.modules['h5py'] = None\n"
+            "from chemsmart.cli.main import main\n"
+            "main()",
+            "run",
+            "thermochemistry",
+            "-f",
+            gaussian_co2_opt_outfile,
+            "-T",
+            "298.15",
+            "-o",
+            "thermo",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "-188.444680" in (tmp_path / "thermo").read_text()
+
+
+@pytest.mark.parametrize("command", [run, sub], ids=["run", "sub"])
+def test_pyscf_requires_h5py(command, monkeypatch, temporary_working_dir):
+    monkeypatch.setitem(sys.modules, "h5py", None)
+    args = ["--test"] if command is sub else []
+    result = CliRunner().invoke(command, [*args, "pyscf", "-p", "test", "sp"])
+    assert result.exit_code == 1
+    assert "Error: PySCF jobs and results require h5py" in result.output
+    assert "python -m pip install h5py" in result.output
+    assert "make install-dev" in result.output
 
 
 @pytest.mark.parametrize("jobtype", ["sp", "opt", "hess", "ts", "irc"])

@@ -28,7 +28,6 @@ import time
 import traceback
 from importlib import metadata
 
-import h5py
 import numpy as np
 
 #: Bumped when the layout of ``label.h5`` changes in a non-additive way.
@@ -87,6 +86,23 @@ STABILITY_THRESHOLD = -1e-5
 
 #: Replaced with the job's JSON configuration when the script is generated.
 CONFIG_JSON = """__CHEMSMART_CONFIG__"""
+
+
+def require_h5py():
+    """Load HDF5 support only when a PySCF job or result needs it."""
+    try:
+        import h5py
+    except ModuleNotFoundError as exc:
+        if exc.name != "h5py":
+            raise
+        raise ModuleNotFoundError(
+            "PySCF jobs and results require h5py. Run "
+            "'python -m pip install h5py' in the active environment or "
+            "activate the chemsmart environment and run 'make install-dev' "
+            "from the CHEMSMART repository root.",
+            name="h5py",
+        ) from exc
+    return h5py
 
 
 def _apply_threads(config):
@@ -677,7 +693,7 @@ def _provenance(config, started_at, ended_at, wall_seconds, execution):
         "optimizer_version": execution.get("optimizer_version"),
         "chemsmart_version": config.get("chemsmart_version"),
         "numpy_version": np.__version__,
-        "h5py_version": h5py.__version__,
+        "h5py_version": require_h5py().__version__,
         "python_version": platform.python_version(),
         "interpreter": sys.executable,
         "host": socket.gethostname(),
@@ -719,6 +735,7 @@ def write_pyscf_h5(
     their dtype and shape; mappings become nested groups. Unsupported Python
     objects raise rather than being silently converted to strings.
     """
+    h5py = require_h5py()
     filename = os.fspath(filename)
     temporary = filename + ".tmp"
     with h5py.File(temporary, "w") as handle:
@@ -749,7 +766,7 @@ def _write_value(group, key, value):
         dataset.attrs[H5_NULL_ATTRIBUTE] = True
         return
 
-    string_dtype = h5py.string_dtype(encoding="utf-8")
+    string_dtype = require_h5py().string_dtype(encoding="utf-8")
     if isinstance(value, str):
         group.create_dataset(key, data=value, dtype=string_dtype)
         return
@@ -1224,6 +1241,7 @@ def _stages_succeeded(status):
 
 
 def main(config):
+    require_h5py()
     label = config["label"]
     log_path = label + ".out"
     results_path = label + ".h5"
