@@ -493,14 +493,16 @@ folder as the placeholder ``/path/to/CCDC``, so ``CSDHOME`` is ``/path/to/CCDC/c
 installation is usually ``/Applications/CCDC``) and replaces ``/path/to/CCDC`` with it in every line, so ``CSDHOME``
 becomes ``<CCDC_FOLDER>/ccdc-software`` and the commented ``GOLD_DIR`` and data paths point into the same installation.
 The folder must contain ``ccdc-software``; giving the ``ccdc-software`` folder itself is reported as an error. A
-relative folder is saved as an absolute path, and only lines inside the ``CCDC`` section are changed. Two values cannot
-be derived from the installation folder. ``CCDC_MOGUL_INITIALISATION_FILE`` points to ``ccdc/parameter_files/mogul.ini``
-in the Python environment where the CSD Python API is installed, which may be a different Python from CHEMSMART's (for
-example, the one bundled with the CSD Portfolio). ``CCDC_LICENSING_CONFIGURATION`` is ``la-code;<ACTIVATION-KEY>`` or
-``lf-server;http://SERVER:PORT`` (step 2). Give either explicitly with ``--mogul-ini`` (``-m``) or ``--licensing``
-(``-l``); it is then written uncommented, after ``CCDC:`` and its other set keys and before the commented lines. Without
-these options, the commented template lines (with the placeholders ``/path/to/site-packages`` and ``SERVER-NAME:PORT``)
-are kept for you to edit later:
+relative folder is saved as an absolute path, and only lines inside the ``CCDC`` section are changed. If the ``CCDC``
+section of an existing settings file lacks some of the template's lines (e.g. one written by an older CHEMSMART
+version), they are added first, commented, so they are filled too. Filled paths that do not exist are reported. Two
+values cannot be derived from the installation folder. ``CCDC_MOGUL_INITIALISATION_FILE`` points to
+``ccdc/parameter_files/mogul.ini`` in the Python environment where the CSD Python API is installed, which may be a
+different Python from CHEMSMART's (for example, the one bundled with the CSD Portfolio).
+``CCDC_LICENSING_CONFIGURATION`` is ``la-code;<ACTIVATION-KEY>`` or ``lf-server;http://SERVER:PORT`` (step 2). Give
+either explicitly with ``--mogul-ini`` (``-m``) or ``--licensing`` (``-l``); it is then written uncommented, after
+``CCDC:`` and its other set keys and before the commented lines. Without these options, the commented template lines
+(with the placeholders ``/path/to/site-packages`` and ``SERVER-NAME:PORT``) are kept for you to edit later:
 
 .. code:: bash
 
