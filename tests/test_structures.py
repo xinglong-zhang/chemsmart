@@ -8463,6 +8463,22 @@ class TestCCDCIntegration:
         assert env["CHEMSMART_CSD_TEST_KEEP"] == "settings_value"
         assert os.environ["CHEMSMART_CSD_TEST_KEEP"] == "shell_value"
 
+    def test_csd_environment_keeps_licensing_values_out_of_logs(
+        self, monkeypatch, caplog
+    ):
+        """Variable values, which may hold an activation key, are never
+        logged; only the variable name is."""
+        from chemsmart.io.molecules.ccdc import configure_csd_environment
+
+        key = "CCDC_LICENSING_CONFIGURATION"
+        monkeypatch.setenv(key, "la-code;SHELL-EXAMPLE")
+        with caplog.at_level("DEBUG"):
+            configure_csd_environment({key: "la-code;FILE-EXAMPLE"})
+        assert key in caplog.text
+        assert "SHELL-EXAMPLE" not in caplog.text
+        assert "FILE-EXAMPLE" not in caplog.text
+        assert os.environ[key] == "la-code;SHELL-EXAMPLE"
+
     def test_user_settings_ccdc_envars(self, tmp_path, monkeypatch):
         """User settings expose the CCDC environment mapping."""
         from chemsmart.settings.user import CHEMSMARTUserSettings

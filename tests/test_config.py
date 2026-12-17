@@ -74,10 +74,9 @@ class TestConfig:
         from chemsmart.io.molecules.ccdc import CCDC_FOLDER_PLACEHOLDER
 
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        monkeypatch.setattr(
-            "chemsmart.cli.config.os.path.exists", lambda _: True
-        )
         cfg = Config()
+        # example folders need not exist; keep each exactly as given
+        monkeypatch.setattr(cfg, "_check_ccdc_folder", lambda folder: folder)
         template = (cfg.chemsmart_template / "usersettings.yaml").read_text()
 
         cfg.configure_ccdc(folder)
@@ -377,14 +376,68 @@ class TestConfig:
         from ruamel.yaml import YAML
 
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        monkeypatch.setattr(
-            "chemsmart.cli.config.os.path.exists", lambda _: True
-        )
         cfg = Config()
+        # example folders need not exist; keep each exactly as given
+        monkeypatch.setattr(cfg, "_check_ccdc_folder", lambda folder: folder)
         folder = r"C:\Program Files\O'Brien\CCDC"
         cfg.configure_ccdc(folder)
         data = YAML().load(cfg.chemsmart_usersettings.read_text())
         assert data["CCDC"]["CSDHOME"] == folder + "/ccdc-software"
+
+    @pytest.mark.parametrize("old", ["/path/to/CCDC/ccdc-software", "/old"])
+    def test_configure_ccdc_indented_settings(
+        self, tmp_path, monkeypatch, make_ccdc_folder, old
+    ):
+        """In a CCDC block indented by four spaces, explicit values follow
+        that indentation (two spaces would make the YAML invalid), and
+        placeholders outside the CCDC block are left alone."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        root = make_ccdc_folder()
+        cfg = Config()
+        cfg.chemsmart_dest.mkdir()
+        path = cfg.chemsmart_usersettings
+        path.write_text(
+            f"CCDC:\n    CSDHOME: {old}\n    GOLD_DIR: /keep\n"
+            "OTHER:\n    CSDHOME: /path/to/CCDC/ccdc-software\n"
+        )
+
+        cfg.configure_ccdc(str(root), licensing="la-code;ABC-123")
+
+        data = read_yaml_file(path)
+        assert data["CCDC"] == {
+            "CSDHOME": f"{root}/ccdc-software",
+            "GOLD_DIR": "/keep",
+            "CCDC_LICENSING_CONFIGURATION": "la-code;ABC-123",
+        }
+        assert data["OTHER"] == {"CSDHOME": "/path/to/CCDC/ccdc-software"}
+        if old.startswith("/path/to/CCDC"):
+            # filled as text: the file's own indentation is kept
+            assert (
+                "    CCDC_LICENSING_CONFIGURATION: la-code;ABC-123\n"
+                in path.read_text()
+            )
+
+    def test_configure_ccdc_relative_folder(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """A relative folder is saved as an absolute path, so the settings
+        still work when jobs run from another directory."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        monkeypatch.chdir(tmp_path)
+        root = make_ccdc_folder()
+        cfg = Config()
+        cfg.configure_ccdc(root.name)
+        data = read_yaml_file(cfg.chemsmart_usersettings)
+        assert data["CCDC"]["CSDHOME"] == f"{root}/ccdc-software"
+
+    def test_configure_ccdc_rejects_software_file(self, tmp_path, monkeypatch):
+        """A file named ccdc-software is not a CCDC installation."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        (tmp_path / "ccdc-software").touch()
+        cfg = Config()
+        with pytest.raises(FileNotFoundError, match="No ccdc-software folder"):
+            cfg.configure_ccdc(str(tmp_path))
+        assert not cfg.chemsmart_usersettings.exists()
 
     def test_configure_ccdc_adds_section_without_folder(
         self, tmp_path, monkeypatch
@@ -523,10 +576,12 @@ class TestConfig:
         usersettings = tmp_path / ".chemsmart" / "usersettings.yaml"
 
         result = CliRunner().invoke(
-            config, ["ccdc", "-f", str(folder), "-l", "ACTIVATION-KEY"]
+            config, ["ccdc", "-f", str(folder), "-l", "PRIVATE-EXAMPLE"]
         )
         assert result.exit_code == 2
         assert "'-l' / '--licensing'" in result.output
+        # a malformed value may still be an activation key: never echo it
+        assert "PRIVATE-EXAMPLE" not in result.output
         assert not usersettings.exists()
 
         result = CliRunner().invoke(
