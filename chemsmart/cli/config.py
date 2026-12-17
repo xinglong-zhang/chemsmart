@@ -3,8 +3,8 @@ import json
 import logging
 import os
 import platform
-import re
 import shutil
+import tempfile
 from collections.abc import MutableMapping
 from importlib import resources
 from pathlib import Path
@@ -112,7 +112,7 @@ class Config:
         from chemsmart.io.yaml import round_trip_yaml
 
         if folder is not None:
-            self._check_ccdc_folder(folder)
+            folder = self._check_ccdc_folder(os.fspath(folder))
         if mogul_ini is not None and not os.path.isfile(
             os.path.expanduser(mogul_ini)
         ):
@@ -131,50 +131,92 @@ class Config:
         }
 
         path = self.chemsmart_usersettings
-        if path.exists():
-            original = path.read_text(encoding="utf-8")
-        else:
-            original = (
-                self.chemsmart_template / "usersettings.yaml"
-            ).read_text(encoding="utf-8")
-        if folder is not None:
-            original, csdhome_filled = self._fill_ccdc_placeholders(
-                original, folder
-            )
-            explicit_set = True
-            for key, value in explicit.items():
-                original, done = self._set_ccdc_key(original, key, value)
-                explicit_set = explicit_set and done
-            if csdhome_filled and explicit_set:
-                self.chemsmart_dest.mkdir(parents=True, exist_ok=True)
-                path.write_text(original, encoding="utf-8")
-                return
+        template = self.chemsmart_template / "usersettings.yaml"
+        original = (path if path.exists() else template).read_text(
+            encoding="utf-8"
+        )
         parser = round_trip_yaml()
-        # Match the template's 2-space indent, so that uncommenting one of
-        # its commented CCDC variables below CSDHOME keeps the YAML valid.
         parser.indent(mapping=2, sequence=4, offset=2)
         data = parser.load(original)
-        if data is None:
-            data = {}
-        if not isinstance(data, MutableMapping):
+        if data is not None and not isinstance(data, MutableMapping):
             raise ValueError(f"{path} must contain a YAML mapping")
-        if "CCDC" not in data or data["CCDC"] is None:
-            data["CCDC"] = {}
-        if not isinstance(data["CCDC"], MutableMapping):
-            raise ValueError(f"CCDC in {path} must be a YAML mapping")
+
+        section = data.get("CCDC") if data is not None else None
+        invalid = section is not None and not isinstance(
+            section, MutableMapping
+        )
+        if invalid or not section:
+            # Copy only the template section. Never import example account
+            # details or discard settings from an existing user's file.
+            defaults = template.read_text(encoding="utf-8")
+            if data is None:
+                can_append = all(
+                    not line.partition("#")[0].strip()
+                    for line in original.splitlines()
+                )
+            else:
+                can_append = (
+                    "CCDC" not in data
+                    and not data.fa.flow_style()
+                    and not any(
+                        line.startswith("...")
+                        for line in original.splitlines()
+                    )
+                )
+            if can_append:
+                _, block, _ = self._ccdc_block(defaults)
+                if original and not original.endswith("\n"):
+                    original += "\n"
+                original += "CCDC:\n" + block
+            else:
+                if data is None:
+                    data = {}
+                data["CCDC"] = parser.load(defaults)["CCDC"]
+                output = io.StringIO()
+                parser.dump(data, output)
+                original = output.getvalue()
+        elif folder is None and not explicit and path.exists():
+            return
+
+        before, block, after = self._ccdc_block(original)
+        if block:
+            if folder is not None:
+                block = self._fill_ccdc_placeholders(block, folder)
+            for key, value in explicit.items():
+                block = self._set_ccdc_key(block, key, value)
+            original = before + block + after
+
+        # Validate the resulting YAML before writing. Use the parsed mapping
+        # for flow-style settings and values edited by the user.
+        data = parser.load(original)
         if folder is not None:
-            data["CCDC"]["CSDHOME"] = _ccdc_path(folder, "/ccdc-software")
-        for key, value in explicit.items():
-            data["CCDC"][key] = value
-        output = io.StringIO()
-        parser.dump(data, output)
+            explicit["CSDHOME"] = _ccdc_path(folder, "/ccdc-software")
+        if any(data["CCDC"].get(k) != v for k, v in explicit.items()):
+            data["CCDC"].update(explicit)
+            output = io.StringIO()
+            parser.dump(data, output)
+            original = output.getvalue()
+
+        if invalid:
+            with tempfile.NamedTemporaryFile(
+                dir=path.parent,
+                prefix=path.name + ".",
+                suffix=".bak",
+                delete=False,
+            ) as backup:
+                backup.write(path.read_bytes())
+            logger.warning(
+                "Replaced a non-mapping CCDC setting with the template. "
+                "Original settings saved in %s",
+                backup.name,
+            )
         self.chemsmart_dest.mkdir(parents=True, exist_ok=True)
-        path.write_text(output.getvalue(), encoding="utf-8")
+        path.write_text(original, encoding="utf-8")
 
     @staticmethod
     def _check_ccdc_folder(folder):
         """
-        Check that ``folder`` is a CCDC installation folder.
+        Validate the installation and make relative paths independent of cwd.
 
         Raises:
             FileNotFoundError: If ``folder`` does not exist or has no
@@ -182,9 +224,9 @@ class Config:
                 folder itself is given instead of the folder containing it.
         """
         root = os.path.abspath(os.path.expanduser(folder))
-        if not os.path.exists(root):
+        if not os.path.isdir(root):
             raise FileNotFoundError(f"CCDC folder not found: {root}")
-        if not os.path.exists(os.path.join(root, "ccdc-software")):
+        if not os.path.isdir(os.path.join(root, "ccdc-software")):
             hint = ""
             if os.path.basename(root) in ("ccdc-software", "ccdc-data"):
                 hint = f"; use its parent folder {os.path.dirname(root)}"
@@ -193,7 +235,7 @@ class Config:
                 "installation folder that contains ccdc-software and "
                 f"ccdc-data, e.g. ~/CCDC{hint}"
             )
-        if not os.path.exists(os.path.join(root, "ccdc-data")):
+        if not os.path.isdir(os.path.join(root, "ccdc-data")):
             logger.warning(
                 f"No ccdc-data folder in {root}; the commented CCDC data "
                 "paths in ~/.chemsmart/usersettings.yaml point there, so "
@@ -201,88 +243,73 @@ class Config:
                 "elsewhere."
             )
 
+        if os.path.isabs(os.path.expanduser(folder)):
+            return folder
+        return root
+
     @staticmethod
-    def _fill_ccdc_placeholders(text, folder):
-        """
-        Replace the template's ``/path/to/CCDC`` placeholder in ``text``.
+    def _ccdc_block(text):
+        """Split around the body of a top-level block-style CCDC mapping."""
+        lines = text.splitlines(keepends=True)
+        for index, line in enumerate(lines):
+            if line.partition("#")[0].rstrip() == "CCDC:":
+                start = end = index + 1
+                while end < len(lines) and (
+                    lines[end].startswith((" ", "\t", "#"))
+                    or not lines[end].strip()
+                ):
+                    end += 1
+                return (
+                    "".join(lines[:start]),
+                    "".join(lines[start:end]),
+                    "".join(lines[end:]),
+                )
+        # Flow-style and quoted keys are handled by the YAML parser.
+        return text, "", ""
 
-        In every ``KEY: value`` line, commented or not, a value starting
-        with ``/path/to/CCDC`` gets ``folder`` in its place, e.g.
-        ``/path/to/CCDC/ccdc-software/gold/GOLD`` becomes
-        ``<folder>/ccdc-software/gold/GOLD``.
-
-        Returns:
-            tuple: ``(text, csdhome_filled)``, where ``csdhome_filled``
-                tells whether the uncommented ``CSDHOME`` was replaced.
-        """
+    @staticmethod
+    def _fill_ccdc_placeholders(block, folder):
+        """Fill plain path placeholders in live and commented CCDC keys."""
         from chemsmart.io.molecules.ccdc import CCDC_FOLDER_PLACEHOLDER
 
-        line = re.compile(
-            r"^(?P<lead>#?[ \t]*(?P<key>[A-Za-z_][A-Za-z0-9_]*):[ \t]*)"
-            + re.escape(CCDC_FOLDER_PLACEHOLDER)
-            + r"(?P<rest>/[^\s#]*)?[ \t]*$",
-            re.MULTILINE,
-        )
-        csdhome_filled = False
-
-        def fill(match):
-            nonlocal csdhome_filled
-            if match.group("key") == "CSDHOME" and not match.group(
-                "lead"
-            ).startswith("#"):
-                csdhome_filled = True
-            value = _ccdc_path(folder, match.group("rest") or "")
-            return match.group("lead") + _yaml_scalar(value)
-
-        return line.sub(fill, text), csdhome_filled
+        lines = block.splitlines(keepends=True)
+        for index, line in enumerate(lines):
+            key, _, raw = line.partition(":")
+            value = raw.strip()
+            if value != CCDC_FOLDER_PLACEHOLDER and not value.startswith(
+                CCDC_FOLDER_PLACEHOLDER + "/"
+            ):
+                continue
+            if not key.strip().lstrip("#").strip().isidentifier():
+                continue
+            if any(char.isspace() or char == "#" for char in value):
+                continue
+            rest = value.removeprefix(CCDC_FOLDER_PLACEHOLDER)
+            path = _ccdc_path(folder, rest)
+            lines[index] = line.replace(value, _yaml_scalar(path), 1)
+        return "".join(lines)
 
     @staticmethod
-    def _set_ccdc_key(text, key, value):
-        """
-        Write ``<key>: <value>`` uncommented in the ``CCDC`` block of
-        ``text``.
-
-        Used for values only the user can give, such as
-        ``CCDC_MOGUL_INITIALISATION_FILE`` (``mogul.ini`` ships in the
-        ``ccdc`` package of whichever Python holds the CSD Python API, which
-        need not be CHEMSMART's) and ``CCDC_LICENSING_CONFIGURATION``. Any
-        existing ``key`` line in the block, commented or not, is removed,
-        and the new line is placed after the block's live keys and before
-        its first commented line. The rest of ``text`` is kept as it is.
-
-        Returns:
-            tuple: ``(text, changed)``; ``changed`` is False if ``text`` has
-                no block-style ``CCDC:`` line, in which case the caller adds
-                the key through YAML.
-        """
-        if text and not text.endswith("\n"):
-            text += "\n"
-        lines = text.splitlines(keepends=True)
-        header = re.compile(r"^CCDC:[ \t]*(#.*)?$")
-        start = next(
-            (n for n, line in enumerate(lines) if header.match(line.rstrip())),
-            None,
-        )
-        if start is None:
-            return text, False
-
-        existing = re.compile(rf"^#?[ \t]*{re.escape(key)}:")
-        end = start + 1
-        while end < len(lines) and (
-            lines[end].startswith((" ", "\t", "#")) or not lines[end].strip()
-        ):
-            end += 1
-        block = [
-            line for line in lines[start + 1 : end] if not existing.match(line)
+    def _set_ccdc_key(block, key, value):
+        """Put an explicit value after live keys, before template comments."""
+        lines = block.splitlines(keepends=True)
+        indent = "  "
+        for line in lines:
+            if line.strip() and not line.lstrip().startswith("#"):
+                indent = line[: len(line) - len(line.lstrip())]
+                break
+        lines = [
+            line
+            for line in lines
+            if line.partition(":")[0].strip().removeprefix("#").strip() != key
         ]
         insert = 0
-        while insert < len(block) and block[insert].startswith((" ", "\t")):
+        while insert < len(lines) and lines[insert].startswith((" ", "\t")):
             insert += 1
-        block.insert(
-            insert,
-            f"  {key}: {_yaml_scalar(value)}\n",
-        )
-        return "".join(lines[: start + 1] + block + lines[end:]), True
+        if insert and not lines[insert - 1].endswith("\n"):
+            lines[insert - 1] += "\n"
+        lines.insert(insert, f"{indent}{key}: {_yaml_scalar(value)}\n")
+        return "".join(lines)
 
     @property
     def chemsmart_package_path(self):
@@ -624,8 +651,7 @@ def check_ccdc_licensing(value):
     if kind not in ("la-code", "lf-server") or not setting.strip():
         raise ValueError(
             "CCDC licensing configuration must be "
-            "'la-code;<ACTIVATION-KEY>' or 'lf-server;http://SERVER:PORT', "
-            f"got {value!r}"
+            "'la-code;<ACTIVATION-KEY>' or 'lf-server;http://SERVER:PORT'."
         )
     if "SERVER-NAME:PORT" in setting:
         raise ValueError(
@@ -992,7 +1018,7 @@ def scratch(ctx, folder):
     "-f",
     "--folder",
     type=str,
-    required=True,
+    default=None,
     help="Path to the CCDC installation folder containing ccdc-software "
     "and ccdc-data, e.g. ~/CCDC.",
 )
@@ -1020,8 +1046,10 @@ def ccdc(ctx, folder, mogul_ini, licensing):
     Configure the environment for the licensed CSD Python API.
 
     Creates ~/.chemsmart/usersettings.yaml from the bundled template if
-    it does not exist yet, ensures a CCDC mapping exists and sets CSDHOME
-    in that mapping to --folder.
+    it does not exist. Without --folder, restore missing or invalid CCDC
+    settings from the template and keep existing paths. Non-mapping values
+    are backed up before replacement. With --folder, set CSDHOME to
+    <folder>/ccdc-software.
 
     Note that using CCDC deposition numbers additionally requires the
     csd-python-api package to be installed in the Python environment
@@ -1032,6 +1060,7 @@ def ccdc(ctx, folder, mogul_ini, licensing):
     only if given; otherwise their commented template lines are kept.
 
     Examples:
+        chemsmart config ccdc
         chemsmart config ccdc --folder <CCDC_FOLDER>
         chemsmart config ccdc --folder <CCDC_FOLDER> --mogul-ini <MOGUL_INI>
         chemsmart config ccdc --folder <CCDC_FOLDER> \\

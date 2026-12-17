@@ -469,10 +469,9 @@ CHEMSMART-specific points below.
    With a standard installation, no further settings are needed.
 
 #. **Only for components in non-standard locations: configure CHEMSMART.** Run ``chemsmart config ccdc --folder
-   <CCDC_FOLDER>`` (``--folder``/``-f`` is required) to create ``~/.chemsmart/usersettings.yaml`` from the bundled
-   template if needed, set ``CSDHOME`` and fill in the paths of the commented variables. Then uncomment and adapt only
-   those your installation needs. The installation notes list these six variables; the template includes all of them
-   commented out:
+   <CCDC_FOLDER>`` to create ``~/.chemsmart/usersettings.yaml`` from the bundled template if needed, set ``CSDHOME`` and
+   fill in the paths of the commented variables. Then uncomment and adapt only those your installation needs. The
+   installation notes list these six variables; the template includes all of them commented out:
 
 .. code:: yaml
 
@@ -490,16 +489,22 @@ A CCDC installation folder (here ``/home/user/CCDC``) contains sibling ``ccdc-so
 folder as the placeholder ``/path/to/CCDC``, so ``CSDHOME`` is ``/path/to/CCDC/ccdc-software``.
 
 ``chemsmart config ccdc --folder <CCDC_FOLDER>`` takes this installation folder (e.g. ``~/CCDC``; a system-wide macOS
-installation is usually ``/Applications/CCDC``) and replaces ``/path/to/CCDC`` with it in every line, so ``CSDHOME``
+installation is usually ``/Applications/CCDC``) and replaces ``/path/to/CCDC`` in the CCDC section, so ``CSDHOME``
 becomes ``<CCDC_FOLDER>/ccdc-software`` and the commented ``GOLD_DIR`` and data paths point into the same installation.
-The folder must contain ``ccdc-software``; giving the ``ccdc-software`` folder itself is reported as an error. Two
-values cannot be derived from the installation folder. ``CCDC_MOGUL_INITIALISATION_FILE`` points to
-``ccdc/parameter_files/mogul.ini`` in the Python environment where the CSD Python API is installed, which may be a
-different Python from CHEMSMART's (for example, the one bundled with the CSD Portfolio).
-``CCDC_LICENSING_CONFIGURATION`` is ``la-code;<ACTIVATION-KEY>`` or ``lf-server;http://SERVER:PORT`` (step 2). Give
-either explicitly with ``--mogul-ini`` (``-m``) or ``--licensing`` (``-l``); it is then written uncommented, after
-``CCDC:`` and its other set keys and before the commented lines. Without these options, the commented template lines
-(with the placeholders ``/path/to/site-packages`` and ``SERVER-NAME:PORT``) are kept for you to edit later:
+
+Run ``chemsmart config ccdc`` to restore a missing or empty CCDC section from the template. If an old CCDC value is a
+scalar or a list, CHEMSMART backs up the original file as ``usersettings.yaml.<unique-id>.bak`` alongside it before
+replacing that section. Existing configured paths are preserved. Template placeholders are never exported.
+
+The installation root can have any name. Relative paths are saved as absolute paths. The folder must contain
+``ccdc-software``; giving the ``ccdc-software`` folder itself is reported as an error. Two values cannot be derived from
+the installation folder. ``CCDC_MOGUL_INITIALISATION_FILE`` points to ``ccdc/parameter_files/mogul.ini`` in the Python
+environment where the CSD Python API is installed, which may be a different Python from CHEMSMART's (for example, the
+one bundled with the CSD Portfolio). ``CCDC_LICENSING_CONFIGURATION`` is ``la-code;<ACTIVATION-KEY>`` or
+``lf-server;http://SERVER:PORT`` (step 2). Give either explicitly with ``--mogul-ini`` (``-m``) or ``--licensing``
+(``-l``); it is then written uncommented, after ``CCDC:`` and its other set keys and before the commented lines. Without
+these options, the commented template lines (with the placeholders ``/path/to/site-packages`` and ``SERVER-NAME:PORT``)
+are kept for you to edit later:
 
 .. code:: bash
 
