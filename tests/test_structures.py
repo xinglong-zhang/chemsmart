@@ -8654,6 +8654,32 @@ class TestCCDCIntegration:
         assert env == {}
         assert "CHEMSMART_CSD_TEST_NONE" not in os.environ
 
+    def test_configure_csd_environment_skips_placeholders(self, monkeypatch):
+        """Values still under a template placeholder folder are not
+        exported, so they cannot override a working CSD installation."""
+        from chemsmart.io.molecules.ccdc import (
+            CCDC_DATA_PLACEHOLDER,
+            CSDHOME_PLACEHOLDER,
+            configure_csd_environment,
+        )
+
+        names = ["CSDHOME", "GOLD_DIR", "CCDC_MOGUL_DATA"]
+        for name in names + ["CHEMSMART_CSD_TEST_OTHER"]:
+            monkeypatch.delenv(name, raising=False)
+        env = configure_csd_environment(
+            envars={
+                "CSDHOME": CSDHOME_PLACEHOLDER,
+                "GOLD_DIR": f"{CSDHOME_PLACEHOLDER}/gold/GOLD",
+                "CCDC_MOGUL_DATA": f"{CCDC_DATA_PLACEHOLDER}/mogul",
+                # a real path that merely starts with the same characters
+                "CHEMSMART_CSD_TEST_OTHER": f"{CSDHOME_PLACEHOLDER}-real",
+            }
+        )
+        assert env == {
+            "CHEMSMART_CSD_TEST_OTHER": f"{CSDHOME_PLACEHOLDER}-real"
+        }
+        assert not any(name in os.environ for name in names)
+
     def test_csd_api_available_licence_failure(self, monkeypatch):
         """An installed but unlicensed ccdc package returns False."""
         import builtins

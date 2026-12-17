@@ -39,6 +39,9 @@ Each server configuration file contains:
 #. **SERVER** section - Defines scheduler and resource allocation settings
 #. **Program-specific sections** - Configure individual programs (GAUSSIAN, ORCA, XTB, CREST, NCIPLOT, etc.)
 
+Program sections are for programs that CHEMSMART runs as jobs. Libraries imported by the ``chemsmart`` process itself,
+such as the CSD Python API, are configured in ``usersettings.yaml`` instead; see :ref:`where-program-settings-live`.
+
 SERVER Section
 ==============
 
