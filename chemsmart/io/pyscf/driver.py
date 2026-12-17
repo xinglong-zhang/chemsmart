@@ -97,9 +97,8 @@ def require_h5py():
             raise
         raise ModuleNotFoundError(
             "PySCF jobs and results require h5py. Run "
-            "'python -m pip install h5py' in the active environment or "
-            "activate the chemsmart environment and run 'make install-dev' "
-            "from the CHEMSMART repository root.",
+            "'python -m pip install h5py' or "
+            "'pip install \"chemsmart[pyscf]\"' in the active environment.",
             name="h5py",
         ) from exc
     return h5py
