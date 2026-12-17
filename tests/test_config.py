@@ -382,10 +382,11 @@ class TestConfig:
         self, tmp_path, monkeypatch, make_ccdc_folder, caplog, has_section
     ):
         """Settings written before the template listed the optional CCDC
-        variables get them from ``--folder``: added (commented) and filled
-        from the folder, with CSDHOME updated in place, the rest of the file
-        kept, nonexistent paths reported, and a second run changing
-        nothing."""
+        variables get them from ``--folder``: added and filled from the
+        folder, uncommented where the path exists and left commented (and
+        reported) where it does not, with CSDHOME updated in place, the
+        rest of the file (including the blank line above CCDC) kept, and a
+        second run changing nothing."""
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         root = make_ccdc_folder(data=False)
         (root / "ccdc-software" / "gold" / "GOLD").mkdir(parents=True)
@@ -403,7 +404,8 @@ class TestConfig:
         assert text.startswith(head + "CCDC:\n")
         assert "/old" not in text and "/path/to/CCDC" not in text
         assert f"  CSDHOME: {root}/ccdc-software\n" in text
-        assert f"#  GOLD_DIR: {root}/ccdc-software/gold/GOLD\n" in text
+        # GOLD exists: uncommented; ccdc-data is missing: left commented
+        assert f"\n  GOLD_DIR: {root}/ccdc-software/gold/GOLD\n" in text
         assert f"#  CCDC_MOGUL_DATA: {root}/ccdc-data/mogul\n" in text
         # values -f cannot derive keep their placeholders, for -m and -l
         assert "#  CCDC_MOGUL_INITIALISATION_FILE: /path/to/site-packages" in (
@@ -411,9 +413,9 @@ class TestConfig:
         )
         assert "#  CCDC_LICENSING_CONFIGURATION: lf-server;" in text
         assert read_yaml_file(cfg.chemsmart_usersettings)["CCDC"] == {
-            "CSDHOME": f"{root}/ccdc-software"
+            "CSDHOME": f"{root}/ccdc-software",
+            "GOLD_DIR": f"{root}/ccdc-software/gold/GOLD",
         }
-        # ccdc-data is missing, GOLD exists
         warning = next(
             r.message for r in caplog.records if "do not exist" in r.message
         )
@@ -423,11 +425,32 @@ class TestConfig:
         cfg.configure_ccdc(str(root))
         assert cfg.chemsmart_usersettings.read_text() == text
 
+        # after installing a component, a re-run uncomments its line
+        (root / "ccdc-data" / "mogul").mkdir(parents=True)
+        cfg.configure_ccdc(str(root))
+        rerun = cfg.chemsmart_usersettings.read_text()
+        assert rerun == text.replace(
+            f"#  CCDC_MOGUL_DATA: {root}", f"  CCDC_MOGUL_DATA: {root}"
+        )
+        assert (
+            read_yaml_file(cfg.chemsmart_usersettings)["CCDC"][
+                "CCDC_MOGUL_DATA"
+            ]
+            == f"{root}/ccdc-data/mogul"
+        )
+
     @pytest.mark.parametrize(
         "original, kept",
         [
             # no CCDC section and no final newline: section appended
             ("EMAIL: a@b.c", "EMAIL: a@b.c\nCCDC:\n"),
+            # existing "#KEY:" comment (no space): uncommented with the
+            # block's indentation, not as a top-level key
+            (
+                "CCDC:\n    CSDHOME: /path/to/CCDC/ccdc-software\n"
+                "#GOLD_DIR: /path/to/CCDC/ccdc-software\n",
+                "CCDC:\n    CSDHOME: ",
+            ),
             # block without CSDHOME, followed by a blank line and a key:
             # CSDHOME added after the live keys, the rest kept in place
             (
@@ -452,7 +475,15 @@ class TestConfig:
         assert text.startswith(kept)
         data = read_yaml_file(cfg.chemsmart_usersettings)
         assert data["CCDC"]["CSDHOME"] == f"{root}/ccdc-software"
-        assert f"#  CCDC_MOGUL_DATA: {root}/ccdc-data/mogul" in text
+        # ccdc-data/mogul does not exist: added, filled, left commented
+        mogul = f"CCDC_MOGUL_DATA: {root}/ccdc-data/mogul"
+        assert any(
+            line.startswith("#") and line.lstrip("# ") == mogul
+            for line in text.splitlines()
+        )
+        if "#GOLD_DIR" in original:
+            assert f"\n    GOLD_DIR: {root}/ccdc-software\n" in text
+            assert data["CCDC"]["GOLD_DIR"] == f"{root}/ccdc-software"
         if "OTHER" in original:
             assert data["CCDC"]["GOLD_DIR"] == "/keep"
             assert data["OTHER"] == 1
