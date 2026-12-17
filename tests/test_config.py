@@ -1,6 +1,5 @@
 """Tests for chemsmart.cli.config.Config class."""
 
-import os
 import platform
 import shutil
 import sys
@@ -99,21 +98,22 @@ class TestConfig:
         unchanged = [
             line
             for line in template.splitlines()
-            if CCDC_FOLDER_PLACEHOLDER not in line and "MOGUL_INIT" not in line
+            if CCDC_FOLDER_PLACEHOLDER not in line
         ]
         assert [
             line
             for line in text.splitlines()
-            if root not in line
-            and "ccdc #2" not in line
-            and "MOGUL_INIT" not in line
+            if root not in line and "ccdc #2" not in line
         ] == unchanged
 
     def test_configure_ccdc_real_installation_folder(
-        self, tmp_path, monkeypatch, make_ccdc_folder, caplog
+        self,
+        tmp_path,
+        monkeypatch,
+        make_ccdc_folder,
+        caplog,
     ):
-        """A standard installation fills every path from one folder; the
-        Mogul initialisation file no longer depends on $PYTHONHOME."""
+        """A standard installation fills every path from one folder."""
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         root = make_ccdc_folder()
         cfg = Config()
@@ -127,68 +127,102 @@ class TestConfig:
             in (text)
         )
         assert "ccdc-software/ccdc-data" not in text
-        assert "PYTHONHOME" not in text
         assert "No ccdc-data folder" not in caplog.text
+        # Values only the user can give keep their commented template lines.
+        template = (cfg.chemsmart_template / "usersettings.yaml").read_text()
+        for line in template.splitlines():
+            if "MOGUL_INIT" in line or "LICENSING" in line:
+                assert line.startswith("#  ") and line in text
 
-    def test_configure_ccdc_mogul_ini_from_installed_ccdc(
+    @pytest.mark.parametrize("placeholder", [True, False])
+    def test_configure_ccdc_explicit_values(
+        self,
+        tmp_path,
+        monkeypatch,
+        make_ccdc_folder,
+        placeholder,
+    ):
+        """``mogul_ini`` and ``licensing`` are written uncommented right
+        after the live CCDC keys and before the commented lines, replacing
+        their commented lines rather than duplicating them, whether the file
+        still has the template placeholders or not."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        ini = tmp_path / "other env" / "mogul.ini"
+        ini.parent.mkdir()
+        ini.write_text("")
+        licensing = "lf-server;http://licence.example.org:8090"
+        root = make_ccdc_folder()
+        cfg = Config()
+        if not placeholder:
+            cfg.chemsmart_dest.mkdir()
+            cfg.chemsmart_usersettings.write_text(
+                "EMAIL: a@b.c\n"
+                "CCDC:\n"
+                "  CSDHOME: /old\n"
+                "#  CCDC_MOGUL_INITIALISATION_FILE: x\n"
+                "#  GOLD_DIR: y\n"
+                "#  CCDC_LICENSING_CONFIGURATION: z\n"
+            )
+
+        cfg.configure_ccdc(str(root), mogul_ini=str(ini), licensing=licensing)
+
+        text = cfg.chemsmart_usersettings.read_text()
+        lines = text.splitlines()
+        start = lines.index("CCDC:")
+        assert lines[start + 1 : start + 4] == [
+            f"  CSDHOME: {root}/ccdc-software",
+            f"  CCDC_MOGUL_INITIALISATION_FILE: {ini}",
+            f"  CCDC_LICENSING_CONFIGURATION: {licensing}",
+        ]
+        assert lines[start + 4].startswith("#  ")
+        assert text.count("CCDC_MOGUL_INITIALISATION_FILE") == 1
+        assert text.count("CCDC_LICENSING_CONFIGURATION") == 1
+        assert YAML().load(text)["CCDC"] == {
+            "CSDHOME": f"{root}/ccdc-software",
+            "CCDC_MOGUL_INITIALISATION_FILE": str(ini),
+            "CCDC_LICENSING_CONFIGURATION": licensing,
+        }
+
+    @pytest.mark.parametrize(
+        "licensing",
+        [
+            "",
+            "lf-server",
+            "lf-server;",
+            "key-only",
+            "lf-server;http://SERVER-NAME:PORT",
+        ],
+    )
+    def test_configure_ccdc_invalid_licensing_raises(
+        self, tmp_path, monkeypatch, make_ccdc_folder, licensing
+    ):
+        """Malformed or unedited licensing values are rejected and nothing
+        is written."""
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        cfg = Config()
+        with pytest.raises(ValueError):
+            cfg.configure_ccdc(str(make_ccdc_folder()), licensing=licensing)
+        assert not cfg.chemsmart_usersettings.exists()
+
+    def test_configure_ccdc_missing_mogul_ini_raises(
         self, tmp_path, monkeypatch, make_ccdc_folder
     ):
-        """With the ccdc package installed, mogul.ini is taken from it,
-        found without importing ccdc; the line stays commented."""
-        import importlib
-        import sys
-
+        """A nonexistent ``mogul_ini`` is rejected and nothing is written."""
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        site = tmp_path / "site"
-        (site / "ccdc").mkdir(parents=True)
-        (site / "ccdc" / "__init__.py").write_text("raise ImportError\n")
-        monkeypatch.syspath_prepend(str(site))
-        importlib.invalidate_caches()
-
         cfg = Config()
-        cfg.configure_ccdc(str(make_ccdc_folder()))
-
-        ini = site / "ccdc" / "parameter_files" / "mogul.ini"
-        text = cfg.chemsmart_usersettings.read_text()
-        assert f"#  CCDC_MOGUL_INITIALISATION_FILE: {ini}\n" in text
-        assert "ccdc" not in sys.modules
-
-    def test_configure_ccdc_mogul_ini_without_ccdc(
-        self, tmp_path, monkeypatch, make_ccdc_folder, caplog
-    ):
-        """Without ccdc installed, mogul.ini points into the site-packages
-        of the Python running CHEMSMART, not $PYTHONHOME or PATH."""
-        import importlib.util
-        import sysconfig
-
-        monkeypatch.setattr(Path, "home", lambda: tmp_path)
-        monkeypatch.delenv("PYTHONHOME", raising=False)
-        find_spec = importlib.util.find_spec
-        monkeypatch.setattr(
-            importlib.util,
-            "find_spec",
-            lambda name, *args: (
-                None if name == "ccdc" else find_spec(name, *args)
-            ),
-        )
-        cfg = Config()
-        cfg.configure_ccdc(str(make_ccdc_folder()))
-
-        ini = os.path.join(
-            sysconfig.get_paths()["purelib"],
-            "ccdc",
-            "parameter_files",
-            "mogul.ini",
-        )
-        text = cfg.chemsmart_usersettings.read_text()
-        assert f"#  CCDC_MOGUL_INITIALISATION_FILE: {ini}\n" in text
-        assert "CSD Python API (ccdc) is not installed" in caplog.text
+        with pytest.raises(FileNotFoundError, match="Mogul initialisation"):
+            cfg.configure_ccdc(
+                str(make_ccdc_folder()), mogul_ini=str(tmp_path / "nope.ini")
+            )
+        assert not cfg.chemsmart_usersettings.exists()
 
     def test_configure_ccdc_keeps_edited_mogul_ini(
         self, tmp_path, monkeypatch, make_ccdc_folder
     ):
-        """A Mogul path the user already set (not $PYTHONHOME-based) is
-        left alone."""
+        """Without ``mogul_ini``, a Mogul path the user already set is left
+        alone."""
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         cfg = Config()
         cfg.chemsmart_dest.mkdir()
@@ -415,6 +449,61 @@ class TestConfig:
         assert result.exit_code == 2
         assert message in result.output
         assert not (tmp_path / ".chemsmart" / "usersettings.yaml").exists()
+
+    def test_config_ccdc_command_mogul_ini(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """``-m`` sets the Mogul file; a missing file is a usage error on
+        ``-m`` and leaves settings untouched."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        folder = make_ccdc_folder()
+        usersettings = tmp_path / ".chemsmart" / "usersettings.yaml"
+
+        result = CliRunner().invoke(
+            config, ["ccdc", "-f", str(folder), "-m", str(tmp_path / "x.ini")]
+        )
+        assert result.exit_code == 2
+        assert "'-m' / '--mogul-ini'" in result.output
+        assert not usersettings.exists()
+
+        ini = tmp_path / "mogul.ini"
+        ini.write_text("")
+        result = CliRunner().invoke(
+            config, ["ccdc", "-f", str(folder), "--mogul-ini", str(ini)]
+        )
+        assert result.exit_code == 0, result.output
+        data = YAML().load(usersettings.read_text())
+        assert data["CCDC"]["CCDC_MOGUL_INITIALISATION_FILE"] == str(ini)
+
+    def test_config_ccdc_command_licensing(
+        self, tmp_path, monkeypatch, make_ccdc_folder
+    ):
+        """``-l`` sets the licensing configuration; a malformed value is a
+        usage error on ``-l`` and leaves settings untouched."""
+        from ruamel.yaml import YAML
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        folder = make_ccdc_folder()
+        usersettings = tmp_path / ".chemsmart" / "usersettings.yaml"
+
+        result = CliRunner().invoke(
+            config, ["ccdc", "-f", str(folder), "-l", "ACTIVATION-KEY"]
+        )
+        assert result.exit_code == 2
+        assert "'-l' / '--licensing'" in result.output
+        assert not usersettings.exists()
+
+        result = CliRunner().invoke(
+            config,
+            ["ccdc", "-f", str(folder), "--licensing", "la-code;ABC-123"],
+        )
+        assert result.exit_code == 0, result.output
+        data = YAML().load(usersettings.read_text())
+        assert (
+            data["CCDC"]["CCDC_LICENSING_CONFIGURATION"] == "la-code;ABC-123"
+        )
 
     def test_chemsmart_template_returns_traversable(self):
         """chemsmart_template should return an importlib.resources Traversable."""

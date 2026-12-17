@@ -5,7 +5,6 @@ import os
 import platform
 import re
 import shutil
-import sys
 from collections.abc import MutableMapping
 from importlib import resources
 from pathlib import Path
@@ -92,7 +91,7 @@ class Config:
         """Path to the main ``usersettings.yaml`` user configuration."""
         return self.chemsmart_dest / "usersettings.yaml"
 
-    def configure_ccdc(self, folder=None):
+    def configure_ccdc(self, folder=None, mogul_ini=None, licensing=None):
         """
         Create user settings if needed and configure the CCDC mapping.
 
@@ -103,11 +102,33 @@ class Config:
         :meth:`_fill_ccdc_placeholders`), so ``CSDHOME`` becomes
         ``<folder>/ccdc-software``. If ``CSDHOME`` holds no placeholder, it
         is set through a round-trip YAML load and dump.
+
+        ``mogul_ini`` sets ``CCDC_MOGUL_INITIALISATION_FILE`` and
+        ``licensing`` sets ``CCDC_LICENSING_CONFIGURATION``, each written
+        uncommented after the live CCDC keys (see :meth:`_set_ccdc_key`).
+        Without them, the template's commented lines are left as they are
+        for manual editing.
         """
         from chemsmart.io.yaml import round_trip_yaml
 
         if folder is not None:
             self._check_ccdc_folder(folder)
+        if mogul_ini is not None and not os.path.isfile(
+            os.path.expanduser(mogul_ini)
+        ):
+            raise FileNotFoundError(
+                f"Mogul initialisation file not found: {mogul_ini}"
+            )
+        if licensing is not None:
+            check_ccdc_licensing(licensing)
+        explicit = {
+            key: value
+            for key, value in (
+                ("CCDC_MOGUL_INITIALISATION_FILE", mogul_ini),
+                ("CCDC_LICENSING_CONFIGURATION", licensing),
+            )
+            if value is not None
+        }
 
         path = self.chemsmart_usersettings
         if path.exists():
@@ -120,8 +141,11 @@ class Config:
             original, csdhome_filled = self._fill_ccdc_placeholders(
                 original, folder
             )
-            original = self._fill_mogul_initialisation_file(original)
-            if csdhome_filled:
+            explicit_set = True
+            for key, value in explicit.items():
+                original, done = self._set_ccdc_key(original, key, value)
+                explicit_set = explicit_set and done
+            if csdhome_filled and explicit_set:
                 self.chemsmart_dest.mkdir(parents=True, exist_ok=True)
                 path.write_text(original, encoding="utf-8")
                 return
@@ -140,6 +164,8 @@ class Config:
             raise ValueError(f"CCDC in {path} must be a YAML mapping")
         if folder is not None:
             data["CCDC"]["CSDHOME"] = _ccdc_path(folder, "/ccdc-software")
+        for key, value in explicit.items():
+            data["CCDC"][key] = value
         output = io.StringIO()
         parser.dump(data, output)
         self.chemsmart_dest.mkdir(parents=True, exist_ok=True)
@@ -211,45 +237,52 @@ class Config:
         return line.sub(fill, text), csdhome_filled
 
     @staticmethod
-    def _fill_mogul_initialisation_file(text):
+    def _set_ccdc_key(text, key, value):
         """
-        Replace a ``$PYTHONHOME``-based ``CCDC_MOGUL_INITIALISATION_FILE``.
+        Write ``<key>: <value>`` uncommented in the ``CCDC`` block of
+        ``text``.
 
-        ``mogul.ini`` ships inside the ``ccdc`` package, which must be
-        installed in the Python environment running CHEMSMART. The
-        template's ``$PYTHONHOME/lib/python3.X/site-packages/...`` value
-        breaks when ``PYTHONHOME`` is unset (the usual case in conda
-        environments), so it is replaced by the real path: from the
-        installed ``ccdc`` package, found without importing it, or else
-        from this interpreter's ``site-packages`` (``sys.executable``, not
-        whatever ``python`` comes first on ``PATH``). The line stays
-        commented if it was.
+        Used for values only the user can give, such as
+        ``CCDC_MOGUL_INITIALISATION_FILE`` (``mogul.ini`` ships in the
+        ``ccdc`` package of whichever Python holds the CSD Python API, which
+        need not be CHEMSMART's) and ``CCDC_LICENSING_CONFIGURATION``. Any
+        existing ``key`` line in the block, commented or not, is removed,
+        and the new line is placed after the block's live keys and before
+        its first commented line. The rest of ``text`` is kept as it is.
+
+        Returns:
+            tuple: ``(text, changed)``; ``changed`` is False if ``text`` has
+                no block-style ``CCDC:`` line, in which case the caller adds
+                the key through YAML.
         """
-        import importlib.util
-        import sysconfig
-
-        line = re.compile(
-            r"^(?P<lead>#?[ \t]*CCDC_MOGUL_INITIALISATION_FILE:[ \t]*)"
-            r"\$\{?PYTHONHOME\}?/\S*[ \t]*$",
-            re.MULTILINE,
+        if text and not text.endswith("\n"):
+            text += "\n"
+        lines = text.splitlines(keepends=True)
+        header = re.compile(r"^CCDC:[ \t]*(#.*)?$")
+        start = next(
+            (n for n, line in enumerate(lines) if header.match(line.rstrip())),
+            None,
         )
-        if not line.search(text):
-            return text
+        if start is None:
+            return text, False
 
-        spec = importlib.util.find_spec("ccdc")
-        if spec is not None and spec.submodule_search_locations:
-            package = list(spec.submodule_search_locations)[0]
-        else:
-            package = os.path.join(sysconfig.get_paths()["purelib"], "ccdc")
-            logger.info(
-                "The CSD Python API (ccdc) is not installed in "
-                f"{sys.executable}; CCDC_MOGUL_INITIALISATION_FILE is set "
-                "to where it will be once installed there."
-            )
-        ini = os.path.join(package, "parameter_files", "mogul.ini")
-        return line.sub(
-            lambda m: m.group("lead") + _yaml_scalar(ini), text, count=1
+        existing = re.compile(rf"^#?[ \t]*{re.escape(key)}:")
+        end = start + 1
+        while end < len(lines) and (
+            lines[end].startswith((" ", "\t", "#")) or not lines[end].strip()
+        ):
+            end += 1
+        block = [
+            line for line in lines[start + 1 : end] if not existing.match(line)
+        ]
+        insert = 0
+        while insert < len(block) and block[insert].startswith((" ", "\t")):
+            insert += 1
+        block.insert(
+            insert,
+            f"  {key}: {_yaml_scalar(value)}\n",
         )
+        return "".join(lines[: start + 1] + block + lines[end:]), True
 
     @property
     def chemsmart_package_path(self):
@@ -574,6 +607,31 @@ class Config:
                 "[System.Environment]::GetEnvironmentVariable("
                 "'PATH', 'User')"
             )
+
+
+def check_ccdc_licensing(value):
+    """
+    Check a ``CCDC_LICENSING_CONFIGURATION`` value.
+
+    CCDC accepts ``la-code;<ACTIVATION-KEY>`` (node-locked key) or
+    ``lf-server;<http://SERVER-NAME:PORT>`` (licence server).
+
+    Raises:
+        ValueError: if ``value`` has neither form, or still holds the
+            template's ``SERVER-NAME:PORT``.
+    """
+    kind, _, setting = str(value).partition(";")
+    if kind not in ("la-code", "lf-server") or not setting.strip():
+        raise ValueError(
+            "CCDC licensing configuration must be "
+            "'la-code;<ACTIVATION-KEY>' or 'lf-server;http://SERVER:PORT', "
+            f"got {value!r}"
+        )
+    if "SERVER-NAME:PORT" in setting:
+        raise ValueError(
+            "Replace SERVER-NAME:PORT with your licence server, e.g. "
+            "'lf-server;http://licence.example.org:8090'"
+        )
 
 
 def _ccdc_path(folder, rest):
@@ -938,7 +996,26 @@ def scratch(ctx, folder):
     help="Path to the CCDC installation folder containing ccdc-software "
     "and ccdc-data, e.g. ~/CCDC.",
 )
-def ccdc(ctx, folder):
+@click.option(
+    "-m",
+    "--mogul-ini",
+    type=click.Path(exists=True, dir_okay=False, resolve_path=True),
+    default=None,
+    help="Path to ccdc/parameter_files/mogul.ini of the CSD Python API, "
+    "set as CCDC_MOGUL_INITIALISATION_FILE (the API may be installed in a "
+    "different Python environment). If omitted, the commented template "
+    "line is kept for manual editing.",
+)
+@click.option(
+    "-l",
+    "--licensing",
+    type=str,
+    default=None,
+    help="CCDC_LICENSING_CONFIGURATION for a standalone CSD Python API: "
+    "'la-code;<ACTIVATION-KEY>' or 'lf-server;http://SERVER:PORT'. If "
+    "omitted, the commented template line is kept for manual editing.",
+)
+def ccdc(ctx, folder, mogul_ini, licensing):
     """
     Configure the environment for the licensed CSD Python API.
 
@@ -950,12 +1027,24 @@ def ccdc(ctx, folder):
     csd-python-api package to be installed in the Python environment
     running CHEMSMART, and an activated CSD licence.
 
+    CCDC_MOGUL_INITIALISATION_FILE (--mogul-ini) and
+    CCDC_LICENSING_CONFIGURATION (--licensing) are uncommented and set
+    only if given; otherwise their commented template lines are kept.
+
     Examples:
         chemsmart config ccdc --folder <CCDC_FOLDER>
+        chemsmart config ccdc --folder <CCDC_FOLDER> --mogul-ini <MOGUL_INI>
+        chemsmart config ccdc --folder <CCDC_FOLDER> \\
+            --licensing "lf-server;http://SERVER:PORT"
     """
     cfg = ctx.obj["cfg"]
+    if licensing is not None:
+        try:
+            check_ccdc_licensing(licensing)
+        except ValueError as e:
+            raise click.BadParameter(str(e), param_hint="'-l' / '--licensing'")
     try:
-        cfg.configure_ccdc(folder)
+        cfg.configure_ccdc(folder, mogul_ini=mogul_ini, licensing=licensing)
     except FileNotFoundError as e:
         raise click.BadParameter(str(e), param_hint="'-f' / '--folder'")
     usersettings = cfg.chemsmart_usersettings

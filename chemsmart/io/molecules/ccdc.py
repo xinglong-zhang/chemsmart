@@ -54,14 +54,17 @@ CCDC_CIF_URL_TEMPLATE = os.environ.get("CCDC_CIF_URL_TEMPLATE")
 # `chemsmart config ccdc --folder <folder>`, and values still under it are
 # never exported.
 CCDC_FOLDER_PLACEHOLDER = "/path/to/CCDC"
+SITE_PACKAGES_PLACEHOLDER = "/path/to/site-packages"
 
 
 def is_ccdc_placeholder(value):
-    """Return True if ``value`` is, or lies under, the template placeholder."""
+    """Return True if ``value`` is, or lies under, a template placeholder
+    (including the template's licence server ``SERVER-NAME:PORT``)."""
     value = str(value)
-    return value == CCDC_FOLDER_PLACEHOLDER or value.startswith(
-        CCDC_FOLDER_PLACEHOLDER + "/"
-    )
+    return any(
+        value == placeholder or value.startswith(placeholder + "/")
+        for placeholder in (CCDC_FOLDER_PLACEHOLDER, SITE_PACKAGES_PLACEHOLDER)
+    ) or value.endswith("//SERVER-NAME:PORT")
 
 
 CSD_API_UNAVAILABLE_HINT = (
