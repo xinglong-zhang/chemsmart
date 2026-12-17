@@ -246,3 +246,33 @@ gaussian_fchk_num_atoms_pattern = r"Number of atoms\s+I\s+(\d+)\s*"
 gaussian_fchk_force_constants_pattern = (
     r"Cartesian Force Constants\s+R\s+N=\s*(\d+)\s*"
 )
+
+# CHEMSMART user settings (~/.chemsmart/usersettings.yaml), CCDC section.
+# The patterns work on lines of YAML text, so `chemsmart config ccdc` can
+# edit the file without rewriting it. Patterns with a "{key}" slot are
+# templates: fill it with re.escape(name) via .format(key=...), e.g.
+#   ccdc_live_key_line_pattern.format(key=re.escape("CSDHOME"))
+#
+# Top-level block-style CCDC header, optionally followed by a comment:
+#   "CCDC:", "CCDC:  # note"; not "CCDC: {...}" or "  CCDC:".
+ccdc_block_header_pattern = r"^CCDC:[ \t]*(#.*)?$"
+# A key line, commented or not; group 1 is "#" or "", group 2 the key:
+#   "  CSDHOME: /x", "#  GOLD_DIR: /y"; not "  - item" or "# a note".
+ccdc_key_line_pattern = r"^(#?)[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*:"
+# A key line, commented or not, whose value is the CCDC installation folder
+# placeholder (filled into "{placeholder}" with re.escape) or a path under
+# it; captures "lead" (everything before the value), "key" and "rest":
+#   "#  GOLD_DIR: /path/to/CCDC/ccdc-software/gold/GOLD"
+#   -> key "GOLD_DIR", rest "/ccdc-software/gold/GOLD"
+# not "  X: /path/to/CCDC-real" or a value with a trailing comment.
+ccdc_placeholder_line_pattern = (
+    r"^(?P<lead>#?[ \t]*(?P<key>[A-Za-z_][A-Za-z0-9_]*):[ \t]*)"
+    r"{placeholder}(?P<rest>/[^\s#]*)?[ \t]*$"
+)
+# The live (indented, uncommented) line of {key}; captures its "indent":
+#   "  CSDHOME: /x"; not "#  CSDHOME: /x" or "CSDHOME: /x".
+ccdc_live_key_line_pattern = r"^(?P<indent>[ \t]+){key}[ \t]*:"
+# A commented line of {key}: "#  CSDHOME: /x"; not "  CSDHOME: /x".
+ccdc_commented_key_line_pattern = r"^#[ \t]*{key}[ \t]*:"
+# Any line of {key}, commented or not.
+ccdc_any_key_line_pattern = r"^#?[ \t]*{key}[ \t]*:"

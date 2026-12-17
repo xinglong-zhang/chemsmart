@@ -18,6 +18,14 @@ from chemsmart.utils.io import (
     update_windows_env,
 )
 from chemsmart.utils.logger import create_logger
+from chemsmart.utils.repattern import (
+    ccdc_any_key_line_pattern,
+    ccdc_block_header_pattern,
+    ccdc_commented_key_line_pattern,
+    ccdc_key_line_pattern,
+    ccdc_live_key_line_pattern,
+    ccdc_placeholder_line_pattern,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -255,7 +263,7 @@ class Config:
         if text and not text.endswith("\n"):
             text += "\n"
         lines = text.splitlines(keepends=True)
-        header = re.compile(r"^CCDC:[ \t]*(#.*)?$")
+        header = re.compile(ccdc_block_header_pattern)
         start = next(
             (n for n, line in enumerate(lines) if header.match(line.rstrip())),
             None,
@@ -289,7 +297,7 @@ class Config:
         Returns:
             str: ``text`` with the missing lines added.
         """
-        key_line = re.compile(r"^(#?)[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*:")
+        key_line = re.compile(ccdc_key_line_pattern)
         before, body, after = cls._ccdc_block(text)
         lines = body.splitlines(keepends=True)
         present = {
@@ -346,9 +354,9 @@ class Config:
 
         before, body, after = cls._ccdc_block(text)
         line = re.compile(
-            r"^(?P<lead>#?[ \t]*(?P<key>[A-Za-z_][A-Za-z0-9_]*):[ \t]*)"
-            + re.escape(CCDC_FOLDER_PLACEHOLDER)
-            + r"(?P<rest>/[^\s#]*)?[ \t]*$",
+            ccdc_placeholder_line_pattern.format(
+                placeholder=re.escape(CCDC_FOLDER_PLACEHOLDER)
+            ),
             re.MULTILINE,
         )
         filled = {}
@@ -383,16 +391,22 @@ class Config:
         """
         before, body, after = cls._ccdc_block(text)
         new_value = _yaml_scalar(value)
-        live_line = re.compile(rf"^(?P<indent>[ \t]+){re.escape(key)}[ \t]*:")
+        live_line = re.compile(
+            ccdc_live_key_line_pattern.format(key=re.escape(key))
+        )
         lines = body.splitlines(keepends=True)
         for n, line in enumerate(lines):
             match = live_line.match(line)
             if match:
                 lines[n] = f"{match.group('indent')}{key}: {new_value}\n"
-                commented = re.compile(rf"^#[ \t]*{re.escape(key)}[ \t]*:")
+                commented = re.compile(
+                    ccdc_commented_key_line_pattern.format(key=re.escape(key))
+                )
                 lines = [line for line in lines if not commented.match(line)]
                 return before + "".join(lines) + after
-        existing = re.compile(rf"^#?[ \t]*{re.escape(key)}[ \t]*:")
+        existing = re.compile(
+            ccdc_any_key_line_pattern.format(key=re.escape(key))
+        )
         lines = [line for line in lines if not existing.match(line)]
         indent = next(
             (
