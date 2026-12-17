@@ -61,7 +61,7 @@ def test_pyscf_requires_h5py(command, monkeypatch, temporary_working_dir):
     assert result.exit_code == 1
     assert "Error: PySCF jobs and results require h5py" in result.output
     assert "python -m pip install h5py" in result.output
-    assert "make install-dev" in result.output
+    assert 'pip install "chemsmart[pyscf]"' in result.output
 
 
 @pytest.mark.parametrize("jobtype", ["sp", "opt", "hess", "ts", "irc"])

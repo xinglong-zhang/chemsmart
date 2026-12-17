@@ -13,7 +13,7 @@ executing it with a chosen Python interpreter. GPU4PySCF is an execution engine 
  Installing PySCF
 ******************
 
-A standard CHEMSMART installation does not include PySCF. How to add it depends on how CHEMSMART is installed:
+The ``pyscf`` extra installs PySCF, geomeTRIC and h5py. Choose the command for your installation.
 
 .. list-table::
    :header-rows: 1
@@ -21,22 +21,15 @@ A standard CHEMSMART installation does not include PySCF. How to add it depends 
 
    -  -  Installation
       -  Command
-
-   -  -  Development checkout (Linux or macOS)
-      -  ``make install-dev``, which adds PySCF and the geomeTRIC optimizer along with the other development
-         dependencies
-
+   -  -  Installed package
+      -  ``pip install "chemsmart[pyscf]"``
    -  -  Source checkout
       -  ``pip install -e ".[pyscf]"``
 
-   -  -  Installed package
-      -  ``pip install "chemsmart[pyscf]"``
+Run the command in the environment that runs your PySCF jobs. If you use a separate environment for CHEMSMART, run
+``python -m pip install h5py`` there to submit jobs and read results. See `Server Configuration`_.
 
-Run the command in the environment that runs your PySCF jobs. To keep PySCF in a separate environment instead, see
-`Server Configuration`_.
-
-``make install-dev`` skips PySCF on Windows, where PySCF publishes no wheels. PySCF jobs then need an interpreter in
-another environment, such as WSL, that has PySCF installed.
+On Windows, run PySCF jobs in an environment such as WSL because PySCF publishes no Windows wheels.
 
 .. note::
 

@@ -232,8 +232,9 @@ def test_missing_h5py_when_reading_results(tmp_path, monkeypatch):
     path = tmp_path / "calc.h5"
     path.touch()
     monkeypatch.setitem(sys.modules, "h5py", None)
-    with pytest.raises(ModuleNotFoundError, match="make install-dev"):
+    with pytest.raises(ModuleNotFoundError) as exc:
         _ = PySCFOutput(path).results
+    assert 'pip install "chemsmart[pyscf]"' in str(exc.value)
 
 
 def test_missing_h5py_preserves_existing_results(tmp_path, monkeypatch):

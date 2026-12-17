@@ -33,7 +33,6 @@ dependencies = [
     "types-PyYAML",
     "scipy==1.15.2",
     "pandas==2.2.3",
-    "h5py>=3.8.0",
     "openpyxl==3.1.5",
     "requests>=2.32.3",
     "tenacity>=9.1.2",
@@ -52,6 +51,7 @@ dependencies = [
 pyscf = [
     # 2.15.1 has no Apple Silicon wheel, and its source archive does not build.
     "pyscf>=2.14.0,!=2.15.1",
+    "h5py>=3.8.0",
     "geometric",
 ]
 test = [
@@ -59,6 +59,8 @@ test = [
     "pytest-mock",
     "coverage",
     "pytest-cov",
+    # HDF5 reader and writer tests also run on Windows.
+    "h5py>=3.8.0",
     # Real driver tests. PySCF publishes no Windows wheels; they skip there.
     "pyscf>=2.14.0,!=2.15.1; sys_platform != 'win32'",
     "geometric; sys_platform != 'win32'",
