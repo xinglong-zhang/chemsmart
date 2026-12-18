@@ -132,8 +132,7 @@ Execution Control Options
 
    -  -  ``-M, --max-tasks``
       -  int
-      -  Max concurrent array tasks (``%M`` in SLURM/PBS/LSF). Ignored under serial mode. Deprecated aliases: ``-N``,
-         ``--num-nodes``
+      -  Max concurrent array tasks (``%M`` in SLURM/PBS/LSF). Ignored under serial mode. Alias: ``--max-concurrency``
 
 .. note::
 
