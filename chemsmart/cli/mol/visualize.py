@@ -53,11 +53,11 @@ def visualize(
     vhr_ox_modred_ts10_visualize.pse and add in additional coordinates
     (bonds, angles and dihedrals) for labelling.
 
-    When --hybrid flag is used, the hybrid visualization mode is enabled,
+    Use -H surface or -H transparent for hybrid visualization,
     which allows the user to draw different groups in different styles.
     Example usage:
     chemsmart run mol -f 'structure_file' visualize
-    -G '233,468-512' -G '308,397-414,416-423'
+    -H transparent -G '233,468-512' -G '308,397-414,416-423'
 
     Derived styles from zhang_group_scientific_styles.py are selected with -s. Examples:
         chemsmart run mol -f complex.xyz visualize -s glossy
@@ -107,45 +107,40 @@ def visualize(
     else:
         visualization_job = PyMOLVisualizationJob
 
-    hybrid_opts = {}
+    mode_options = {
+        "surface": {
+            "colors": "-C/--colors",
+            "new_color_carbon": "-NC/--new-color-carbon",
+            "new_color_nitrogen": "-NN/--new-color-nitrogen",
+            "new_color_oxygen": "-NO/--new-color-oxygen",
+            "new_color_phosphorus": "-NP/--new-color-phosphorus",
+            "new_color_sulfur": "-NS/--new-color-sulfur",
+            "surface_color": "-SC/--surface-color",
+            "surface_transparency": "-ST/--surface-transparency",
+        },
+        "transparent": {
+            "atom_transparency": "-AT/--atom-transparency",
+            "bond_transparency": "-BT/--bond-transparency",
+        },
+    }
+    for mode, options in mode_options.items():
+        for name, option in options.items():
+            if kwargs[name] in (None, ()):
+                del kwargs[name]
+            elif hybrid != mode:
+                raise click.UsageError(
+                    f"{option} requires -H/--hybrid {mode}."
+                )
 
-    groups = kwargs.pop("groups", ())
-    hybrid_opts["groups"] = groups
-    colors = kwargs.pop("colors", ())
-    hybrid_opts["colors"] = colors
-
-    hybrid_only_opts = [
-        "groups",
-        "colors",
-        "surface_color",
-        "surface_transparency",
-        "new_color_carbon",
-        "new_color_nitrogen",
-        "new_color_oxygen",
-        "new_color_sulfur",
-        "new_color_phosphorus",
-    ]
-    if any(kwargs.get(opt) for opt in hybrid_only_opts) and not hybrid:
-        raise click.UsageError(
-            "The options '-G/--groups', '-C/--colors', '--surface-color', "
-            "'--surface-transparency', and '--new-color-*' can only be used "
-            "with '-H/--hybrid'. Please enable hybrid visualization mode "
-            "with '-H/--hybrid'."
-        )
-
-    for hybrid_opt in [
-        "surface_color",
-        "surface_transparency",
-        "new_color_carbon",
-        "new_color_nitrogen",
-        "new_color_oxygen",
-        "new_color_sulfur",
-        "new_color_phosphorus",
-    ]:
-        if kwargs.get(hybrid_opt):
-            hybrid_opts[hybrid_opt] = kwargs.pop(hybrid_opt)
-
-    logger.info(f"Hybrid visualization job options: {hybrid_opts}")
+    if not hybrid and kwargs["groups"]:
+        raise click.UsageError("Groups require -H/--hybrid.")
+    if hybrid == "transparent":
+        if not kwargs["groups"]:
+            raise click.UsageError("-H transparent requires -G/--groups.")
+        if vdw:
+            raise click.UsageError("-H transparent cannot use -v/--vdw.")
+    if hybrid:
+        kwargs["hybrid_mode"] = hybrid
 
     job_kwargs = dict(
         molecule=molecules,
@@ -157,7 +152,6 @@ def visualize(
         command_line_only=command_line_only,
         coordinates=coordinates,
         skip_completed=skip_completed,
-        **hybrid_opts,
         **kwargs,
     )
 

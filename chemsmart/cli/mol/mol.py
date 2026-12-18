@@ -112,9 +112,24 @@ def click_pymol_hybrid_visualization_options(f):
     @click.option(
         "-H",
         "--hybrid",
-        is_flag=True,
-        default=False,
-        help="Use hybrid visualization mode.",
+        type=click.Choice(["surface", "transparent"], case_sensitive=False),
+        is_flag=False,
+        flag_value="surface",
+        default=None,
+        help="A bare -H selects surface. Only surface accepts -C and "
+        "--new-color-* options. Transparent keeps the template colors.",
+    )
+    @click.option(
+        "-AT",
+        "--atom-transparency",
+        type=click.FloatRange(0, 1),
+        help="Background atom transparency for -H transparent (default 0.4).",
+    )
+    @click.option(
+        "-BT",
+        "--bond-transparency",
+        type=click.FloatRange(0, 1),
+        help="Background bond transparency for -H transparent (default 0.8).",
     )
     @click.option(
         "-G",
@@ -142,14 +157,14 @@ def click_pymol_hybrid_visualization_options(f):
         "--surface-color",
         type=str,
         default=None,
-        help="Customized surface color.",
+        help="Surface color for -H surface.",
     )
     @click.option(
         "-ST",
         "--surface-transparency",
         type=str,
         default=None,
-        help="Customized surface transparency.",
+        help="Surface transparency for -H surface.",
     )
     @click.option(
         "-NC",
