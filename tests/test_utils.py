@@ -4498,6 +4498,19 @@ class TestSearchFile:
         monkeypatch.chdir(tmp_path)
         assert search_file("nonexistent.txt") == (None, None)
 
+    def test_skips_other_files_before_a_deeper_match(
+        self, tmp_path, monkeypatch
+    ):
+        from chemsmart.utils.utils import search_file
+
+        monkeypatch.chdir(tmp_path)
+        write_text_file(tmp_path / "notes.txt", "x")
+        write_text_file(tmp_path / "sub" / "target.xyz", "x")
+
+        path, directory = search_file("target.xyz")
+        assert path == os.path.join(".", "sub", "target.xyz")
+        assert directory == os.path.join(".", "sub")
+
     def test_matches_wildcards_like_find(self, tmp_path, monkeypatch):
         from chemsmart.utils.utils import search_file
 
