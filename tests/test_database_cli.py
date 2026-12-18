@@ -365,7 +365,7 @@ class TestAssembleCommand:
 class TestExportCommandValidation:
     def _mock_db_checks(self, mocker, tmp_path, valid=True, schema_error=None):
         db_file = tmp_path / "my.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         mocker.patch(
             "chemsmart.database.utils.is_chemsmart_database",
             return_value=valid,
@@ -603,7 +603,7 @@ class TestExportParseMethodBasis:
 class TestExportCommandSuccess:
     def _mock_db_checks(self, mocker, tmp_path):
         db_file = tmp_path / "my.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         mocker.patch(
             "chemsmart.database.utils.is_chemsmart_database",
             return_value=True,
@@ -670,7 +670,7 @@ class TestExportCommandSuccess:
 class TestInspectCommand:
     def _mock_db_checks(self, mocker, tmp_path, valid=True, schema_error=None):
         db_file = tmp_path / "my.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         mocker.patch(
             "chemsmart.database.utils.is_chemsmart_database",
             return_value=valid,
@@ -816,7 +816,7 @@ class TestInspectCommand:
 class TestQueryCommand:
     def _mock_db_checks(self, mocker, tmp_path, valid=True, schema_error=None):
         db_file = tmp_path / "my.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         mocker.patch(
             "chemsmart.database.utils.is_chemsmart_database",
             return_value=valid,

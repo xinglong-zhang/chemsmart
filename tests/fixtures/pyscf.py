@@ -84,7 +84,9 @@ def pyscf_water_molecule(pyscf_inputs_directory):
 @pytest.fixture()
 def pyscf_output(tmp_path):
     logfile = tmp_path / "water_hess.out"
-    logfile.write_text("PySCF version 2.14.0\nPySCF path /opt/pyscf\n")
+    logfile.write_text(
+        "PySCF version 2.14.0\nPySCF path /opt/pyscf\n", encoding="utf-8"
+    )
 
     spec = {
         "label": "water_hess",

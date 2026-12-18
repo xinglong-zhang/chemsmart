@@ -162,7 +162,7 @@ class TestFakePySCFJobRunner:
             pyscf_jobrunner_no_scratch,
             **extra,
         )
-        with open(job.inputfile) as handle:
+        with open(job.inputfile, encoding="utf-8") as handle:
             script = handle.read()
         assert "CHEMSMART PySCF driver" in script
         assert "def2-svp" in script

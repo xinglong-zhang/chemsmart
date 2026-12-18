@@ -118,7 +118,7 @@ class TestGaussianJobs:
         g16_file = os.path.join(tmpdir, "gaussian_pbc_constraint_opt.com")
         assert os.path.isfile(g16_file)
         # check that the written file has constraints and PBC conditions
-        lines = open(g16_file).readlines()
+        lines = open(g16_file, encoding="utf-8").readlines()
         for i in range(8):
             assert (
                 " -1 " in lines[i + 8]
@@ -146,7 +146,7 @@ class TestGaussianJobs:
         assert os.path.isfile(g16_file2)
 
         # check that the written file has constraints and PBC conditions
-        lines = open(g16_file2).readlines()
+        lines = open(g16_file2, encoding="utf-8").readlines()
         for i in range(7):
             assert (
                 " -1 " in lines[i + 8]
@@ -757,9 +757,9 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.inputfile, "w") as f:
+        with open(job.inputfile, "w", encoding="utf-8") as f:
             f.write("input")
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("output")
 
         job._backup_files()
@@ -777,7 +777,7 @@ class TestGaussianJobBackupAndOutput:
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
         for f in [job.inputfile, job.outputfile, job.chkfile]:
-            with open(f, "w") as fh:
+            with open(f, "w", encoding="utf-8") as fh:
                 fh.write("data")
 
         job._backup_files(backup_chk=True)
@@ -801,7 +801,7 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("dummy output")
 
         mock_output = MagicMock()
@@ -821,7 +821,7 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("dummy output")
 
         with patch(
@@ -837,7 +837,7 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("dummy output")
 
         mock_pbc_output = MagicMock()
@@ -3955,7 +3955,9 @@ def test_fragment_fake_runner_writes_complete_linked_job(
     job.jobrunner = runner
     job.folder = str(tmp_path)
     job.run()
-    assert Path(job.inputfile).read_text().count("--Link1--") == 2
+    assert (
+        Path(job.inputfile).read_text(encoding="utf-8").count("--Link1--") == 2
+    )
     assert job.is_complete()
 
 

@@ -179,10 +179,12 @@ class TestPySCFProjectSettings:
     def test_section_no_pyscf_job_reads_is_refused(
         self, pyscf_test_project_yaml, tmp_path, section
     ):
-        project = yaml.safe_load(pyscf_test_project_yaml.read_text())
+        project = yaml.safe_load(
+            pyscf_test_project_yaml.read_text(encoding="utf-8")
+        )
         project[section] = {"functional": "cam-b3lyp"}
         path = tmp_path / "extra.yaml"
-        path.write_text(yaml.safe_dump(project))
+        path.write_text(yaml.safe_dump(project), encoding="utf-8")
         with pytest.raises(ValueError, match=f"no PySCF job reads: {section}"):
             YamlPySCFProjectSettings.from_yaml(str(path))
 
@@ -207,7 +209,7 @@ def test_all_packaged_server_templates_declare_pyscf_environment():
     files = sorted(server_dir.glob("*.yaml"))
     assert files
     for filename in files:
-        config = yaml.safe_load(filename.read_text())
+        config = yaml.safe_load(filename.read_text(encoding="utf-8"))
         assert config["PYSCF"]["LOCAL_RUN"] is True
         assert config["PYSCF"]["SCRATCH"] is False
         assert "conda activate" in config["PYSCF"]["CONDA_ENV"]
@@ -738,7 +740,9 @@ def test_active_space_defaults_are_filled_and_nevpt2_names_the_method():
 def test_active_space_survives_the_project_yaml(
     pyscf_test_project_yaml, tmp_path
 ):
-    project = yaml.safe_load(pyscf_test_project_yaml.read_text())
+    project = yaml.safe_load(
+        pyscf_test_project_yaml.read_text(encoding="utf-8")
+    )
     project["solv"] = {
         "ab_initio": "casscf",
         "basis": "cc-pvdz",
@@ -746,7 +750,7 @@ def test_active_space_survives_the_project_yaml(
         "active_space": {**CAS66, "nroots": 2, "nevpt2": True},
     }
     path = tmp_path / "cas.yaml"
-    path.write_text(yaml.safe_dump(project))
+    path.write_text(yaml.safe_dump(project), encoding="utf-8")
     sp = YamlPySCFProjectSettings.from_yaml(str(path)).sp_settings()
     assert sp.active_space == {**CAS66, "nroots": 2, "nevpt2": True}
     sp.multiplicity = 1

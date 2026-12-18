@@ -67,7 +67,7 @@ class TestCopyAndRename:
         target_folder = "pathway1"
         os.makedirs(tmp_path / target_folder)
         source_file = tmp_path / "runtime_name.log"
-        source_file.write_text("dummy log content")
+        source_file.write_text("dummy log content", encoding="utf-8")
 
         mocker.patch(
             "chemsmart.io.organizer.search_file",
@@ -83,7 +83,7 @@ class TestCopyAndRename:
 
         copied_file = tmp_path / target_folder / "final_name.log"
         assert copied_file.exists()
-        assert copied_file.read_text() == "dummy log content"
+        assert copied_file.read_text(encoding="utf-8") == "dummy log content"
 
     def test_does_nothing_when_file_not_found(
         self, mocker, excel_file, tmp_path
@@ -106,7 +106,7 @@ class TestCopyAndRename:
         target_folder = "pathway1"
         os.makedirs(tmp_path / target_folder)
         source_file = tmp_path / "runtime_name.log"
-        source_file.write_text("dummy log content")
+        source_file.write_text("dummy log content", encoding="utf-8")
 
         mock_search = mocker.patch(
             "chemsmart.io.organizer.search_file",
@@ -135,7 +135,7 @@ class TestOrganizeFiles:
         folders, new_filenames, old_filenames = file_organizer.clean_data()
 
         source_file = tmp_path / "source.log"
-        source_file.write_text("dummy")
+        source_file.write_text("dummy", encoding="utf-8")
         mocker.patch(
             "chemsmart.io.organizer.search_file",
             return_value=(str(source_file), str(tmp_path)),

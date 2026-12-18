@@ -92,7 +92,9 @@ def write_orca_td_input(
             jobrunner=orca_jobrunner_no_scratch,
         )
         ORCAInputWriter(job=job).write(target_directory=str(tmpdir))
-        with open(os.path.join(str(tmpdir), f"{label}.inp")) as f:
+        with open(
+            os.path.join(str(tmpdir), f"{label}.inp"), encoding="utf-8"
+        ) as f:
             return f.read()
 
     return _write
@@ -190,7 +192,7 @@ def water_sdf_file(structure_test_directory):
 @pytest.fixture()
 def water_sdf_file_content(water_sdf_file):
     """Returns the content of the water.sdf file as a string."""
-    with open(water_sdf_file, "r") as f:
+    with open(water_sdf_file, "r", encoding="utf-8") as f:
         content = f.read()
     return content
 

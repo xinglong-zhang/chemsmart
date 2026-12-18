@@ -4003,7 +4003,7 @@ class TestThermochemistryBatchMode:
         assert os.path.exists(output_file)
 
         # Read the file content after first write
-        with open(output_file, "r") as f:
+        with open(output_file, "r", encoding="utf-8") as f:
             content1 = f.read()
 
         # Verify that header is present in the first write
@@ -4066,7 +4066,7 @@ class TestThermochemistryBatchMode:
         )
 
         # Read the file content after second write
-        with open(output_file, "r") as f:
+        with open(output_file, "r", encoding="utf-8") as f:
             content2 = f.read()
 
         # Verify that header appears only ONCE in the entire file
@@ -4134,7 +4134,7 @@ class TestThermochemistryBatchMode:
         )
 
         # Read file after third write
-        with open(output_file, "r") as f:
+        with open(output_file, "r", encoding="utf-8") as f:
             content3 = f.read()
 
         # Now BOTH temperatures (298.15 & 398.15) should appear once
@@ -4205,7 +4205,7 @@ class TestThermochemistryBatchMode:
         )
 
         # Read file after overwrite
-        with open(output_file, "r") as f:
+        with open(output_file, "r", encoding="utf-8") as f:
             content4 = f.read()
 
         # After overwrite: ONLY the 198.15 K header should exist
@@ -4763,7 +4763,7 @@ class TestThermochemistryCLI:
         )
 
         assert result.exit_code == 0, result.output
-        row = outputfile.read_text().splitlines()[-1].split()
+        row = outputfile.read_text(encoding="utf-8").splitlines()[-1].split()
         assert row[0] == "benzene_gas_phase"
         assert float(row[-1]) == pytest.approx(
             PySCFOutput(logfile).gibbs_free_energy, abs=1e-6
@@ -5100,7 +5100,7 @@ class TestLogResultsToFileHeaderAndRowBranches:
         outputfile = os.path.join(str(tmp_path), "both.dat")
         thermochem.log_results_to_file(*result, outputfile=outputfile)
 
-        with open(outputfile) as f:
+        with open(outputfile, encoding="utf-8") as f:
             content = f.read()
 
         assert "Concentration: 1.0 mol/L" in content
@@ -5127,7 +5127,7 @@ class TestLogResultsToFileHeaderAndRowBranches:
         outputfile = os.path.join(str(tmp_path), "s_only.dat")
         thermochem.log_results_to_file(*result, outputfile=outputfile)
 
-        with open(outputfile) as f:
+        with open(outputfile, encoding="utf-8") as f:
             content = f.read()
 
         assert "Entropy Frequency Cut-off:" in content
@@ -5148,7 +5148,7 @@ class TestLogResultsToFileHeaderAndRowBranches:
         outputfile = os.path.join(str(tmp_path), "h_only.dat")
         thermochem.log_results_to_file(*result, outputfile=outputfile)
 
-        with open(outputfile) as f:
+        with open(outputfile, encoding="utf-8") as f:
             content = f.read()
 
         assert "Enthalpy Frequency Cut-off:" in content
@@ -5179,7 +5179,7 @@ class TestLogResultsToFileHeaderAndRowBranches:
             None,
             outputfile=outputfile,
         )
-        with open(outputfile) as f:
+        with open(outputfile, encoding="utf-8") as f:
             content = f.read()
         assert "NO FREQ INFO" in content
         assert "no_freq_structure" in content
@@ -5910,7 +5910,7 @@ class TestThermochemistryJobRunnerCreateProcess:
 
         assert exit_code == 1
         assert os.path.exists(runner.job_errfile)
-        with open(runner.job_errfile) as f:
+        with open(runner.job_errfile, encoding="utf-8") as f:
             assert "boom" in f.read()
 
 

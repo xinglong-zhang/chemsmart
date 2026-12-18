@@ -2002,7 +2002,8 @@ class TestPKa:
         )
         sibling_csv.write_text(
             "filepath,proton_index,charge,multiplicity\n"
-            "only_one_row.xyz,1,0,1\n"
+            "only_one_row.xyz,1,0,1\n",
+            encoding="utf-8",
         )
 
         config_root = write_test_backend_project(tmp_path, backend)

@@ -273,7 +273,7 @@ class TestGaussianQMMMJobSettings:
         )
 
         indexed = os.path.join(tmpdir, "indexed.dat")
-        with open(indexed, "w") as handle:
+        with open(indexed, "w", encoding="utf-8") as handle:
             handle.write("# comment\n")
             handle.write("2 CT 0.03 HC 0.09\n")
             handle.write("1 OH -0.65\n")
@@ -286,7 +286,7 @@ class TestGaussianQMMMJobSettings:
         assert records[1][3] == 0.09
 
         ordered = os.path.join(tmpdir, "ordered.dat")
-        with open(ordered, "w") as handle:
+        with open(ordered, "w", encoding="utf-8") as handle:
             handle.write("OH -0.65\n")
             handle.write("CT 0.03 HC 0.09\n")
         records = GaussianQMMMJobSettings.load_mm_atom_info(
@@ -295,13 +295,13 @@ class TestGaussianQMMMJobSettings:
         assert [r[0] for r in records] == ["OH", "CT"]
 
         bad = os.path.join(tmpdir, "bad.dat")
-        with open(bad, "w") as handle:
+        with open(bad, "w", encoding="utf-8") as handle:
             handle.write("OH -0.65\n")
         with pytest.raises(ValueError, match="expected 2"):
             GaussianQMMMJobSettings.load_mm_atom_info(bad, num_atoms=2)
 
         mixed = os.path.join(tmpdir, "mixed.dat")
-        with open(mixed, "w") as handle:
+        with open(mixed, "w", encoding="utf-8") as handle:
             handle.write("1 CT 0.03\n")
             handle.write("OH -0.65\n")
         with pytest.raises(ValueError, match="mixes indexed and unindexed"):
@@ -313,19 +313,19 @@ class TestGaussianQMMMJobSettings:
             )
 
         short = os.path.join(tmpdir, "short.dat")
-        with open(short, "w") as handle:
+        with open(short, "w", encoding="utf-8") as handle:
             handle.write("OH\n")
         with pytest.raises(ValueError, match="Invalid MM atom info line"):
             GaussianQMMMJobSettings.load_mm_atom_info(short, num_atoms=1)
 
         bad_charge = os.path.join(tmpdir, "bad_charge.dat")
-        with open(bad_charge, "w") as handle:
+        with open(bad_charge, "w", encoding="utf-8") as handle:
             handle.write("CT not-a-float\n")
         with pytest.raises(ValueError, match="Invalid MM atom info line"):
             GaussianQMMMJobSettings.load_mm_atom_info(bad_charge, num_atoms=1)
 
         out_of_range = os.path.join(tmpdir, "oor.dat")
-        with open(out_of_range, "w") as handle:
+        with open(out_of_range, "w", encoding="utf-8") as handle:
             handle.write("1 CT 0.03\n")
             handle.write("3 OH -0.65\n")
         with pytest.raises(ValueError, match="out-of-range"):
@@ -334,7 +334,7 @@ class TestGaussianQMMMJobSettings:
             )
 
         missing_index = os.path.join(tmpdir, "missing_index.dat")
-        with open(missing_index, "w") as handle:
+        with open(missing_index, "w", encoding="utf-8") as handle:
             handle.write("1 CT 0.03\n")
             handle.write("3 OH -0.65\n")
         with pytest.raises(ValueError, match="missing atom indices"):

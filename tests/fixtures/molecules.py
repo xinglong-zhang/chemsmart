@@ -392,7 +392,7 @@ def single_model_pdb_file(tmpdir):
         "END\n"
     )
     filepath = os.path.join(str(tmpdir), "water.pdb")
-    with open(filepath, "w") as f:
+    with open(filepath, "w", encoding="utf-8") as f:
         f.write(pdb_content)
     return filepath
 
@@ -412,7 +412,7 @@ def multi_model_pdb_file(tmpdir):
         "END\n"
     )
     filepath = os.path.join(str(tmpdir), "multi_model.pdb")
-    with open(filepath, "w") as f:
+    with open(filepath, "w", encoding="utf-8") as f:
         f.write(pdb_content)
     return filepath
 
@@ -428,7 +428,7 @@ def blank_element_pdb_file(tmpdir):
         "END\n"
     )
     filepath = os.path.join(str(tmpdir), "blank_elements.pdb")
-    with open(filepath, "w") as f:
+    with open(filepath, "w", encoding="utf-8") as f:
         f.write(pdb_content)
     return filepath
 
@@ -437,7 +437,7 @@ def blank_element_pdb_file(tmpdir):
 def empty_pdb_file(tmpdir):
     """PDB file with no ATOM/HETATM records."""
     filepath = os.path.join(str(tmpdir), "empty.pdb")
-    with open(filepath, "w") as f:
+    with open(filepath, "w", encoding="utf-8") as f:
         f.write("REMARK  This PDB has no atoms.\nEND\n")
     return filepath
 
@@ -451,7 +451,7 @@ def water_pdb_file(structure_test_directory):
 @pytest.fixture()
 def water_pdb_file_content(water_pdb_file):
     """Returns the content of the water.sdf file as a string."""
-    with open(water_pdb_file, "r") as f:
+    with open(water_pdb_file, "r", encoding="utf-8") as f:
         content = f.read()
     return content
 

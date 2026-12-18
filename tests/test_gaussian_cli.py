@@ -2527,13 +2527,13 @@ class TestGaussianQMMMCLI:
         gaussian_jobrunner_no_scratch,
     ):
         mm_info = os.path.join(tmpdir, "mm_atoms.dat")
-        with open(mm_info, "w") as handle:
+        with open(mm_info, "w", encoding="utf-8") as handle:
             handle.write("1 C 0.0\n")
             handle.write("2 H 0.0\n")
             handle.write("3 H 0.0\n")
             handle.write("4 H 0.0\n")
         params = os.path.join(tmpdir, "mm_params.dat")
-        with open(params, "w") as handle:
+        with open(params, "w", encoding="utf-8") as handle:
             handle.write("NonBon 3 1 0 0 0.0 0.0 0.5 0.0 0.0 0.0\n")
 
         mock_job = MagicMock(name="mock_job")
@@ -3333,8 +3333,10 @@ def test_fragment_reports_empty_structure_selection(fragment_cli_obj):
 def test_fragment_reports_invalid_input_charge_line(
     fragment_cli_obj, fragment_input
 ):
-    text = fragment_input.read_text()
-    fragment_input.write_text(text.replace("0 1 0 2 0 -2", "0 1 0 2"))
+    text = fragment_input.read_text(encoding="utf-8")
+    fragment_input.write_text(
+        text.replace("0 1 0 2 0 -2", "0 1 0 2"), encoding="utf-8"
+    )
     result = CliRunner().invoke(fragment, ["-j", "sp"], obj=fragment_cli_obj)
     assert result.exit_code == 1
     assert "Incomplete fragment charge/multiplicity line" in result.output
@@ -3359,10 +3361,12 @@ def test_fragment_requires_options_for_unlabelled_input(
     fragment_cli_obj, fragment_input
 ):
     """An ordinary .com file supplies no fragment charges or IDs."""
-    text = fragment_input.read_text().replace("0 1 0 2 0 -2", "0 1")
+    text = fragment_input.read_text(encoding="utf-8").replace(
+        "0 1 0 2 0 -2", "0 1"
+    )
     for label in ("(Fragment=1)", "(Fragment=2)"):
         text = text.replace(label, "")
-    fragment_input.write_text(text)
+    fragment_input.write_text(text, encoding="utf-8")
     result = CliRunner().invoke(fragment, ["-j", "sp"], obj=fragment_cli_obj)
     assert result.exit_code == 1
     assert "Got 0 IDs for a structure with 2 atoms" in result.output
@@ -3379,7 +3383,8 @@ def test_fragment_submission_reports_invalid_structure_index(
     xyz = tmp_path / "fragments.xyz"
     xyz.write_text(
         "2\nFrame 1\nH 0 0 0\nH 0 0 2\n"
-        "3\nFrame 2\nH 0 0 0\nH 0 0 2\nH 0 0 4\n"
+        "3\nFrame 2\nH 0 0 0\nH 0 0 2\nH 0 0 4\n",
+        encoding="utf-8",
     )
     result = submit_for_test(
         server_yaml_file,
@@ -3421,12 +3426,14 @@ def test_fragment_submission_reuses_linked_modred_input(
 ):
     monkeypatch.chdir(tmp_path)
     fragment_input.write_text(
-        fragment_input.read_text() + "--Link1--\n%chk=fragments.chk\n"
+        fragment_input.read_text(encoding="utf-8")
+        + "--Link1--\n%chk=fragments.chk\n"
         "# stable=opt umn15/def2svp geom=check guess=read\n\n"
         "Stability check\n\n0 1\n\n"
         "--Link1--\n%chk=fragments.chk\n"
         "# opt=modredundant umn15/def2svp geom=check guess=read\n\n"
-        "Constrained optimization\n\n0 1\n\nB 1 2 F\n\n"
+        "Constrained optimization\n\n0 1\n\nB 1 2 F\n\n",
+        encoding="utf-8",
     )
     result = submit_for_test(
         server_yaml_file,
@@ -3487,9 +3494,10 @@ def test_sub_preserves_fragment_options_and_label(
 ):
     monkeypatch.chdir(tmp_path)
     fragment_input.write_text(
-        fragment_input.read_text().replace(
+        fragment_input.read_text(encoding="utf-8").replace(
             "H(Fragment=2) 0.0", "H(Fragment=2) -1 0.0"
-        )
+        ),
+        encoding="utf-8",
     )
     result = submit_for_test(
         server_yaml_file,
@@ -3531,12 +3539,15 @@ def test_fragment_irc_submission_uses_distinct_directional_scripts(
     mocker,
 ):
     monkeypatch.chdir(tmp_path)
-    defaults = Path(gaussian_yaml_settings_defaults).read_text()
+    defaults = Path(gaussian_yaml_settings_defaults).read_text(
+        encoding="utf-8"
+    )
     (tmp_path / "defaults.yaml").write_text(
-        defaults + "\nstepsize: 12\nflat_irc: true\n"
+        defaults + "\nstepsize: 12\nflat_irc: true\n", encoding="utf-8"
     )
     (tmp_path / "project.yaml").write_text(
-        Path(gaussian_yaml_settings_gas_solv).read_text()
+        Path(gaussian_yaml_settings_gas_solv).read_text(encoding="utf-8"),
+        encoding="utf-8",
     )
     for direction, options in (
         ("forward", ["--stepsize", "20", "--no-flat-irc"]),
@@ -3610,7 +3621,8 @@ def test_fragment_submission_replays_one_structure_per_script(
             f"10\nFrame {frame}\n"
             + "".join(f"H 0 0 {atom * separation}\n" for atom in range(10))
             for frame, separation in enumerate((2, 3), start=1)
-        )
+        ),
+        encoding="utf-8",
     )
     result = submit_for_test(
         server_yaml_file,

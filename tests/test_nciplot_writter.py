@@ -60,7 +60,7 @@ class TestNCIPLOTInputWriter:
         # if no job label, then base filename is used
         nci_file = os.path.join(tmpdir, "single_molecule.nci")
         assert os.path.exists(nci_file)
-        lines = open(nci_file, "r").readlines()
+        lines = open(nci_file, "r", encoding="utf-8").readlines()
         assert lines[0] == "1\n"
         assert lines[1] == "single_molecule.xyz\n"
         assert lines[2] == "RTHRES 10.0\n"
@@ -140,7 +140,7 @@ class TestNCIPLOTInputWriter:
         # NCIJobSettings.label is not used
         nci_file = os.path.join(tmpdir, "nci_two_files.nci")
         assert os.path.exists(nci_file)
-        lines = open(nci_file, "r").readlines()
+        lines = open(nci_file, "r", encoding="utf-8").readlines()
         assert lines[0] == "2\n"
         assert lines[1] == "single_molecule.xyz\n"
         assert lines[2] == "single_molecule2.xyz\n"
@@ -217,7 +217,7 @@ class TestNCIPLOTInputWriter:
         assert os.path.exists(nci_file)
 
         # Check that the filename is written correctly
-        with open(nci_file, "r") as f:
+        with open(nci_file, "r", encoding="utf-8") as f:
             lines = f.readlines()
         assert lines[0] == "1\n"
         assert lines[1] == "test_molecule.xyz\n"
@@ -285,7 +285,7 @@ class TestNCIPLOTPathHandling:
 
         # Check that the filename written is
         # just the basename, not the full path
-        with open(nci_file, "r") as f:
+        with open(nci_file, "r", encoding="utf-8") as f:
             lines = f.readlines()
         assert lines[0] == "1\n"
         assert lines[1] == "test_molecule.xyz\n"  # Should be basename only
@@ -311,7 +311,7 @@ class TestNCIPLOTPathHandling:
 
         # Create a minimal fake log file (won't
         # actually be converted in this test)
-        with open(source_log_file, "w") as f:
+        with open(source_log_file, "w", encoding="utf-8") as f:
             f.write("Fake log file content\n")
 
         # Change to work directory
@@ -324,7 +324,7 @@ class TestNCIPLOTPathHandling:
         converted_xyz = os.path.join(
             source_dir, "test_calculation_promolecular.xyz"
         )
-        with open(converted_xyz, "w") as f:
+        with open(converted_xyz, "w", encoding="utf-8") as f:
             f.write("1\nConverted XYZ\nC 0.0 0.0 0.0\n")
 
         # Create job with full path to .log file
@@ -359,7 +359,7 @@ class TestNCIPLOTPathHandling:
         )
         assert os.path.exists(nci_file)
 
-        with open(nci_file, "r") as f:
+        with open(nci_file, "r", encoding="utf-8") as f:
             lines = f.readlines()
         assert lines[0] == "1\n"
         # Should be basename with _promolecular suffix

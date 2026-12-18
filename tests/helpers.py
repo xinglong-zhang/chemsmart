@@ -1304,7 +1304,7 @@ def write_program_signature_file(path: Path, program: str):
         "orca": "* O   R   C   A *\n",
         "unknown": "Some random text\n",
     }
-    path.write_text(signatures[program])
+    path.write_text(signatures[program], encoding="utf-8")
 
 
 def build_pka_outputs(tmp_path: Path, program: str):
@@ -1406,22 +1406,28 @@ def write_test_backend_project(tmp_path, backend):
         "  basis: def2-SVP\n"
         "  freq: false\n"
         "  solvent_model: smd\n"
-        "  solvent_id: water\n"
+        "  solvent_id: water\n",
+        encoding="utf-8",
     )
     return config_root
 
 
 def build_pka_batch_table(tmp_path):
     acid1 = tmp_path / "acid1.xyz"
-    acid1.write_text("2\nacid1\nC 0.0 0.0 0.0\nH 0.0 0.0 1.0\n")
+    acid1.write_text(
+        "2\nacid1\nC 0.0 0.0 0.0\nH 0.0 0.0 1.0\n", encoding="utf-8"
+    )
     acid2 = tmp_path / "acid2.xyz"
-    acid2.write_text("2\nacid2\nN 0.0 0.0 0.0\nH 0.0 0.0 1.0\n")
+    acid2.write_text(
+        "2\nacid2\nN 0.0 0.0 0.0\nH 0.0 0.0 1.0\n", encoding="utf-8"
+    )
 
     table = tmp_path / "pka_scale.csv"
     table.write_text(
         "filepath,proton_index,charge,multiplicity\n"
         f"{acid1},2,0,1\n"
-        f"{acid2},2,1,2\n"
+        f"{acid2},2,1,2\n",
+        encoding="utf-8",
     )
     return table
 
@@ -1641,7 +1647,7 @@ def cxsmiles_core(cxsmiles):
 def read_stripped_text(filepath):
     """Return the contents of ``filepath`` with surrounding whitespace
     stripped (e.g. an expected-output reference file)."""
-    with open(filepath, "r") as f:
+    with open(filepath, "r", encoding="utf-8") as f:
         return f.read().strip()
 
 
@@ -2001,7 +2007,9 @@ def submit_for_test(server_yaml_file, *args):
 
 def run_generated_script_command(run_script):
     """Run the command of a generated run script, as a compute node would."""
-    match = re.search(r"run\((\[.*\])\)", Path(run_script).read_text())
+    match = re.search(
+        r"run\((\[.*\])\)", Path(run_script).read_text(encoding="utf-8")
+    )
     return CliRunner().invoke(run, ast.literal_eval(match.group(1)))
 
 
@@ -2036,7 +2044,7 @@ def rdkit_bond_orders(rdkit_mol):
 
 def assert_uses_submitting_python(submit_script):
     """The node must find the Python that has chemsmart installed."""
-    text = Path(submit_script).read_text()
+    text = Path(submit_script).read_text(encoding="utf-8")
     # The folder is quoted, as the script is run by a shell.
     python_dir = quote_path(os.path.dirname(sys.executable))
     assert f"export PATH={python_dir}:" in text
@@ -2054,7 +2062,7 @@ def capture_grouper_thermo_parameters(directory, *cutoff_args):
 def read_grouper_structures(folder):
     """Return the text of each group's xyz file under ``folder``, by name."""
     return {
-        path.name: path.read_text()
+        path.name: path.read_text(encoding="utf-8")
         for path in Path(folder).rglob("*_group_*.xyz")
     }
 
@@ -2069,7 +2077,7 @@ def run_sterimol_to_json(tmp_path, *args):
     output = tmp_path / "report.json"
     result = invoke_sterimol(*args, "--output", output)
     assert result.exit_code == 0, result.output
-    return json.loads(output.read_text())
+    return json.loads(output.read_text(encoding="utf-8"))
 
 
 def assert_sterimol_matches(report, reference):
@@ -2093,7 +2101,7 @@ def write_xyz_file(path, symbols, frames):
             f"{symbol} {x:.6f} {y:.6f} {z:.6f}"
             for symbol, (x, y, z) in zip(symbols, positions)
         ]
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return str(path)
 
 
@@ -2308,7 +2316,7 @@ def write_orca_hessian_file(path, matrix):
                 + " ".join(f"{matrix[row, col]:.12E}" for col in columns)
             )
     lines.append("$end")
-    path.write_text("\n".join(lines))
+    path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def make_orca_mecp_settings(**kwargs):

@@ -12,7 +12,9 @@ from tests.helpers import make_dummy_file, make_mixin_instance
 ## fixtures for mixins
 @pytest.fixture()
 def temp_text_file():
-    with tempfile.NamedTemporaryFile("w+", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(
+        "w+", delete=False, encoding="utf-8"
+    ) as tmp:
         tmp.write("Line1\nLine2\n")
         tmp_name = tmp.name
     yield tmp_name
@@ -42,9 +44,9 @@ def temp_folder_with_files():
     with tempfile.TemporaryDirectory() as tmpdir:
         file1 = os.path.join(tmpdir, "test1.txt")
         file2 = os.path.join(tmpdir, "test2.log")
-        with open(file1, "w") as f:
+        with open(file1, "w", encoding="utf-8") as f:
             f.write("Test file 1")
-        with open(file2, "w") as f:
+        with open(file2, "w", encoding="utf-8") as f:
             f.write("Test file 2")
         yield tmpdir, file1, file2
 

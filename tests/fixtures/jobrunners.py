@@ -192,7 +192,7 @@ def make_gaussian_com_file(tmp_path):
             "",
         ]
         path = tmp_path / filename
-        path.write_text("\n".join(lines))
+        path.write_text("\n".join(lines), encoding="utf-8")
         return str(path)
 
     return _make
