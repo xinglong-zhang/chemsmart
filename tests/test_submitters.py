@@ -164,7 +164,7 @@ class TestSubmitterWrite:
             content = f.read()
         assert content.startswith("#!/bin/bash")
         assert "#PBS -o mylabel.pbsout" in content
-        assert "cd $PBS_O_WORKDIR" in content
+        assert 'cd "$PBS_O_WORKDIR"' in content
         assert "./chemsmart_run_gaussian_mylabel.py &" in content
 
 
@@ -301,7 +301,7 @@ class TestPBSSubmitter:
         submitter = PBSSubmitter(job=job, server=pbs_test_server)
         buf = StringIO()
         submitter._write_change_to_job_directory(buf)
-        assert buf.getvalue() == "cd $PBS_O_WORKDIR\n\n"
+        assert buf.getvalue() == 'cd "$PBS_O_WORKDIR"\n\n'
 
 
 class TestSLURMSubmitter:
@@ -341,7 +341,7 @@ class TestSLURMSubmitter:
         submitter = SLURMSubmitter(job=job, server=slurm_test_server)
         buf = StringIO()
         submitter._write_change_to_job_directory(buf)
-        assert buf.getvalue() == "cd $SLURM_SUBMIT_DIR\n\n"
+        assert buf.getvalue() == 'cd "$SLURM_SUBMIT_DIR"\n\n'
 
 
 class TestSLFSubmitterBug:
@@ -356,7 +356,7 @@ class TestSLFSubmitterBug:
         submitter = SLFSubmitter(job=job, server=server)
         buf = StringIO()
         submitter._write_change_to_job_directory(buf)
-        assert buf.getvalue() == "cd $LS_SUBCWD\n\n"
+        assert buf.getvalue() == 'cd "$LS_SUBCWD"\n\n'
 
     def test_scheduler_options_crashes_on_missing_num_nodes(self):
         server = Server(
@@ -390,7 +390,7 @@ class TestFUGAKUSubmitterBug:
         submitter = FUGAKUSubmitter(job=job, server=server)
         buf = StringIO()
         submitter._write_change_to_job_directory(buf)
-        assert buf.getvalue() == "cd $PJM_O_WORKDIR\n\n"
+        assert buf.getvalue() == 'cd "$PJM_O_WORKDIR"\n\n'
 
     def test_scheduler_options_crashes_on_missing_project_attr(self):
         server = Server(
@@ -808,7 +808,7 @@ class TestWriteArrayJobFull:
         with open("chemsmart_sub_array_gaussian_mylabel.sh") as f:
             content = f.read()
         assert content.startswith("#!/bin/bash")
-        assert "cd $PBS_O_WORKDIR" in content
+        assert 'cd "$PBS_O_WORKDIR"' in content
         assert "chemsmart_run_array_gaussian_mylabel_${TASK_ID}.py" in content
 
     def test_array_cli_args_length_mismatch_falls_back_shared(
