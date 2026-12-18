@@ -1432,6 +1432,96 @@ def build_pka_batch_table(tmp_path):
     return table
 
 
+def _record_array_submission(
+    captured, jobs, test, cli_args, batch_label, array_concurrency
+):
+    captured["submissions"].append(
+        {
+            "jobs": list(jobs),
+            "test": test,
+            "cli_args": cli_args,
+            "batch_label": batch_label,
+            "array_concurrency": array_concurrency,
+        }
+    )
+
+
+def attach_fake_array_server(monkeypatch, tmp_path, captured=None):
+    """Patch ``Server.from_servername`` with a fake ``dummy`` server whose
+    ``submit_array_job`` and ``submit`` record a dict per call in
+    ``captured["submissions"]`` (``jobs``, ``test``, ``cli_args``,
+    ``batch_label``, ``array_concurrency``). Changes into ``tmp_path``.
+    Returns ``(fake_server, captured)``."""
+    from chemsmart.settings.server import Server
+
+    monkeypatch.chdir(tmp_path)
+    if captured is None:
+        captured = {}
+    captured["submissions"] = []
+    fake_server = Server(name="dummy")
+
+    def _fake_submit_array(
+        jobs,
+        array_concurrency=None,
+        test=False,
+        cli_args=None,
+        batch_label=None,
+        **kw,
+    ):
+        _record_array_submission(
+            captured, jobs, test, cli_args, batch_label, array_concurrency
+        )
+
+    def _fake_submit(job, test=False, cli_args=None, **kw):
+        _record_array_submission(captured, [job], test, cli_args, None, None)
+
+    fake_server.submit_array_job = _fake_submit_array
+    fake_server.submit = _fake_submit
+    monkeypatch.setattr(
+        "chemsmart.settings.server.Server.from_servername",
+        lambda _name: fake_server,
+    )
+    return fake_server, captured
+
+
+def submitted_jobs(captured):
+    """Return job objects recorded by fake submit handlers."""
+    jobs = []
+    for entry in captured["submissions"]:
+        if isinstance(entry, dict):
+            jobs.extend(entry["jobs"])
+        else:
+            jobs.append(entry[0])
+    return jobs
+
+
+def submitted_pka_child_jobs(captured):
+    """Unwrap a submitted pKa batch container into its child jobs."""
+    from chemsmart.jobs.batch import BatchJob
+
+    if not captured["submissions"]:
+        return []
+    first = captured["submissions"][0]
+    if isinstance(first, dict):
+        return list(first["jobs"])
+    job = first[0]
+    if isinstance(job, BatchJob):
+        return list(job.jobs)
+    if isinstance(job, list):
+        return job
+    return [job]
+
+
+def submitted_cli_args(captured):
+    """Return cli_args from the first captured array/single submission."""
+    if not captured["submissions"]:
+        return None
+    first = captured["submissions"][0]
+    if isinstance(first, dict):
+        return first["cli_args"]
+    return first[2]
+
+
 def build_pka_shared(**overrides):
     """Minimal 'pka_shared' dict matching the keys the `pka` group builds."""
     shared = dict(

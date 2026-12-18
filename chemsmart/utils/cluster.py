@@ -20,6 +20,21 @@ import subprocess
 import requests
 
 
+def normalize_scheduler_job_label(name: str) -> str:
+    """Map scheduler-visible names to chemsmart container labels.
+
+    Array batches appear under several scheduler names: submit scripts use
+    ``array_<label>``, SLURM ``--job-name`` uses ``<label>_array``, and
+    ``BatchJob.label`` is the bare ``<label>``. Duplicate-submit checks
+    compare against the bare label.
+    """
+    if name.startswith("array_"):
+        name = name[len("array_") :]
+    if name.endswith("_array"):
+        name = name[: -len("_array")]
+    return name
+
+
 class ClusterHelper:
     """
     Helper for querying running jobs on HPC schedulers.

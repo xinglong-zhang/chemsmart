@@ -1,7 +1,7 @@
 import os
 from filecmp import cmp
 from pathlib import Path
-from unittest.mock import MagicMock, PropertyMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -229,9 +229,8 @@ class TestGaussianQRCJobs:
         incomplete_job = MagicMock()
         incomplete_job.is_complete.return_value = False
         with patch.object(
-            type(job),
-            "both_qrc_jobs",
-            new_callable=PropertyMock,
+            job,
+            "get_array_child_jobs",
             return_value=[complete_job, incomplete_job],
         ):
             assert job.is_complete() is False
@@ -249,7 +248,7 @@ class TestGaussianQRCJobs:
         with patch(
             "chemsmart.jobs.gaussian.qrc.GaussianGeneralJob"
         ) as mock_general_job:
-            job._prepare_both_qrc_jobs()
+            job.get_array_child_jobs()
 
         labels = [
             call.kwargs["label"] for call in mock_general_job.call_args_list
@@ -709,6 +708,100 @@ class TestGaussianTrajJobs:
         create_kwargs = mock_create.call_args.kwargs
         assert create_kwargs["num_procs"] == 4
         assert create_kwargs["representative_strategy"] == "top3"
+
+    def test_traj_num_structures_to_run_selects_stable_end_slice(
+        self,
+        tmpdir,
+        gaussian_yaml_settings_gas_solv_project_name,
+        gaussian_jobrunner_no_scratch,
+    ):
+        """Array submit uses stable last-N labels via ``get_array_child_jobs``."""
+
+        gaussian_jobrunner_no_scratch.scratch_dir = tmpdir
+        project_settings = GaussianProjectSettings.from_project(
+            gaussian_yaml_settings_gas_solv_project_name
+        )
+        settings = project_settings.opt_settings()
+        settings.charge = 0
+        settings.multiplicity = 1
+
+        molecules = []
+        for index in range(5):
+            mol = Molecule(
+                symbols=["C"],
+                positions=[[float(index), 0.0, 0.0]],
+                charge=0,
+                multiplicity=1,
+            )
+            mol.energy = float(index)
+            molecules.append(mol)
+
+        job = GaussianTrajJob(
+            molecules=molecules,
+            settings=settings,
+            label="traj_ns",
+            jobrunner=gaussian_jobrunner_no_scratch,
+            proportion_structures_to_use=1.0,
+            num_structures_to_run=3,
+        )
+
+        assert [j.label for j in job.get_array_child_jobs()] == [
+            "traj_ns_c3",
+            "traj_ns_c4",
+            "traj_ns_c5",
+        ]
+
+    def test_traj_selected_jobs_stable_when_middle_already_complete(
+        self,
+        tmpdir,
+        gaussian_yaml_settings_gas_solv_project_name,
+        gaussian_jobrunner_no_scratch,
+        mocker,
+    ):
+        """Completed frames in the end slice must not shift array indices."""
+
+        gaussian_jobrunner_no_scratch.scratch_dir = tmpdir
+        project_settings = GaussianProjectSettings.from_project(
+            gaussian_yaml_settings_gas_solv_project_name
+        )
+        settings = project_settings.opt_settings()
+        settings.charge = 0
+        settings.multiplicity = 1
+
+        molecules = []
+        for index in range(5):
+            mol = Molecule(
+                symbols=["C"],
+                positions=[[float(index), 0.0, 0.0]],
+                charge=0,
+                multiplicity=1,
+            )
+            mol.energy = float(index)
+            molecules.append(mol)
+
+        job = GaussianTrajJob(
+            molecules=molecules,
+            settings=settings,
+            label="traj_stable",
+            jobrunner=gaussian_jobrunner_no_scratch,
+            proportion_structures_to_use=1.0,
+            num_structures_to_run=3,
+        )
+
+        prepared = job.all_structures_run_jobs
+        # Simulate c4 already complete; incomplete filter would drop it.
+        mocker.patch.object(prepared[3], "is_complete", return_value=True)
+        for index, child in enumerate(prepared):
+            if index != 3:
+                mocker.patch.object(child, "is_complete", return_value=False)
+        mocker.patch.object(job, "_prepare_all_jobs", return_value=prepared)
+
+        selected = job.get_array_child_jobs()
+        assert [j.label for j in selected] == [
+            "traj_stable_c3",
+            "traj_stable_c4",
+            "traj_stable_c5",
+        ]
 
 
 class TestGaussianJobConstruction:
@@ -1879,56 +1972,6 @@ class TestGaussianCrestJobProperties:
             "crest_test_c4",
         ]
 
-    def test_incomplete_conformers_jobs_filters_by_is_complete(
-        self, ethanol_conformers, gaussian_settings
-    ):
-        job = self._job(ethanol_conformers, gaussian_settings)
-        statuses = [True, False, True, False]
-        fake_jobs = []
-        for status in statuses:
-            fake_job = MagicMock()
-            fake_job.is_complete.return_value = status
-            fake_jobs.append(fake_job)
-
-        with patch.object(
-            GaussianCrestJob,
-            "all_conformers_jobs",
-            new_callable=lambda: property(lambda self: fake_jobs),
-        ):
-            incomplete = job.incomplete_conformers_jobs
-        assert incomplete == [fake_jobs[1], fake_jobs[3]]
-
-    def test_last_run_job_index_returns_first_incomplete(
-        self, ethanol_conformers, gaussian_settings
-    ):
-        job = self._job(ethanol_conformers, gaussian_settings)
-        statuses = [True, True, False, False]
-        fake_jobs = []
-        for status in statuses:
-            fake_job = MagicMock()
-            fake_job.is_complete.return_value = status
-            fake_jobs.append(fake_job)
-
-        with patch.object(
-            GaussianCrestJob,
-            "all_conformers_jobs",
-            new_callable=lambda: property(lambda self: fake_jobs),
-        ):
-            assert job.last_run_job_index == 2
-
-    def test_last_run_job_index_is_total_count_when_all_complete(
-        self, ethanol_conformers, gaussian_settings
-    ):
-        job = self._job(ethanol_conformers, gaussian_settings)
-        fake_jobs = [MagicMock(is_complete=lambda: True) for _ in range(4)]
-
-        with patch.object(
-            GaussianCrestJob,
-            "all_conformers_jobs",
-            new_callable=lambda: property(lambda self: fake_jobs),
-        ):
-            assert job.last_run_job_index == 4
-
 
 class TestGaussianCrestJobRunAndCompletion:
     def test_run_all_jobs_only_runs_up_to_num_confs_to_opt(
@@ -2355,21 +2398,6 @@ class TestGaussianTrajJobCompletion:
             new_callable=lambda: property(lambda self: fake_jobs),
         ):
             assert job.is_complete() is False
-
-    def test_last_run_job_index_returns_first_incomplete(
-        self, ethanol_traj_molecules, gaussian_settings
-    ):
-        job = self._job(ethanol_traj_molecules, gaussian_settings)
-        fake_jobs = [
-            MagicMock(is_complete=lambda: True),
-            MagicMock(is_complete=lambda: False),
-        ]
-        with patch.object(
-            GaussianTrajJob,
-            "all_structures_run_jobs",
-            new_callable=lambda: property(lambda self: fake_jobs),
-        ):
-            assert job.last_run_job_index == 1
 
     def test_incomplete_structure_run_jobs_filters(
         self, ethanol_traj_molecules, gaussian_settings

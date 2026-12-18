@@ -37,7 +37,7 @@ class TestProcessPipeline:
         """Scheduler-style batch payloads that are not Job lists stay blocked."""
         ctx = run_ctx
         with pytest.raises(
-            ValueError, match="Batch job submission is not supported"
+            ValueError, match="Expected a list of Job instances"
         ):
             process_pipeline.__wrapped__(ctx, ["not-a-job", "also-not-a-job"])
 

@@ -1660,7 +1660,7 @@ class TestORCAQRCJobDisplacedMolecules:
 
 
 class TestORCAQRCJobBothJobs:
-    def test_prepare_both_qrc_jobs_creates_forward_and_reverse(
+    def test_array_child_jobs_creates_forward_and_reverse(
         self, mock_molecule, orca_qrc_settings, mock_jobrunner
     ):
         job = ORCAQRCJob(
@@ -1675,7 +1675,7 @@ class TestORCAQRCJobBothJobs:
             reverse_job = MagicMock()
             mock_general.side_effect = [forward_job, reverse_job]
 
-            jobs = job._prepare_both_qrc_jobs()
+            jobs = job.get_array_child_jobs()
 
         assert jobs == [forward_job, reverse_job]
         assert mock_general.call_count == 2
@@ -1726,7 +1726,7 @@ class TestORCAQRCJobBothJobs:
         job1.is_complete.return_value = True
         job2 = MagicMock()
         job2.is_complete.return_value = True
-        job._prepare_both_qrc_jobs = MagicMock(return_value=[job1, job2])
+        job.get_array_child_jobs = MagicMock(return_value=[job1, job2])
 
         assert job.is_complete() is True
 
@@ -1742,6 +1742,6 @@ class TestORCAQRCJobBothJobs:
         job1.is_complete.return_value = True
         job2 = MagicMock()
         job2.is_complete.return_value = False
-        job._prepare_both_qrc_jobs = MagicMock(return_value=[job1, job2])
+        job.get_array_child_jobs = MagicMock(return_value=[job1, job2])
 
         assert job.is_complete() is False
