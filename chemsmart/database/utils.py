@@ -179,6 +179,28 @@ def canonical_json_hash(obj):
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def canonical_custom_basis_hash(custom_basis):
+    """Hash a ``custom_basis`` mapping by its functions and ECPs only.
+
+    The basis set name (``heavy_elements_basis``) and per-element names
+    (``heavy_elements_basis_by_element``) are worked out from the functions,
+    so they must not change a calculation's record ID: a different matching
+    name for the same functions is the same calculation. The functions are
+    hashed in the ``heavy_elements_basis`` slot where earlier databases
+    stored them, so re-assembling an output keeps its record ID. Only the
+    hash uses this layout; the stored metadata is unchanged.
+    """
+    if not custom_basis:
+        return None
+    identity = dict(custom_basis)
+    identity.pop("heavy_elements_basis_by_element", None)
+    if "heavy_elements_basis_functions" in identity:
+        identity["heavy_elements_basis"] = identity.pop(
+            "heavy_elements_basis_functions"
+        )
+    return canonical_json_hash(identity)
+
+
 def compute_trajectory_id(structure_ids):
     """Compute a trajectory ID from an ordered list of structure_id."""
     return hashlib.sha256("|".join(structure_ids).encode("utf-8")).hexdigest()

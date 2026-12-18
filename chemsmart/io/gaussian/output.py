@@ -107,6 +107,93 @@ class Gaussian16Output(GaussianFileMixin):
 
     @property
     def heavy_elements_basis(self):
+        """Basis set name for heavy elements, like the input file's
+        ``heavy_elements_basis``.
+
+        Gaussian prints the heavy elements' basis functions, not the name of
+        the basis set they came from, so the name is worked out by matching
+        :attr:`heavy_elements_basis_functions` (and any ECP in
+        :attr:`heavy_elements_ecp_functions`) against the Basis Set Exchange
+        library.
+
+        Returns the name when all heavy elements use the same basis set,
+        e.g. ``"def2-tzvp"``. When they use different ones, returns one name
+        per element in the order of :attr:`heavy_elements`, e.g.
+        ``"6-311g, 6-31g"`` for ``["Cl", "Br"]``. Returns None when any
+        element is not identified. See
+        :attr:`heavy_elements_basis_by_element`.
+        """
+        names = self.heavy_elements_basis_by_element
+        if not names or any(name is None for name in names.values()):
+            return None
+        unique_names = set(names.values())
+        if len(unique_names) == 1:
+            return next(iter(unique_names))
+        order = [e for e in (self.heavy_elements or []) if e in names]
+        order += [e for e in names if e not in order]
+        return ", ".join(names[element] for element in order)
+
+    @cached_property
+    def heavy_elements_basis_by_element(self):
+        """Identified basis set name for each heavy element; None for an
+        element whose functions and ECP match no Basis Set Exchange entry.
+
+        A name shared by all heavy elements is preferred; otherwise the
+        shortest matching name is chosen per element (e.g. ``def2-tzvp``
+        over ``def2-tzvpd`` when both have identical functions). A name is
+        only used when its ECP, or the lack of one, also matches.
+        """
+        candidates = self.heavy_elements_basis_candidates
+        if not candidates:
+            return None
+        from chemsmart.io.gaussian import BSEMetadata
+
+        metadata = BSEMetadata()
+        ecps = self.heavy_elements_ecp_functions or {}
+        matches = {
+            element: {
+                name
+                for name in names
+                if metadata.basis_ecp_matches(element, name, ecps.get(element))
+            }
+            for element, names in candidates.items()
+        }
+        common = set.intersection(*matches.values())
+        if common:
+            name = min(common, key=lambda value: (len(value), value))
+            return dict.fromkeys(matches, name)
+        return {
+            element: (
+                min(names, key=lambda value: (len(value), value))
+                if names
+                else None
+            )
+            for element, names in matches.items()
+        }
+
+    @cached_property
+    def heavy_elements_basis_candidates(self):
+        """
+        Basis Set Exchange basis set names (lowercase) whose orbital
+        functions are identical to :attr:`heavy_elements_basis_functions`,
+        keyed by element symbol, e.g. {'Ag': ['def2-tzvp', 'def2-tzvpd']}.
+        ECPs are not compared here. Returns None when the basis functions
+        are unavailable. The first lookup for an element scans the library
+        (about 1-6 s); results are cached for the session.
+        """
+        functions = self.heavy_elements_basis_functions
+        if not functions:
+            return None
+        from chemsmart.io.gaussian import BSEMetadata
+
+        bse_metadata = BSEMetadata()
+        return {
+            element: bse_metadata.basis_names_matching(element, shells)
+            for element, shells in functions.items()
+        }
+
+    @property
+    def heavy_elements_basis_functions(self):
         """
         Structured basis functions specification for heavy elements.
         When the route string starts with #p, Gaussian prints the orbital
@@ -124,7 +211,7 @@ class Gaussian16Output(GaussianFileMixin):
 
         Returns None when the information is unavailable.
         """
-        return self._genecp_info["heavy_elements_basis"]
+        return self._genecp_info["heavy_elements_basis_functions"]
 
     @property
     def heavy_elements_ecp_functions(self):
@@ -170,7 +257,7 @@ class Gaussian16Output(GaussianFileMixin):
             "light_elements": None,
             "light_elements_basis": None,
             "heavy_elements": None,
-            "heavy_elements_basis": None,
+            "heavy_elements_basis_functions": None,
             "heavy_elements_ecp_functions": None,
         }
         if self.gen_genecp is None:
@@ -252,7 +339,7 @@ class Gaussian16Output(GaussianFileMixin):
             result["heavy_elements"] = p.sorted_periodic_table_list(
                 list(heavy_basis_by_element.keys())
             )
-            result["heavy_elements_basis"] = heavy_basis_by_element
+            result["heavy_elements_basis_functions"] = heavy_basis_by_element
         ecp = self._parse_pseudopotential_section()
         if ecp:
             result["heavy_elements_ecp_functions"] = ecp
@@ -265,8 +352,9 @@ class Gaussian16Output(GaussianFileMixin):
         Parse lines of an explicitly printed Gaussian basis block into a
         list of shell dictionaries.
         Each dict has the keys:
-            shell – angular-momentum letter ('S', 'P', 'D', 'F', 'H')
-            primitives – list of (exponent, coefficient) float tuples
+            shell – angular-momentum label ('S', 'SP', 'P', 'D', 'F', ...)
+            primitives – list of (exponent, coefficient) float tuples, or
+                (exponent, S coefficient, P coefficient) for an SP shell
         """
         shell_header = re.compile(basis_shell_header_pattern)
         primitive_line = re.compile(basis_primitive_line_pattern)
@@ -281,9 +369,14 @@ class Gaussian16Output(GaussianFileMixin):
                     shells.append(current_shell)
                 current_shell = {"shell": m_shell.group(1), "primitives": []}
             elif m_prim and current_shell is not None:
-                exp = float(m_prim.group(1).upper().replace("D", "E"))
-                coef = float(m_prim.group(2).upper().replace("D", "E"))
-                current_shell["primitives"].append((exp, coef))
+                # (exponent, coefficient), or (exponent, S coefficient,
+                # P coefficient) for an SP shell
+                primitive = tuple(
+                    float(value.upper().replace("D", "E"))
+                    for value in m_prim.groups()
+                    if value is not None
+                )
+                current_shell["primitives"].append(primitive)
         if current_shell is not None:
             shells.append(current_shell)
         return shells

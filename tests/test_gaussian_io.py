@@ -1,3 +1,4 @@
+import copy
 import os.path
 
 import numpy as np
@@ -5,6 +6,7 @@ import pytest
 from ase import units
 from ase.symbols import Symbols
 
+from chemsmart.io.gaussian import BSEMetadata
 from chemsmart.io.gaussian.cube import CubeFileOperator, GaussianCubeFile
 from chemsmart.io.gaussian.input import Gaussian16Input, Gaussian16QMMMInput
 from chemsmart.io.gaussian.output import (
@@ -2479,7 +2481,14 @@ class TestGaussian16Output:
         assert g16.light_elements_basis == "6-31g(d)"
         # Heavy elements has explicit orbital basis
         assert g16.heavy_elements == ["Cl", "Br"]
-        heavy_basis = g16.heavy_elements_basis
+        # Basis name is identified by matching the printed functions
+        # against the Basis Set Exchange library
+        assert g16.heavy_elements_basis_candidates == {
+            "Cl": ["6-311g"],
+            "Br": ["6-311g"],
+        }
+        assert g16.heavy_elements_basis == "6-311g"
+        heavy_basis = g16.heavy_elements_basis_functions
 
         cl_shells = heavy_basis["Cl"]
         assert [shell["shell"] for shell in cl_shells] == [
@@ -2552,7 +2561,14 @@ class TestGaussian16Output:
         # Heavy element (Ag) has explicit orbital basis
         assert g16.heavy_elements == ["Ag"]
 
-        ag_shells = g16.heavy_elements_basis["Ag"]
+        # The name is worked out by matching the printed functions (and
+        # ECP) against Basis Set Exchange. def2-TZVP and def2-TZVPD are
+        # identical for Ag; the shorter name is reported.
+        assert g16.heavy_elements_basis_candidates == {
+            "Ag": ["def2-tzvp", "def2-tzvpd"]
+        }
+        assert g16.heavy_elements_basis == "def2-tzvp"
+        ag_shells = g16.heavy_elements_basis_functions["Ag"]
         assert [s["shell"] for s in ag_shells] == [
             "S",
             "S",
@@ -2607,6 +2623,143 @@ class TestGaussian16Output:
         assert np.isclose(ag_last_exp, 10.21)
         assert np.isclose(ag_last_coef, 73.71926087)
         assert np.isclose(spin_orbit_coef, 0.0)
+
+    def test_read_settings_from_genecp_output_gets_basis_name(
+        self, gaussian_full_genecp_outfile
+    ):
+        """Settings read from an output take ``heavy_elements_basis`` as a
+        basis set name, never the parsed shells: the input writer treats
+        that value as a name (e.g. ``.lower()``)."""
+        settings = Gaussian16Output(
+            filename=gaussian_full_genecp_outfile
+        ).read_settings()
+        assert settings.heavy_elements == ["Ag"]
+        assert settings.heavy_elements_basis == "def2-tzvp"
+
+    @pytest.mark.parametrize(
+        "br_names, expected", [(["6-31g"], "6-311g, 6-31g"), ([], None)]
+    )
+    def test_basis_names_by_element_without_a_common_name(
+        self, gaussian_full_gen_outfile, br_names, expected
+    ):
+        out = Gaussian16Output(gaussian_full_gen_outfile)
+        # Exercise selection after orbital matching, including an unknown
+        # element. These all-electron candidates require no ECP.
+        out.__dict__["heavy_elements_basis_candidates"] = {
+            "Cl": ["6-311g"],
+            "Br": br_names,
+        }
+        assert out.heavy_elements_basis == expected
+        assert out.heavy_elements_basis_by_element == {
+            "Cl": "6-311g",
+            "Br": "6-31g" if br_names else None,
+        }
+
+    def test_per_element_basis_names_require_an_explicit_basis_file(
+        self, gaussian_full_gen_outfile, tmp_path
+    ):
+        out = Gaussian16Output(gaussian_full_gen_outfile)
+        # Exercise the output-to-settings boundary independently of BSE's
+        # name matching, using different per-element identified names.
+        out.__dict__["heavy_elements_basis_by_element"] = {
+            "Cl": "6-311g",
+            "Br": "6-31g",
+        }
+        settings = out.read_settings()
+        # One name per heavy element, in the order of heavy_elements.
+        assert out.heavy_elements == ["Cl", "Br"]
+        assert (
+            out.heavy_elements_basis
+            == settings.heavy_elements_basis
+            == "6-311g, 6-31g"
+        )
+        with pytest.raises(ValueError, match="per heavy element.*gen_genecp"):
+            settings.get_genecp_section(out.molecule)
+
+        basis_file = tmp_path / "mixed_basis.txt"
+        contents = (
+            " ".join(out.light_elements)
+            + " 0\n"
+            + out.light_elements_basis
+            + "\n****\n"
+            + "Cl 0\n6-311g\n****\nBr 0\n6-31g\n****\n"
+        )
+        basis_file.write_text(contents)
+        settings.gen_genecp_file = str(basis_file)
+        section = settings.get_genecp_section(out.molecule)
+        assert section.string == contents
+        assert "6-311g, 6-31g" not in section.string
+        # Reading settings must not change the names or mapping used by
+        # database assembly.
+        assert out.heavy_elements_basis == "6-311g, 6-31g"
+        assert out.heavy_elements_basis_by_element == {
+            "Cl": "6-311g",
+            "Br": "6-31g",
+        }
+
+    def test_heavy_elements_basis_name_round_trip_with_sp_shells(self):
+        # Write a BSE basis with SP shells the way Gaussian prints it under
+        # #p, parse it back and identify its name from the functions.
+        import basis_set_exchange as bse
+
+        g94 = bse.get_basis("6-31G*", elements=["Si"], fmt="gaussian94")
+        block_lines = []
+        for line in g94.splitlines():
+            tokens = line.split()
+            if not tokens or tokens[0] in ("Si", "****") or line[0] == "!":
+                continue
+            if tokens[0].isalpha():
+                block_lines.append(line)
+            else:
+                values = [v.replace("E", "D") for v in tokens]
+                block_lines.append(
+                    f"Exponent= {values[0]} Coefficients= "
+                    + " ".join(values[1:])
+                )
+        shells = Gaussian16Output._parse_explicit_basis_block(block_lines)
+        assert [s["shell"] for s in shells] == ["S", "SP", "SP", "SP", "D"]
+        assert all(len(p) == 3 for p in shells[1]["primitives"])
+
+        names = BSEMetadata().basis_names_matching("Si", shells)
+        assert "6-31g*" in names
+        assert "6-31g" not in names
+
+    def test_custom_ecp_is_not_replaced_by_inferred_basis(
+        self, gaussian_custom_ecp_outfile
+    ):
+        out = Gaussian16Output(gaussian_custom_ecp_outfile)
+        assert out.heavy_elements_ecp_functions["Ag"]["channels"][0]["terms"][
+            0
+        ][2] == (-34.68992012)
+        # The orbital match is still useful information, but it is not a
+        # complete basis/ECP specification that settings can reconstruct.
+        assert "def2-tzvp" in out.heavy_elements_basis_candidates["Ag"]
+        assert out.heavy_elements_basis is None
+        settings = out.read_settings()
+        with pytest.raises(ValueError, match="explicit.*heavy_elements_basis"):
+            settings.get_genecp_section(out.molecule)
+
+    @pytest.mark.parametrize(
+        "mismatch", ["absent", "core", "exponent", "coefficient", "spin_orbit"]
+    )
+    def test_basis_name_requires_the_same_ecp(
+        self, gaussian_full_genecp_outfile, mismatch
+    ):
+        out = Gaussian16Output(gaussian_full_genecp_outfile)
+        ecp = copy.deepcopy(out.heavy_elements_ecp_functions["Ag"])
+        metadata = BSEMetadata()
+        assert metadata.basis_ecp_matches("Ag", "def2-tzvp", ecp)
+        if mismatch == "absent":
+            ecp = None
+        elif mismatch == "core":
+            ecp["n_valence_electrons"] += 1
+        else:
+            term = list(ecp["channels"][0]["terms"][0])
+            term[
+                {"exponent": 1, "coefficient": 2, "spin_orbit": 3}[mismatch]
+            ] += 1
+            ecp["channels"][0]["terms"][0] = tuple(term)
+        assert not metadata.basis_ecp_matches("Ag", "def2-tzvp", ecp)
 
     def test_read_frozen_opt_outputfile(self, gaussian_frozen_opt_outfile):
         assert os.path.exists(gaussian_frozen_opt_outfile)
@@ -4070,6 +4223,7 @@ class TestGaussian16OutputAdditionalCoverage:
         assert g16.gen_genecp == "genecp"
         assert g16.heavy_elements is None
         assert g16.heavy_elements_basis is None
+        assert g16.heavy_elements_basis_functions is None
         assert g16.light_elements is None
         assert g16.light_elements_basis is None
         assert g16.heavy_elements_ecp_functions is None
@@ -4153,8 +4307,8 @@ class TestGaussian16OutputAdditionalCoverage:
         assert set(g16.light_elements) == {"N", "O", "C", "H"}
         assert g16.light_elements_basis == "def2svp"
         assert set(g16.heavy_elements) == {"Br", "Cl"}
-        assert "Cl" in g16.heavy_elements_basis
-        assert "Br" in g16.heavy_elements_basis
+        assert "Cl" in g16.heavy_elements_basis_functions
+        assert "Br" in g16.heavy_elements_basis_functions
 
     def test_genecp_info_centers_line_with_nondigit_token(
         self, write_tmp_file
@@ -5052,6 +5206,7 @@ class TestGaussian16OutputAdditionalCoverage:
         assert g16.gen_genecp is None
         assert g16.heavy_elements is None
         assert g16.heavy_elements_basis is None
+        assert g16.heavy_elements_basis_functions is None
         assert g16.heavy_elements_ecp_functions is None
         assert g16.light_elements is None
         assert g16.light_elements_basis is None
