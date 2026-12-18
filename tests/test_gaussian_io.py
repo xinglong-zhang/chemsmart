@@ -2741,7 +2741,16 @@ class TestGaussian16Output:
             settings.get_genecp_section(out.molecule)
 
     @pytest.mark.parametrize(
-        "mismatch", ["absent", "core", "exponent", "coefficient", "spin_orbit"]
+        "mismatch",
+        [
+            "absent",
+            "core",
+            "exponent",
+            "coefficient",
+            "spin_orbit",
+            "channel_name",
+            "term_count",
+        ],
     )
     def test_basis_name_requires_the_same_ecp(
         self, gaussian_full_genecp_outfile, mismatch
@@ -2754,12 +2763,36 @@ class TestGaussian16Output:
             ecp = None
         elif mismatch == "core":
             ecp["n_valence_electrons"] += 1
+        elif mismatch == "channel_name":
+            ecp["channels"][0]["name"] = "Q AND UP"
+        elif mismatch == "term_count":
+            ecp["channels"][0]["terms"] = ecp["channels"][0]["terms"][1:]
         else:
             term = list(ecp["channels"][0]["terms"][0])
             term[
                 {"exponent": 1, "coefficient": 2, "spin_orbit": 3}[mismatch]
             ] += 1
             ecp["channels"][0]["terms"][0] = tuple(term)
+        assert not metadata.basis_ecp_matches("Ag", "def2-tzvp", ecp)
+
+    def test_basis_name_rejects_ecp_the_writer_cannot_represent(
+        self, gaussian_full_genecp_outfile, monkeypatch
+    ):
+        """A BSE potential that is not a one-column scalar ECP cannot be
+        written back by the Gaussian writer, so it never counts as a match."""
+        out = Gaussian16Output(gaussian_full_genecp_outfile)
+        ecp = out.heavy_elements_ecp_functions["Ag"]
+        metadata = BSEMetadata()
+        get_basis = metadata.bse.get_basis
+
+        def spin_orbit_basis(*args, **kwargs):
+            data = copy.deepcopy(get_basis(*args, **kwargs))
+            for element in data["elements"].values():
+                for potential in element.get("ecp_potentials", []):
+                    potential["ecp_type"] = "spinorbit_ecp"
+            return data
+
+        monkeypatch.setattr(metadata.bse, "get_basis", spin_orbit_basis)
         assert not metadata.basis_ecp_matches("Ag", "def2-tzvp", ecp)
 
     def test_read_frozen_opt_outputfile(self, gaussian_frozen_opt_outfile):
