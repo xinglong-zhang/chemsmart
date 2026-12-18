@@ -1111,7 +1111,7 @@ def test_cli_rejects_equal_multiplicities(
         "chemsmart.jobs.orca.mecp.ORCAMECPJob",
         [
             "-p",
-            "test",
+            "gas_solv",
             "-f",
             single_molecule_xyz_file,
             "mecp",
@@ -1146,7 +1146,7 @@ def test_cli_rejects_nonpositive_multiplicities(
         "chemsmart.jobs.orca.mecp.ORCAMECPJob",
         [
             "-p",
-            "test",
+            "gas_solv",
             "-f",
             single_molecule_xyz_file,
             "-c",
@@ -1172,7 +1172,7 @@ def test_cli_requires_both_multiplicities(
         "chemsmart.jobs.orca.mecp.ORCAMECPJob",
         [
             "-p",
-            "test",
+            "gas_solv",
             "-f",
             single_molecule_xyz_file,
             "-c",
@@ -1194,7 +1194,7 @@ def test_orca_short_a_appends_label(
             orca,
             [
                 "-p",
-                "test",
+                "gas_solv",
                 "-f",
                 single_molecule_xyz_file,
                 "-a",
@@ -1242,7 +1242,7 @@ def test_sub_preserves_mecp_arguments(orca_jobrunner_no_scratch):
                 "--test",
                 "orca",
                 "-p",
-                "test",
+                "gas_solv",
                 "-f",
                 str(xyz),
                 "-a",
@@ -1289,7 +1289,7 @@ def test_cli_numbered_state_options(
         "chemsmart.jobs.orca.mecp.ORCAMECPJob",
         [
             "-p",
-            "test",
+            "gas_solv",
             "-f",
             single_molecule_xyz_file,
             "-c",
@@ -1329,7 +1329,7 @@ def test_mecp_positional_mode(
         "chemsmart.jobs.orca.mecp.ORCAMECPJob",
         [
             "-p",
-            "test",
+            "gas_solv",
             "-f",
             single_molecule_xyz_file,
             "-c",
@@ -1384,7 +1384,7 @@ def test_mecp_shared_workflow_cli(
         "chemsmart.jobs.orca.mecp.ORCAMECPJob",
         [
             "-p",
-            "test",
+            "gas_solv",
             "-f",
             single_molecule_xyz_file,
             "-c",
@@ -1895,7 +1895,7 @@ def test_registered_orca_mecp_command_builds_state_settings(
     monkeypatch.setitem(orca.commands, "mecp", mecp_command)
     args = [
         "-p",
-        "test",
+        "gas_solv",
         "-f",
         single_molecule_xyz_file,
         "-c",

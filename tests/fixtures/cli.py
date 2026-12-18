@@ -64,7 +64,9 @@ def invoke_gaussian_opt_cli(
 
 
 @pytest.fixture()
-def run_jobrunner_and_capture_results(monkeypatch, invoke_gaussian_opt_cli):
+def run_jobrunner_and_capture_results(
+    monkeypatch, invoke_gaussian_opt_cli, current_server_is_local
+):
     """Run ``chemsmart run --fake [options] gaussian ... opt`` with
     ``JobRunner.from_job`` and ``Job.run`` stubbed out, capturing the
     ``server``/``scratch``/``fake`` arguments the CLI builds the runner

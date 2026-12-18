@@ -4072,15 +4072,14 @@ class TestGaussian16OutputAdditionalCoverage:
         assert g16.heavy_elements_basis is None
         assert g16.light_elements is None
         assert g16.light_elements_basis is None
-        assert g16.heavy_elements_ecp is None
+        assert g16.heavy_elements_ecp_functions is None
 
-    def test_genecp_info_empty_symbols_raises_and_is_caught(
-        self, write_tmp_file
-    ):
+    def test_genecp_info_empty_symbols_raises(self, write_tmp_file):
         """gen_genecp is not None but the Symbolic Z-matrix coordinate
         block is empty, so self.symbols raises ValueError (no symbols
-        found), which _genecp_info's try/except catches, bailing out
-        early with the all-None defaults."""
+        found). _genecp_info only catches AttributeError (#544), so the
+        gen/genecp properties raise the same error instead of returning
+        None."""
         outputfile = write_tmp_file(
             "no_symbols.log",
             "\n".join(
@@ -4103,8 +4102,10 @@ class TestGaussian16OutputAdditionalCoverage:
         g16 = Gaussian16Output(filename=outputfile)
         with pytest.raises(ValueError, match="No symbols found"):
             g16.symbols
-        assert g16.heavy_elements is None
-        assert g16.light_elements is None
+        with pytest.raises(ValueError, match="No symbols found"):
+            g16.heavy_elements
+        with pytest.raises(ValueError, match="No symbols found"):
+            g16.light_elements
 
     def test_genecp_info_multi_center_and_blank_line_handling(
         self, write_tmp_file
@@ -5051,7 +5052,7 @@ class TestGaussian16OutputAdditionalCoverage:
         assert g16.gen_genecp is None
         assert g16.heavy_elements is None
         assert g16.heavy_elements_basis is None
-        assert g16.heavy_elements_ecp is None
+        assert g16.heavy_elements_ecp_functions is None
         assert g16.light_elements is None
         assert g16.light_elements_basis is None
 

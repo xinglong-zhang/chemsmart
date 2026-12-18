@@ -152,6 +152,8 @@ class DummyJob:
         self.molecule = molecule if molecule is not None else MagicMock()
         # InputWriter.__init__ reads job.jobrunner; runners never do.
         self.jobrunner = None
+        # Job's default: scratch directories are not grouped by a parent.
+        self.scratch_parent_folder = None
 
     def _path(self, ext):
         return str(Path(self.folder) / f"{self.label}{ext}")

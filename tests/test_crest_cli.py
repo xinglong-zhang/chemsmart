@@ -1,6 +1,7 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from click.testing import CliRunner
 
 from chemsmart.cli.crest.crest import crest
@@ -21,6 +22,7 @@ class TestCRESTHelp:
         assert result.exit_code == 0, result.output
         assert "crest" in result.output
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_crest_help_lists_subcommands(self):
         result = CliRunner().invoke(run, ["crest", "--help"])
         assert result.exit_code == 0, result.output

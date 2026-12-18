@@ -2516,13 +2516,13 @@ class TestOrcaQmmmSubcommand:
         self,
         single_molecule_xyz_file,
     ):
-        """The 'test_qmmm' project's qmmm: section should seed the
+        """The 'test_qmmm_3layer' test project's qmmm: section should seed the
         settings (non-None qmmm_settings() branch)."""
         result, settings = run_orca_and_capture_settings(
             "chemsmart.jobs.orca.qmmm.ORCAQMMMJob",
             [
                 "-p",
-                "test_qmmm",
+                "test_qmmm_3layer",
                 "-f",
                 single_molecule_xyz_file,
                 "-c",
