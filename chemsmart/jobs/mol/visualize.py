@@ -107,6 +107,9 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         new_color_oxygen=None,
         new_color_phosphorus=None,
         new_color_sulfur=None,
+        hybrid_mode="surface",
+        atom_transparency=0.4,
+        bond_transparency=0.8,
         **kwargs,
     ):
         """
@@ -118,6 +121,9 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
             specifications (parsed from CLI).
             colors (Iterable, optional): Sequence
             of colors corresponding to groups.
+            hybrid_mode (str): Surface or transparent ball-and-stick mode.
+            atom_transparency (float): Transparency of background spheres.
+            bond_transparency (float): Transparency of background bonds.
             stick_radius (float, optional): Stick radius for rendering.
             surface_color (str or tuple, optional): Surface color override.
             surface_transparency (float, optional):
@@ -127,8 +133,11 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         """
         super().__init__(**kwargs)
 
+        self.hybrid_mode = hybrid_mode
+        self.atom_transparency = atom_transparency
+        self.bond_transparency = bond_transparency
         if self.label is not None:
-            self.label += "_hybrid_visualization"
+            self.label += f"_{self.hybrid_mode}_hybrid_visualization"
 
         # Normalize to lists
         self.groups = list(groups) if groups is not None else []

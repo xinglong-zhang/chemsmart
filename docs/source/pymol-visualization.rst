@@ -120,13 +120,9 @@ Basic Usage
  Hybrid Visualization
 **********************
 
-Create visualizations with different groups displayed in different styles.
+Use ``-H`` to highlight selected atoms on a molecular surface or against a transparent ball-and-stick background.
 
-.. code:: bash
-
-   chemsmart run [OPTIONS] mol [MOL_OPTIONS] visualize --hybrid [SUBCMD_OPTIONS]
-
-Hybrid Options
+Shared Options
 ==============
 
 .. list-table::
@@ -138,14 +134,28 @@ Hybrid Options
       -  Description
 
    -  -  ``-H, --hybrid``
-      -  bool
-      -  Enable hybrid visualization mode
+      -  choice
+      -  ``surface`` (default when ``-H`` is used alone) or ``transparent``
 
-   -  -  ``-G, --group``
+   -  -  ``-G, --groups``
       -  string
-      -  Atom indices for a group (repeatable)
+      -  One-based atom indices or ranges, e.g. ``-G '1-4,7'``. Repeat ``-G`` for multiple groups.
 
-   -  -  ``-C, --color``
+Surface
+=======
+
+Use ``-H`` or ``-H surface`` to color each group and display a molecular surface. The session is saved as
+``<label>_surface_hybrid_visualization.pse``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 15 60
+
+   -  -  Option
+      -  Type
+      -  Description
+
+   -  -  ``-C, --colors``
       -  string
       -  Color for each group (repeatable)
 
@@ -169,37 +179,65 @@ Hybrid Options
       -  string
       -  Oxygen atom color (RGB list)
 
-Basic Usage
-===========
+   -  -  ``-NS, --new-color-sulfur``
+      -  string
+      -  Sulfur atom color (RGB list)
 
-Basic hybrid visualization:
-
-.. code:: bash
-
-   chemsmart run mol -f molecule.xyz visualize --hybrid -G '1,2,3'
-
-Custom colors:
+   -  -  ``-NP, --new-color-phosphorus``
+      -  string
+      -  Phosphorus atom color (RGB list)
 
 .. code:: bash
 
-   chemsmart run mol -f molecule.log visualize --hybrid -G '1,2,3' -G '4,5,6' -C cbay -C cbak
-
-Custom background settings:
-
-.. code:: bash
-
-   chemsmart run mol -f structure.xyz visualize --hybrid -G '1,2,3' -ST 0.8 -NC '[0.8, 0.8, 0.9]'
-
-Example
--------
-
-.. code:: bash
-
-   chemsmart run mol -f molecule.xyz visualize --hybrid -G '417-418,422-424' -G '336,397-412'
+   chemsmart run mol -f molecule.xyz visualize -H -G '417-418,422-424' -G '336,397-412'
 
 .. image:: _static/B_in_R.png
    :width: 60%
    :align: center
+   :alt: Highlighted atom groups within a translucent molecular surface.
+
+To customize group colors or the background, use the surface options together with ``-G``.
+
+.. code:: bash
+
+   chemsmart run mol -f molecule.log visualize -H surface -G '1,2,3' -G '4,5,6' -C cbay -C cbak
+   chemsmart run mol -f structure.xyz visualize -H surface -G '1,2,3' -ST 0.8 -NC '[0.8, 0.8, 0.9]'
+
+Transparent
+===========
+
+Use ``-H transparent`` with at least one ``-G`` group. The selected atoms and all bonds touching them stay opaque. The
+remaining atoms and bonds fade while retaining the template colors. The session is saved as
+``<label>_transparent_hybrid_visualization.pse``.
+
+Both transparency values range from 0 (opaque) to 1 (invisible).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 15 60
+
+   -  -  Option
+      -  Type
+      -  Description
+
+   -  -  ``-AT, --atom-transparency``
+      -  float
+      -  Background sphere transparency (default: 0.4)
+
+   -  -  ``-BT, --bond-transparency``
+      -  float
+      -  Background bond transparency (default: 0.8)
+
+.. code:: bash
+
+   chemsmart run mol -f case7_opt_c1.log visualize -H transparent -G '1-4,69,71,94,97,103,109' -AT 0.4 -BT 0.8
+
+.. image:: _static/pymol_hybrid_transparent.png
+   :width: 80%
+   :align: center
+   :alt: Ball-and-stick view of a molecular complex with yellow dashed contacts near the phosphorus center.
+
+In PyMOL, edit the highlighted atoms via ``ts_core`` and the background via ``ts_bg``.
 
 .. _visualization-styles:
 

@@ -266,8 +266,12 @@ class TestPyMOLJobs:
         job.run()
         assert job.is_complete()
         style_file = os.path.join(tmpdir, "zhang_group_pymol_style.py")
-        pse_file = os.path.join(tmpdir, "dna_hybrid_hybrid_visualization.pse")
-        pml_file = os.path.join(tmpdir, "dna_hybrid_hybrid_visualization.pml")
+        pse_file = os.path.join(
+            tmpdir, "dna_hybrid_surface_hybrid_visualization.pse"
+        )
+        pml_file = os.path.join(
+            tmpdir, "dna_hybrid_surface_hybrid_visualization.pml"
+        )
         group_selection_commands = [
             "unset stick_color, all\n",
             "hide everything, all\n",
@@ -299,9 +303,7 @@ class TestPyMOLJobs:
             "set transparency, 0.7, all\n",
         ]
         with open(pml_file, "r") as f:
-            content = f.readlines()
-            for i in group_selection_commands:
-                assert i in content
+            assert f.readlines() == group_selection_commands
         assert os.path.exists(style_file)
         assert os.path.exists(pse_file)
 
@@ -333,8 +335,12 @@ class TestPyMOLJobs:
         job.run()
         assert job.is_complete()
         style_file = os.path.join(tmpdir, "zhang_group_pymol_style.py")
-        pse_file = os.path.join(tmpdir, "dna_hybrid_hybrid_visualization.pse")
-        pml_file = os.path.join(tmpdir, "dna_hybrid_hybrid_visualization.pml")
+        pse_file = os.path.join(
+            tmpdir, "dna_hybrid_surface_hybrid_visualization.pse"
+        )
+        pml_file = os.path.join(
+            tmpdir, "dna_hybrid_surface_hybrid_visualization.pml"
+        )
         group_selection_commands = [
             "select group1, id 503-523\n",
             "select group2, id 336 or id 397-412 or id 414-422\n",
@@ -397,7 +403,9 @@ class TestPyMOLJobs:
         job.run()
         assert job.is_complete()
 
-        pml_file = os.path.join(tmpdir, "dna_hybrid_hybrid_visualization.pml")
+        pml_file = os.path.join(
+            tmpdir, "dna_hybrid_surface_hybrid_visualization.pml"
+        )
         group_selection_commands = [
             "set_color light_C, [0.1, 0.2, 0.3]\n",
             "set_color light_N, [0.2, 0.3, 0.4]\n",
@@ -412,7 +420,9 @@ class TestPyMOLJobs:
                 assert line in content
 
         style_file = os.path.join(tmpdir, "zhang_group_pymol_style.py")
-        pse_file = os.path.join(tmpdir, "dna_hybrid_hybrid_visualization.pse")
+        pse_file = os.path.join(
+            tmpdir, "dna_hybrid_surface_hybrid_visualization.pse"
+        )
         assert os.path.exists(style_file)
         assert os.path.exists(pse_file)
 
@@ -1532,11 +1542,69 @@ class TestPyMOLJobRunnerBaseHelpers:
         with pytest.raises(subprocess.CalledProcessError):
             runner._create_process(job, "echo hi", {})
 
+    @pytest.mark.parametrize("mode", ["surface", "transparent"])
+    def test_hybrid_render_order(self, tmp_path, mode):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2", "4"],
+            hybrid_mode=mode,
+            trace=True,
+        )
+        job.set_folder(tmp_path)
+        basename = f"mol_{mode}_hybrid_visualization"
+        assert job.inputfile == str(tmp_path / f"{basename}.xyz")
+        assert job.logfile == str(tmp_path / f"log.{basename}")
+        assert job.outputfile == str(tmp_path / f"{basename}.pse")
+        (tmp_path / "mol_hybrid_visualization.pse").touch()
+        assert not job.is_complete()
+        (tmp_path / f"{basename}.pse").touch()
+        assert job.is_complete()
+        command = runner._job_specific_commands(job, "load mol.xyz")
+        if mode == "surface":
+            script = tmp_path / "mol_surface_hybrid_visualization.pml"
+            assert command == f"load mol.xyz; ray 2400,1800; @{script}"
+            assert "ts_core" not in script.read_text()
+        else:
+            script = tmp_path / "mol_transparent_hybrid_visualization.pml"
+            assert command == f"load mol.xyz; @{script}; ray 2400,1800"
+            assert "show surface" not in script.read_text()
+
+    def test_transparent_hybrid_pml(self, tmp_path):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2", "4"],
+            hybrid_mode="transparent",
+        )
+        job.set_folder(tmp_path)
+        with open(runner._write_hybrid_pml(job)) as script:
+            commands = script.read()
+        assert "select ts_core, group1 or group2" in commands
+        assert "select ts_bg, not ts_core" in commands
+        assert "show spheres, all" in commands
+        assert "set stick_radius, 0.07, all" in commands
+        assert commands.count("set stick_radius") == 1
+        assert "set sphere_transparency, 0.4, ts_bg" in commands
+        assert "set_bond stick_transparency, 0.8, ts_bg, ts_bg" in commands
+        assert "show surface" not in commands
+        assert "util.cba" not in commands
+        assert "color light_" not in commands
+        assert "unset stick_color" not in commands
+
     def test_write_hybrid_pml_overwrites_existing_file(self, tmp_path, mocker):
         runner = PyMOLHybridVisualizationJobRunner.__new__(
             PyMOLHybridVisualizationJobRunner
         )
-        job = SimpleNamespace(folder=str(tmp_path), label="mol")
+        job = SimpleNamespace(
+            folder=str(tmp_path), label="mol", hybrid_mode="surface"
+        )
         (tmp_path / "mol.pml").write_text("# existing\n")
 
         mocker.patch.object(
@@ -1563,6 +1631,7 @@ class TestPyMOLJobRunnerBaseHelpers:
             PyMOLHybridVisualizationJobRunner
         )
         job = SimpleNamespace(
+            hybrid_mode="surface",
             groups=[f"{i}-{i + 4}" for i in range(0, 55, 5)],  # 11 groups
             colors=[],
             stick_radius=None,
@@ -1579,7 +1648,9 @@ class TestPyMOLJobRunnerBaseHelpers:
         runner = PyMOLHybridVisualizationJobRunner.__new__(
             PyMOLHybridVisualizationJobRunner
         )
-        job = SimpleNamespace(groups=["1-5"], colors=[], stick_radius=0.5)
+        job = SimpleNamespace(
+            hybrid_mode="surface", groups=["1-5"], colors=[], stick_radius=0.5
+        )
         buf = io.StringIO()
         runner._write_highlighted_colors(job, buf)
         assert "set stick_radius, 0.5," in buf.getvalue()
