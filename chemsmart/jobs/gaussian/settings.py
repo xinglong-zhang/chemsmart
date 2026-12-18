@@ -3212,7 +3212,7 @@ class GaussianQMMMJobSettings(GaussianJobSettings):
         by_index = {}
         ordered = []
 
-        with open(path) as handle:
+        with open(path, encoding="utf-8") as handle:
             for line_number, raw in enumerate(handle, start=1):
                 line = raw.strip()
                 if not line or line.startswith("#"):

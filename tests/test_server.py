@@ -160,7 +160,9 @@ conda activate ~/anaconda3/envs/chemsmart
 
     def test_xtb_executable_with_explicit_folder(self):
         xtb_executable = XTBExecutable(executable_folder="/opt/xtb/bin")
-        assert xtb_executable.get_executable() == "/opt/xtb/bin/xtb"
+        assert xtb_executable.get_executable() == os.path.join(
+            "/opt/xtb/bin", "xtb"
+        )
 
     def test_crest_executable(self, server_yaml_file):
         crest_executable = CRESTExecutable.from_servername(server_yaml_file)
@@ -178,7 +180,9 @@ conda activate ~/anaconda3/envs/chemsmart
 
     def test_crest_executable_with_explicit_folder(self):
         crest_executable = CRESTExecutable(executable_folder="/opt/crest/bin")
-        assert crest_executable.get_executable() == "/opt/crest/bin/crest"
+        assert crest_executable.get_executable() == os.path.join(
+            "/opt/crest/bin", "crest"
+        )
 
     def test_slurm_submitter_writes_extra_scheduler_directives(self):
         server = Server(

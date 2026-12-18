@@ -32,6 +32,7 @@ from chemsmart.jobs.pyscf.writer import (
 )
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import PySCFExecutable
+from chemsmart.utils.utils import quote_path
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +178,9 @@ class PySCFJobRunner(JobRunner):
         """
         exe = self.executable.get_executable()
         logger.info(f"PySCF interpreter: {exe}")
-        return f"{exe} {self.job_inputfile}"
+        # Quoted, so paths with spaces or Windows backslashes survive
+        # shlex.split in _create_process.
+        return f"{quote_path(exe)} {quote_path(self.job_inputfile)}"
 
     def _update_os_environ(self, job):
         """Return the child environment with thread and device limits set.
@@ -210,7 +213,7 @@ class PySCFJobRunner(JobRunner):
         return env
 
     def _create_process(self, job, command, env):
-        with open(self.job_errfile, "w") as err:
+        with open(self.job_errfile, "w", encoding="utf-8") as err:
             logger.info(
                 f"Command executed: {command}\n"
                 f"PySCF log: {self.job_outputfile}\n"
@@ -229,7 +232,9 @@ class PySCFJobRunner(JobRunner):
         """Copy artifacts back from scratch, if scratch was used."""
         if not self.scratch:
             return
-        for path in glob(f"{self.running_directory}/{job.label}*"):
+        for path in glob(
+            os.path.join(self.running_directory, f"{job.label}*")
+        ):
             try:
                 copy(path, job.folder)
             except Exception as e:
@@ -333,7 +338,7 @@ class FakePySCFJobRunner(PySCFJobRunner):
                 (num_modes, num_atoms, 3), dtype=float
             )
 
-        with open(self.job_outputfile, "w") as handle:
+        with open(self.job_outputfile, "w", encoding="utf-8") as handle:
             handle.write(
                 "PySCF version 0.0.0-fake\n"
                 "PySCF path  (fake run; no calculation was performed)\n"

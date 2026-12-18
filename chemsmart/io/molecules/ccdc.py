@@ -530,7 +530,7 @@ class CCDCReader:
         from chemsmart.io.file import CIFFile
 
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".cif", delete=False
+            mode="w", suffix=".cif", delete=False, encoding="utf-8"
         ) as tmp:
             tmp.write(content)
             tmp_path = tmp.name

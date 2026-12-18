@@ -195,7 +195,7 @@ class PySCFScriptWriter:
         os.makedirs(directory, exist_ok=True)
         path = os.path.join(directory, f"{self.job.label}.py")
         config = self.build_config()
-        with open(path, "w") as handle:
+        with open(path, "w", encoding="utf-8") as handle:
             handle.write(self.render(config))
         logger.debug(f"Wrote PySCF driver script: {path}")
         return path

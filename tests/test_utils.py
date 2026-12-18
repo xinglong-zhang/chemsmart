@@ -1619,9 +1619,10 @@ class TestRunCommand:
 class TestQuotePath:
     """quote_path had no test coverage at all."""
 
-    def test_non_windows_uses_shlex_quote(self):
+    def test_non_windows_uses_shlex_quote(self, monkeypatch):
         from chemsmart.utils.utils import quote_path
 
+        monkeypatch.setattr(sys, "platform", "linux")
         assert quote_path("/some/plain/path") == "/some/plain/path"
         assert quote_path("/a path/with space.txt") == shlex.quote(
             "/a path/with space.txt"
@@ -4470,8 +4471,8 @@ class TestSearchFile:
         write_text_file(tmp_path / "subdir" / "myfile.txt", "hello")
 
         path, directory = search_file("myfile.txt")
-        assert path == "./subdir/myfile.txt"
-        assert directory == "./subdir"
+        assert path == os.path.join(".", "subdir", "myfile.txt")
+        assert directory == os.path.join(".", "subdir")
 
     def test_returns_none_none_when_not_found(self, tmp_path, monkeypatch):
         from chemsmart.utils.utils import search_file
@@ -4479,16 +4480,18 @@ class TestSearchFile:
         monkeypatch.chdir(tmp_path)
         assert search_file("nonexistent.txt") == (None, None)
 
-    def test_returns_none_none_on_called_process_error(self, monkeypatch):
-        import subprocess
-
+    def test_matches_wildcards_like_find(self, tmp_path, monkeypatch):
         from chemsmart.utils.utils import search_file
 
-        def _raise(*args, **kwargs):
-            raise subprocess.CalledProcessError(1, "find")
+        monkeypatch.chdir(tmp_path)
+        write_text_file(tmp_path / "b" / "mol_2.xyz", "x")
+        write_text_file(tmp_path / "a" / "mol_1.xyz", "x")
+        write_text_file(tmp_path / "a" / "other.txt", "x")
 
-        monkeypatch.setattr("chemsmart.utils.utils.subprocess.run", _raise)
-        assert search_file("anything.txt") == (None, None)
+        path, directory = search_file("mol_*.xyz")
+        # Directories are searched in sorted order, so the result is stable.
+        assert path == os.path.join(".", "a", "mol_1.xyz")
+        assert directory == os.path.join(".", "a")
 
 
 class TestExtractNumber:

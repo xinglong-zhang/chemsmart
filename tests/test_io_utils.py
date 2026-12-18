@@ -898,6 +898,28 @@ class TestObtainMolsFromCdxViaObabel:
         assert len(mols) == 1
         assert mols[0].GetNumAtoms() == 1
 
+    def test_raises_when_atoms_have_no_element(self, mocker):
+        """Windows' Open Babel CDX reader can return element-less atoms
+        ('*'); they must not become a molecule with a wrong formula."""
+        mocker.patch(
+            "chemsmart.utils.io.shutil.which", return_value="/usr/bin/obabel"
+        )
+        sdf_text = (
+            "\n     RDKit          2D\n\n"
+            "  2  0  0  0  0  0  0  0  0  0999 V2000\n"
+            "    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+            "    1.0000    0.0000    0.0000 *   0  0  0  0  0  0  0  0  0  0  0  0\n"
+            "M  END\n$$$$\n"
+        )
+        fake_result = MagicMock()
+        fake_result.returncode = 0
+        fake_result.stdout = sdf_text.encode()
+        mocker.patch(
+            "chemsmart.utils.io.subprocess.run", return_value=fake_result
+        )
+        with pytest.raises(ValueError, match="element of 1 atom"):
+            obtain_mols_from_cdx_via_obabel("molecule.cdx")
+
 
 class TestSafeSanitizeKekulizationFallback:
     """Cover the except branch of safe_sanitize (751-763) plus the

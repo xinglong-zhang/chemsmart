@@ -168,7 +168,7 @@ def entry_point(
     def log(message, output="thermochemistry.dat"):
         # log is a math function for logarithm
         logger.info(message)
-        with open(output, "a") as out:
+        with open(output, "a", encoding="utf-8") as out:
             out.write(message)
 
     if cutoff != 100.0:

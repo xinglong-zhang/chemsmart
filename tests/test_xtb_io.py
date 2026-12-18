@@ -1076,7 +1076,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "eigval :        0.00   100.00\n"
         )
         out_file = tmp_path / "vib_freq_no_closing.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.all_vibrational_frequencies == [0.00, 100.00]
         assert main_out.vibrational_frequencies == [100.00]

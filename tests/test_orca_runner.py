@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from chemsmart.jobs.orca.runner import FakeORCA, ORCAJobRunner
+from chemsmart.utils.utils import quote_path
 
 
 class TestORCAJobRunnerSetup:
@@ -307,7 +308,9 @@ class TestORCAJobRunnerCommand:
         ):
             command = runner._get_command(orca_job)
 
-        assert command == f"/path/to/orca {runner.job_inputfile}"
+        assert command == (
+            f"{quote_path('/path/to/orca')} {quote_path(runner.job_inputfile)}"
+        )
 
     def test_create_process_invokes_subprocess_popen(
         self, pbs_server, orca_job

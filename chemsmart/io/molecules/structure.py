@@ -2253,7 +2253,7 @@ class Molecule:
             mode (str): File write mode
             **kwargs: Additional keyword arguments (unused)
         """
-        with open(filename, mode) as f:
+        with open(filename, mode, encoding="utf-8") as f:
             base_filename = os.path.basename(filename)
             if self.energy is not None:
                 # energy found in file, e.g., .out, .log
@@ -2302,7 +2302,7 @@ class Molecule:
         header = " ".join(parts)
 
         logger.info(f"Writing extended XYZ to {filename}")
-        with open(filename, mode) as f:
+        with open(filename, mode, encoding="utf-8") as f:
             f.write(f"{self.num_atoms}\n")
             f.write(f"{header}\n")
             if forces_list is None:
@@ -2328,7 +2328,7 @@ class Molecule:
         """
         Write the molecule to a Gaussian input file.
         """
-        with open(filename, "w") as f:
+        with open(filename, "w", encoding="utf-8") as f:
             basename = os.path.basename(filename).split(".")[0]
             f.write(f"%chk={basename}.chk\n")
             f.write("%mem=2GB\n")
@@ -2399,7 +2399,7 @@ class Molecule:
             bond_cutoff_buffer=bond_cutoff_buffer,
             adjust_H=adjust_H,
         )
-        with open(filename, mode) as f:
+        with open(filename, mode, encoding="utf-8") as f:
             logger.info(f"Writing PDB file to {filename}")
             f.write(pdb_block)
 
@@ -2742,7 +2742,7 @@ class Molecule:
             mode (str): File write mode
             **kwargs: Additional keyword arguments (unused)
         """
-        with open(filename, mode) as f:
+        with open(filename, mode, encoding="utf-8") as f:
             f.write(self.to_cosmorsxyz())
             f.write("\n")
 

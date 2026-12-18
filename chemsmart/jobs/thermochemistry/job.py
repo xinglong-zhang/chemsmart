@@ -339,7 +339,7 @@ class ThermochemistryJob(Job):
         if self.settings.outputfile and os.path.exists(
             self.settings.outputfile
         ):
-            with open(self.settings.outputfile, "r") as out:
+            with open(self.settings.outputfile, "r", encoding="utf-8") as out:
                 print()
                 results = out.read()
                 print(results)

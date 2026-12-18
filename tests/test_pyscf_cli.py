@@ -21,6 +21,7 @@ from chemsmart.io.pyscf.output import PySCFH5File, PySCFOutput
 from chemsmart.jobs.pyscf.runner import PySCFJobRunner
 from chemsmart.jobs.pyscf.settings import PySCFJobSettings
 from chemsmart.settings.user import CHEMSMARTUserSettings
+from chemsmart.utils.utils import quote_path
 from tests.helpers import run_pyscf_and_capture_settings
 
 
@@ -626,7 +627,8 @@ class TestFailedJobsThroughTheCli:
     def test_batch_runs_every_structure_before_reporting(
         self, multiple_molecules_xyz_file, temporary_working_dir
     ):
-        dies = f"{sys.executable} -c 'raise SystemExit(1)'"
+        # Double quotes work in both bash-style and Windows command lines.
+        dies = f'{quote_path(sys.executable)} -c "raise SystemExit(1)"'
         with patch.object(PySCFJobRunner, "_get_command", return_value=dies):
             result = self._run(
                 "-f",

@@ -459,6 +459,7 @@ class CDXFile(FileMixin):
             )
 
         # Fallback for .cdx: use Open Babel helper if RDKit gave nothing.
+        fallback_error = None
         if not rdkit_mols and suffix == ".cdx":
             logger.debug(
                 f"RDKit did not return any molecules for {self.filename}; "
@@ -472,13 +473,16 @@ class CDXFile(FileMixin):
                 )
                 rdkit_mols = obtain_mols_from_cdx_via_obabel(self.filename)
             except Exception as e:
+                fallback_error = e
                 logger.debug(
                     f"Open Babel CDX fallback failed for {self.filename}: {e}"
                 )
 
         if not rdkit_mols:
+            reason = f" {fallback_error}" if fallback_error else ""
             raise ValueError(
-                f"No molecules could be read from ChemDraw file: {self.filename}"
+                f"No molecules could be read from ChemDraw file: "
+                f"{self.filename}.{reason}"
             )
 
         # Update property cache for all molecules read from CDXML

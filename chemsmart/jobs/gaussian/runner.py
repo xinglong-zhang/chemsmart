@@ -25,6 +25,7 @@ from tempfile import TemporaryDirectory
 from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import GaussianExecutable
+from chemsmart.utils.utils import quote_path
 
 logger = logging.getLogger(__name__)
 
@@ -305,7 +306,9 @@ class GaussianJobRunner(JobRunner):
             str: Complete command string for job execution.
         """
         exe = self._get_executable()
-        command = f"{exe} {self.job_inputfile}"
+        # Quoted, so paths with spaces or Windows backslashes survive
+        # shlex.split in _create_process.
+        command = f"{quote_path(exe)} {quote_path(self.job_inputfile)}"
         return command
 
     def _create_process(self, job, command, env):
@@ -324,8 +327,8 @@ class GaussianJobRunner(JobRunner):
             subprocess.Popen: The created process object.
         """
         with (
-            open(self.job_outputfile, "w") as out,
-            open(self.job_errfile, "w") as err,
+            open(self.job_outputfile, "w", encoding="utf-8") as out,
+            open(self.job_errfile, "w", encoding="utf-8") as err,
         ):
             logger.info(
                 f"Command executed: {command}\n"
@@ -416,7 +419,9 @@ class GaussianJobRunner(JobRunner):
         if self.scratch:
             # if job was run in scratch, copy files to job folder except
             # files starting with Gau-
-            for file in glob(f"{self.running_directory}/{job.label}*"):
+            for file in glob(
+                os.path.join(self.running_directory, f"{job.label}*")
+            ):
                 if not file.startswith("Gau-"):
                     logger.info(
                         f"Copying file {file} from {self.running_directory} "
@@ -784,7 +789,7 @@ class FakeGaussian:
         Returns:
             None
         """
-        with open(self.output_filepath, "w") as g:
+        with open(self.output_filepath, "w", encoding="utf-8") as g:
             g.write(" Entering Gaussian System, FakeGaussianRunner\n")
             g.write(f" Input={self.input_filepath}\n")
             g.write(f" Output={self.output_filepath}\n")

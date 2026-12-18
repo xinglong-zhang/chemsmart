@@ -794,6 +794,18 @@ def obtain_mols_from_cdx_via_obabel(filename: str) -> List[Chem.Mol]:
         raise ValueError(
             f"Open Babel produced no valid molecules from CDX file: {filename}"
         )
+    # Some Open Babel builds (e.g. conda-forge on Windows) read element
+    # labels such as "N" as unknown atoms (atomic number 0). Using them
+    # would give a wrong structure, so report it instead.
+    unknown = sum(
+        atom.GetAtomicNum() == 0 for mol in mols for atom in mol.GetAtoms()
+    )
+    if unknown:
+        raise ValueError(
+            f"Open Babel could not identify the element of {unknown} "
+            f"atom(s) in CDX file {filename}. Save the ChemDraw file as "
+            "CDXML instead."
+        )
 
     return mols
 

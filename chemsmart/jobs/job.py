@@ -187,7 +187,7 @@ class Job(RegistryMixin):
         self.folder = folder
 
     def _previous_backup_folders(self):
-        return sorted(glob.glob(f"{self.folder}/bk*"))
+        return sorted(glob.glob(os.path.join(self.folder, "bk*")))
 
     def _create_backup_folder_name(self, prefix="bk"):
         ts = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")

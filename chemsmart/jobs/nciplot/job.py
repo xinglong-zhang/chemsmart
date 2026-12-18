@@ -190,7 +190,7 @@ class NCIPLOTJob(Job):
         end_in_last_line_of_file = False
 
         if file_exists:
-            with open(self.outputfile) as f:
+            with open(self.outputfile, encoding="utf-8") as f:
                 lines = f.readlines()
                 if lines:
                     end_in_last_line_of_file = lines[-1].startswith("End")

@@ -203,9 +203,10 @@ class GaussianMECPJob(MECPSeamMixin, GaussianJob):
                     continue
                 match = pattern.search(os.path.basename(path))
                 if match:
-                    key = os.path.join(
-                        os.path.relpath(directory, self.folder), match.group(1)
-                    )
+                    # A label such as "crossing_optimization/1", the
+                    # same on every OS (not a filesystem path).
+                    relative = os.path.relpath(directory, self.folder)
+                    key = "/".join([*relative.split(os.sep), match.group(1)])
                     steps.setdefault(key, {})[match.group(2)] = (
                         Gaussian16Output(path)
                     )
@@ -622,7 +623,7 @@ class GaussianMECPJob(MECPSeamMixin, GaussianJob):
     def _write_trajectory_frame(self, positions_bohr, step_idx):
         positions = positions_bohr * units.Bohr
         mode = "w" if step_idx == 1 else "a"
-        with open(self.trajectory_file, mode) as f:
+        with open(self.trajectory_file, mode, encoding="utf-8") as f:
             f.write(f"{len(self.molecule.symbols)}\n")
             f.write(f"MECP step {step_idx}\n")
             for symbol, pos in zip(self.molecule.symbols, positions):
@@ -967,7 +968,9 @@ class GaussianMECPJob(MECPSeamMixin, GaussianJob):
 
         report_mode = "a" if restarting else "w"
         converged_step = None
-        with open(self.optimization_report_file, report_mode) as report:
+        with open(
+            self.optimization_report_file, report_mode, encoding="utf-8"
+        ) as report:
             if restarting:
                 report.write(
                     f"Restarting from saved state at step {start_step}.\n"

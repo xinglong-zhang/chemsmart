@@ -27,6 +27,7 @@ from chemsmart.jobs.runner import (
 from chemsmart.jobs.thermochemistry.runner import ThermochemistryJobRunner
 from chemsmart.jobs.xtb.runner import FakeXTBJobRunner, XTBJobRunner
 from chemsmart.settings.server import Server
+from chemsmart.utils.utils import quote_path
 from tests.helpers import ConcreteJobRunner, dummy_job
 
 
@@ -701,8 +702,8 @@ class TestGaussianJobRunnerDirectHelpers:
         runner = GaussianJobRunner(server=pbs_server, scratch=False, fake=True)
         monkeypatch.setattr(runner, "_get_executable", lambda: "/opt/g16")
         runner.job_inputfile = "/scratch/job/mytest.com"
-        assert (
-            runner._get_command(job=None) == "/opt/g16 /scratch/job/mytest.com"
+        assert runner._get_command(job=None) == (
+            f"{quote_path('/opt/g16')} {quote_path('/scratch/job/mytest.com')}"
         )
 
     def test_get_executable_delegates_to_executable_object(
