@@ -276,8 +276,9 @@ def process_pipeline(ctx, *args, **kwargs):
             parent_job.label,
             len(children),
         )
-        server = Server.from_servername(kwargs.get("server"))
-        server.submit_batch(
+        # Submit through the configured server so CLI resource overrides
+        # (-n/-m/-g/-t/-q) reach the array scheduler directives.
+        jobrunner.server.submit_batch(
             batch_job,
             policy=SchedulerArrayPolicy.from_jobrunner(jobrunner),
             test=kwargs.get("test"),
@@ -290,8 +291,9 @@ def process_pipeline(ctx, *args, **kwargs):
             logger.warning('Not submitting as "test" flag specified.')
 
         shared_cli_args = _reconstruct_cli_args(ctx)
-        server = Server.from_servername(kwargs.get("server"))
-        server.submit_batch(
+        # Submit through the configured server so CLI resource overrides
+        # (-n/-m/-g/-t/-q) reach the array scheduler directives.
+        jobrunner.server.submit_batch(
             batch_job,
             policy=SchedulerArrayPolicy.from_jobrunner(jobrunner),
             test=kwargs.get("test"),

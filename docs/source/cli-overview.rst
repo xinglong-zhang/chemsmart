@@ -266,7 +266,8 @@ server / jobrunner max-submitters setting) limits concurrency.
    chemsmart sub --test --print-command gaussian -p my_project -f pka_input.csv pka -s direct batch
 
 This writes submit and run scripts without queueing. ``--print-command`` prints the reconstructed ``chemsmart run``
-arguments.
+arguments. Without ``-s``, the scheduler is auto-detected, so on a machine with no scheduler (for example a laptop) pass
+one explicitly, such as ``chemsmart sub -s SLURM --test ...``, to preview the scripts for that cluster.
 
 Batch array submission requires **SLURM**, **PBS/Torque**, or **LSF**. See :doc:`configuration-server-settings` for
 ``SCHEDULER`` and related server options.

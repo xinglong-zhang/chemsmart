@@ -1084,6 +1084,91 @@ class TestSubResourceOverrides:
         assert captured["num_hours"] == 12.5
         assert captured["queue_name"] == "debug"
 
+    def test_cli_resources_reach_array_submission_server(
+        self,
+        monkeypatch,
+        multiple_molecules_xyz_file,
+        gaussian_project_config_dir,
+    ):
+        """Array (--run-in-parallel) batches must also submit through the
+        configured server, so per-task scheduler directives honour CLI
+        resource overrides like the single-job path does."""
+        monkeypatch.setenv(
+            "CHEMSMART_CONFIG_DIR", str(gaussian_project_config_dir)
+        )
+        configured = []
+
+        def _fresh_server(name):
+            # Like a YAML lookup: every call builds a new, unconfigured
+            # Server, so only the instance sub() configured has overrides.
+            server = Server(
+                name=name,
+                NUM_CORES=2,
+                NUM_GPUS=0,
+                MEM_GB=8,
+                NUM_HOURS=1,
+                QUEUE_NAME="normal",
+            )
+            configured.append(server)
+            return server
+
+        captured = {}
+
+        def _capture_batch(self, batch_job, policy=None, **kwargs):
+            captured.update(
+                server=self,
+                num_children=len(batch_job.jobs),
+                num_cores=self.num_cores,
+                mem_gb=self.mem_gb,
+                num_hours=self.num_hours,
+                queue_name=self.queue_name,
+            )
+
+        monkeypatch.setattr(Server, "submit_batch", _capture_batch)
+        monkeypatch.setattr(
+            Server, "from_servername", staticmethod(_fresh_server)
+        )
+
+        result = CliRunner().invoke(
+            sub,
+            [
+                "--server",
+                "dummy",
+                "--test",
+                "--run-in-parallel",
+                "-M",
+                "2",
+                "--num-cores",
+                "7",
+                "--mem-gb",
+                "23",
+                "--time-hours",
+                "12.5",
+                "--queue",
+                "debug",
+                "gaussian",
+                "-p",
+                "test",
+                "-f",
+                multiple_molecules_xyz_file,
+                "-i",
+                "1,2",
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "opt",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert captured["server"] is configured[0]
+        assert captured["num_children"] == 2
+        assert captured["num_cores"] == 7
+        assert captured["mem_gb"] == 23
+        assert captured["num_hours"] == 12.5
+        assert captured["queue_name"] == "debug"
+
 
 class TestJobRunnerConstruction:
     def test_rejects_invalid_server_type(self, make_concrete_jobrunner):
