@@ -3,7 +3,10 @@ import sys
 import pytest
 from ase import Atoms
 
-from chemsmart.io.gaussian.gengenecp import GenGenECPSection
+from chemsmart.io.gaussian.gengenecp import (
+    GenGenECPSection,
+    lists_several_basis_names,
+)
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.jobs.gaussian.settings import GaussianJobSettings
 from chemsmart.utils.periodictable import PeriodicTable
@@ -11,6 +14,28 @@ from chemsmart.utils.utils import two_files_have_similar_contents
 
 
 class TestGaussianGenGenECP:
+    @pytest.mark.parametrize(
+        "basis_name, several",
+        [
+            ("6-311g, 6-31g", True),
+            ("def2-tzvp,def2-svp", True),
+            ("6-31g(d,p)", False),
+            ("6-31+g(d,p), def2-svp", True),
+            ("def2-tzvp", False),
+        ],
+    )
+    def test_lists_several_basis_names(self, basis_name, several):
+        assert lists_several_basis_names(basis_name) is several
+
+    def test_per_element_basis_names_cannot_be_rendered_as_basis(self):
+        with pytest.raises(ValueError, match="one basis set per heavy"):
+            GenGenECPSection.from_bse_api(
+                light_elements=["H"],
+                light_elements_basis="6-31g",
+                heavy_elements=["Cl", "Br"],
+                heavy_elements_basis="6-311g, 6-31g",
+            )
+
     def test_genecp_fallback_when_basis_missing_from_bse(self, caplog):
         genecp_section = GenGenECPSection.from_bse_api(
             light_elements=["H", "C", "N", "O", "P", "Cl"],

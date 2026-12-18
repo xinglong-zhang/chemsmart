@@ -12,6 +12,24 @@ pt = PeriodicTable()
 logger = logging.getLogger(__name__)
 
 
+def lists_several_basis_names(basis):
+    """True if ``basis`` lists one basis set per heavy element, e.g.
+    ``"6-311g, 6-31g"`` as given by ``Gaussian16Output.heavy_elements_basis``
+    when the heavy elements use different basis sets.
+
+    Commas inside parentheses belong to a single name, e.g. ``6-31g(d,p)``.
+    """
+    depth = 0
+    for char in basis:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            return True
+    return False
+
+
 class GenGenECPSection:
     """
     Parser and generator for Gaussian Gen/GenECP basis set sections.
@@ -217,6 +235,13 @@ class GenGenECPSection:
             heavy_elements (list): Heavy element symbols (with ECPs)
             heavy_elements_basis (str): Basis set name for heavy elements
         """
+        if lists_several_basis_names(heavy_elements_basis):
+            raise ValueError(
+                f"heavy_elements_basis {heavy_elements_basis!r} lists one "
+                "basis set per heavy element; from_bse_api() applies a "
+                "single basis set to all heavy elements. Load a complete "
+                "per-element basis section with from_genecp_path()."
+            )
         try:
             import basis_set_exchange as bse
 

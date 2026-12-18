@@ -7410,9 +7410,18 @@ H       1.0 0.0 0.0
         mols = Molecule.from_filepath(db, return_list=True)
         assert isinstance(mols, list) and len(mols) > 0
         first = mols[0]
-        if getattr(first, "structure_id", None):
-            one = Molecule.from_filepath(db, structure_id=first.structure_id)
-            assert one is not None
+        # Look up an ID stored in the database: Molecule.structure_id is
+        # recomputed from the geometry, and #742 changed that hash
+        # (4 -> 3 decimal places) after this fixture database was built.
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(db)) as conn:
+            (stored_id,) = conn.execute(
+                "SELECT structure_id FROM structures LIMIT 1"
+            ).fetchone()
+        one = Molecule.from_filepath(db, structure_id=stored_id)
+        assert one is not None
         if getattr(first, "molecule_id", None):
             by_mol = Molecule.from_filepath(
                 db, molecule_id=first.molecule_id, return_list=True
