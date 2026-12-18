@@ -1085,15 +1085,17 @@ class PymolRMSDGrouper(RMSDGrouper):
 
     def _init_pymol(self):
         try:
-            import pymol
+            # Use PyMOL as a library: pymol.finish_launching() would start
+            # the PyMOL application, which ends the process with exit code 0
+            # whatever the caller asked for (e.g. a failing pytest run).
             from pymol import cmd
 
-            pymol.finish_launching(["pymol", "-qc"])
             self.cmd = cmd
             self.cmd.reinitialize()
         except ImportError as e:
             raise ImportError(
-                f"PyMOL not available: {e}\nPlease install PyMOL: conda install -c conda-forge pymol-open-source"
+                f"PyMOL not available: {e}\nPlease install PyMOL: \n"
+                f"conda install -c conda-forge pymol-open-source"
             )
 
     def _prepare_molecules(self):

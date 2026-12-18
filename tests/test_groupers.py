@@ -521,6 +521,30 @@ class TestGrouperCliRunner:
         with pytest.raises(ImportError, match="PyMOL not available"):
             grouper._init_pymol()
 
+    def test_pymol_grouper_keeps_process_exit_code(self):
+        """Starting the PyMOL grouper must not change the process exit code.
+
+        pymol.finish_launching() made the process exit with 0 whatever was
+        requested, which hid failing tests in CI.
+        """
+        import subprocess
+        import sys
+        import textwrap
+
+        pytest.importorskip("pymol")
+        script = textwrap.dedent("""
+            import sys
+            from chemsmart.jobs.grouper.rmsd import PymolRMSDGrouper
+
+            grouper = object.__new__(PymolRMSDGrouper)
+            grouper._init_pymol()
+            sys.exit(3)
+            """)
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True
+        )
+        assert result.returncode == 3, result.stderr
+
     def test_irmsd_cli_handles_failure_and_timeout(
         self, monkeypatch, methanol_molecules
     ):
@@ -1154,10 +1178,10 @@ class TestPymolRMSDGrouper:
     def setup_class(cls):
         """Initialize PyMOL once for all tests in this class."""
         try:
-            import pymol
+            # No pymol.finish_launching(): it makes the test process exit
+            # with code 0 even when tests fail.
             from pymol import cmd
 
-            pymol.finish_launching(["pymol", "-qc"])
             cmd.reinitialize()
         except Exception:
             # PyMOL may not be installed; tests will be skipped via @pytest.mark.skipif
