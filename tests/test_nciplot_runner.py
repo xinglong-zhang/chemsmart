@@ -18,6 +18,7 @@ from chemsmart.jobs.nciplot.runner import (
     FakeNCIPLOT,
     NCIPLOTJobRunner,
 )
+from chemsmart.utils.utils import quote_path
 from tests.helpers import write_text_file
 
 
@@ -414,7 +415,9 @@ class TestNCIPLOTJobRunnerCommand:
         ):
             command = runner._get_command(nciplot_job_from_files)
 
-        assert command == f"/path/to/nciplot {runner.job_inputfile}"
+        assert command == (
+            f"{quote_path('/path/to/nciplot')} {quote_path(runner.job_inputfile)}"
+        )
 
 
 class TestNCIPLOTJobRunnerPostrun:

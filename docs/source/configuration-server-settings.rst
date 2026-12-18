@@ -42,6 +42,66 @@ Each server configuration file contains:
 Program sections are for programs that CHEMSMART runs as jobs. Libraries imported by the ``chemsmart`` process itself,
 such as the CSD Python API, are configured in ``usersettings.yaml`` instead; see :ref:`where-program-settings-live`.
 
+.. _config-paths:
+
+Paths in Configuration Files
+============================
+
+Folder settings such as ``EXEFOLDER`` and ``SCRATCH_DIR`` accept any absolute path, ``~`` for your home folder, and
+paths that contain spaces.
+
+.. warning::
+
+   Although CHEMSMART accepts spaces in folder and file paths, they are **strongly discouraged**. Use folder and file
+   names without spaces, e.g. ``/opt/programs/orca_6_0_0`` and ``my_job.com``, or replace spaces with ``_`` or ``-``.
+   Paths with spaces break shell lines you write yourself (see below), many quantum chemistry programs and HPC tools do
+   not handle them, and they are easy to mistype on the command line. The rules below exist so that an existing path
+   with spaces still works, not to recommend one.
+
+.. code:: yaml
+
+   GAUSSIAN:
+     EXEFOLDER: ~/bin/g16
+   ORCA:
+     EXEFOLDER: /opt/My Programs/orca_6_0_0
+
+-  **Spaces**, if unavoidable, need no quoting or escaping in folder settings such as ``EXEFOLDER``. CHEMSMART quotes
+   every path it puts into a command line or a submission script, so ``/opt/My Programs/orca_6_0_0`` is passed to ORCA
+   as one path.
+
+-  **Shell blocks are copied as written.** ``ENVARS``, ``MODULES``, ``CONDA_ENV`` and ``SCRIPTS`` are pasted into the
+   run script unchanged, so CHEMSMART cannot quote paths inside them. Quote any path with spaces yourself:
+
+   .. code:: yaml
+
+      ENVARS: |
+        export SCRATCH="/scratch/my user"   # quoted: one path
+        export SCRATCH=/scratch/my user     # wrong: the shell sees two words
+
+   The SCRATCH folder prompt in ``make configure`` writes into such a line, so choose a scratch path without spaces
+   there, or add the quotes afterwards.
+
+-  **~** is expanded to your home folder when the job runs, so a configuration copied to another account still points at
+   that account's home folder.
+
+-  **Windows paths** can be written with forward slashes (``C:/Program Files/g16``), or with backslashes either unquoted
+   or in single quotes:
+
+   .. code:: yaml
+
+      EXEFOLDER: C:/Program Files/g16      # recommended
+      EXEFOLDER: C:\Program Files\g16      # also works
+      EXEFOLDER: 'C:\Program Files\g16'    # also works
+
+   Do **not** put a backslash path in double quotes. In YAML, ``\`` inside double quotes starts an escape sequence, so
+   ``"C:\Program Files\g16"`` stops the file from loading. Use single quotes, or double every backslash (``"C:\\Program
+   Files\\g16"``).
+
+-  **Relative paths** are read relative to the folder you run ``chemsmart`` from, so absolute paths are safer.
+
+Files that CHEMSMART writes (inputs, run scripts, logs and results) are UTF-8 encoded on every operating system. On
+Windows, open them in an editor that reads UTF-8, which modern editors do by default.
+
 SERVER Section
 ==============
 

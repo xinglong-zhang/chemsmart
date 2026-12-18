@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 import chemsmart
@@ -1691,8 +1692,9 @@ class TestConfigPySCF:
         assert result.exit_code == 0, result.output
 
         updated = server_yaml.read_text()
-        assert "EXEFOLDER" in updated
-        assert str(pyscf_bin) in updated
+        # Compare the loaded value: on Windows the path is written as a
+        # quoted YAML string with escaped backslashes.
+        assert yaml.safe_load(updated)["PYSCF"]["EXEFOLDER"] == str(pyscf_bin)
         # The rest of the block must survive a targeted field update.
         assert "LOCAL_RUN: True" in updated
         assert "SCRATCH: False" in updated

@@ -1,4 +1,5 @@
 import os
+import shutil
 import sys
 import tempfile
 from filecmp import cmp
@@ -3366,6 +3367,12 @@ class TestCDXFile:
         # Benzene should have 6 C-C bonds + 6 C-H bonds = 12 bonds
         assert len(graph.edges) == 12
 
+    @pytest.mark.xfail(
+        sys.platform == "win32",
+        reason="conda-forge Open Babel on Windows reads some CDX element "
+        "labels as unknown atoms",
+        strict=True,
+    )
     def test_read_single_molecule_cdx_file_imidazole(
         self, single_molecule_cdx_file_imidazole
     ):
@@ -3384,6 +3391,12 @@ class TestCDXFile:
         assert mol.num_atoms == 21
         assert mol.is_aromatic
 
+    @pytest.mark.xfail(
+        sys.platform == "win32",
+        reason="conda-forge Open Babel on Windows reads some CDX element "
+        "labels as unknown atoms",
+        strict=True,
+    )
     def test_molecule_from_filepath_cdx(
         self, single_molecule_cdx_file_imidazole
     ):
@@ -5637,10 +5650,13 @@ class TestMoleculeFilepathEdgeCases:
         assert isinstance(result, Molecule)
         assert result.chemical_formula == "H2O"
 
-    def test_from_filepath_out_extension_gaussian(self, tmp_path, monkeypatch):
+    def test_from_filepath_out_extension_gaussian(
+        self, tmp_path, monkeypatch, gaussian_singlet_opt_outfile
+    ):
         # Exercise the ".out" -> gaussian branch of _read_filepath by
         # forcing get_program_type_from_file to report "gaussian" for a
-        # renamed copy of a real Gaussian log file.
+        # renamed copy of a real Gaussian log file. A named fixture keeps
+        # the file the same on every OS (folder listing order differs).
         import chemsmart.utils.io as chemsmart_io
 
         monkeypatch.setattr(
@@ -5648,28 +5664,14 @@ class TestMoleculeFilepathEdgeCases:
             "get_program_type_from_file",
             lambda _filepath: "gaussian",
         )
-
-        log_source = os.path.join(
-            os.path.dirname(__file__),
-            "data",
-        )
-        # Find any Gaussian .log fixture and copy it to a .out file.
-        gaussian_log = None
-        for root, _dirs, files in os.walk(log_source):
-            for fname in files:
-                if fname.endswith(".log") and "opt" in fname:
-                    gaussian_log = os.path.join(root, fname)
-                    break
-            if gaussian_log:
-                break
-        assert gaussian_log is not None, "no Gaussian .log fixture found"
-
-        import shutil
-
         out_path = tmp_path / "renamed.out"
-        shutil.copy(gaussian_log, out_path)
+        shutil.copy(gaussian_singlet_opt_outfile, out_path)
         result = Molecule.from_filepath(str(out_path))
-        assert result is not None
+        assert isinstance(result, Molecule)
+        assert (
+            result.num_atoms
+            == Molecule.from_filepath(gaussian_singlet_opt_outfile).num_atoms
+        )
 
     def test_from_filepath_out_extension_unsupported_program_raises(
         self, monkeypatch, write_tmp_file

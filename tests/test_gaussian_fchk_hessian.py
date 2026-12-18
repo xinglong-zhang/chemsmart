@@ -1,5 +1,6 @@
 """Formatted checkpoint Hessians and conversion failure handling."""
 
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -80,8 +81,15 @@ def test_conversion_uses_environment_and_never_reuses_old_output(
         ),
     )
 
+    # formchk sits next to the configured executable; on Windows the
+    # absolute path gains a drive letter and backslashes.
+    formchk = os.path.join(
+        os.path.dirname(os.path.abspath("/configured Gaussian/g16")),
+        "formchk",
+    )
+
     def run(command, **kwargs):
-        assert command[:2] == ["/configured Gaussian/formchk", str(chk)]
+        assert command[:2] == [formchk, str(chk)]
         assert kwargs["env"] == env
         assert kwargs["check"] is True
         if failure == "process":

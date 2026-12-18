@@ -1,5 +1,6 @@
 import inspect
 import os.path
+import sys
 from shutil import copy, copyfile, copytree, rmtree
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -888,6 +889,12 @@ class TestPDBFile:
         assert mol.num_atoms == 12
         assert mol.chemical_formula == "C6H6"
 
+    @pytest.mark.xfail(
+        sys.platform == "win32",
+        reason="conda-forge Open Babel on Windows reads some CDX element "
+        "labels as unknown atoms",
+        strict=True,
+    )
     def test_convert_single_cdx_to_xyz(
         self, tmpdir, single_molecule_cdx_file_imidazole
     ):
@@ -1667,18 +1674,25 @@ class TestOpenBabelWriteFallback:
         assert ob_mol is not None
         assert len(ob_mol.atoms) == mol.num_atoms
 
-    def test_write_cml_via_openbabel(self, single_model_pdb_file, tmpdir):
-        """Second non-native format: proves no OB format hardcoding."""
+    @pytest.mark.parametrize("fmt", ["mmcif", "cml"])
+    def test_write_other_formats_via_openbabel(
+        self, single_model_pdb_file, tmpdir, fmt
+    ):
+        """More non-native formats: proves no OB format hardcoding."""
         pytest.importorskip("openbabel")
         from openbabel import pybel
 
+        if fmt not in pybel.outformats:
+            # The conda-forge Open Babel builds for Linux and Windows cannot
+            # write CML (an XML format); the macOS build can.
+            pytest.skip(f"this Open Babel build cannot write {fmt}")
         mol = Molecule.from_filepath(single_model_pdb_file)
-        output_path = os.path.join(str(tmpdir), "water.cml")
-        mol.write(output_path, format="cml")
+        output_path = os.path.join(str(tmpdir), f"water.{fmt}")
+        mol.write(output_path, format=fmt)
 
         assert os.path.exists(output_path)
         assert os.path.getsize(output_path) > 0
-        ob_mol = next(pybel.readfile("cml", output_path), None)
+        ob_mol = next(pybel.readfile(fmt, output_path), None)
         assert ob_mol is not None
         assert len(ob_mol.atoms) == mol.num_atoms
 

@@ -130,7 +130,7 @@ def entry_point(
         directory, f"filter_{base_filename}_{filetype}files.txt"
     )
 
-    f = open(output_file, "w")
+    f = open(output_file, "w", encoding="utf-8")
 
     f.write(f"Initial number of structures to filter: {len(molecules)}\n")
     f.write(f"Final unique number of structures to filter: {len(molecules)}\n")
@@ -148,7 +148,11 @@ def entry_point(
     f.close()
 
     # Write unique structure filenames to separate file
-    g = open(f"unique_structures_{base_filename}_{filetype}.txt", "w")
+    g = open(
+        f"unique_structures_{base_filename}_{filetype}.txt",
+        "w",
+        encoding="utf-8",
+    )
     logger.info("Writing unique structures to file.")
     for group_index in group_indices:
         unique_file = sorted_filenames[group_index[0]]

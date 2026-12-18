@@ -68,7 +68,7 @@ class ORCAInputWriter(InputWriter):
             folder = self.job.folder
         job_inputfile = os.path.join(folder, f"{self.job.label}.inp")
         logger.debug(f"Writing ORCA input file: {job_inputfile}")
-        f = open(job_inputfile, "w")
+        f = open(job_inputfile, "w", encoding="utf-8")
         if self.job.settings.input_string:
             # write the file itself for direct run
             self._write_self(f)

@@ -47,7 +47,7 @@ class XTBInputWriter(InputWriter):
         job_inputfile = os.path.join(folder, f"{self.job.label}.inp")
         logger.info(f"Writing xTB input file to: {job_inputfile}")
 
-        with open(job_inputfile, "w") as f:
+        with open(job_inputfile, "w", encoding="utf-8") as f:
             self._write_all(f)
 
         logger.info(

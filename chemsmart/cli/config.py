@@ -823,7 +823,7 @@ def update_yaml_files(target_directory, value_in_file, user_value):
     for yaml_file in target_dir.glob("*.yaml"):
         logger.info(f"Processing YAML file: {yaml_file}")
         new_lines = []
-        with open(yaml_file, "r") as f:
+        with open(yaml_file, "r", encoding="utf-8") as f:
             lines = f.readlines()
             for line in lines:
                 if value_in_file in line:
@@ -832,7 +832,7 @@ def update_yaml_files(target_directory, value_in_file, user_value):
                 else:
                     new_lines.append(line)
 
-        with open(yaml_file, "w") as g:
+        with open(yaml_file, "w", encoding="utf-8") as g:
             g.writelines(new_lines)
         logger.info(f"Updated YAML file: {yaml_file}")
 
@@ -851,7 +851,7 @@ def add_lines_in_yaml_files(
     for yaml_file in target_directory.glob("*.yaml"):
         logger.info(f"Processing YAML file: {yaml_file}")
         try:
-            with open(yaml_file, "r") as f:
+            with open(yaml_file, "r", encoding="utf-8") as f:
                 yaml_content = f.readlines()  # Read file line by line
 
             updated_content = []
@@ -873,7 +873,7 @@ def add_lines_in_yaml_files(
                         skip_addition = True  # Set to true after adding lines
 
             # Write back the updated content
-            with open(yaml_file, "w") as f:
+            with open(yaml_file, "w", encoding="utf-8") as f:
                 for line in updated_content:
                     f.write(line)
                 # f.writelines(updated_content)
@@ -901,7 +901,7 @@ def set_program_exefolder(target_directory, program, folder):
     rendered_folder = json.dumps(str(folder))
     program_header = f"{str(program).upper()}:"
     for yaml_file in target_directory.glob("*.yaml"):
-        lines = yaml_file.read_text().splitlines(keepends=True)
+        lines = yaml_file.read_text(encoding="utf-8").splitlines(keepends=True)
         updated = []
         in_program = False
         field_written = False
@@ -944,7 +944,7 @@ def set_program_exefolder(target_directory, program, folder):
                     updated[-1] += "\n"
                 updated.append(f"\n{program_header}\n")
             updated.append(f"    EXEFOLDER: {rendered_folder}\n")
-        yaml_file.write_text("".join(updated))
+        yaml_file.write_text("".join(updated), encoding="utf-8")
         logger.info(
             f"Configured {program_header[:-1]} EXEFOLDER in {yaml_file}"
         )

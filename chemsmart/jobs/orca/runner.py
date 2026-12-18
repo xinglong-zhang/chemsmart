@@ -24,6 +24,7 @@ from chemsmart.utils.repattern import (
     allxyz_filename_pattern,
     solventfilename_block_pattern,
 )
+from chemsmart.utils.utils import quote_path
 
 logger = logging.getLogger(__name__)
 
@@ -240,7 +241,7 @@ class ORCAJobRunner(JobRunner):
             self.job_inputfile if self.scratch else job.inputfile
         )
 
-        with open(input_file_to_read, "r") as f:
+        with open(input_file_to_read, "r", encoding="utf-8") as f:
             for line in f:
                 # First, try the generic XYZ filename pattern (typically matches *.xyz)
                 match = re.search(xyz_filename_pattern, line)
@@ -317,7 +318,7 @@ class ORCAJobRunner(JobRunner):
         if not os.path.exists(input_file_to_read):
             return
 
-        with open(input_file_to_read, "r") as f:
+        with open(input_file_to_read, "r", encoding="utf-8") as f:
             for line in f:
                 match = re.search(solventfilename_block_pattern, line)
                 if match:
@@ -406,7 +407,9 @@ class ORCAJobRunner(JobRunner):
             str: Command string for job execution
         """
         exe = self._get_executable()
-        command = f"{exe} {self.job_inputfile}"
+        # Quoted, so paths with spaces or Windows backslashes survive
+        # shlex.split in _create_process.
+        command = f"{quote_path(exe)} {quote_path(self.job_inputfile)}"
         return command
 
     def _create_process(self, job, command, env):
@@ -422,8 +425,8 @@ class ORCAJobRunner(JobRunner):
             subprocess.Popen: Process object for the running job
         """
         with (
-            open(self.job_outputfile, "w") as out,
-            open(self.job_errfile, "w") as err,
+            open(self.job_outputfile, "w", encoding="utf-8") as out,
+            open(self.job_errfile, "w", encoding="utf-8") as err,
         ):
             logger.info(
                 f"Command executed: {command}\n"
@@ -463,7 +466,9 @@ class ORCAJobRunner(JobRunner):
             logger.debug(f"Running directory: {self.running_directory}")
             # if job was run in scratch, copy files to
             # job folder except files containing .tmp
-            for file in glob(f"{self.running_directory}/{job.label}*"):
+            for file in glob(
+                os.path.join(self.running_directory, f"{job.label}*")
+            ):
                 if not file.endswith((".tmp", ".tmp.*")):
                     logger.info(
                         f"Copying file {file} from {self.running_directory} "
@@ -780,10 +785,10 @@ class FakeORCA:
         """
 
         # get input lines
-        with open(self.input_filepath) as f:
+        with open(self.input_filepath, encoding="utf-8") as f:
             input_lines = f.readlines()
 
-        with open(self.output_filepath, "w") as g:
+        with open(self.output_filepath, "w", encoding="utf-8") as g:
             g.write("\n")
             g.write("""                                 *****************
                                  * O   R   C   A *

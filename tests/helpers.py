@@ -58,6 +58,7 @@ from chemsmart.jobs.xtb.settings import XTBJobSettings
 from chemsmart.settings.gaussian import GaussianProjectSettings
 from chemsmart.settings.xtb import XTBProjectSettings
 from chemsmart.utils.mixins import RegistryMixin
+from chemsmart.utils.utils import quote_path
 
 _UNSET = object()
 mol_cli_module = importlib.import_module("chemsmart.cli.mol.mol")
@@ -2036,7 +2037,9 @@ def rdkit_bond_orders(rdkit_mol):
 def assert_uses_submitting_python(submit_script):
     """The node must find the Python that has chemsmart installed."""
     text = Path(submit_script).read_text()
-    assert f"export PATH={os.path.dirname(sys.executable)}:" in text
+    # The folder is quoted, as the script is run by a shell.
+    python_dir = quote_path(os.path.dirname(sys.executable))
+    assert f"export PATH={python_dir}:" in text
 
 
 def capture_grouper_thermo_parameters(directory, *cutoff_args):

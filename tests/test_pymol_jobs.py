@@ -1391,7 +1391,10 @@ class TestPyMOLJobRunnerBaseHelpers:
         )
         runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
         command = runner._get_visualization_command(job)
-        assert command == "/usr/bin/pymol /tmp/mol.xyz"
+        assert (
+            command
+            == f"{quote_path('/usr/bin/pymol')} {quote_path('/tmp/mol.xyz')}"
+        )
 
     def test_get_visualization_command_uses_existing_user_script(self, mocker):
         mocker.patch.object(
@@ -1409,7 +1412,7 @@ class TestPyMOLJobRunnerBaseHelpers:
         )
         runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
         command = runner._get_visualization_command(job)
-        assert " -r chemsmart/jobs/mol/runner.py" in command
+        assert f" -r {quote_path('chemsmart/jobs/mol/runner.py')}" in command
         assert " -q" in command
         assert " -c" in command
 
@@ -2013,7 +2016,9 @@ class TestPyMOLMOJobRunnerHelpers:
         runner = PyMOLMOJobRunner.__new__(PyMOLMOJobRunner)
         job = SimpleNamespace(folder="/tmp/testjob", mo_basename="mol_HOMO")
         command = runner._call_pml(job, "cmd")
-        assert command == "cmd; load /tmp/testjob/mol_HOMO.pml"
+        assert (
+            command == f"cmd; load {quote_path('/tmp/testjob/mol_HOMO.pml')}"
+        )
 
     def test_job_specific_commands_chains_hide_pml_and_ray(self):
         from chemsmart.jobs.mol.runner import PyMOLMOJobRunner
@@ -2024,7 +2029,7 @@ class TestPyMOLMOJobRunnerHelpers:
         )
         command = runner._job_specific_commands(job, "cmd")
         assert "hide labels" in command
-        assert "load /tmp/testjob/mol_HOMO.pml" in command
+        assert f"load {quote_path('/tmp/testjob/mol_HOMO.pml')}" in command
         assert "ray 2400,1800" in command
 
 
@@ -2145,7 +2150,7 @@ class TestPyMOLSpinJobRunnerHelpers:
         )
         command = runner._job_specific_commands(job, "cmd")
         assert "hide labels" in command
-        assert "load /tmp/testjob/mol_spin.pml" in command
+        assert f"load {quote_path('/tmp/testjob/mol_spin.pml')}" in command
         assert "ray 2400,1800" in command
 
     def test_offset_labels_is_noop(self):
@@ -2160,7 +2165,9 @@ class TestPyMOLSpinJobRunnerHelpers:
         runner = PyMOLSpinJobRunner.__new__(PyMOLSpinJobRunner)
         job = SimpleNamespace(folder="/tmp/testjob", spin_basename="mol_spin")
         command = runner._call_pml(job, "cmd")
-        assert command == "cmd; load /tmp/testjob/mol_spin.pml"
+        assert (
+            command == f"cmd; load {quote_path('/tmp/testjob/mol_spin.pml')}"
+        )
 
 
 class TestPyMOLAlignJobRunnerWriteInputAndRun:
@@ -2375,7 +2382,9 @@ class TestPyMOLAlignJobRunnerBatchProcessing:
         runner._execute_batch(job, 0, job.xyz_absolute_paths, job.mol_names)
 
         command = mock_create.call_args.args[1]
-        assert command.startswith("/usr/bin/pymol /tmp/m0.xyz /tmp/m1.xyz")
+        assert command.startswith(
+            f"{quote_path('/usr/bin/pymol')} {quote_path('/tmp/m0.xyz')} {quote_path('/tmp/m1.xyz')}"
+        )
         assert "pymol_style mol0" in command
         assert "pymol_style mol1" in command
         assert "align mol1, mol0" in command
@@ -2404,9 +2413,11 @@ class TestPyMOLAlignJobRunnerBatchProcessing:
         )
 
         command = mock_create.call_args.args[1]
-        assert command.startswith("/usr/bin/pymol /tmp/testjob/testalign.pse")
-        assert "load /tmp/m1.xyz" in command
-        assert "load /tmp/m2.xyz" in command
+        assert command.startswith(
+            f"{quote_path('/usr/bin/pymol')} {quote_path('/tmp/testjob/testalign.pse')}"
+        )
+        assert f"load {quote_path('/tmp/m1.xyz')}" in command
+        assert f"load {quote_path('/tmp/m2.xyz')}" in command
         # subsequent batches align every molecule to the global first
         # molecule, without excluding it by name (unlike batch 0)
         assert "align mol1, mol0" in command
@@ -2587,7 +2598,7 @@ class TestPyMOLAlignJobRunnerNonBatchCommandHelpers:
 
         command = runner._add_style_script(job, "cmd")
 
-        assert command == f"cmd -r {style_file}"
+        assert command == f"cmd -r {quote_path(str(style_file))}"
 
     def test_add_style_script_uses_existing_user_script(self, tmp_path):
         runner = PyMOLAlignJobRunner.__new__(PyMOLAlignJobRunner)
@@ -2597,7 +2608,7 @@ class TestPyMOLAlignJobRunnerNonBatchCommandHelpers:
 
         command = runner._add_style_script(job, "cmd")
 
-        assert command == f"cmd -r {script}"
+        assert command == f"cmd -r {quote_path(str(script))}"
 
     def test_add_style_script_missing_user_script_raises(self):
         runner = PyMOLAlignJobRunner.__new__(PyMOLAlignJobRunner)
@@ -2656,7 +2667,10 @@ class TestPyMOLAlignJobRunnerNonBatchCommandHelpers:
 
         command = runner._get_visualization_command(job)
 
-        assert command == "/usr/bin/pymol /tmp/m0.xyz -q -c"
+        assert (
+            command
+            == f"{quote_path('/usr/bin/pymol')} {quote_path('/tmp/m0.xyz')} -q -c"
+        )
 
     def test_get_visualization_command_no_flags(self, mocker):
         runner = PyMOLAlignJobRunner.__new__(PyMOLAlignJobRunner)
@@ -2679,7 +2693,10 @@ class TestPyMOLAlignJobRunnerNonBatchCommandHelpers:
 
         command = runner._get_visualization_command(job)
 
-        assert command == "/usr/bin/pymol /tmp/m0.xyz"
+        assert (
+            command
+            == f"{quote_path('/usr/bin/pymol')} {quote_path('/tmp/m0.xyz')}"
+        )
 
     def test_setup_style_cylview(self):
         runner = PyMOLAlignJobRunner.__new__(PyMOLAlignJobRunner)

@@ -257,6 +257,8 @@ class TestConfigsUpdater:
     ):
         fake_home = tmp_path / "home"
         monkeypatch.setenv("HOME", str(fake_home))
+        # Windows expands "~" from USERPROFILE, not HOME.
+        monkeypatch.setenv("USERPROFILE", str(fake_home))
         template = {
             "SERVER": {"TEMPLATE_VALUE": "should-not-be-copied"},
             "FAKE_PROGRAM_A": {"EXEFOLDER": None, "LOCAL_RUN": True},

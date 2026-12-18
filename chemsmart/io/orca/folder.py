@@ -119,7 +119,7 @@ class ORCAOutputFolder(BaseFolder):
         Args:
             job_runtime_file (str): Output file name for runtime summary
         """
-        with open(job_runtime_file, "w") as f:
+        with open(job_runtime_file, "w", encoding="utf-8") as f:
             for file in self.all_output_files:
                 output_file = ORCAOutput(file)
                 core_hours = output_file.total_core_hours

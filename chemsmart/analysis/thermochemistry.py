@@ -1661,7 +1661,7 @@ class Thermochemistry:
         else:
             mode = "w"
 
-        with open(outputfile, mode) as out:
+        with open(outputfile, mode, encoding="utf-8") as out:
             if write_header:
                 out.write(build_header())
             out.write(build_row())

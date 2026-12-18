@@ -155,7 +155,7 @@ class GenGenECPSection:
             )
 
         genecp_path = os.path.abspath(genecp_path)
-        with open(genecp_path) as f:
+        with open(genecp_path, encoding="utf-8") as f:
             string = ""
             lines = f.readlines()
             if lines[-1] == "\n":

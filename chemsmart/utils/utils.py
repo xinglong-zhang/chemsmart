@@ -8,6 +8,7 @@ specialized decorators for function caching and ordered set implementation.
 
 import ast
 import copy
+import fnmatch
 import hashlib
 import logging
 import os
@@ -1252,9 +1253,9 @@ def two_files_have_similar_contents(
     Returns:
         bool: True if files have similar contents, False otherwise.
     """
-    with open(reference_file, "r") as f:
+    with open(reference_file, "r", encoding="utf-8") as f:
         reference_lines = f.readlines()
-    with open(output_file, "r") as f:
+    with open(output_file, "r", encoding="utf-8") as f:
         output_lines = f.readlines()
     for reference_line, output_line in zip(
         reference_lines, output_lines, strict=False
@@ -1535,7 +1536,10 @@ def cmp_with_ignore(f1, f2, ignore_string=None):
             raise ValueError(
                 "ignore_string should be either a string or a list of strings."
             )
-    with open(f1, "r") as fp1, open(f2, "r") as fp2:
+    with (
+        open(f1, "r", encoding="utf-8") as fp1,
+        open(f2, "r", encoding="utf-8") as fp2,
+    ):
         for line1, line2 in zip(fp1, fp2):
             # Skip lines containing the ignore_string
             if ignore_string and any(
@@ -1752,54 +1756,27 @@ def extract_number(filename):
 
 def search_file(filename):
     """
-    Search for a file in current directory and subdirectories.
+    Search for a file in the current directory and its subdirectories.
 
-    Searches for a file in the current directory and its subdirectories
-    using the system's find command. Returns both absolute file path
-    and directory path.
+    Works on every OS (it used to call the Unix ``find`` command, which
+    Windows does not have). Like ``find -name``, ``filename`` may contain
+    shell wildcards.
 
     Args:
-        filename (str): Name of the file to search for.
+        filename (str): Name (or wildcard pattern) of the file to find.
 
     Returns:
-        tuple: (absolute_file_path, absolute_file_dir) or (None, None)
-               if file is not found or an error occurs.
+        tuple: (file_path, file_dir) relative to the current directory,
+            e.g. ("./subdir/name.xyz", "./subdir") with the OS's path
+            separator, or (None, None) if no file matches.
     """
-    try:
-        # Search for the absolute file path
-        result = subprocess.run(
-            ["find", ".", "-name", filename],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        absolute_file_path = (
-            result.stdout.strip().split("\n")[0]
-            if result.stdout.strip()
-            else None
-        )
-
-        # Search for the absolute directory path
-        result = subprocess.run(
-            ["find", ".", "-name", filename, "-exec", "dirname", "{}", ";"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        absolute_file_dir = (
-            result.stdout.strip().split("\n")[0]
-            if result.stdout.strip()
-            else None
-        )
-
-        if absolute_file_path and absolute_file_dir:
-            return absolute_file_path, absolute_file_dir
-        else:
-            logger.error(f"{filename} not found! Check your Excel file.")
-            return None, None
-    except subprocess.CalledProcessError:
-        logger.error(f"Error occurred while searching for {filename}.")
-        return None, None
+    for directory, subdirectories, files in os.walk("."):
+        subdirectories.sort()
+        for name in sorted(files):
+            if fnmatch.fnmatch(name, filename):
+                return os.path.join(directory, name), directory
+    logger.error(f"{filename} not found! Check your Excel file.")
+    return None, None
 
 
 def iterative_compare(input_list):
