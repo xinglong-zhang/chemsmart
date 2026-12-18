@@ -3044,9 +3044,9 @@ def test_orca_mecp_cli_native_options_and_frozen_atoms(
     single_molecule_xyz_file, tmp_path
 ):
     guess = tmp_path / "guess.gbw"
-    guess.write_text("orbital guess")
+    guess.write_text("orbital guess", encoding="utf-8")
     solvent = tmp_path / "solvent.cosmorsxyz"
-    solvent.write_text("solvent")
+    solvent.write_text("solvent", encoding="utf-8")
     job_cls = MagicMock()
     result, settings = run_orca_and_capture_settings(
         "chemsmart.jobs.orca.mecp.ORCAMECPJob",

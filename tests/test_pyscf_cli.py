@@ -52,7 +52,7 @@ def test_thermochemistry_starts_without_h5py(
         text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "-188.444680" in (tmp_path / "thermo").read_text()
+    assert "-188.444680" in (tmp_path / "thermo").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("command", [run, sub], ids=["run", "sub"])
@@ -427,7 +427,8 @@ class TestPySCFCliRealRuns:
         (tmp_path / "sideways.yaml").write_text(
             "gas:\n  ab_initio: hf\n  basis: sto-3g\n"
             "  irc_direction: sideways\n"
-            "solv:\n  ab_initio: hf\n  basis: sto-3g\n"
+            "solv:\n  ab_initio: hf\n  basis: sto-3g\n",
+            encoding="utf-8",
         )
         with patch.object(
             CHEMSMARTUserSettings,
@@ -671,7 +672,8 @@ class TestHessianLevelOfTheory:
     def _other_project(self, tmp_path):
         (tmp_path / "other.yaml").write_text(
             "gas:\n  functional: pbe\n  basis: sto-3g\n"
-            "solv:\n  functional: pbe\n  basis: sto-3g\n"
+            "solv:\n  functional: pbe\n  basis: sto-3g\n",
+            encoding="utf-8",
         )
         return patch.object(
             CHEMSMARTUserSettings,

@@ -198,7 +198,9 @@ def test_new_execution_invalidates_previous_final_report(make_driver_job):
     from pathlib import Path
 
     job = make_driver_job()
-    Path(job.final_report_file).write_text("status=COMPLETED\n")
+    Path(job.final_report_file).write_text(
+        "status=COMPLETED\n", encoding="utf-8"
+    )
     job._last_seam_result = make_seam_analysis()
     job._begin_execution()
     assert not Path(job.final_report_file).exists()
@@ -298,7 +300,10 @@ def test_seam_follow_stops_when_negative_mode_persists(
     assert calls == [1, 2, 1, 2]
     records = list(Path(job.mecp_files.follow_folder).glob("*_record.log"))
     assert len(records) == 2
-    assert all("tracked_mode=1" in path.read_text() for path in records)
+    assert all(
+        "tracked_mode=1" in path.read_text(encoding="utf-8")
+        for path in records
+    )
 
 
 def test_seam_tracking_orients_an_opposite_signed_mode():
@@ -334,7 +339,7 @@ def test_final_report_without_optional_metadata_is_readable(tmp_path):
         metrics={},
         thresholds={},
     )
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert "status=COMPLETED" in text
     assert "mode=" not in text
     result = report.result
@@ -352,10 +357,12 @@ def test_report_reflects_rewritten_file(tmp_path):
     # Jobs delete and rewrite reports during a run; reads must not be cached.
     path = tmp_path / "report.log"
     report = MECPFinalReport(str(path))
-    path.write_text("status=RUNNING\n")
+    path.write_text("status=RUNNING\n", encoding="utf-8")
     assert report.fields["status"] == "RUNNING"
     assert report.result is None
-    path.write_text("energy_A=-1.0 Hartree\nstatus=COMPLETED\n")
+    path.write_text(
+        "energy_A=-1.0 Hartree\nstatus=COMPLETED\n", encoding="utf-8"
+    )
     assert report.fields["status"] == "COMPLETED"
     assert report.result.energy_a == -1.0
 

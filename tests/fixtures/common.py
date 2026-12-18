@@ -34,7 +34,8 @@ def gaussian_project_config_dir(tmp_path):
     (gaussian_cfg / "test.yaml").write_text(
         "gas:\n  functional: B3LYP\n  basis: def2-SVP\n"
         "solv:\n  functional: B3LYP\n  basis: def2-SVP\n"
-        "  solvent_model: smd\n  solvent_id: water\n"
+        "  solvent_model: smd\n  solvent_id: water\n",
+        encoding="utf-8",
     )
     return config_root
 
@@ -68,7 +69,7 @@ def legacy_server_yaml(tmp_path):
     CHEMSMART, so that tests can verify the graceful fallback behaviour.
     """
     yaml_path = tmp_path / "legacy_server.yaml"
-    yaml_path.write_text(_LEGACY_SERVER_YAML)
+    yaml_path.write_text(_LEGACY_SERVER_YAML, encoding="utf-8")
     return str(yaml_path)
 
 

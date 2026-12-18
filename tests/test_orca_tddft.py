@@ -172,7 +172,9 @@ class TestORCATDDFTWriterDefaults:
             jobrunner=orca_jobrunner_no_scratch,
         )
         ORCAInputWriter(job=job).write(target_directory=tmpdir)
-        content = open(os.path.join(tmpdir, "orca_sp_extras.inp")).read()
+        content = open(
+            os.path.join(tmpdir, "orca_sp_extras.inp"), encoding="utf-8"
+        ).read()
         route_line = content.splitlines()[0]
         assert "TightSCF" in route_line
 
@@ -974,7 +976,7 @@ class TestORCATDCLI:
         """Verify that td-level ``--solvent-options`` and
         ``--solventfilename`` are copied onto the TDDFT settings."""
         solvent_file = tmp_path / "my_solvent"
-        solvent_file.write_text("")
+        solvent_file.write_text("", encoding="utf-8")
         result, settings = run_orca_and_capture_settings(
             "chemsmart.jobs.orca.tddft.ORCATDDFTJob",
             build_orca_td_args(

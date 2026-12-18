@@ -1112,7 +1112,8 @@ def fragment_input(tmp_path):
     path.write_text(
         "%chk=fragments.chk\n#p umn15/def2svp Guess=(Fragment=2,Only)\n\n"
         "Fragment guess\n\n0 1 0 2 0 -2\n"
-        "H(Fragment=1) 0.0 0.0 0.0\nH(Fragment=2) 0.0 0.0 2.0\n\n"
+        "H(Fragment=1) 0.0 0.0 0.0\nH(Fragment=2) 0.0 0.0 2.0\n\n",
+        encoding="utf-8",
     )
     return path
 

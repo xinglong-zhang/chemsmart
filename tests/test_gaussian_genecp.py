@@ -96,7 +96,9 @@ class TestGaussianGenGenECP:
 
         # temp file for writing genecp section
         genecp_txt_file_from_api_strings = tmpdir.join("genecp_from_api.txt")
-        with open(genecp_txt_file_from_api_strings, "w") as f:
+        with open(
+            genecp_txt_file_from_api_strings, "w", encoding="utf-8"
+        ) as f:
             for line in genecp_section.string_list:
                 f.write(f"{line}\n")
 
@@ -138,7 +140,9 @@ class TestGaussianGenGenECP:
 
         # temp file for writing genecp section
         genecp_txt_file_from_web_strings = tmpdir.join("genecp_from_api.txt")
-        with open(genecp_txt_file_from_web_strings, "w") as f:
+        with open(
+            genecp_txt_file_from_web_strings, "w", encoding="utf-8"
+        ) as f:
             for line in genecp_section.string_list:
                 f.write(f"{line}\n")
 
@@ -159,7 +163,9 @@ class TestGaussianGenGenECP:
 
         # temp file for writing genecp section
         genecp_txt_file_from_web_strings = tmpdir.join("genecp_from_api.txt")
-        with open(genecp_txt_file_from_web_strings, "w") as f:
+        with open(
+            genecp_txt_file_from_web_strings, "w", encoding="utf-8"
+        ) as f:
             for line in genecp_section.string_list:
                 f.write(f"{line}\n")
 

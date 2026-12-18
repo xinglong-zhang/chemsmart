@@ -244,9 +244,9 @@ class TestCRESTSubmission:
         submit_script = tmp_path / "chemsmart_sub_crest_1-mer_conformers.sh"
         assert run_script.exists()
         assert submit_script.exists()
-        assert "'--test'" not in run_script.read_text()
-        assert "'crest'" in run_script.read_text()
+        assert "'--test'" not in run_script.read_text(encoding="utf-8")
+        assert "'crest'" in run_script.read_text(encoding="utf-8")
         assert (
             "conda activate ~/anaconda3/envs/chemsmart"
-            in submit_script.read_text()
+            in submit_script.read_text(encoding="utf-8")
         )

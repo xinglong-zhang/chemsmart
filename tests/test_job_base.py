@@ -259,19 +259,19 @@ class TestJobBackup:
 
     def test_backup_file_copies_file(self, concrete_job, tmp_path):
         src = tmp_path / "data.txt"
-        src.write_text("hello")
+        src.write_text("hello", encoding="utf-8")
         backup_folder = tmp_path / "backup"
 
         concrete_job.backup_file(str(src), folder=str(backup_folder))
 
         copied = backup_folder / "data.txt"
         assert copied.exists()
-        assert copied.read_text() == "hello"
+        assert copied.read_text(encoding="utf-8") == "hello"
         assert src.exists()  # original not removed
 
     def test_backup_file_moves_when_remove_true(self, concrete_job, tmp_path):
         src = tmp_path / "data.txt"
-        src.write_text("hello")
+        src.write_text("hello", encoding="utf-8")
         backup_folder = tmp_path / "backup"
 
         concrete_job.backup_file(
@@ -290,7 +290,7 @@ class TestJobBackup:
         self, concrete_job, tmp_path
     ):
         src = tmp_path / "data.txt"
-        src.write_text("hello")
+        src.write_text("hello", encoding="utf-8")
 
         concrete_job.backup_file(str(src))
 
@@ -301,37 +301,39 @@ class TestJobBackup:
     def test_backup_file_copies_directory(self, concrete_job, tmp_path):
         src_dir = tmp_path / "srcdir"
         src_dir.mkdir()
-        (src_dir / "inner.txt").write_text("hi")
+        (src_dir / "inner.txt").write_text("hi", encoding="utf-8")
         backup_folder = tmp_path / "backup"
 
         concrete_job.backup_file(str(src_dir), folder=str(backup_folder))
 
         copied_dir = backup_folder / "srcdir"
         assert copied_dir.is_dir()
-        assert (copied_dir / "inner.txt").read_text() == "hi"
+        assert (copied_dir / "inner.txt").read_text(encoding="utf-8") == "hi"
 
     def test_backup_file_directory_collision_renames_existing(
         self, concrete_job, tmp_path
     ):
         src_dir = tmp_path / "srcdir"
         src_dir.mkdir()
-        (src_dir / "inner.txt").write_text("hi")
+        (src_dir / "inner.txt").write_text("hi", encoding="utf-8")
         backup_folder = tmp_path / "backup"
         backup_folder.mkdir()
         existing = backup_folder / "srcdir"
         existing.mkdir()
-        (existing / "old.txt").write_text("old")
+        (existing / "old.txt").write_text("old", encoding="utf-8")
 
         concrete_job.backup_file(str(src_dir), folder=str(backup_folder))
 
         # The pre-existing "srcdir" must have been renamed out of the way,
         # and the new copy placed at the original destination path.
-        assert (backup_folder / "srcdir" / "inner.txt").read_text() == "hi"
+        assert (backup_folder / "srcdir" / "inner.txt").read_text(
+            encoding="utf-8"
+        ) == "hi"
         renamed = [
             p for p in backup_folder.iterdir() if p.name.startswith("srcdir_")
         ]
         assert len(renamed) == 1
-        assert (renamed[0] / "old.txt").read_text() == "old"
+        assert (renamed[0] / "old.txt").read_text(encoding="utf-8") == "old"
 
 
 class TestJobDefaultRunBackupAndCompletion:

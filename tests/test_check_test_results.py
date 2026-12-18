@@ -35,7 +35,7 @@ PYTEST_REPORT = (
 
 def _write(tmp_path, text, name="test-results.xml"):
     path = tmp_path / name
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return str(path)
 
 

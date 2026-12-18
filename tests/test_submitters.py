@@ -37,7 +37,7 @@ class TestRunScript:
         script.write()
 
         assert os.path.exists("run.py")
-        with open("run.py") as f:
+        with open("run.py", encoding="utf-8") as f:
             content = f.read()
         assert "from chemsmart.cli.run import run" in content
         assert "run(['gaussian', 'opt'])" in content
@@ -160,7 +160,7 @@ class TestSubmitterWrite:
             submitter._write_submitscript()
 
         assert os.path.exists("chemsmart_sub_gaussian_mylabel.sh")
-        with open("chemsmart_sub_gaussian_mylabel.sh") as f:
+        with open("chemsmart_sub_gaussian_mylabel.sh", encoding="utf-8") as f:
             content = f.read()
         assert content.startswith("#!/bin/bash")
         assert "#PBS -o mylabel.pbsout" in content
@@ -197,7 +197,10 @@ class TestSubmitterArrayJob:
             assert os.path.exists(
                 f"chemsmart_run_array_gaussian_mylabel_{i}.py"
             )
-            with open(f"chemsmart_run_array_gaussian_mylabel_{i}.py") as f:
+            with open(
+                f"chemsmart_run_array_gaussian_mylabel_{i}.py",
+                encoding="utf-8",
+            ) as f:
                 assert "run(['gaussian', 'opt'])" in f.read()
 
     def test_write_array_job_per_job_cli_args(
@@ -212,9 +215,13 @@ class TestSubmitterArrayJob:
         with patch.object(submitter, "_write_array_submitscript"):
             submitter.write_array_job(jobs=jobs, cli_args=per_job_args)
 
-        with open("chemsmart_run_array_gaussian_mylabel_0.py") as f:
+        with open(
+            "chemsmart_run_array_gaussian_mylabel_0.py", encoding="utf-8"
+        ) as f:
             assert "run(['gaussian', 'opt', '0'])" in f.read()
-        with open("chemsmart_run_array_gaussian_mylabel_1.py") as f:
+        with open(
+            "chemsmart_run_array_gaussian_mylabel_1.py", encoding="utf-8"
+        ) as f:
             assert "run(['gaussian', 'opt', '1'])" in f.read()
 
     def test_write_array_job_command_format(self, pbs_test_server):
@@ -761,7 +768,7 @@ class TestWriteRunscriptDirect:
         submitter = PBSSubmitter(job=job, server=pbs_test_server)
         submitter._write_runscript(["gaussian", "opt"])
         assert os.path.exists("chemsmart_run_gaussian_mylabel.py")
-        with open("chemsmart_run_gaussian_mylabel.py") as f:
+        with open("chemsmart_run_gaussian_mylabel.py", encoding="utf-8") as f:
             assert "run(['gaussian', 'opt'])" in f.read()
 
 
@@ -805,7 +812,9 @@ class TestWriteArrayJobFull:
             )
 
         assert os.path.exists("chemsmart_sub_array_gaussian_mylabel.sh")
-        with open("chemsmart_sub_array_gaussian_mylabel.sh") as f:
+        with open(
+            "chemsmart_sub_array_gaussian_mylabel.sh", encoding="utf-8"
+        ) as f:
             content = f.read()
         assert content.startswith("#!/bin/bash")
         assert 'cd "$PBS_O_WORKDIR"' in content
@@ -828,7 +837,10 @@ class TestWriteArrayJobFull:
             submitter.write_array_job(jobs=jobs, cli_args=mismatched_args)
 
         for i in range(3):
-            with open(f"chemsmart_run_array_gaussian_mylabel_{i}.py") as f:
+            with open(
+                f"chemsmart_run_array_gaussian_mylabel_{i}.py",
+                encoding="utf-8",
+            ) as f:
                 assert "run([['gaussian', 'opt'], ['gaussian', 'ts']])" in (
                     f.read()
                 )
@@ -848,7 +860,10 @@ class TestWriteArrayJobFull:
             submitter.write_array_job(jobs=jobs, cli_args=None)
 
         for i in range(2):
-            with open(f"chemsmart_run_array_gaussian_mylabel_{i}.py") as f:
+            with open(
+                f"chemsmart_run_array_gaussian_mylabel_{i}.py",
+                encoding="utf-8",
+            ) as f:
                 assert "run(None)" in f.read()
 
 

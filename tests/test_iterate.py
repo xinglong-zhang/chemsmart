@@ -29,7 +29,7 @@ def test_iterate_integration_workflow(
     monkeypatch.chdir(iterate_input_directory)
 
     # 1. Load and validate configuration
-    with open(iterate_integration_config_file, "r") as f:
+    with open(iterate_integration_config_file, "r", encoding="utf-8") as f:
         raw_config = tomlkit.load(f).unwrap()
 
     config = validate_config(raw_config, iterate_integration_config_file)
@@ -160,7 +160,7 @@ def test_iterate_timeout(
     caplog.set_level(logging.WARNING)
 
     # 1. Load Config
-    with open(iterate_timeout_config_file, "r") as f:
+    with open(iterate_timeout_config_file, "r", encoding="utf-8") as f:
         raw_config = tomlkit.load(f).unwrap()
     config = validate_config(raw_config, iterate_timeout_config_file)
 
@@ -222,10 +222,10 @@ def test_iterate_template_generation(tmpdir, iterate_template_file):
     assert generated_path.exists()
 
     # 3. Compare content with expected template
-    with open(generated_path, "r") as f:
+    with open(generated_path, "r", encoding="utf-8") as f:
         generated_content = f.read()
 
-    with open(iterate_template_file, "r") as f:
+    with open(iterate_template_file, "r", encoding="utf-8") as f:
         expected_content = f.read()
 
     # Normalize newlines and strip whitespace for robust comparison
@@ -609,7 +609,7 @@ def test_iterate_validation_failures_comprehensive(tmpdir):
         test_cases
     ):
         config_file = tmpdir / f"test_config_{idx}.toml"
-        with open(config_file, "w") as f:
+        with open(config_file, "w", encoding="utf-8") as f:
             f.write(config_content)
 
         result = runner.invoke(iterate, ["-f", str(config_file)], obj={})
@@ -765,10 +765,10 @@ def test_iterate_cli_pipeline_success(
     ), "Output XYZ file was not generated."
 
     # Verify content matches
-    with open(expected_output_file, "r") as f_exp:
+    with open(expected_output_file, "r", encoding="utf-8") as f_exp:
         expected_content = f_exp.read().strip()
 
-    with open(output_xyz_path, "r") as f_out:
+    with open(output_xyz_path, "r", encoding="utf-8") as f_out:
         generated_content = f_out.read().strip()
 
     # Basic check: Ensuring specific label

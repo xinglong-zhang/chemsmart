@@ -26,7 +26,7 @@ FCHK = (
 
 def test_fchk_preserves_precision_and_unpacks_lower_triangle(tmp_path):
     path = tmp_path / "state.fchk"
-    path.write_text(FCHK)
+    path.write_text(FCHK, encoding="utf-8")
     checkpoint = GaussianHessianFile(path)
     assert checkpoint.num_atoms == 1
     assert checkpoint.filepath == str(path.resolve())
@@ -51,7 +51,7 @@ def test_fchk_preserves_precision_and_unpacks_lower_triangle(tmp_path):
 )
 def test_fchk_rejects_invalid_data(tmp_path, contents):
     path = tmp_path / "state.fchk"
-    path.write_text(contents)
+    path.write_text(contents, encoding="utf-8")
     with pytest.raises(RuntimeError):
         GaussianHessianFile(path).read_hessian()
 
@@ -71,7 +71,7 @@ def test_conversion_uses_environment_and_never_reuses_old_output(
     chk = tmp_path / "state.chk"
     chk.write_bytes(b"new checkpoint")
     destination = tmp_path / "state.fchk"
-    destination.write_text("old result")
+    destination.write_text("old result", encoding="utf-8")
     job = SimpleNamespace(
         chkfile=str(chk),
         folder=str(tmp_path),
@@ -95,18 +95,18 @@ def test_conversion_uses_environment_and_never_reuses_old_output(
         if failure == "process":
             raise subprocess.CalledProcessError(1, command)
         Path(command[2]).write_text(
-            "invalid" if failure == "invalid" else FCHK
+            "invalid" if failure == "invalid" else FCHK, encoding="utf-8"
         )
 
     monkeypatch.setattr(module.subprocess, "run", run)
     if failure:
         with pytest.raises(RuntimeError):
             runner.format_hessian_checkpoint(job)
-        assert destination.read_text() == "old result"
+        assert destination.read_text(encoding="utf-8") == "old result"
     else:
         result = runner.format_hessian_checkpoint(job)
         assert result[0, 0] == 1.123456789012
-        assert destination.read_text() == FCHK
+        assert destination.read_text(encoding="utf-8") == FCHK
     assert not list(tmp_path.glob("formchk-*"))
 
 
@@ -155,7 +155,9 @@ def test_formchk_missing_executable_is_reported(tmp_path, monkeypatch):
 
 def test_formatted_hessian_rejects_extra_values(tmp_path):
     path = tmp_path / "extra.fchk"
-    path.write_text(FCHK.replace("6.0E+00", "6.0E+00 7.0E+00"))
+    path.write_text(
+        FCHK.replace("6.0E+00", "6.0E+00 7.0E+00"), encoding="utf-8"
+    )
     with pytest.raises(RuntimeError, match="Invalid Hessian data"):
         GaussianHessianFile(str(path)).read_hessian()
 
@@ -163,7 +165,8 @@ def test_formatted_hessian_rejects_extra_values(tmp_path):
 def test_formatted_checkpoint_without_force_constants_is_rejected(tmp_path):
     path = tmp_path / "no_hessian.fchk"
     path.write_text(
-        "Number of atoms                            I                1\n"
+        "Number of atoms                            I                1\n",
+        encoding="utf-8",
     )
     with pytest.raises(RuntimeError, match="Missing Hessian"):
         GaussianHessianFile(str(path)).read_hessian()

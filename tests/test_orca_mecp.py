@@ -36,11 +36,11 @@ def test_orca_blocked_hessian_reader(tmp_path):
     np.testing.assert_allclose(ORCAHessianFile(path).read_hessian(3), matrix)
     with pytest.raises(ValueError, match="dimension"):
         ORCAHessianFile(path).read_hessian(2)
-    text = path.read_text()
-    path.write_text(text.replace("$hessian", "$missing"))
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("$hessian", "$missing"), encoding="utf-8")
     with pytest.raises(ValueError, match="section"):
         ORCAHessianFile(path).read_hessian(3)
-    path.write_text(text[: text.index("5 6 7 8")])
+    path.write_text(text[: text.index("5 6 7 8")], encoding="utf-8")
     with pytest.raises(ValueError, match="Incomplete"):
         ORCAHessianFile(path).read_hessian(3)
 
@@ -55,7 +55,10 @@ def test_orca_rejects_invalid_hessian(tmp_path, failure):
     path = tmp_path / "bad.hess"
     write_orca_hessian_file(path, matrix)
     if failure == "duplicate":
-        path.write_text(path.read_text().replace("5 6 7 8", "0 1 2 3"))
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("5 6 7 8", "0 1 2 3"),
+            encoding="utf-8",
+        )
     with pytest.raises(ValueError):
         ORCAHessianFile(path).read_hessian(3)
 
@@ -85,8 +88,12 @@ def test_orca_frequency_only_runs_shared_analysis(
         calls.append(route)
         assert "SurfCross" not in route and "Opt" not in route
         prefix = Path(child.folder) / child.label
-        prefix.with_suffix(".out").write_text("ORCA TERMINATED NORMALLY\n")
-        prefix.with_suffix(".gbw").write_text("mock orbitals")
+        prefix.with_suffix(".out").write_text(
+            "ORCA TERMINATED NORMALLY\n", encoding="utf-8"
+        )
+        prefix.with_suffix(".gbw").write_text(
+            "mock orbitals", encoding="utf-8"
+        )
         if "AnFreq" in route:
             assert "MORead" in route and "%moinp" in route
             if broken_sym and child.label.endswith("_B"):
@@ -124,7 +131,9 @@ def test_orca_frequency_only_runs_shared_analysis(
                 [8, 1, 1], child.molecule.positions / units.Bohr
             ):
                 lines.append(f"{z} " + " ".join(map(str, xyz)))
-            prefix.with_suffix(".engrad").write_text("\n".join(lines))
+            prefix.with_suffix(".engrad").write_text(
+                "\n".join(lines), encoding="utf-8"
+            )
 
     monkeypatch.setattr(ORCAGeneralJob, "_run", run_state)
     job = ORCAMECPJob(
@@ -156,10 +165,9 @@ def test_orca_frequency_only_runs_shared_analysis(
     assert job._last_seam_result.is_minimum
     assert len(job._last_seam_result.frequency_analysis.frequencies) == 2
     assert len(calls) == (4 if method == "analytic" else 38)
-    assert (
-        f"hessian_method={method}"
-        in (tmp_path / "water_mecp_freq.log").read_text()
-    )
+    assert f"hessian_method={method}" in (
+        tmp_path / "water_mecp_freq.log"
+    ).read_text(encoding="utf-8")
     np.testing.assert_allclose(job.molecule.positions, molecule.positions)
     job.settings.hessian_method = (
         "numerical" if method == "analytic" else "analytic"
@@ -187,7 +195,7 @@ def test_orca_analytic_failure_does_not_reuse_old_hessian(
     folder.mkdir()
     reference = folder / "reference_A.gbw"
     if not missing_reference:
-        reference.write_text("reference orbitals")
+        reference.write_text("reference orbitals", encoding="utf-8")
     job._state_checkpoint_files[("check", "A")] = str(reference)
     stale_hessian = folder / "crossing_hessian_analytic_A.hess"
     write_orca_hessian_file(stale_hessian, np.eye(6))
@@ -195,7 +203,9 @@ def test_orca_analytic_failure_does_not_reuse_old_hessian(
 
     def incomplete_run(child, **kwargs):
         calls.append(child.label)
-        Path(child.outputfile).write_text("ORCA TERMINATED NORMALLY\n")
+        Path(child.outputfile).write_text(
+            "ORCA TERMINATED NORMALLY\n", encoding="utf-8"
+        )
 
     monkeypatch.setattr(ORCAGeneralJob, "_run", incomplete_run)
     with pytest.raises(
@@ -471,7 +481,7 @@ def test_feo_official_example_input(
         jobrunner=orca_jobrunner_no_scratch,
     )
     ORCAInputWriter(job=job).write(target_directory=tmpdir)
-    content = Path(str(tmpdir), "feo_mecp.inp").read_text()
+    content = Path(str(tmpdir), "feo_mecp.inp").read_text(encoding="utf-8")
     assert "Opt SurfCrossOpt" in content
     assert "%mecp\n  Mult 4\nend" in content
     assert "%geom\n  MaxIter 200\nend" in content
@@ -495,7 +505,7 @@ def test_casscf_options_are_written(
         jobrunner=orca_jobrunner_no_scratch,
     )
     ORCAInputWriter(job=job).write(target_directory=tmpdir)
-    content = Path(str(tmpdir), "casscf_mecp.inp").read_text()
+    content = Path(str(tmpdir), "casscf_mecp.inp").read_text(encoding="utf-8")
     assert "casscf_nel 6" in content
     assert "casscf_mult 1,3" in content
     assert "casscf_nroots 4,2" in content
@@ -503,14 +513,17 @@ def test_casscf_options_are_written(
 
 def test_real_output_markers_are_parsed(tmp_path):
     output = tmp_path / "feo_mecp.out"
-    output.write_text("""|  1> ! B3LYP TZVP Opt SurfCrossOpt SurfCrossNumFreq
+    output.write_text(
+        """|  1> ! B3LYP TZVP Opt SurfCrossOpt SurfCrossNumFreq
 |  2> %mecp Mult 4
 FINAL SINGLE POINT ENERGY     -1340.123456789
 FINAL SINGLE POINT ENERGY     -1340.123454391
 Energy difference between both states      -0.000002398
 THE OPTIMIZATION HAS CONVERGED
 ****ORCA TERMINATED NORMALLY****
-""")
+""",
+        encoding="utf-8",
+    )
     parsed = ORCAOutput(str(output)).mecp_result
     assert parsed.converged
     assert parsed.normal_termination
@@ -601,7 +614,9 @@ def test_twisted_ethylene_broken_symmetry_input(
         jobrunner=orca_jobrunner_no_scratch,
     )
     ORCAInputWriter(job=job).write(target_directory=tmp_path)
-    input_text = (tmp_path / "ethylene_twisted_mecp.inp").read_text()
+    input_text = (tmp_path / "ethylene_twisted_mecp.inp").read_text(
+        encoding="utf-8"
+    )
     assert "B3LYP def2-SVP TightSCF" in input_text
     assert "%mecp\n  Mult 1\n  brokenSym 1,1\nend" in input_text
     assert "* xyz 0 3" in input_text
@@ -640,21 +655,23 @@ def test_bs_state_initialization_and_hessian_inputs(
         np.zeros((3, 3)), "hessian_reference", "B", "check", settings_b
     )
     ORCAInputWriter(job=first).write(target_directory=first.folder)
-    text = Path(first.inputfile).read_text()
+    text = Path(first.inputfile).read_text(encoding="utf-8")
     assert text.count("%scf") == 1
     assert "HFTyp UHF" in text and "BrokenSym 1,1" in text
     assert "maxiter 350" in text and "convergence tight" in text
     assert "* xyz 0 3" in text
     assert "%mecp" not in text and not re.search(r"\bRKS\b", text)
 
-    Path(first.gbwfile).write_text("converged BS reference orbitals")
+    Path(first.gbwfile).write_text(
+        "converged BS reference orbitals", encoding="utf-8"
+    )
     job._state_checkpoint_files[("check", "B")] = first.gbwfile
     settings_b = job._state_settings("B", "check", True)
     second = job._state_job(
         np.zeros((3, 3)), "hessian_analytic", "B", "check", settings_b
     )
     ORCAInputWriter(job=second).write(target_directory=second.folder)
-    text = Path(second.inputfile).read_text()
+    text = Path(second.inputfile).read_text(encoding="utf-8")
     assert "AnFreq" in text and "MORead" in text
     assert "* xyz 0 1" in text and "HFTyp UHF" in text
     assert 'moinp "crossing_hessian_reference_B.gbw"' in text
@@ -679,7 +696,9 @@ def test_bs_state_requires_its_generated_orbitals(tmp_path, monkeypatch):
     job.folder = str(tmp_path)
 
     def no_orbitals(child, **kwargs):
-        Path(child.outputfile).write_text("ORCA TERMINATED NORMALLY\n")
+        Path(child.outputfile).write_text(
+            "ORCA TERMINATED NORMALLY\n", encoding="utf-8"
+        )
 
     monkeypatch.setattr(ORCAGeneralJob, "_run", no_orbitals)
     with pytest.raises(
@@ -706,7 +725,9 @@ def test_orca_official_ch3o_ch2oh_numfreq_input(
         jobrunner=orca_jobrunner_no_scratch,
     )
     ORCAInputWriter(job=job).write(target_directory=tmpdir)
-    content = Path(str(tmpdir), "ch3o_ch2oh_mecp.inp").read_text()
+    content = Path(str(tmpdir), "ch3o_ch2oh_mecp.inp").read_text(
+        encoding="utf-8"
+    )
     assert "Opt SurfCrossOpt SurfCrossNumFreq" in content
     assert "%mecp\n  Mult 1\nend" in content
     assert "* xyz 1 3" in content
@@ -767,7 +788,7 @@ def test_native_numfreq_exports_thermochemistry_without_state_jobs(
             frequencies[7:]
         )
         assert np.isfinite(thermo.gibbs_free_energy)
-        contents = Path(filename).read_text()
+        contents = Path(filename).read_text(encoding="utf-8")
         assert f"frequency_surface={surface}" in contents
         assert "frequency_source=ORCA_SurfCrossNumFreq" in contents
         assert (
@@ -786,9 +807,10 @@ def test_native_numfreq_exports_thermochemistry_without_state_jobs(
     # An interrupted native calculation must not produce usable thermo inputs.
     for filename in job.native_frequency_files.values():
         Path(filename).unlink()
-    source = Path(job.outputfile).read_text()
+    source = Path(job.outputfile).read_text(encoding="utf-8")
     Path(job.outputfile).write_text(
-        source.replace("ORCA TERMINATED NORMALLY", "INTERRUPTED")
+        source.replace("ORCA TERMINATED NORMALLY", "INTERRUPTED"),
+        encoding="utf-8",
     )
     with pytest.raises(RuntimeError, match="incomplete"):
         job._export_native_frequencies()
@@ -880,9 +902,11 @@ def test_orca_runner_writes_mecp_report_after_run(
 
 
 def test_numfreq_imaginary_mode_is_not_minimum(tmp_path, mecp_case):
-    source = mecp_case("ch3o_ch2oh_numfreq").read_text()
+    source = mecp_case("ch3o_ch2oh_numfreq").read_text(encoding="utf-8")
     output = tmp_path / "mecp_imaginary.out"
-    output.write_text(source.replace("601.21 cm**-1", "-42.00 cm**-1"))
+    output.write_text(
+        source.replace("601.21 cm**-1", "-42.00 cm**-1"), encoding="utf-8"
+    )
     result = ORCAOutput(str(output)).mecp_result
     assert result.numfreq_completed
     assert result.state_2_imaginary_frequencies == (-42.0,)
@@ -1093,7 +1117,9 @@ def test_mecp_solvent_constraint_and_moinp_are_written(
     )
     job.molecule.frozen_atoms = [-1, 0, 0, 0, 0]
     ORCAInputWriter(job=job).write(target_directory=tmpdir)
-    content = Path(str(tmpdir), "advanced_mecp.inp").read_text()
+    content = Path(str(tmpdir), "advanced_mecp.inp").read_text(
+        encoding="utf-8"
+    )
     assert 'moinp "pes2.gbw"' in content
     assert Path(str(tmpdir), "pes2.gbw").read_bytes() == b"test orbitals"
     assert "CPCM(water)" in content
@@ -1487,7 +1513,7 @@ def test_native_final_report_preserves_warning(
     assert job.results.quality_status == "WARNING"
     assert job.results.source == "orca_native"
     assert job.results.projected_frequencies is None
-    report = Path(job.final_report_file).read_text()
+    report = Path(job.final_report_file).read_text(encoding="utf-8")
     assert "seam_minimum=NOT_CHECKED" in report
     assert "native_is_minimum=" in report
 
@@ -1500,14 +1526,16 @@ def test_orca_cycle_count_excludes_post_optimization_gap(tmp_path):
         "Energy difference between both states 0.001\n"
         "GEOMETRY OPTIMIZATION CYCLE 2\n"
         "Energy difference between both states 0.0001\n"
-        "Energy difference between both states 0.00009\n"
+        "Energy difference between both states 0.00009\n",
+        encoding="utf-8",
     )
     parsed = ORCAOutput(str(output))
     assert parsed.mecp_optimization_steps == 2
     assert parsed.mecp_energy_gap_history == [0.001, 0.0001, 0.00009]
     assert parsed.mecp_result.optimization_steps == 2
     output.write_text(
-        "! SurfCrossOpt\nEnergy difference between both states 0.001\n"
+        "! SurfCrossOpt\nEnergy difference between both states 0.001\n",
+        encoding="utf-8",
     )
     assert ORCAOutput(str(output)).mecp_optimization_steps is None
 
@@ -1676,7 +1704,7 @@ def test_orca_native_frequency_rejects_invalid_zero_modes(monkeypatch):
 )
 def test_orca_hessian_rejects_malformed_blocks(tmp_path, body):
     path = tmp_path / "bad.hess"
-    path.write_text("$hessian\n3\n" + body + "$end\n")
+    path.write_text("$hessian\n3\n" + body + "$end\n", encoding="utf-8")
     with pytest.raises(ValueError, match="Malformed ORCA Hessian"):
         ORCAHessianFile(str(path)).read_hessian(1)
 
@@ -1690,7 +1718,7 @@ def test_orca_hessian_rejects_malformed_blocks(tmp_path, body):
 )
 def test_orca_hessian_rejects_invalid_values(tmp_path, matrix, message):
     path = tmp_path / "invalid.hess"
-    path.write_text("$hessian\n3\n" + matrix + "$end\n")
+    path.write_text("$hessian\n3\n" + matrix + "$end\n", encoding="utf-8")
     with pytest.raises(ValueError, match=message):
         ORCAHessianFile(str(path)).read_hessian(1)
 
@@ -1698,7 +1726,8 @@ def test_orca_hessian_rejects_invalid_values(tmp_path, matrix, message):
 def test_orca_hessian_parses_multiple_column_blocks(tmp_path):
     path = tmp_path / "valid.hess"
     path.write_text(
-        "$hessian\n3\n0 1\n0 1D+00 0\n1 0 2\n2 0 0\n\n2\n0 0\n1 0\n2 3\n$end\n"
+        "$hessian\n3\n0 1\n0 1D+00 0\n1 0 2\n2 0 0\n\n2\n0 0\n1 0\n2 3\n$end\n",
+        encoding="utf-8",
     )
     np.testing.assert_allclose(
         ORCAHessianFile(str(path)).read_hessian(1), np.diag([1, 2, 3])
@@ -1718,7 +1747,7 @@ def test_orca_hessian_rejects_missing_or_incomplete_data(
     tmp_path, contents, message
 ):
     path = tmp_path / "missing.hess"
-    path.write_text(contents)
+    path.write_text(contents, encoding="utf-8")
     with pytest.raises(ValueError, match=message):
         ORCAHessianFile(str(path)).read_hessian(1)
 
@@ -1786,7 +1815,7 @@ def test_orca_seam_rejects_unsupported_input_forms(extra, message):
 )
 def test_orca_mecp_energy_formats(tmp_path, text, expected):
     path = tmp_path / "crossing.out"
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     assert ORCAOutput(str(path)).mecp_state_energies == expected
 
 
@@ -1875,7 +1904,7 @@ def test_orca_quality_report_rejects_invalid_tolerance_and_missing_summary(
 
 def test_orca_incomplete_crossing_output_has_no_fabricated_results(tmp_path):
     path = tmp_path / "incomplete.out"
-    path.write_text("ORCA calculation interrupted\n")
+    path.write_text("ORCA calculation interrupted\n", encoding="utf-8")
     output = ORCAOutput(str(path))
     assert output.mecp_state_energies == (None, None)
     assert output.mecp_result is None
@@ -1932,7 +1961,8 @@ def test_registered_orca_mecp_command_builds_state_settings(
 def test_orca_explicit_state_energies_supply_missing_gap(tmp_path):
     path = tmp_path / "crossing.out"
     path.write_text(
-        "! SurfCrossOpt\nPES1 ENERGY = -2.0\nPES2 ENERGY = -1.9\nFINAL ENERGY EVALUATION AT THE STATIONARY POINT\nCARTESIAN COORDINATES (ANGSTROEM)\nno coordinates available\n"
+        "! SurfCrossOpt\nPES1 ENERGY = -2.0\nPES2 ENERGY = -1.9\nFINAL ENERGY EVALUATION AT THE STATIONARY POINT\nCARTESIAN COORDINATES (ANGSTROEM)\nno coordinates available\n",
+        encoding="utf-8",
     )
     output = ORCAOutput(str(path))
     output.__dict__["is_mecp"] = True

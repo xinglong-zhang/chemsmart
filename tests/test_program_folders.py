@@ -148,7 +148,7 @@ class TestGaussianOutputFolder:
         runtime_file = tmp_path / "runtime.txt"
         folder.write_job_runtime(job_runtime_file=str(runtime_file))
 
-        content = runtime_file.read_text()
+        content = runtime_file.read_text(encoding="utf-8")
         assert "Total time" in content
         assert "TOTAL core-hours" in content
 
@@ -247,6 +247,6 @@ class TestORCAOutputFolder:
         runtime_file = tmp_path / "runtime.txt"
         folder.write_job_runtime(job_runtime_file=str(runtime_file))
 
-        content = runtime_file.read_text()
+        content = runtime_file.read_text(encoding="utf-8")
         assert "Total time" in content
         assert "TOTAL core-hours" in content

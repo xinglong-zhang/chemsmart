@@ -340,7 +340,8 @@ def _write_server_yaml(
         "    LOCAL_RUN: True\n"
         f"{xtb_line}"
         "    ENVARS: |\n"
-        "        export SCRATCH=~/scratch\n"
+        "        export SCRATCH=~/scratch\n",
+        encoding="utf-8",
     )
     return path
 
@@ -775,7 +776,9 @@ class TestGaussianJobRunnerDirectHelpers:
         job_folder = tmp_path / "job_folder"
         job_folder.mkdir()
 
-        (running_dir / "copy_job.log").write_text("fake log contents")
+        (running_dir / "copy_job.log").write_text(
+            "fake log contents", encoding="utf-8"
+        )
 
         runner = GaussianJobRunner(
             server=pbs_server,
@@ -790,7 +793,7 @@ class TestGaussianJobRunnerDirectHelpers:
         runner._postrun(job)
 
         assert (job_folder / "copy_job.log").exists()
-        assert (job_folder / "copy_job.log").read_text() == (
+        assert (job_folder / "copy_job.log").read_text(encoding="utf-8") == (
             "fake log contents"
         )
         assert os.path.exists(str(running_dir / "copy_job.log"))
@@ -807,7 +810,11 @@ class TestGaussianJobRunnerDirectHelpers:
         monkeypatch.chdir(tmp_path)
 
         os.makedirs("Gau-scratch")
-        with open(os.path.join("Gau-scratch", "prefixed_job.log"), "w") as f:
+        with open(
+            os.path.join("Gau-scratch", "prefixed_job.log"),
+            "w",
+            encoding="utf-8",
+        ) as f:
             f.write("should not be copied")
         job_folder = tmp_path / "job_folder"
         job_folder.mkdir()
@@ -833,7 +840,7 @@ class TestGaussianJobRunnerDirectHelpers:
         running_dir.mkdir()
         job_folder = tmp_path / "job_folder2"
         job_folder.mkdir()
-        (running_dir / "fail_job.log").write_text("contents")
+        (running_dir / "fail_job.log").write_text("contents", encoding="utf-8")
 
         def _raise_copy(src, dst):
             raise OSError("disk full")
@@ -973,20 +980,20 @@ class TestFakeGaussianDirect:
         path = make_gaussian_com_file(route="# opt freq b3lyp/gen")
         # append a gen/genecp-style basis-set block (content_groups[3:]),
         # separated from the coordinate block by a blank line.
-        with open(path, "a") as f:
+        with open(path, "a", encoding="utf-8") as f:
             f.write("\nC 0\n6-31g(d)\n****\n\n")
 
         fake = FakeGaussian(path)
         assert len(fake.input_blocks) > 3
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "6-31g(d)" in output
 
     def test_run_uses_semiempirical_energy_line(self, make_gaussian_com_file):
         path = make_gaussian_com_file(route="# opt freq pm6")
         fake = FakeGaussian(path)
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "E(PM6)" in output
 
     def test_run_uses_ab_initio_energy_line(self, make_gaussian_com_file):
@@ -998,7 +1005,7 @@ class TestFakeGaussianDirect:
         assert fake.input_object.functional is None
         assert fake.input_object.ab_initio == "hf"
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "E(hf)" in output
 
     def test_run_uses_unknown_method_energy_line(self, make_gaussian_com_file):
@@ -1008,7 +1015,7 @@ class TestFakeGaussianDirect:
         assert fake.input_object.semiempirical is None
         assert fake.input_object.ab_initio is None
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "E(Unknow Method)" in output
 
 
@@ -1358,7 +1365,7 @@ class TestJobRunnerErrFileCleanup:
         job.folder = str(tmp_path)
         job.label = "myjob"
         for suffix in [".err", ".pbserr", ".slurmerr"]:
-            (tmp_path / f"myjob{suffix}").write_text("x")
+            (tmp_path / f"myjob{suffix}").write_text("x", encoding="utf-8")
 
         concrete_jobrunner._remove_err_files(job)
 
@@ -1642,7 +1649,7 @@ def test_orca_mecp_stages_orbital_guess(tmp_path, explicit_source):
     source = folder / "state.gbw"
     source.write_bytes(b"reference orbitals")
     inp = scratch / "crossing.inp"
-    inp.write_text('%mecp\n moinp "state.gbw"\nend\n')
+    inp.write_text('%mecp\n moinp "state.gbw"\nend\n', encoding="utf-8")
     runner = object.__new__(ORCAJobRunner)
     runner.scratch = True
     runner.scratch_dir = str(scratch)

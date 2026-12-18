@@ -46,15 +46,20 @@ def setup_sub_pka_batch_test(tmp_path, monkeypatch, captured):
 
     def _setup(backend):
         acid1 = tmp_path / "acid1.xyz"
-        acid1.write_text("2\nacid1\nC 0.0 0.0 0.0\nH 0.0 0.0 1.0\n")
+        acid1.write_text(
+            "2\nacid1\nC 0.0 0.0 0.0\nH 0.0 0.0 1.0\n", encoding="utf-8"
+        )
         acid2 = tmp_path / "acid2.xyz"
-        acid2.write_text("2\nacid2\nN 0.0 0.0 0.0\nH 0.0 0.0 1.0\n")
+        acid2.write_text(
+            "2\nacid2\nN 0.0 0.0 0.0\nH 0.0 0.0 1.0\n", encoding="utf-8"
+        )
 
         table = tmp_path / "pka_scale.csv"
         table.write_text(
             "structure,filepath,proton_index,charge,multiplicity\n"
             f"acid1,{acid1},2,0,1\n"
-            f"acid2,{acid2},2,1,2\n"
+            f"acid2,{acid2},2,1,2\n",
+            encoding="utf-8",
         )
 
         config_root = write_test_backend_project(tmp_path, backend)

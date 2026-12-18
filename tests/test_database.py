@@ -1415,7 +1415,7 @@ class TestDatabaseExport:
             keys="program,method,basis,total_energy,charge",
         )
         exporter.to_csv()
-        with open(csv_path, newline="") as f:
+        with open(csv_path, newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
         assert len(rows) == 2
         # Verify all rows have expected structure
@@ -2599,7 +2599,7 @@ class TestToExtxyzEndToEnd:
         }
         with patch.object(exporter, "_collect_frames", return_value=[frame]):
             exporter.to_extxyz()
-        content = (tmp_path / "out.extxyz").read_text()
+        content = (tmp_path / "out.extxyz").read_text(encoding="utf-8")
         assert "forces:R:3" in content
 
 
@@ -2909,7 +2909,7 @@ class TestToCsvWithoutKeys:
         exporter.to_csv()
         import csv
 
-        with open(tmp_path / "out.csv", newline="") as f:
+        with open(tmp_path / "out.csv", newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
         assert list(rows[0].keys()) == [
             "record_index",

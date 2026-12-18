@@ -760,7 +760,8 @@ class TestGaussian16Input:
             "not-a-mm-keyword 1 2 3\n"
             "\n"
             "HrmBnd1 CT OH HC 50.0 109.5\n"
-            "\n"
+            "\n",
+            encoding="utf-8",
         )
         g16 = Gaussian16QMMMInput(filename=str(com))
         params = g16._get_mm_parameters_text()
@@ -2684,7 +2685,7 @@ class TestGaussian16Output:
             + "\n****\n"
             + "Cl 0\n6-311g\n****\nBr 0\n6-31g\n****\n"
         )
-        basis_file.write_text(contents)
+        basis_file.write_text(contents, encoding="utf-8")
         settings.gen_genecp_file = str(basis_file)
         section = settings.get_genecp_section(out.molecule)
         assert section.string == contents
@@ -3274,11 +3275,11 @@ class TestGaussian16Output:
     def test_normal_termination_with_trailing_blank_lines(
         self, gaussian_ts_genecp_outfile, tmp_path
     ):
-        with open(gaussian_ts_genecp_outfile, "r") as f:
+        with open(gaussian_ts_genecp_outfile, "r", encoding="utf-8") as f:
             contents = f.read()
 
         output_with_trailing_blanks = tmp_path / "pd_genecp_ts_trailing.log"
-        with open(output_with_trailing_blanks, "w") as f:
+        with open(output_with_trailing_blanks, "w", encoding="utf-8") as f:
             f.write(contents + "\n\n")
 
         g16_output = Gaussian16Output(
@@ -6416,8 +6417,10 @@ def test_read_fragment_metadata(fragment_input):
 def test_invalid_fragment_charge_line_raises(
     fragment_input, charge_line, message
 ):
-    text = fragment_input.read_text()
-    fragment_input.write_text(text.replace("0 1 0 2 0 -2", charge_line))
+    text = fragment_input.read_text(encoding="utf-8")
+    fragment_input.write_text(
+        text.replace("0 1 0 2 0 -2", charge_line), encoding="utf-8"
+    )
     source = Gaussian16Input(str(fragment_input))
     with pytest.raises(ValueError, match=message):
         source.fragment_charge_multiplicities

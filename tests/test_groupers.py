@@ -222,7 +222,7 @@ class TestGrouperCliRunner:
         runner = object.__new__(GrouperJobRunner)
         runner._write_outputs(job, [[molecules[1], molecules[0]]], [[1, 0]])
 
-        with open(job.outputfile) as output:
+        with open(job.outputfile, encoding="utf-8") as output:
             comments = [
                 line.strip() for line in output if "Original_Index" in line
             ]
@@ -581,7 +581,7 @@ class TestGrouperCliRunner:
 
         grouper._write_xyz(methanol_molecules[0], output)
 
-        with open(output) as xyz_file:
+        with open(output, encoding="utf-8") as xyz_file:
             lines = xyz_file.readlines()
         assert lines[0].strip() == "2"
         assert all(not line.startswith("H ") for line in lines[2:])
@@ -3758,7 +3758,7 @@ class TestOutputFileGeneration:
         output_dir = "info_test_group_result"
         first_group_file = os.path.join(output_dir, "info_test_group_1.xyz")
 
-        with open(first_group_file, "r") as f:
+        with open(first_group_file, "r", encoding="utf-8") as f:
             content = f.read()
 
         # Check for expected information in comments
@@ -3791,7 +3791,7 @@ class TestOutputFileGeneration:
                 output_dir, f"sort_test_group_{group_num + 1}.xyz"
             )
 
-            with open(group_file, "r") as f:
+            with open(group_file, "r", encoding="utf-8") as f:
                 content = f.read()
 
             # Extract energies from file
@@ -3876,7 +3876,7 @@ class TestOutputFileGeneration:
             first_group_file
         ), f"Group file not found: {first_group_file}"
 
-        with open(first_group_file, "r") as f:
+        with open(first_group_file, "r", encoding="utf-8") as f:
             content = f.read()
 
         # Verify energy values in the output
@@ -4897,7 +4897,7 @@ class TestRepresentativeStrategy:
             "rep_center_group_result",
             "rep_center_group_1.xyz",
         )
-        with open(xyz_file, "r") as handle:
+        with open(xyz_file, "r", encoding="utf-8") as handle:
             lines = handle.readlines()
         assert "Original_Index: c1" in lines[1]
 
@@ -6465,7 +6465,7 @@ class TestResultsRecorderRecordResults:
             matrix_data=matrix_data,
         )
         assert os.path.isfile(path)
-        content = open(path).read()
+        content = open(path, encoding="utf-8").read()
         assert "Matrix" in content
         assert "inf" in content
 
@@ -6482,7 +6482,7 @@ class TestResultsRecorderRecordResults:
             sheets_data=sheets_data,
         )
         assert os.path.isfile(path)
-        content = open(path).read()
+        content = open(path, encoding="utf-8").read()
         assert "Groups" in content
         assert "Matrix" not in content
 
@@ -6647,7 +6647,7 @@ class TestMoleculeGrouperUnique:
 
         group_file = os.path.join(str(tmp_path), "group_result", "group_1.xyz")
         assert os.path.isfile(group_file)
-        content = open(group_file).read()
+        content = open(group_file, encoding="utf-8").read()
         assert "Group 1 Member 1" in content
         assert "Group 1 Member 2" in content
 
@@ -6679,7 +6679,7 @@ class TestMoleculeGrouperUnique:
         )
         grouper.unique(output_dir=str(tmp_path))
         group_file = os.path.join(str(tmp_path), "group_result", "group_1.xyz")
-        content = open(group_file).read()
+        content = open(group_file, encoding="utf-8").read()
         assert "Original_Index: confA" in content
         assert "N/A" in content
 
@@ -6875,7 +6875,7 @@ class TestGrouperJobCompletion:
             label="mygrp",
         )
         os.makedirs(job.output_dir)
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("1\ncomment\nC 0 0 0\n")
         assert job.is_complete() is True
 
@@ -7084,7 +7084,7 @@ class TestGrouperJobRunnerCreateProcess:
 
         assert exit_code == 1
         mock_write.assert_not_called()
-        with open(grouper_job.errfile) as f:
+        with open(grouper_job.errfile, encoding="utf-8") as f:
             assert "none of the 3 structures" in f.read()
 
     def test_failed_grouping_raises_and_success_does_not(self, pbs_server):
@@ -7119,10 +7119,9 @@ class TestTanimotoWithoutBondPerception:
         assert result.exit_code == 1
         assert "Grouping failed" in str(result.exception)
         assert not read_grouper_structures(tmp_path)
-        assert (
-            "none of the 5 structures"
-            in (tmp_path / "pd_tanimoto.err").read_text()
-        )
+        assert "none of the 5 structures" in (
+            tmp_path / "pd_tanimoto.err"
+        ).read_text(encoding="utf-8")
 
     @pytest.mark.parametrize("fingerprint_type", ["usr", "usrcat"])
     def test_3d_fingerprints_group_the_same_structures(
@@ -7164,7 +7163,7 @@ class TestTanimotoWithoutBondPerception:
 
         assert exit_code == 1
         assert os.path.exists(grouper_job.errfile)
-        with open(grouper_job.errfile) as f:
+        with open(grouper_job.errfile, encoding="utf-8") as f:
             assert "grouping failed" in f.read()
 
 
@@ -7188,7 +7187,7 @@ class TestGrouperJobRunnerWriteOutputs:
 
         group_file = os.path.join(grouper_job.output_dir, "mygrp_group_1.xyz")
         assert os.path.exists(group_file)
-        with open(group_file) as f:
+        with open(group_file, encoding="utf-8") as f:
             content = f.read()
         # Written in the given (already-ordered) sequence: mol_low first.
         assert content.index("Original_Index: 2") < content.index(
@@ -7208,7 +7207,7 @@ class TestGrouperJobRunnerWriteOutputs:
         runner._write_outputs(grouper_job, groups, group_indices)
 
         group_file = os.path.join(grouper_job.output_dir, "mygrp_group_1.xyz")
-        with open(group_file) as f:
+        with open(group_file, encoding="utf-8") as f:
             content = f.read()
         assert "Energy: N/A" in content
 
@@ -7226,7 +7225,7 @@ class TestGrouperJobRunnerWriteOutputs:
         runner._write_outputs(grouper_job, groups, group_indices)
 
         group_file = os.path.join(grouper_job.output_dir, "mygrp_group_1.xyz")
-        with open(group_file) as f:
+        with open(group_file, encoding="utf-8") as f:
             content = f.read()
         assert "Original_Index: c2" in content
 
@@ -7475,16 +7474,16 @@ class TestExtractEnergyBasedOnEnergyType:
 class TestFindMatchingSpFile:
     def test_raises_when_sp_folder_missing(self, tmp_path):
         source = tmp_path / "foo_c1_opt.log"
-        source.write_text("")
+        source.write_text("", encoding="utf-8")
         with pytest.raises(ValueError, match="Can't find SP output folder"):
             _find_matching_sp_file(str(source))
 
     def test_finds_matching_suffix_file(self, tmp_path):
         sp_folder = tmp_path / "sp"
         sp_folder.mkdir()
-        (sp_folder / "foo_c1_opt_sp.log").write_text("")
+        (sp_folder / "foo_c1_opt_sp.log").write_text("", encoding="utf-8")
         source = tmp_path / "foo_c1_opt.log"
-        source.write_text("")
+        source.write_text("", encoding="utf-8")
         result = _find_matching_sp_file(str(source))
         assert result == str(sp_folder / "foo_c1_opt_sp.log")
 
@@ -7492,7 +7491,7 @@ class TestFindMatchingSpFile:
         sp_folder = tmp_path / "sp"
         sp_folder.mkdir()
         source = tmp_path / "foo_c1_opt.log"
-        source.write_text("")
+        source.write_text("", encoding="utf-8")
         assert _find_matching_sp_file(str(source)) is None
 
 
@@ -7672,7 +7671,9 @@ class TestGrouperCliSuccessPaths:
 
     def test_fewer_than_two_molecules_warns_but_continues(self, tmp_path):
         single_mol_file = tmp_path / "single.xyz"
-        single_mol_file.write_text("1\ncomment\nH 0.0 0.0 0.0\n")
+        single_mol_file.write_text(
+            "1\ncomment\nH 0.0 0.0 0.0\n", encoding="utf-8"
+        )
         mock_job_cls = MagicMock(name="grouper_job_cls")
         result, _ = run_grouper_and_capture_job_kwargs(
             ["-f", str(single_mol_file), "rmsd"], job_cls=mock_job_cls
@@ -7877,9 +7878,9 @@ class TestFindMatchingSpFileNoSuffix:
     def test_source_without_suffix_skips_suffix_glob(self, tmp_path):
         sp_folder = tmp_path / "sp"
         sp_folder.mkdir()
-        (sp_folder / "foo_c1_sp.log").write_text("")
+        (sp_folder / "foo_c1_sp.log").write_text("", encoding="utf-8")
         source = tmp_path / "foo_c1"
-        source.write_text("")
+        source.write_text("", encoding="utf-8")
         result = _find_matching_sp_file(str(source))
         assert result == str(sp_folder / "foo_c1_sp.log")
 
