@@ -755,7 +755,7 @@ class PBSSubmitter(Submitter):
         Args:
             f: File handle for writing directory change command.
         """
-        f.write("cd $PBS_O_WORKDIR\n\n")
+        f.write('cd "$PBS_O_WORKDIR"\n\n')
 
 
 class SLURMSubmitter(Submitter):
@@ -886,7 +886,7 @@ class SLURMSubmitter(Submitter):
         Args:
             f: File handle for writing directory change command.
         """
-        f.write("cd $SLURM_SUBMIT_DIR\n\n")
+        f.write('cd "$SLURM_SUBMIT_DIR"\n\n')
 
 
 class SLFSubmitter(Submitter):
@@ -958,7 +958,7 @@ class SLFSubmitter(Submitter):
         Args:
             f: File handle for writing directory change command.
         """
-        f.write("cd $LS_SUBCWD\n\n")
+        f.write('cd "$LS_SUBCWD"\n\n')
 
 
 class FUGAKUSubmitter(Submitter):
@@ -1028,4 +1028,4 @@ class FUGAKUSubmitter(Submitter):
         Args:
             f: File handle for writing directory change command.
         """
-        f.write("cd $PJM_O_WORKDIR\n\n")
+        f.write('cd "$PJM_O_WORKDIR"\n\n')

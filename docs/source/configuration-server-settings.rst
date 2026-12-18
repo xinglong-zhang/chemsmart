@@ -50,13 +50,10 @@ Paths in Configuration Files
 Folder settings such as ``EXEFOLDER`` and ``SCRATCH_DIR`` accept any absolute path, ``~`` for your home folder, and
 paths that contain spaces.
 
-.. warning::
+.. note::
 
-   Although CHEMSMART accepts spaces in folder and file paths, they are **strongly discouraged**. Use folder and file
-   names without spaces, e.g. ``/opt/programs/orca_6_0_0`` and ``my_job.com``, or replace spaces with ``_`` or ``-``.
-   Paths with spaces break shell lines you write yourself (see below), many quantum chemistry programs and HPC tools do
-   not handle them, and they are easy to mistype on the command line. The rules below exist so that an existing path
-   with spaces still works, not to recommend one.
+   Spaces in paths are accepted but **strongly discouraged**; see :ref:`file-and-folder-names` for the general rules,
+   which apply to every path CHEMSMART handles. This section adds what is specific to YAML configuration files.
 
 .. code:: yaml
 
@@ -98,9 +95,6 @@ paths that contain spaces.
    Files\\g16"``).
 
 -  **Relative paths** are read relative to the folder you run ``chemsmart`` from, so absolute paths are safer.
-
-Files that CHEMSMART writes (inputs, run scripts, logs and results) are UTF-8 encoded on every operating system. On
-Windows, open them in an editor that reads UTF-8, which modern editors do by default.
 
 SERVER Section
 ==============
