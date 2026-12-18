@@ -1467,6 +1467,8 @@ class TestGaussianInputWriterWriteDispatch:
             label="nodir",
             molecule=molecule,
             folder=str(tmp_path),
+            # The header always reads job.chkfile (#544), like a real job.
+            chkfile=str(tmp_path / "nodir.chk"),
         )
         writer = GaussianInputWriter(job=job)
         writer._write(target_directory=None)

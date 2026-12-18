@@ -25,7 +25,7 @@ from tests.helpers import run_pyscf_and_capture_settings
 
 
 def test_thermochemistry_starts_without_h5py(
-    tmp_path, gaussian_co2_opt_outfile
+    tmp_path, gaussian_co2_opt_outfile, local_server_config_dir
 ):
     """Start a fresh interpreter before any PySCF module has been imported."""
     result = subprocess.run(
@@ -46,6 +46,7 @@ def test_thermochemistry_starts_without_h5py(
             "thermo",
         ],
         cwd=tmp_path,
+        env={**os.environ, "CHEMSMART_CONFIG_DIR": local_server_config_dir},
         capture_output=True,
         text=True,
     )

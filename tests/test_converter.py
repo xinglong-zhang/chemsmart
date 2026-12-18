@@ -1302,6 +1302,7 @@ class TestResolveOutputPath:
         )
 
 
+@pytest.mark.usefixtures("current_server_is_local")
 class TestConvertCLI:
     """Tests for ``chemsmart run convert``."""
 
@@ -1694,6 +1695,7 @@ class TestOpenBabelWriteFallback:
         assert ob_mol is not None
         assert len(ob_mol.atoms) == 3
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_cli_convert_to_mol2(self, single_model_pdb_file, tmpdir):
         pytest.importorskip("openbabel")
 
@@ -2260,6 +2262,7 @@ class TestOpenBabelReadFallback:
         assert mol.num_atoms == 3
         assert mol.chemical_formula == "H2O"
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_cli_convert_mol2_to_xyz(self, tmpdir):
         pytest.importorskip("openbabel")
         mol2_path = os.path.join(str(tmpdir), "water.mol2")
@@ -2311,7 +2314,9 @@ class TestOpenBabelReadFallback:
 
         assert isinstance(mol, Molecule)
         assert mol.num_atoms == 2
-        assert mol.pbc_conditions is not None
+        # CIF files are parsed directly into the asymmetric unit (#733),
+        # without the cell, so no periodic boundary conditions are set.
+        assert mol.pbc_conditions is None
 
     def test_ase_only_traj_skips_openbabel(self, tmpdir):
         from ase import Atoms
@@ -2481,7 +2486,7 @@ class TestOpenBabelReadFallback:
         write(cif_path, bulk("NaCl", "rocksalt", a=5.64))
 
         mol_cif = Molecule.from_filepath(cif_path)
-        assert mol_cif.pbc_conditions is not None
+        assert mol_cif.num_atoms == 2
 
         FileConverter.convert_file(cif_path, xyz_path)
         mol_xyz = Molecule.from_filepath(xyz_path)

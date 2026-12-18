@@ -1,5 +1,8 @@
 """Server and job-runner fixtures."""
 
+import os
+import shutil
+
 import pytest
 
 from chemsmart.jobs.crest.runner import FakeCRESTJobRunner
@@ -27,6 +30,17 @@ from tests.helpers import (
     ConcreteJobRunner,
 )
 
+# The server settings ``chemsmart config`` installs as ~/.chemsmart/server.
+LOCAL_SERVER_YAML = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+    "chemsmart",
+    "settings",
+    "templates",
+    ".chemsmart",
+    "server",
+    "local.yaml",
+)
+
 
 @pytest.fixture()
 def clear_scheduler_caches():
@@ -44,6 +58,34 @@ def clear_scheduler_caches():
 @pytest.fixture()
 def pbs_server(server_yaml_file):
     return Server.from_yaml(server_yaml_file)
+
+
+@pytest.fixture()
+def current_server_is_local(mocker):
+    """Make ``Server.current()`` return the bundled ``local`` server template.
+
+    Code that creates a job runner without being given a server (e.g.
+    ``chemsmart run``) detects the current server, which reads
+    ``~/.chemsmart/server/local.yaml``. ``chemsmart config`` installs that
+    file, but CI never runs it, so tests must not depend on it.
+    """
+    return mocker.patch.object(
+        Server, "current", return_value=Server.from_yaml(LOCAL_SERVER_YAML)
+    )
+
+
+@pytest.fixture()
+def local_server_config_dir(tmp_path):
+    """A CHEMSMART config directory holding only the ``local`` server.
+
+    For tests that run ``chemsmart`` in a subprocess, where
+    ``Server.current()`` cannot be patched: pass it as
+    ``CHEMSMART_CONFIG_DIR`` in the subprocess environment.
+    """
+    server_dir = tmp_path / "chemsmart_config" / "server"
+    server_dir.mkdir(parents=True)
+    shutil.copy(LOCAL_SERVER_YAML, server_dir / "local.yaml")
+    return str(server_dir.parent)
 
 
 @pytest.fixture()

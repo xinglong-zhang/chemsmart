@@ -507,8 +507,17 @@ class TestGaussianJobRunnerDirectHelpers:
     indirectly (and incompletely) through full job-run integration
     tests elsewhere."""
 
-    def test_init_defaults_scratch_to_class_attribute(self, pbs_server):
-        runner = GaussianJobRunner(server=pbs_server, scratch=None, fake=True)
+    def test_init_defaults_scratch_to_class_attribute(
+        self, pbs_server, tmp_path
+    ):
+        # An existing scratch_dir keeps scratch on; otherwise it depends on
+        # whether the server's ~/scratch exists on this machine.
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=None,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         assert runner.scratch is GaussianJobRunner.SCRATCH
 
     def test_executable_property_wraps_filenotfounderror(
@@ -767,8 +776,14 @@ class TestGaussianJobRunnerDirectHelpers:
 
         (running_dir / "copy_job.log").write_text("fake log contents")
 
-        runner = GaussianJobRunner(server=pbs_server, scratch=True, fake=True)
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=True,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         runner.running_directory = str(running_dir)
+        runner.job_chkfile = str(running_dir / "copy_job.chk")
         job = dummy_job("gaussian", folder=job_folder, label="copy_job")
 
         runner._postrun(job)
@@ -796,8 +811,14 @@ class TestGaussianJobRunnerDirectHelpers:
         job_folder = tmp_path / "job_folder"
         job_folder.mkdir()
 
-        runner = GaussianJobRunner(server=pbs_server, scratch=True, fake=True)
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=True,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         runner.running_directory = "Gau-scratch"
+        runner.job_chkfile = os.path.join("Gau-scratch", "prefixed_job.chk")
         job = dummy_job("gaussian", folder=job_folder, label="prefixed_job")
 
         runner._postrun(job)
@@ -818,8 +839,14 @@ class TestGaussianJobRunnerDirectHelpers:
 
         monkeypatch.setattr(gaussian_runner_module, "copy", _raise_copy)
 
-        runner = GaussianJobRunner(server=pbs_server, scratch=True, fake=True)
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=True,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         runner.running_directory = str(running_dir)
+        runner.job_chkfile = str(running_dir / "fail_job.chk")
         job = dummy_job("gaussian", folder=job_folder, label="fail_job")
 
         runner._postrun(job)  # should not raise; failure is logged

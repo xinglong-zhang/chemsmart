@@ -941,6 +941,7 @@ class TestGaussianJobFactories:
 
         assert isinstance(job, GaussianOptJob)
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_from_jobtype_opt_without_explicit_jobrunner_creates_one(
         self, a_molecule, gaussian_settings
     ):
@@ -962,6 +963,7 @@ class TestGaussianJobFactories:
         )
         assert isinstance(job, GaussianComJob)
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_from_jobtype_com_without_explicit_jobrunner_creates_one(
         self, a_molecule, gaussian_settings
     ):
@@ -971,6 +973,7 @@ class TestGaussianJobFactories:
         assert isinstance(job, GaussianComJob)
         assert job.jobrunner is not None
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_from_jobtype_g16_without_explicit_jobrunner_works(
         self, a_molecule, gaussian_settings
     ):
