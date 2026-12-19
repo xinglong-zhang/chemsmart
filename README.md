@@ -13,7 +13,7 @@
 ---
 ## Notice: 
 
-**If you have cloned this package before and find something that did not work, updating this repo via `git pull` will likely fix it. If you need additional features, please do not hesitate to get in touch!**
+**If you have cloned this package before and find something that did not work, updating this repo via `git pull` will likely fix it. If you need help or additional features, please do not hesitate to get in touch on the [CHEMSMART Forum](https://chemsmartforum.org/)!**
 
 GitHub does not natively support forcing links in a *README.md* file to open in a new tab or window. If needed, please use one of the following methods:
 
@@ -165,6 +165,12 @@ This section introduces auxiliary scripts for common data-processing tasks, incl
 This section provides the API reference for CHEMSMART modules, classes, and functions.
 
 - [CHEMSMART Modules](https://chemsmart.readthedocs.io/en/latest/modules.html)
+
+## Getting Help
+
+If you need help using CHEMSMART, please visit the [CHEMSMART Forum](https://chemsmartforum.org/) and post your question there. Searching the forum first may show that your question has already been answered.
+
+To report a bug or request a feature, please [open an issue on GitHub](https://github.com/xinglong-zhang/chemsmart/issues).
 
 ## Development
 

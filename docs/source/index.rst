@@ -10,6 +10,11 @@ CHEMSMART is a Python-based toolkit for automating quantum chemistry workflows. 
 files, submitting jobs to HPC clusters, and analyzing simulation results from Gaussian, ORCA, xTB, CREST, and other
 computational chemistry software.
 
+.. tip::
+
+   Need help using CHEMSMART? Visit the `CHEMSMART Forum <https://chemsmartforum.org/>`_ and post your question. See
+   :ref:`getting-help` for more.
+
 .. toctree::
    :maxdepth: 2
    :caption: Getting Started
