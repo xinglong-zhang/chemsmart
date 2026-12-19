@@ -38,10 +38,17 @@ else:
 
 @click.group(name="run")
 @click.pass_context
+@click.option(
+    "--batch-label",
+    type=str,
+    default=None,
+    hidden=True,
+)
 @click_jobrunner_options(entry_point="run")
 @logger_options
 def run(
     ctx,
+    batch_label,
     server,
     num_cores,
     num_gpus,
@@ -85,6 +92,27 @@ def run(
     # Store the jobrunner and other options in the context object
     ctx.ensure_object(dict)  # Ensure ctx.obj is initialized as a dict
     ctx.obj["jobrunner"] = jobrunner
+    ctx.obj["batch_label"] = batch_label
+
+
+def _prepare_runner(single_job, jobrunner):
+    return jobrunner.from_job(
+        job=single_job,
+        server=jobrunner.server,
+        scratch=jobrunner.scratch,
+        fake=jobrunner.fake,
+        delete_scratch=jobrunner.delete_scratch,
+        no_run_in_parallel=jobrunner.no_run_in_parallel,
+        num_cores=jobrunner.num_cores,
+        num_gpus=jobrunner.num_gpus,
+        mem_gb=jobrunner.mem_gb,
+        num_nodes=jobrunner.num_nodes,
+    )
+
+
+def _run_single_job(job, jobrunner):
+    job.jobrunner = _prepare_runner(job, jobrunner)
+    job.run()
 
 
 @run.result_callback()
@@ -108,6 +136,16 @@ def process_pipeline(ctx, *args, **kwargs):
         return None
     job = args[0]
     logger.debug(f"Job to be run: {job}")
+    batch_label = ctx.obj.get("batch_label")
+    if batch_label is not None:
+        if isinstance(job, list):
+            if len(job) != 1:
+                raise ValueError(
+                    "A batch subtask must resolve to exactly one job."
+                )
+            job[0].label = batch_label
+        elif isinstance(job, Job):
+            job.label = batch_label
 
     # Handle None return (e.g., from post-processing subcommands like
     # boltzmann)
@@ -116,20 +154,6 @@ def process_pipeline(ctx, *args, **kwargs):
             "No job to process (None returned). Skipping job execution."
         )
         return None
-
-    def _prepare_runner(single_job):
-        return jobrunner.from_job(
-            job=single_job,
-            server=jobrunner.server,
-            scratch=jobrunner.scratch,
-            fake=jobrunner.fake,
-            delete_scratch=jobrunner.delete_scratch,
-            no_run_in_parallel=jobrunner.no_run_in_parallel,
-            num_cores=jobrunner.num_cores,
-            num_gpus=jobrunner.num_gpus,
-            mem_gb=jobrunner.mem_gb,
-            num_nodes=jobrunner.num_nodes,
-        )
 
     # Handle list of jobs
     if isinstance(job, list):
@@ -148,9 +172,12 @@ def process_pipeline(ctx, *args, **kwargs):
         for single_job in job:
             label = getattr(single_job, "label", single_job)
             logger.info(f"Running job: {label}")
-            single_job.jobrunner = _prepare_runner(single_job)
             try:
-                single_job.run()
+                _run_single_job(single_job, jobrunner)
+                if batch_label is not None and not single_job.is_complete():
+                    raise RuntimeError(
+                        f"Batch task {single_job.label} did not complete."
+                    )
             except Exception as exc:
                 logger.error(
                     f"Job {label} failed in list execution: {exc}",
@@ -169,7 +196,7 @@ def process_pipeline(ctx, *args, **kwargs):
     if isinstance(job, BatchJob):
         if not job.jobs:
             raise ValueError(f"BatchJob {job} has no child jobs to run.")
-        job.jobrunner = _prepare_runner(job.jobs[0])
+        job.jobrunner = _prepare_runner(job.jobs[0], jobrunner)
         try:
             job.run()
         except (BatchExecutionError, JobFailedError) as e:
@@ -181,11 +208,12 @@ def process_pipeline(ctx, *args, **kwargs):
     # to run the job
     if isinstance(job, Job):
         # Attach jobrunner to job and run the job with the jobrunner
-        job.jobrunner = _prepare_runner(job)
         try:
-            job.run()
+            _run_single_job(job, jobrunner)
         except JobFailedError as e:
             raise click.ClickException(str(e)) from e
+        if batch_label is not None and not job.is_complete():
+            raise RuntimeError(f"Batch task {job.label} did not complete.")
     else:
         raise ValueError(f"Invalid job type: {type(job)}.")
 
