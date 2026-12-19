@@ -14,8 +14,18 @@ from chemsmart.settings.server import Server
 @pytest.mark.parametrize("kind", ["npz", "xyz"])
 @pytest.mark.parametrize("program", ["xtb", "gaussian", "orca"])
 def test_multi_structure_submission_replays_one_structure(
-    tmp_path, monkeypatch, kind, program
+    tmp_path,
+    monkeypatch,
+    kind,
+    program,
+    gaussian_yaml_settings_gas_solv_project_name,
+    orca_yaml_settings_gas_solv_project_name,
 ):
+    projects = {
+        "xtb": "test",
+        "gaussian": gaussian_yaml_settings_gas_solv_project_name,
+        "orca": orca_yaml_settings_gas_solv_project_name,
+    }
     source = tmp_path / ("molecules." + kind)
     if kind == "npz":
         np.savez(
@@ -41,7 +51,7 @@ def test_multi_structure_submission_replays_one_structure(
                 "--print-command",
                 program,
                 "-p",
-                "test",
+                projects[program],
                 "-f",
                 str(source),
                 "-i",
