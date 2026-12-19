@@ -9,6 +9,7 @@ directly (``gaussian``, ``orca``, ...) rather than through
 """
 
 import importlib
+import os
 import subprocess
 import sys
 
@@ -68,8 +69,15 @@ class TestLazyCommandLoading:
         assert isinstance(command, click.Command)
         assert command.name == name
 
-    def test_gaussian_call_skips_other_programs_and_heavy_imports(self):
-        """Start a fresh interpreter so nothing is already imported."""
+    def test_gaussian_call_skips_other_programs_and_heavy_imports(
+        self, local_server_config_dir
+    ):
+        """Start a fresh interpreter so nothing is already imported.
+
+        ``run``'s callback creates a job runner before the subcommand's
+        ``--help`` is handled, and that reads the current server, so the
+        subprocess needs a config directory with ``local.yaml``.
+        """
         script = (
             "import sys\n"
             "from chemsmart.cli.main import main\n"
@@ -85,7 +93,13 @@ class TestLazyCommandLoading:
             "}), file=sys.stderr)\n"
         )
         result = subprocess.run(
-            [sys.executable, "-c", script], capture_output=True, text=True
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "CHEMSMART_CONFIG_DIR": local_server_config_dir,
+            },
         )
         assert result.returncode == 0, result.stderr
         assert result.stderr.strip().splitlines()[-1] == "[]"
