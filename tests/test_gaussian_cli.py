@@ -32,9 +32,12 @@ from chemsmart.cli.gaussian.fragment import fragment
 from chemsmart.cli.gaussian.gaussian import gaussian
 from chemsmart.cli.main import entry_point
 from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
+from chemsmart.jobs.gaussian.opt import GaussianOptJob
 from tests.helpers import (
+    assert_batch_rewriter_bound_to,
     invoke_engine_multi_index_batch,
     make_cli_ctx_obj,
+    replay_array_task_cli,
     run_gaussian_and_capture_settings,
     run_gaussian_qmmm_callback,
     run_generated_script_command,
@@ -1151,19 +1154,10 @@ class TestGaussianCLIGroupValidation:
         return ctx
 
     def test_empty_filename_falls_back_to_output_label(self):
-        """Covers the `if filename: ... else: label = "output"` False
-        arm with an empty-string filename, which a real CLI run never
-        passes (the real-CLI ``None`` case is covered by
-        test_pubchem_only_without_label_falls_back_to_output). The
-        subcommand suffix is appended unconditionally (the old
-        `if ctx.invoked_subcommand:` guard was removed, since a real Click
-        invocation of this group always has a non-None
-        `invoked_subcommand` by the time this callback runs), so this
-        synthetic direct invocation with `_invoked_subcommand=None`
-        documents that unconditional append rather than a reachable
-        branch."""
+        """An empty filename falls back to "output"; with no subcommand
+        there is nothing to append (this used to give "output_None")."""
         ctx = self._direct_invoke_gaussian_group(_invoked_subcommand=None)
-        assert ctx.obj["label"] == "output_None"
+        assert ctx.obj["label"] == "output"
 
     def test_invoked_subcommand_suffixes_default_label_when_present(self):
         """Covers the (now unconditional) subcommand-suffix append in
@@ -2636,7 +2630,9 @@ class TestGaussianQMMMCLI:
         assert molecule.scale_factors == {(3, 4): [0.709]}
         assert molecule.frozen_atoms[4] == -1
 
-        assert call_kwargs["label"] == "testjob_qmmm"
+        # -l testjob does not name the job type, so it is added before
+        # the _qmmm suffix, as in default labels.
+        assert call_kwargs["label"] == "testjob_opt_qmmm"
 
     def test_opt_qmmm_without_mm_sidecar_options(
         self,
@@ -2803,7 +2799,8 @@ class TestGaussianQmmmSubcommand:
         assert result.exit_code == 0, result.output
         assert mock_job_cls.call_count == 1
         _, kwargs = mock_job_cls.call_args
-        assert kwargs["label"] == "myjob_qmmm"
+        # The job type goes before the user's trailing _qmmm.
+        assert kwargs["label"] == "myjob_opt_qmmm"
 
     def test_label_containing_but_not_ending_with_qmmm_gets_suffixed_once(
         self,
@@ -2811,9 +2808,8 @@ class TestGaussianQmmmSubcommand:
         gaussian_jobrunner_no_scratch,
     ):
         """A label containing "qmmm" but not literally ending with the
-        "_qmmm" suffix (e.g. it appears at the start) skips the first
-        append check but still gets suffixed by the later endswith
-        check."""
+        "_qmmm" suffix (e.g. it appears at the start) gets the job type
+        and then the "_qmmm" suffix appended once."""
         mock_job_cls = MagicMock(name="mock_job_cls")
         result, _ = run_gaussian_and_capture_settings(
             "chemsmart.jobs.gaussian.qmmm.GaussianQMMMJob",
@@ -2842,7 +2838,7 @@ class TestGaussianQmmmSubcommand:
         )
         assert result.exit_code == 0, result.output
         _, kwargs = mock_job_cls.call_args
-        assert kwargs["label"] == "qmmm_experiment_qmmm"
+        assert kwargs["label"] == "qmmm_experiment_opt_qmmm"
 
     def test_project_qmmm_settings_loaded_from_yaml(
         self,
@@ -4476,14 +4472,6 @@ class TestGaussianRunSubNoParallelIntegration:
                 ), f"{opt!r} must precede {job!r} in {args!r}"
 
     @staticmethod
-    def _assert_rewriter_bound_to(rewrite_cli, job_token):
-        """Assert the batch rewriter is bound to *job_token*."""
-        from chemsmart.jobs.batch import rewrite_batch_cli_args
-
-        assert rewrite_cli.func is rewrite_batch_cli_args
-        assert rewrite_cli.keywords == {"job_token": job_token}
-
-    @staticmethod
     def _mock_opt_job_factory(*, prefix="job"):
         counter = {"n": 0}
 
@@ -4493,35 +4481,6 @@ class TestGaussianRunSubNoParallelIntegration:
             return MagicMock(label=label)
 
         return _factory
-
-    @staticmethod
-    def _round_trip_array_task_cli(task_cli, server, job_cls=None):
-        """Replay one array task CLI under ``chemsmart run``."""
-        from chemsmart.cli.run import run
-        from chemsmart.jobs.gaussian.opt import GaussianOptJob
-
-        if job_cls is None:
-            job_cls = GaussianOptJob
-
-        runner = CliRunner()
-        run_labels = []
-
-        def _fake_run(self, **kwargs):
-            run_labels.append(self.label)
-
-        with (
-            patch(
-                "chemsmart.cli.run.Server.from_servername",
-                return_value=server,
-            ),
-            patch.object(job_cls, "run", _fake_run),
-        ):
-            result = runner.invoke(
-                run, ["--no-scratch", "--fake"] + list(task_cli)
-            )
-        assert result.exit_code == 0, result.output
-        assert run_labels, f"expected {job_cls.__name__}.run to be invoked"
-        return run_labels
 
     def test_run_no_run_in_parallel_builds_serial_batch_job(
         self,
@@ -4646,7 +4605,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert mock_job_cls.call_count == 2
         assert mock_submit_batch.call_count == 1
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "opt")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "opt")
         assert mock_submit_array.call_count == 1
         assert mock_submit_array.call_args.kwargs["test"] is True
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 1
@@ -4670,7 +4629,7 @@ class TestGaussianRunSubNoParallelIntegration:
             and "--max-concurrency" not in args
             for args in cli_args
         )
-        self._round_trip_array_task_cli(cli_args[0], pbs_server)
+        replay_array_task_cli(cli_args[0], pbs_server, GaussianOptJob)
 
     def test_sub_default_is_serial_array_throttle(
         self,
@@ -4726,7 +4685,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert result.exit_code == 0, result.output
         assert mock_submit_batch.call_count == 1
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "opt")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "opt")
         assert mock_submit_array.call_count == 1
         # -M 4 ignored for throttle when serial default applies
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 1
@@ -4735,7 +4694,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert self._cli_index(cli_args[1]) == "2"
         for task_cli in cli_args:
             self._assert_engine_options_before_job(task_cli, job="opt")
-        self._round_trip_array_task_cli(cli_args[0], pbs_server)
+        replay_array_task_cli(cli_args[0], pbs_server, GaussianOptJob)
 
     def test_sub_run_in_parallel_uses_array_concurrency_throttle(
         self,
@@ -4792,7 +4751,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert result.exit_code == 0, result.output
         assert mock_submit_batch.call_count == 1
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "opt")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "opt")
         assert mock_submit_array.call_count == 1
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 2
         assert len(mock_submit_array.call_args.kwargs["jobs"]) == 3
@@ -4803,7 +4762,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert self._cli_index(cli_args[2]) == "3"
         for task_cli in cli_args:
             self._assert_engine_options_before_job(task_cli, job="opt")
-        self._round_trip_array_task_cli(cli_args[0], pbs_server)
+        replay_array_task_cli(cli_args[0], pbs_server, GaussianOptJob)
 
     def test_sub_run_in_parallel_without_n_ignores_num_cores(
         self,
@@ -4860,7 +4819,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert result.exit_code == 0, result.output
         assert mock_submit_batch.call_count == 1
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "opt")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "opt")
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 3
         cli_args = mock_submit_array.call_args.kwargs["cli_args"]
         assert len(cli_args) == 3
@@ -4922,13 +4881,13 @@ class TestGaussianRunSubNoParallelIntegration:
 
         assert result.exit_code == 0, result.output
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "sp")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "sp")
         child_labels = [job.label for job in batch_job.jobs]
         cli_args = mock_submit_array.call_args.kwargs["cli_args"]
         assert len(cli_args) == 2
         for task_cli, child_label in zip(cli_args, child_labels):
             self._assert_engine_options_before_job(task_cli, job="sp")
-            assert self._round_trip_array_task_cli(
+            assert replay_array_task_cli(
                 task_cli, pbs_server, job_cls=GaussianSinglePointJob
             ) == [child_label]
 
@@ -5169,8 +5128,114 @@ class TestGaussianCLIMultiIndexBatch:
 
         assert result.exit_code == 0, result.output
         labels = [c.kwargs["label"] for c in job_cls.call_args_list]
-        assert labels == ["mols_idx1", "mols_idx3"]
+        # -l mols does not name the subcommand, so it is appended.
+        assert labels == [f"mols_{subcommand}_idx1", f"mols_{subcommand}_idx3"]
         batch_kwargs = batch_cls.call_args.kwargs
-        assert batch_kwargs["label"] == "mols_batch"
+        assert batch_kwargs["label"] == f"mols_{subcommand}_batch"
         assert [j.label for j in batch_kwargs["jobs"]] == labels
         assert callable(batch_kwargs["rewrite_cli"])
+
+
+class TestGaussianCLIRerunCompleted:
+    """``-R`` reaches the job, so completed jobs are rerun."""
+
+    @pytest.mark.parametrize("index", ["2", "1,3"])
+    @pytest.mark.parametrize(
+        ("subcommand", "job_class_path", "sub_args"),
+        [
+            (
+                "modred",
+                "chemsmart.jobs.gaussian.modred.GaussianModredJob",
+                ["-c", "[[1,2]]"],
+            ),
+            (
+                "scan",
+                "chemsmart.jobs.gaussian.scan.GaussianScanJob",
+                ["-c", "[[1,2]]", "-s", "0.1", "-n", "10"],
+            ),
+            (
+                "sp",
+                "chemsmart.jobs.gaussian.singlepoint.GaussianSinglePointJob",
+                [],
+            ),
+        ],
+    )
+    def test_rerun_flag_reaches_every_job(
+        self,
+        subcommand,
+        job_class_path,
+        sub_args,
+        index,
+        multiple_molecules_xyz_file,
+        gaussian_jobrunner_no_scratch,
+    ):
+        result, job_cls, _ = invoke_engine_multi_index_batch(
+            gaussian,
+            job_class_path,
+            "chemsmart.jobs.gaussian.batch.GaussianBatchJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                multiple_molecules_xyz_file,
+                "-i",
+                index,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                subcommand,
+                *sub_args,
+                "-R",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert job_cls.call_count == len(index.split(","))
+        assert all(
+            c.kwargs["skip_completed"] is False for c in job_cls.call_args_list
+        )
+
+
+@pytest.mark.parametrize(
+    ("solvent_args", "suffix"),
+    [([], "_smd_toluene"), (["-sm", "smd", "-si", "water"], "_smd_water")],
+)
+def test_sp_batch_is_named_with_its_solvent(
+    solvent_args,
+    suffix,
+    multiple_molecules_xyz_file,
+    gaussian_jobrunner_no_scratch,
+):
+    """Single points with different solvents get different array scripts."""
+    result, _, batch_cls = invoke_engine_multi_index_batch(
+        gaussian,
+        "chemsmart.jobs.gaussian.singlepoint.GaussianSinglePointJob",
+        "chemsmart.jobs.gaussian.batch.GaussianBatchJob",
+        [
+            "-p",
+            "gas_solv",
+            "-f",
+            multiple_molecules_xyz_file,
+            "-i",
+            "1,3",
+            "-c",
+            "0",
+            "-m",
+            "1",
+            "-l",
+            "mols",
+            "sp",
+            *solvent_args,
+        ],
+        make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+    )
+
+    assert result.exit_code == 0, result.output
+    batch_kwargs = batch_cls.call_args.kwargs
+    assert batch_kwargs["label"] == f"mols_sp{suffix}_batch"
+    assert [j.label for j in batch_kwargs["jobs"]] == [
+        f"mols_sp{suffix}_idx1",
+        f"mols_sp{suffix}_idx3",
+    ]

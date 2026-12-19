@@ -40,6 +40,7 @@ from chemsmart.jobs.gaussian.batch import GaussianBatchJob
 from chemsmart.jobs.gaussian.pka import GaussianpKaJob
 from chemsmart.jobs.gaussian.settings import GaussianpKaJobSettings
 from chemsmart.utils.cli import MyCommand, MyGroup
+from chemsmart.utils.labels import JobLabel
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +207,7 @@ def submit(ctx, skip_completed, proton_index, color_code, **kwargs):
             GaussianpKaJob(
                 molecule=mol,
                 settings=pka_settings,
-                label=f"{label}_idx{idx}",
+                label=str(JobLabel.parse(label).indexed(idx)),
                 jobrunner=jobrunner,
                 skip_completed=skip_completed,
                 **kwargs,
@@ -215,7 +216,7 @@ def submit(ctx, skip_completed, proton_index, color_code, **kwargs):
         ]
         return GaussianBatchJob(
             jobs=jobs,
-            label=f"{label}_pka_batch",
+            label=f"{label}_batch",
             jobrunner=jobrunner,
             rewrite_cli=rewrite_pka_batch_cli_args,
         )
@@ -326,7 +327,10 @@ def batch(ctx, skip_completed, proton_index, color_code, **kwargs):
             )
         except ValueError as exc:
             raise click.UsageError(str(exc)) from exc
+        # End in _pka like the other pKa labels, so `pka analyze` finds
+        # the outputs (<stem>_pka_HA_opt, ...).
         label = Path(filepath).stem
+        label = label if label.endswith("_pka") else f"{label}_pka"
 
         row_opt_settings = copy.copy(opt_settings)
         row_opt_settings.charge = int(entry.charge)

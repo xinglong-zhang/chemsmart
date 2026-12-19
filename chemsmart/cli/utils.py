@@ -4,7 +4,10 @@ import re
 
 import click
 
+from chemsmart.jobs.batch import prepare_batch_jobs
+from chemsmart.utils.labels import JobLabel
 from chemsmart.utils.utils import (
+    convert_list_to_gaussian_frozen_list,
     get_list_from_string_range,
     get_range_from_list,
 )
@@ -12,22 +15,60 @@ from chemsmart.utils.utils import (
 logger = logging.getLogger(__name__)
 
 
-def build_jobs(ctx, job_cls, settings, skip_completed, kwargs):
-    """Build one or more jobs from molecules stored on the Click context."""
-    jobrunner = ctx.obj["jobrunner"]
+def build_jobs(
+    ctx,
+    job_cls,
+    settings,
+    skip_completed,
+    kwargs,
+    *,
+    batch_cls=None,
+    finalize_label=None,
+    prepare_molecule=None,
+):
+    """Build one or more jobs from molecules stored on the Click context.
+
+    Args:
+        batch_cls: ``BatchJob`` subclass that collects the jobs of several
+            selected structures, so ``chemsmart sub`` submits them as one
+            scheduler array whose tasks each replay a single ``--index``.
+            When None, several structures are returned as a plain list.
+        finalize_label: Function deriving the job label from the command
+            label, e.g. adding a single-point solvent suffix. Labels are
+            ``finalize_label(label) + "_idx<N>"`` and the batch label is
+            ``finalize_label(label) + "_batch"``. An array task replays its
+            final label and applies the function again, so the function
+            must leave an already-finalized label unchanged.
+        prepare_molecule: Function returning the molecule a job runs on,
+            given a selected structure, e.g. a copy with frozen atoms set.
+            It must not modify its argument, which other jobs may share.
+    """
+    # Optional: `run` and `sub` attach a runner to the returned job anyway.
+    jobrunner = ctx.obj.get("jobrunner")
     molecules = ctx.obj["molecules"]
     molecule_indices = ctx.obj["molecule_indices"]
     label = ctx.obj["label"]
+    if finalize_label is None:
+
+        def finalize_label(job_label):
+            return job_label
+
+    if prepare_molecule is None:
+
+        def prepare_molecule(molecule):
+            return molecule
 
     if len(molecules) > 1 and molecule_indices is not None:
         jobs = []
         for molecule, idx in zip(molecules, molecule_indices):
             # Preserve one output directory per selected structure.
-            molecule_label = f"{label}_idx{idx}"
+            molecule_label = str(
+                JobLabel.parse(finalize_label(label)).indexed(idx)
+            )
             logger.info(f"Creating job {molecule_label}")
             jobs.append(
                 job_cls(
-                    molecule=molecule,
+                    molecule=prepare_molecule(molecule),
                     settings=settings,
                     label=molecule_label,
                     jobrunner=jobrunner,
@@ -35,18 +76,60 @@ def build_jobs(ctx, job_cls, settings, skip_completed, kwargs):
                     **kwargs,
                 )
             )
-        return jobs
+        if batch_cls is None:
+            return jobs
+
+        rewrite_cli = prepare_batch_jobs(
+            jobs,
+            molecule_indices,
+            job_token=ctx.info_name,
+            filepath=ctx.obj.get("filename"),
+        )
+        # Name the batch like its jobs, so e.g. gas-phase and solvated
+        # single points from one file get different array scripts.
+        return batch_cls(
+            jobs=jobs,
+            label=f"{finalize_label(label)}_batch",
+            jobrunner=jobrunner,
+            rewrite_cli=rewrite_cli,
+        )
 
     molecule = molecules[-1]
+    label = finalize_label(label)
     logger.info(f"Creating job {label}")
     return job_cls(
-        molecule=molecule,
+        molecule=prepare_molecule(molecule),
         settings=settings,
         label=label,
         jobrunner=jobrunner,
         skip_completed=skip_completed,
         **kwargs,
     )
+
+
+def freeze_atoms_on_copy(freeze_atoms):
+    """Return a ``prepare_molecule`` hook for ``build_jobs`` that freezes atoms.
+
+    The hook gives a copy of each structure, with the 1-indexed atoms in
+    ``freeze_atoms`` (e.g. ``"1-3,5"``) frozen, or a plain copy when
+    ``freeze_atoms`` is None. Copying keeps structures that several jobs
+    share unchanged.
+    """
+    frozen_atoms = (
+        None
+        if freeze_atoms is None
+        else get_list_from_string_range(freeze_atoms)
+    )
+
+    def prepare_molecule(molecule):
+        molecule = molecule.copy()
+        if frozen_atoms is not None:
+            molecule.frozen_atoms = convert_list_to_gaussian_frozen_list(
+                frozen_atoms, molecule
+            )
+        return molecule
+
+    return prepare_molecule
 
 
 def parse_fragment_option(value, name):

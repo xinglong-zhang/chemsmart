@@ -13,7 +13,6 @@ with an ORCA one without a per-program translation table.
 
 import functools
 import logging
-import os
 
 import click
 
@@ -24,7 +23,7 @@ from chemsmart.cli.job import (
 )
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.cli import MyGroup
-from chemsmart.utils.io import clean_label
+from chemsmart.utils.labels import JobLabel
 from chemsmart.utils.utils import return_objects_and_indices_from_string_index
 
 logger = logging.getLogger(__name__)
@@ -387,20 +386,15 @@ def pyscf(
             molecules is not None
         ), f"Could not obtain molecule from PubChem {pubchem}!"
 
-    if label is not None and append_label is not None:
-        raise ValueError(
-            "Only give PySCF input filename or name to be appended, "
-            "but not both!"
+    label = str(
+        JobLabel.from_cli(
+            label=label,
+            append_label=append_label,
+            # A PubChem structure has no file name to build the label from.
+            source=JobLabel.source_name(filename),
+            subcommand=ctx.invoked_subcommand,
         )
-    if label is None:
-        # A PubChem structure has no file name to build the label from.
-        if filename:
-            stem = os.path.splitext(os.path.basename(filename))[0]
-        else:
-            stem = "output"
-        suffix = append_label or ctx.invoked_subcommand
-        label = f"{stem}_{suffix}"
-    label = clean_label(label)
+    )
 
     molecule_indices = None
     if index is not None:

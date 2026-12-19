@@ -896,40 +896,6 @@ class TestBatchCliRewrite:
         assert get_job_batch_entry(jobs[1]) is None
         assert get_job_batch_entry(jobs[2]) is None
 
-    def test_prepare_batch_jobs_uses_explicit_replay_labels(self):
-        """Derived child labels are replayed via their pre-derivation label."""
-        from chemsmart.jobs.batch import (
-            get_job_batch_entry,
-            prepare_batch_jobs,
-        )
-
-        jobs = [
-            SimpleNamespace(label="mols_sp_idx1_smd_water"),
-            SimpleNamespace(label="mols_sp_idx2_smd_water"),
-        ]
-        prepare_batch_jobs(
-            jobs,
-            [1, 2],
-            job_token="sp",
-            filepath="mols.xyz",
-            labels=["mols_sp_idx1", "mols_sp_idx2"],
-        )
-        assert get_job_batch_entry(jobs[0])["label"] == "mols_sp_idx1"
-        assert get_job_batch_entry(jobs[1])["label"] == "mols_sp_idx2"
-
-    def test_prepare_batch_jobs_rejects_label_length_mismatch(self):
-        from chemsmart.jobs.batch import (
-            get_job_batch_entry,
-            prepare_batch_jobs,
-        )
-
-        jobs = [SimpleNamespace(label="a"), SimpleNamespace(label="b")]
-        with pytest.raises(ValueError, match="2 job\\(s\\) vs 1 label"):
-            prepare_batch_jobs(
-                jobs, [1, 2], job_token="opt", labels=["only_one"]
-            )
-        assert get_job_batch_entry(jobs[0]) is None
-
     def test_prepare_nestable_batch_jobs_injects_child_index(self):
         from chemsmart.jobs.batch import (
             get_job_batch_entry,

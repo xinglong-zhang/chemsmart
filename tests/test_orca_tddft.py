@@ -1023,6 +1023,10 @@ class TestORCATDCLI:
         """Verify that ``-i`` with several molecules returns one
         ``ORCATDDFTJob`` per selected structure, labelled by index."""
         mock_job = mocker.create_autospec(ORCATDDFTJob)
+        # The jobs are gathered into an array job, which reads each label.
+        mock_job.side_effect = lambda **kwargs: mocker.MagicMock(
+            label=kwargs["label"]
+        )
         result, _ = run_orca_and_capture_settings(
             "chemsmart.jobs.orca.tddft.ORCATDDFTJob",
             build_orca_td_args(

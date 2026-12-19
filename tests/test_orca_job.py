@@ -19,6 +19,7 @@ from chemsmart.jobs.orca.job import (
 from chemsmart.jobs.orca.pka import ORCApKaJob
 from chemsmart.jobs.orca.qrc import ORCAQRCJob
 from chemsmart.jobs.orca.settings import ORCAJobSettings, ORCApKaJobSettings
+from tests.helpers import assert_pka_analysis_finds_job_outputs
 
 
 class _FakePKaSettings(ORCApKaJobSettings):
@@ -1774,3 +1775,38 @@ class TestORCAQRCChildEdgeCases:
     def test_rejects_unknown_direction(self):
         with pytest.raises(ValueError, match="Invalid QRC direction 'x'"):
             ORCAQRCJob._prepare_qrc_job(self._qrc("opt"), "x")
+
+
+@pytest.mark.usefixtures("_clear_shared_reference_cache")
+@pytest.mark.parametrize(
+    "label",
+    # one structure, and one of several selected with -i
+    ["acid_pka", "acid_pka_idx2"],
+)
+def test_pka_analysis_discovers_the_outputs_the_job_writes(
+    label,
+    tmp_path,
+    ethanol_molecule,
+    pka_settings_with_reference,
+    patched_sub_jobs,
+):
+    job = ORCApKaJob(
+        molecule=ethanol_molecule,
+        settings=pka_settings_with_reference,
+        label=label,
+    )
+
+    assert_pka_analysis_finds_job_outputs(
+        tmp_path,
+        {
+            "ha_gas": job.protonated_job.label,
+            "a": job.conjugate_base_job.label,
+            "ha_solv": job.protonated_sp_job.label,
+            "a_solv": job.conjugate_base_sp_job.label,
+            "href_gas": job.ref_acid_job.label,
+            "ref": job.ref_conjugate_base_job.label,
+            "href_solv": job.ref_acid_sp_job.label,
+            "ref_solv": job.ref_conjugate_base_sp_job.label,
+        },
+        "orca",
+    )

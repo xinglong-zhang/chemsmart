@@ -10,6 +10,7 @@ from chemsmart.cli.pka import rewrite_pka_batch_cli_args
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
 from tests.helpers import (
+    assert_pka_analysis_finds_job_outputs,
     attach_fake_array_server,
     build_pka_batch_table,
     build_pka_outputs,
@@ -2648,9 +2649,12 @@ class TestPKa:
         from chemsmart.jobs.gaussian.batch import GaussianBatchJob
         from chemsmart.jobs.orca.batch import ORCABatchJob
 
+        captured["children"] = []
+
         def _fake_batch_run(self, **kwargs):
             for child in self.jobs:
                 captured["runs"].append(child.label)
+                captured["children"].append(child)
 
         monkeypatch.setattr(GaussianBatchJob, "run", _fake_batch_run)
         monkeypatch.setattr(ORCABatchJob, "run", _fake_batch_run)
@@ -2676,10 +2680,23 @@ class TestPKa:
         assert result.exit_code == 0, result.output
         assert "Batch job submission is not supported" not in result.output
         assert len(captured["runs"]) == 2
-        if backend == "gaussian":
-            assert set(captured["runs"]) == {"acid1", "acid2"}
-        else:
-            assert set(captured["runs"]) == {"acid1_pka", "acid2_pka"}
+        assert set(captured["runs"]) == {"acid1_pka", "acid2_pka"}
+        # `pka analyze` finds every output each row's job writes.
+        for child in captured["children"]:
+            if backend == "gaussian":
+                child._create_sp_jobs()
+            outputs_dir = tmp_path / child.label
+            outputs_dir.mkdir()
+            assert_pka_analysis_finds_job_outputs(
+                outputs_dir,
+                {
+                    "ha_gas": child.protonated_job.label,
+                    "a": child.conjugate_base_job.label,
+                    "ha_solv": child.protonated_sp_job.label,
+                    "a_solv": child.conjugate_base_sp_job.label,
+                },
+                backend,
+            )
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_run_pka_batch_with_no_scratch(
@@ -3169,7 +3186,8 @@ class TestPkaCliDirectBranchCoverage:
             ).jobs
 
         assert len(jobs) == 2
-        assert {job.label for job in jobs} == {"acid1", "acid2"}
+        # Rows end in _pka so `pka analyze` finds their outputs.
+        assert {job.label for job in jobs} == {"acid1_pka", "acid2_pka"}
 
     def test_create_pka_jobs_from_molecules_job_settings_none_skips_merge(
         self, tmp_path, monkeypatch

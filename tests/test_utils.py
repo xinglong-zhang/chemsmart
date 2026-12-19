@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from chemsmart.cli.utils import build_jobs
+from chemsmart.cli.utils import build_jobs, freeze_atoms_on_copy
 from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.io.molecules.structure import CoordinateBlock, Molecule
 from chemsmart.utils.io import (
@@ -58,7 +58,12 @@ from chemsmart.utils.utils import (
     update_dict_with_existing_keys,
     write_list_of_lists_as_a_string_with_empty_line_between_lists,
 )
-from tests.helpers import make_cli_ctx, make_executable_file, write_text_file
+from tests.helpers import (
+    make_cli_ctx,
+    make_executable_file,
+    make_formaldehyde_molecule,
+    write_text_file,
+)
 
 
 class TestUtils:
@@ -534,6 +539,118 @@ class TestBuildJobsMultipleMolecules:
             jobrunner=ctx.obj["jobrunner"],
             skip_completed=True,
         )
+
+
+class TestBuildJobsHooks:
+    def test_prepare_molecule_gives_each_job_its_prepared_structure(self):
+        mol_a = MagicMock(name="mol_a")
+        mol_b = MagicMock(name="mol_b")
+        ctx = make_cli_ctx([mol_a, mol_b], [1, 3], "mylabel")
+        job_cls = MagicMock(name="job_cls")
+
+        build_jobs(
+            ctx,
+            job_cls,
+            "settings",
+            True,
+            {},
+            prepare_molecule=lambda molecule: ("prepared", molecule),
+        )
+
+        assert [c.kwargs["molecule"] for c in job_cls.call_args_list] == [
+            ("prepared", mol_a),
+            ("prepared", mol_b),
+        ]
+
+    def test_prepare_molecule_applies_to_a_single_structure(self):
+        molecule = MagicMock(name="molecule")
+        ctx = make_cli_ctx([molecule], None, "mylabel")
+        job_cls = MagicMock(name="job_cls")
+
+        build_jobs(
+            ctx,
+            job_cls,
+            "settings",
+            True,
+            {},
+            prepare_molecule=lambda m: ("prepared", m),
+        )
+
+        assert job_cls.call_args.kwargs["molecule"] == ("prepared", molecule)
+
+    def test_jobs_and_batch_are_named_from_the_finalized_label(self):
+        ctx = make_cli_ctx(
+            [MagicMock(), MagicMock()], [1, 3], "mols_sp", info_name="sp"
+        )
+        job_cls = MagicMock(
+            name="job_cls",
+            side_effect=lambda **kwargs: MagicMock(label=kwargs["label"]),
+        )
+        batch_cls = MagicMock(name="batch_cls")
+
+        build_jobs(
+            ctx,
+            job_cls,
+            "settings",
+            True,
+            {},
+            batch_cls=batch_cls,
+            finalize_label=lambda label: f"{label}_gas_phase",
+        )
+
+        batch_kwargs = batch_cls.call_args.kwargs
+        assert [job.label for job in batch_kwargs["jobs"]] == [
+            "mols_sp_gas_phase_idx1",
+            "mols_sp_gas_phase_idx3",
+        ]
+        # Gas-phase and solvated batches from one file need distinct names.
+        assert batch_kwargs["label"] == "mols_sp_gas_phase_batch"
+        # Each task replays its job's final label.
+        assert [job.batch_entry["label"] for job in batch_kwargs["jobs"]] == [
+            "mols_sp_gas_phase_idx1",
+            "mols_sp_gas_phase_idx3",
+        ]
+
+    def test_jobrunner_is_optional(self):
+        # `run` and `sub` attach the runner to the returned job afterwards.
+        ctx = make_cli_ctx([MagicMock(name="molecule")], None, "mylabel")
+        del ctx.obj["jobrunner"]
+        job_cls = MagicMock(name="job_cls")
+
+        build_jobs(ctx, job_cls, "settings", True, {})
+
+        assert job_cls.call_args.kwargs["jobrunner"] is None
+
+
+class TestFreezeAtomsOnCopy:
+    def test_freezes_listed_atoms_on_a_copy(self):
+        molecule = make_formaldehyde_molecule()
+
+        prepared = freeze_atoms_on_copy("1,3")(molecule)
+
+        assert prepared is not molecule
+        assert list(prepared.frozen_atoms) == [-1, 0, -1, 0]
+        # The selected structure may be shared, so it stays unfrozen.
+        assert molecule.frozen_atoms is None
+
+    def test_without_atoms_gives_an_unfrozen_copy(self):
+        molecule = make_formaldehyde_molecule()
+
+        prepared = freeze_atoms_on_copy(None)(molecule)
+
+        assert prepared is not molecule
+        assert prepared.frozen_atoms is None
+
+    def test_mask_matches_each_structure_size(self):
+        prepare_molecule = freeze_atoms_on_copy("1-2")
+        hydrogen = Molecule(
+            symbols=["H", "H"], positions=np.array([[0.0] * 3, [0.74, 0, 0]])
+        )
+
+        assert list(
+            prepare_molecule(make_formaldehyde_molecule()).frozen_atoms
+        ) == [-1, -1, 0, 0]
+        assert list(prepare_molecule(hydrogen).frozen_atoms) == [-1, -1]
 
 
 class TestGetListFromStringRange:
@@ -2861,6 +2978,51 @@ class TestPKaTableParsing:
         assert (
             pka_output_basename_from_path("mol_pka_HA.log", "ha_gas") == "mol"
         )
+
+    @pytest.mark.parametrize(
+        ("name", "suffix", "expected"),
+        [
+            ("mol_pka", "_HA_opt", "mol_pka_HA_opt"),
+            # the structure index stays last
+            ("mol_pka_idx2", "_HA_opt", "mol_pka_HA_opt_idx2"),
+            ("mol_idx12", "_pka_A_sp", "mol_pka_A_sp_idx12"),
+            # "idx" without a number is part of the name
+            ("mol_idx", "_pka", "mol_idx_pka"),
+        ],
+    )
+    def test_pka_output_name_puts_the_structure_index_last(
+        self, name, suffix, expected
+    ):
+        from chemsmart.utils.datasets import pka_output_name
+
+        assert pka_output_name(name, suffix) == expected
+
+    def test_pka_output_basename_from_path_keeps_the_structure_index(self):
+        from chemsmart.utils.datasets import pka_output_basename_from_path
+
+        assert (
+            pka_output_basename_from_path("mol_pka_HA_opt_idx2.log", "ha_gas")
+            == "mol_idx2"
+        )
+
+    def test_discover_pka_output_path_finds_a_label_that_only_looks_indexed(
+        self, tmp_path
+    ):
+        """A single-structure job labelled ``mol_idx3`` writes
+        ``mol_idx3_pka_A_opt``: the index is part of the name, not last."""
+        from chemsmart.utils.datasets import (
+            discover_pka_output_path,
+            pka_output_basename_from_path,
+        )
+
+        (tmp_path / "mol_idx3_pka_A_opt.log").touch()
+        basename = pka_output_basename_from_path(
+            "mol_idx3_pka_HA_opt.log", "ha_gas"
+        )
+
+        assert discover_pka_output_path(
+            basename, str(tmp_path), "a_gas", program="gaussian"
+        ) == str(tmp_path / "mol_idx3_pka_A_opt.log")
 
     def test_pka_output_basename_from_path_no_suffix_match(self):
         from chemsmart.utils.datasets import pka_output_basename_from_path

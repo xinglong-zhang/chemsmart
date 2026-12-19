@@ -414,31 +414,14 @@ def td(
 
     check_charge_and_multiplicity(td_settings)
 
-    molecules = ctx.obj["molecules"]
-    label = ctx.obj["label"]
-    molecule_indices = ctx.obj["molecule_indices"]
+    from chemsmart.cli.utils import build_jobs
+    from chemsmart.jobs.orca.batch import ORCABatchJob
 
-    if len(molecules) > 1 and molecule_indices is not None:
-        logger.info(f"Creating {len(molecules)} ORCA TDDFT jobs")
-        jobs = []
-        for molecule, idx in zip(molecules, molecule_indices):
-            molecule_label = f"{label}_idx{idx}"
-            jobs.append(
-                ORCATDDFTJob(
-                    molecule=molecule,
-                    settings=td_settings,
-                    label=molecule_label,
-                    skip_completed=skip_completed,
-                    **kwargs,
-                )
-            )
-        return jobs
-
-    molecule = molecules[-1]
-    return ORCATDDFTJob(
-        molecule=molecule,
-        settings=td_settings,
-        label=label,
-        skip_completed=skip_completed,
-        **kwargs,
+    return build_jobs(
+        ctx,
+        ORCATDDFTJob,
+        td_settings,
+        skip_completed,
+        kwargs,
+        batch_cls=ORCABatchJob,
     )
