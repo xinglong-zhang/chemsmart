@@ -9,6 +9,7 @@ from chemsmart.cli.logger import logger_options
 from chemsmart.cli.subcommands import subcommands
 from chemsmart.jobs.job import Job, JobFailedError
 from chemsmart.jobs.runner import JobRunner
+from chemsmart.utils.cli import LazyGroup
 from chemsmart.utils.logger import create_logger
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ else:
     pass
 
 
-@click.group(name="run")
+@click.group(name="run", cls=LazyGroup, lazy_subcommands=subcommands)
 @click.pass_context
 @click_jobrunner_options
 @logger_options
@@ -151,10 +152,6 @@ def process_pipeline(ctx, *args, **kwargs):
             raise click.ClickException(str(e)) from e
     else:
         raise ValueError(f"Invalid job type: {type(job)}.")
-
-
-for subcommand in subcommands:
-    run.add_command(subcommand)
 
 
 if __name__ == "__main__":

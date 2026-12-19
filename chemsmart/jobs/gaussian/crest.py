@@ -10,7 +10,6 @@ progress and completion tracking across the ensemble.
 import logging
 
 from chemsmart.jobs.gaussian.job import GaussianGeneralJob, GaussianJob
-from chemsmart.utils.grouper import StructureGrouperFactory
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +120,10 @@ class GaussianCrestJob(GaussianJob):
             representative_strategy = representative_strategy
 
             logger.info(f"Total structures to group: {len(molecules)}")
+            # The grouper package pulls in pandas and scipy.cluster; import
+            # it only when grouping is requested, not with every Gaussian job.
+            from chemsmart.utils.grouper import StructureGrouperFactory
+
             grouper = StructureGrouperFactory.create(
                 molecules,
                 strategy=grouping_strategy,

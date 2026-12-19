@@ -14,7 +14,6 @@ import numpy as np
 
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.jobs.gaussian.job import GaussianGeneralJob, GaussianJob
-from chemsmart.utils.grouper import StructureGrouperFactory
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +154,10 @@ class GaussianTrajJob(GaussianJob):
         ]
 
         if grouping_strategy is not None:
+            # The grouper package pulls in pandas and scipy.cluster; import
+            # it only when grouping is requested, not with every Gaussian job.
+            from chemsmart.utils.grouper import StructureGrouperFactory
+
             self.grouper = StructureGrouperFactory.create(
                 self.molecules,
                 strategy=self.grouping_strategy,

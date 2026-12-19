@@ -9,15 +9,15 @@ banner display.
 import click
 
 from chemsmart import __version__
-from chemsmart.utils.cli import MyGroup
+from chemsmart.utils.cli import LazyMyGroup
 
-from .config import config
-from .run import run
-from .sub import sub
-from .update import update
+_COMMANDS = {
+    name: f"chemsmart.cli.{name}:{name}"
+    for name in ("config", "run", "sub", "update")
+}
 
 
-@click.group(cls=MyGroup)
+@click.group(cls=LazyMyGroup, lazy_subcommands=_COMMANDS)
 @click.pass_context
 @click.version_option(version=__version__, prog_name="CHEMSMART")
 @click.option("--verbose", is_flag=True, default=True)
@@ -63,12 +63,6 @@ def entry_point(ctx, verbose):
         + " " * 25
         + " \____|_| |_|_____|_|  |_|____/|_|  |_/_/   \_\_| \_\|_|  \n"
     )
-
-
-entry_point.add_command(run)
-entry_point.add_command(sub)
-entry_point.add_command(config)
-entry_point.add_command(update)
 
 
 def main():  # pragma: no cover
