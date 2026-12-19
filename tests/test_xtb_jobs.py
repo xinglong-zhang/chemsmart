@@ -39,12 +39,12 @@ class TestXTBJobs:
         assert (folder / f"{job.label}.inp").is_file()
         assert (folder / f"{job.label}.out").is_file()
 
-        inp = (folder / f"{job.label}.inp").read_text()
+        inp = (folder / f"{job.label}.inp").read_text(encoding="utf-8")
         assert "$constrain" in inp
         assert "distance: 1, 2" in inp
         assert "force constant=0.5" in inp
 
-        out = (folder / f"{job.label}.out").read_text()
+        out = (folder / f"{job.label}.out").read_text(encoding="utf-8")
         assert "--opt" in out
         assert f"--input {job.label}.inp" in out
         assert "--gfn 2" in out

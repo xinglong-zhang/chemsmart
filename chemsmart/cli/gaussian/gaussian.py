@@ -6,11 +6,13 @@ import click
 
 from chemsmart.cli.database.database import click_database_id_options
 from chemsmart.cli.job import (
+    click_ccdc_options,
     click_file_label_and_index_options,
     click_filename_options,
     click_pubchem_options,
 )
 from chemsmart.database.utils import is_chemsmart_database
+from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.cli import MyGroup
 from chemsmart.utils.io import clean_label, get_program_type_from_file
@@ -225,6 +227,18 @@ def click_gaussian_jobtype_options(f):
         return f(*args, **kwargs)
 
     return wrapper_common_options
+
+
+def click_gaussian_stability_option(f):
+    """Select the value of Gaussian's Stable keyword."""
+    return click.option(
+        "-st",
+        "--stable",
+        type=str,
+        default="opt",
+        show_default=True,
+        help="Gaussian stability options. See https://gaussian.com/stable/.",
+    )(f)
 
 
 def click_gaussian_solvent_options(f):
@@ -492,6 +506,7 @@ def click_gaussian_qmmm_options(f):
 
 @click.group(cls=MyGroup)
 @click_gaussian_options
+@click_ccdc_options
 @click_filename_options
 @click_file_label_and_index_options
 @click_database_id_options
@@ -528,6 +543,7 @@ def gaussian(
     solvent_model,
     solvent_id,
     solvent_options,
+    ccdc,
 ):
     """CLI subcommand for running Gaussian
     jobs using the chemsmart framework."""
@@ -589,6 +605,23 @@ def gaussian(
         logger.info(
             f"No filename is supplied and Gaussian default settings are used:\n"
             f"{job_settings.__dict__} "
+        )
+    elif ctx.invoked_subcommand == "fragment" and filename.lower().endswith(
+        Gaussian16Input.EXTENSIONS
+    ):
+        # The source provides the molecule; fragment builds a new route.
+        source = Gaussian16Input(filename)
+        job_settings = GaussianJobSettings(
+            charge=source.charge, multiplicity=source.multiplicity
+        )
+    elif filename.endswith(".csv"):
+        # CSV batch table: molecule loading and charge/multiplicity come
+        # from the table rows, not from the CLI.  Defer everything to the
+        # subcommand (e.g. pka batch).
+        job_settings = GaussianJobSettings.default()
+        logger.info(
+            f"CSV batch file detected: {filename}. "
+            "Molecule loading deferred to subcommand."
         )
     elif filename.endswith((".com", ".gjf", ".inp", ".out", ".log")):
         # filename supplied - we would want to use the settings from here
@@ -712,14 +745,16 @@ def gaussian(
         )
         molecules = None
     else:
-        if filename is None and pubchem is None:
+        if filename is None and pubchem is None and ccdc is None:
             raise ValueError(
-                "[filename] or [pubchem] has not been specified!\n"
+                "[filename], [pubchem] or [ccdc] has not been specified!\n"
                 "Please specify one of them!"
             )
-        if filename and pubchem:
+        # Count how many sources are specified
+        sources_specified = sum([bool(filename), bool(pubchem), bool(ccdc)])
+        if sources_specified > 1:
             raise ValueError(
-                "Both [filename] and [pubchem] have been specified!\n"
+                "Multiple sources ([filename], [pubchem], [ccdc]) have been specified!\n"
                 "Please specify only one of them."
             )
 
@@ -764,25 +799,29 @@ def gaussian(
         ), f"Could not obtain molecule from PubChem {pubchem}!"
         logger.debug(f"Obtained molecule {molecules} from PubChem {pubchem}")
 
+    if ccdc:
+        molecules = Molecule.from_ccdc(
+            deposition_number=ccdc, return_list=True
+        )
+        assert (
+            molecules is not None
+        ), f"Could not obtain molecule from CCDC deposition {ccdc}!"
+        logger.debug(f"Obtained molecule {molecules} from CCDC {ccdc}")
+
+    # Preserve the default base for subcommands that supply a full suffix.
+    default_label_base = None
     # update labels
     if label is not None and append_label is not None:
         raise ValueError(
             "Only give Gaussian input filename or name to be be appended,"
             "but not both!"
         )
-    if append_label is not None:
-        label = os.path.splitext(os.path.basename(filename))[0]
-        if is_chemsmart_db:
-            if structure_id is not None:
-                label = f"{label}_SID-{structure_id}"
-            elif record_id is not None:
-                label = f"{label}_RID-{record_id}"
-            elif record_index is not None:
-                label = f"{label}_RI-{record_index}"
-        label = f"{label}_{append_label}"
-    if label is None and append_label is None:
+    if label is None:
+        # -a/--append-label replaces the subcommand suffix on the same base.
         if filename:
             label = os.path.splitext(os.path.basename(filename))[0]
+        elif ccdc:
+            label = f"ccdc_{ccdc}"
         else:
             label = "output"
         if is_chemsmart_db:
@@ -792,7 +831,13 @@ def gaussian(
                 label = f"{label}_RID-{record_id}"
             elif record_index is not None:
                 label = f"{label}_RI-{record_index}"
-        label = f"{label}_{ctx.invoked_subcommand}"
+        if append_label is not None:
+            label = f"{label}_{append_label}"
+        else:
+            default_label_base = clean_label(label)
+            # The fragment command adds its own suffix after the job type.
+            if ctx.invoked_subcommand != "fragment":
+                label = f"{label}_{ctx.invoked_subcommand}"
     label = clean_label(label)
 
     # if user has specified an index to use to access particular structure
@@ -867,6 +912,7 @@ def gaussian(
         molecule_indices  # Store original 1-based indices
     )
     ctx.obj["label"] = label
+    ctx.obj["default_label_base"] = default_label_base
     ctx.obj["filename"] = filename
 
 

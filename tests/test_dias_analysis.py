@@ -31,7 +31,7 @@ from chemsmart.utils.constants import hartree_to_kcal_mol
 
 
 def _touch(path):
-    open(path, "w").close()
+    open(path, "w", encoding="utf-8").close()
 
 
 class _FakeMolecule:
@@ -400,7 +400,7 @@ class TestWriteData:
             f"{gaussian_dias_folder.outputname}_data.txt",
         )
         assert os.path.isfile(outfile)
-        with open(outfile) as f:
+        with open(outfile, encoding="utf-8") as f:
             lines = f.readlines()
         assert lines[0].startswith("#")
         # header + one line per IRC point

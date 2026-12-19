@@ -54,6 +54,7 @@ htmlcov/
 nosetests.xml
 coverage.xml
 coverage-soap.xml
+test-results.xml
 *.cover
 *.py,cover
 .hypothesis/
@@ -145,3 +146,6 @@ dmypy.json
 
 # Editor settings
 .vscode/
+
+# local HPC helper scripts
+scripts/hpc/

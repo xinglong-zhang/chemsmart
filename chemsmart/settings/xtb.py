@@ -135,7 +135,7 @@ class YamlXTBProjectSettingsBuilder:
         return project_settings
 
     def _read_config(self):
-        with open(self.filename) as handle:
+        with open(self.filename, encoding="utf-8") as handle:
             return yaml.safe_load(handle) or {}
 
     def _settings_for_job(self, jobtype):

@@ -126,7 +126,9 @@ class TestFolderGetProgramType:
         """Test unknown folder type."""
         with tempfile.TemporaryDirectory() as temp_dir:
             # Create some random files
-            with open(os.path.join(temp_dir, "random.txt"), "w") as f:
+            with open(
+                os.path.join(temp_dir, "random.txt"), "w", encoding="utf-8"
+            ) as f:
                 f.write("Random content\n")
             result = BaseFolder(folder=temp_dir).get_program_type_from_folder()
             assert result == "unknown"

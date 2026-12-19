@@ -465,7 +465,7 @@ class TestORCAInputWriter:
         orca_file = os.path.join(tmpdir, "orca_smd_opt.inp")
         assert os.path.isfile(orca_file)
 
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
         # Route must use SMD(solvent) — canonical ORCA 6.0 form
         assert "SMD(water)" in content
         assert "CPCM" not in content
@@ -502,7 +502,7 @@ class TestORCAInputWriter:
         orca_file = os.path.join(tmpdir, "orca_cpcm_opt.inp")
         assert os.path.isfile(orca_file)
 
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
         # Route must have CPCM(toluene)
         assert "CPCM(toluene)" in content
         # No %cpcm block needed for pure CPCM
@@ -535,7 +535,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_smd_extra_opt.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # Route uses SMD(solvent) — canonical ORCA 6.0 form
         assert "SMD(water)" in content
@@ -576,7 +576,7 @@ class TestORCAInputWriter:
         orca_file = os.path.join(tmpdir, "orca_custom_epsilon_opt.inp")
         assert os.path.isfile(orca_file)
 
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
         # Route must have bare CPCM (no solvent in parentheses) for custom epsilon
         assert re.search(r"\bCPCM\b", content)
         assert "CPCM(" not in content
@@ -616,7 +616,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_multiline_solvent_opt.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         assert "%cpcm" in content
         assert "Epsilon 78.36" in content
@@ -669,7 +669,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_smd_surface_opt.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # Route uses SMD(solvent) — canonical ORCA 6.0 form
         assert "SMD(water)" in content
@@ -717,7 +717,7 @@ class TestORCAInputWriter:
         orca_file = os.path.join(tmpdir, "orca_custom_solv_sp.inp")
         assert os.path.isfile(orca_file)
 
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
         # Route must have bare CPCM (no named solvent)
         assert re.search(r"\bCPCM\b", content)
         assert "CPCM(" not in content
@@ -755,7 +755,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_custom_solv_prog.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         assert re.search(r"\bCPCM\b", content)
         assert "CPCM(" not in content
@@ -797,7 +797,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_custom_smd_combo.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # Route uses SMD(water) — canonical ORCA 6.0 form
         assert "SMD(water)" in content
@@ -848,7 +848,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_cpcmc_opt.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         assert "CPCMC(water)" in content
         # No standalone CPCM or old COSMO keywords
@@ -882,7 +882,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_cpcmc_custom.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # Bare CPCMC in route (no parens) — use regex to match whole word
         assert re.search(r"\bCPCMC\b(?!\()", content)
@@ -920,7 +920,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_cpcmc_yaml.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         assert "%cpcm" in content
         assert "Epsilon 32.6" in content
@@ -954,7 +954,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_cosmors_opt.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # Route must use COSMORS(solvent) — canonical ORCA 6.0 openCOSMO-RS form
         assert "COSMORS(water)" in content
@@ -990,7 +990,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_cosmors_custom.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         assert "%cosmors" in content
         assert "Temperature 298.15" in content
@@ -1031,7 +1031,7 @@ class TestORCAInputWriter:
         orca_file = os.path.join(tmpdir, "orca_cosmors_full_params.inp")
         assert os.path.isfile(orca_file)
 
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # Route must use COSMORS(water) — solvent_id from YAML
         assert "COSMORS(water)" in content
@@ -1130,7 +1130,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_cosmors_all_params.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # Route must use COSMORS(water)
         assert "COSMORS(water)" in content
@@ -1215,7 +1215,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_cosmors_filter_test.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # Route must use COSMORS(water)
         assert "COSMORS(water)" in content
@@ -1285,7 +1285,7 @@ class TestORCAInputWriter:
         orca_writer = ORCAInputWriter(job=job)
         orca_writer.write(target_directory=tmpdir)
         orca_file = os.path.join(tmpdir, "orca_cosmors_no_id.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # Bare COSMORS in route (no parentheses)
         assert "COSMORS" in content
@@ -1311,7 +1311,7 @@ class TestORCAInputWriter:
 
         # create a dummy .cosmorsxyz file so the writer can copy it
         sf_path = os.path.join(str(tmpdir), "mysolvent.cosmorsxyz")
-        open(sf_path, "w").close()
+        open(sf_path, "w", encoding="utf-8").close()
 
         project_settings = ORCAProjectSettings.from_project(
             orca_yaml_settings_orca_project_name
@@ -1332,7 +1332,7 @@ class TestORCAInputWriter:
         out_dir = str(tmpdir.join("out"))
         orca_writer.write(target_directory=out_dir)
         orca_file = os.path.join(out_dir, "orca_cosmors_sf.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # %cosmors block must be written
         assert "%cosmors" in content
@@ -1352,7 +1352,7 @@ class TestORCAInputWriter:
         import os
 
         sf_path = os.path.join(str(tmpdir), "water.cosmorsxyz")
-        open(sf_path, "w").close()
+        open(sf_path, "w", encoding="utf-8").close()
 
         project_settings = ORCAProjectSettings.from_project(
             orca_yaml_settings_orca_project_name
@@ -1374,7 +1374,7 @@ class TestORCAInputWriter:
         out_dir = str(tmpdir.join("out2"))
         orca_writer.write(target_directory=out_dir)
         orca_file = os.path.join(out_dir, "orca_cosmors_sf_id.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # Route uses COSMORS(water)
         assert "COSMORS(water)" in content
@@ -1393,7 +1393,7 @@ class TestORCAInputWriter:
         import os
 
         sf_path = os.path.join(str(tmpdir), "custom.cosmorsxyz")
-        open(sf_path, "w").close()
+        open(sf_path, "w", encoding="utf-8").close()
 
         project_settings = ORCAProjectSettings.from_project(
             orca_yaml_settings_orca_project_name
@@ -1432,7 +1432,7 @@ class TestORCAInputWriter:
         import os
 
         sf_path = os.path.join(str(tmpdir), "water.xyz")
-        open(sf_path, "w").close()
+        open(sf_path, "w", encoding="utf-8").close()
 
         project_settings = ORCAProjectSettings.from_project(
             orca_yaml_settings_orca_project_name
@@ -1470,7 +1470,7 @@ class TestORCAInputWriter:
         import os
 
         sf_path = os.path.join(str(tmpdir), "same_dir.cosmorsxyz")
-        open(sf_path, "w").close()
+        open(sf_path, "w", encoding="utf-8").close()
 
         project_settings = ORCAProjectSettings.from_project(
             orca_yaml_settings_orca_project_name
@@ -1508,7 +1508,7 @@ class TestORCAInputWriter:
         import os
 
         sf_path = os.path.join(str(tmpdir), "water.cosmorsxyz")
-        open(sf_path, "w").close()
+        open(sf_path, "w", encoding="utf-8").close()
 
         project_settings = ORCAProjectSettings.from_project(
             orca_yaml_settings_orca_project_name
@@ -1530,7 +1530,7 @@ class TestORCAInputWriter:
         out_dir = str(tmpdir.join("out4"))
         orca_writer.write(target_directory=out_dir)
         orca_file = os.path.join(out_dir, "orca_sf_cpcm.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # No %cpcm block should be written (CPCM with named solvent, no extras)
         assert "%cpcm" not in content
@@ -1572,7 +1572,7 @@ class TestORCAInputWriter:
         out_dir = str(tmpdir.join("out_conv"))
         orca_writer.write(target_directory=out_dir)
         orca_file = os.path.join(out_dir, "orca_cosmors_out.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # %cosmors block must be written with solventfilename (without extension)
         assert "%cosmors" in content
@@ -1620,7 +1620,7 @@ class TestORCAInputWriter:
         out_dir = str(tmpdir.join("out_xyz"))
         orca_writer.write(target_directory=out_dir)
         orca_file = os.path.join(out_dir, "orca_cosmors_xyz.inp")
-        content = open(orca_file).read()
+        content = open(orca_file, encoding="utf-8").read()
 
         # %cosmors block must be written with solventfilename (without extension)
         assert "%cosmors" in content
@@ -1675,7 +1675,7 @@ class TestORCAInputWriter:
 
         inp_content = "!  m062x def2-tzvp COSMORS(water) defgrid2\n* xyz 0 1\nO 0 0 0\n*\n"
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".inp", delete=False
+            mode="w", suffix=".inp", delete=False, encoding="utf-8"
         ) as f:
             f.write(inp_content)
             fname = f.name
@@ -1697,7 +1697,7 @@ class TestORCAInputWriter:
             "!  m062x def2-tzvp SMD(cyclohexane)\n* xyz 0 1\nO 0 0 0\n*\n"
         )
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".inp", delete=False
+            mode="w", suffix=".inp", delete=False, encoding="utf-8"
         ) as f:
             f.write(inp_content)
             fname = f.name
@@ -1724,7 +1724,7 @@ class TestORCAInputWriter:
             "* xyz 0 1\nO 0 0 0\n*\n"
         )
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".inp", delete=False
+            mode="w", suffix=".inp", delete=False, encoding="utf-8"
         ) as f:
             f.write(inp_content)
             fname = f.name
@@ -1801,7 +1801,9 @@ class TestWriteSelfAndRouteQmmm:
         )
         writer.job.folder = str(tmp_path)
         writer._write()
-        assert (tmp_path / "test_job.inp").read_text() == "! raw input\n"
+        assert (tmp_path / "test_job.inp").read_text(
+            encoding="utf-8"
+        ) == "! raw input\n"
 
     def test_route_section_uses_qmmm_route_string_for_qmmm_settings(self):
         settings = ORCAQMMMJobSettings(jobtype="QMMM", parent_jobtype="opt")
@@ -2043,7 +2045,7 @@ class TestHessianBlockForTS:
 
     def test_inhess_requires_existing_file(self, tmp_path):
         hess_file = tmp_path / "guess.hess"
-        hess_file.write_text("fake hessian")
+        hess_file.write_text("fake hessian", encoding="utf-8")
         settings = ORCATSJobSettings(
             inhess=True, inhess_filename=str(hess_file)
         )
@@ -2174,7 +2176,7 @@ class TestIrcBlockForIrc:
 
     def test_inithess_read_requires_hess_filename(self, tmp_path):
         hess_file = tmp_path / "start.hess"
-        hess_file.write_text("fake hessian")
+        hess_file.write_text("fake hessian", encoding="utf-8")
         settings = ORCAIRCJobSettings(
             inithess="read", hess_filename=str(hess_file)
         )

@@ -1619,9 +1619,10 @@ class TestRunCommand:
 class TestQuotePath:
     """quote_path had no test coverage at all."""
 
-    def test_non_windows_uses_shlex_quote(self):
+    def test_non_windows_uses_shlex_quote(self, monkeypatch):
         from chemsmart.utils.utils import quote_path
 
+        monkeypatch.setattr(sys, "platform", "linux")
         assert quote_path("/some/plain/path") == "/some/plain/path"
         assert quote_path("/a path/with space.txt") == shlex.quote(
             "/a path/with space.txt"
@@ -2574,7 +2575,7 @@ class TestPKaTableParsing:
             "ref_sp.log",
             "refbase_sp.log",
         ]:
-            (tmp_path / name).write_text("dummy")
+            (tmp_path / name).write_text("dummy", encoding="utf-8")
 
         table_file = write_tmp_file(
             "outputs.csv",
@@ -2607,7 +2608,7 @@ class TestPKaTableParsing:
             "g.log",
             "h.log",
         ]:
-            (tmp_path / name).write_text("dummy")
+            (tmp_path / name).write_text("dummy", encoding="utf-8")
 
         table_file = write_tmp_file(
             "outputs.csv",
@@ -2798,7 +2799,7 @@ class TestPKaTableParsing:
             "acid1_pka_HA_sp.log",
             "acid1_pka_A_sp.log",
         ):
-            (tmp_path / name).write_text("Gaussian, Inc.\n")
+            (tmp_path / name).write_text("Gaussian, Inc.\n", encoding="utf-8")
 
         ha_gas = tmp_path / "acid1_pka_HA_opt.log"
         discovered = discover_pka_target_companion_outputs(str(ha_gas))
@@ -2819,7 +2820,7 @@ class TestPKaTableParsing:
             "collidine_pka_HRef_sp.log",
             "collidine_pka_Ref_sp.log",
         ):
-            (tmp_path / name).write_text("Gaussian, Inc.\n")
+            (tmp_path / name).write_text("Gaussian, Inc.\n", encoding="utf-8")
 
         href_gas = tmp_path / "collidine_pka_HRef_opt.log"
         discovered = discover_pka_reference_companion_outputs(str(href_gas))
@@ -2905,7 +2906,9 @@ class TestPKaTableParsing:
             "pka_scale_frag3_pka_HA_sp.log",
             "pka_scale_frag3_pka_A_sp.log",
         ]:
-            (tmp_path / name).write_text("Entering Gaussian System\n")
+            (tmp_path / name).write_text(
+                "Entering Gaussian System\n", encoding="utf-8"
+            )
 
         entry = PKaOutputTableEntry(
             {
@@ -2937,7 +2940,9 @@ class TestPKaTableParsing:
             "pka_scale_frag3_pka_HA_sp.out",
             "pka_scale_frag3_pka_A_sp.out",
         ]:
-            (tmp_path / name).write_text("* O   R   C   A *\n")
+            (tmp_path / name).write_text(
+                "* O   R   C   A *\n", encoding="utf-8"
+            )
 
         entry = PKaOutputTableEntry(
             {
@@ -3006,7 +3011,9 @@ class TestPKaTableParsing:
             "6a_HA_sp.log",
             "6a_A_sp.log",
         ):
-            (tmp_path / name).write_text("Entering Gaussian System\n")
+            (tmp_path / name).write_text(
+                "Entering Gaussian System\n", encoding="utf-8"
+            )
 
         table_file = write_tmp_file(
             "pka_output.csv",
@@ -3043,7 +3050,7 @@ class TestPKaTableParsing:
             "g.log",
             "h.log",
         ]:
-            (tmp_path / name).write_text("dummy")
+            (tmp_path / name).write_text("dummy", encoding="utf-8")
 
         entry = PKaOutputTableEntry(
             {
@@ -3476,7 +3483,7 @@ class TestPKaTableParsing:
             "ref_sp.log",
             "refbase_sp.log",
         ]:
-            (tmp_path / name).write_text("dummy")
+            (tmp_path / name).write_text("dummy", encoding="utf-8")
 
         table_file = write_tmp_file(
             "outputs.csv",
@@ -3521,7 +3528,7 @@ class TestPKaTableParsing:
             "href_sp.log",
             "ref_sp.log",
         ]:
-            (tmp_path / name).write_text("dummy")
+            (tmp_path / name).write_text("dummy", encoding="utf-8")
 
         table_file = write_tmp_file(
             "outputs.csv",
@@ -3569,7 +3576,7 @@ class TestPKaTableParsing:
         from chemsmart.utils.datasets import PKaOutputTable
 
         for name in ["ha.log", "a.log", "ha_sp.log", "a_sp.log"]:
-            (tmp_path / name).write_text("dummy")
+            (tmp_path / name).write_text("dummy", encoding="utf-8")
 
         table_file = write_tmp_file(
             "outputs_direct.csv",
@@ -3750,7 +3757,7 @@ class TestFileCache:
         @file_cache()
         def read_it(filepath):
             calls.append(filepath)
-            with open(filepath) as f:
+            with open(filepath, encoding="utf-8") as f:
                 return f.read()
 
         assert read_it(path) == "hello"
@@ -3823,7 +3830,7 @@ class TestFileCache:
         @file_cache()
         def read_it(filepath):
             calls.append(filepath)
-            with open(filepath) as f:
+            with open(filepath, encoding="utf-8") as f:
                 return f.read()
 
         assert read_it(str(path)) == "hello"
@@ -3832,7 +3839,7 @@ class TestFileCache:
 
         # changing the content (same integer mtime) invalidates the cache
         os.utime(str(path), (now_int, now_int))
-        path.write_text("changed")
+        path.write_text("changed", encoding="utf-8")
         os.utime(str(path), (now_int, now_int))
         assert read_it(str(path)) == "changed"
         assert len(calls) == 2
@@ -3849,7 +3856,7 @@ class TestFileCache:
         @file_cache()
         def read_it(filepath, mode):
             calls.append((filepath, mode))
-            with open(filepath) as f:
+            with open(filepath, encoding="utf-8") as f:
                 return f.read()
 
         assert read_it(path, "text") == "hello"
@@ -4264,8 +4271,12 @@ class TestTwoFilesHaveSimilarContents:
     def test_identical_files(self):
         """Test identical files return True."""
         with (
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f1,
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f2,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f1,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f2,
         ):
             f1.write("line1\nline2\n")
             f2.write("line1\nline2\n")
@@ -4283,8 +4294,12 @@ class TestTwoFilesHaveSimilarContents:
     def test_different_files(self):
         """Test different files return False."""
         with (
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f1,
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f2,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f1,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f2,
         ):
             f1.write("line1\nline2\n")
             f2.write("line1\nline3\n")
@@ -4302,8 +4317,12 @@ class TestTwoFilesHaveSimilarContents:
     def test_with_ignored_string(self):
         """Test with ignored string."""
         with (
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f1,
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f2,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f1,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f2,
         ):
             f1.write("line1\ntimestamp: 12345\n")
             f2.write("line1\ntimestamp: 67890\n")
@@ -4470,8 +4489,8 @@ class TestSearchFile:
         write_text_file(tmp_path / "subdir" / "myfile.txt", "hello")
 
         path, directory = search_file("myfile.txt")
-        assert path == "./subdir/myfile.txt"
-        assert directory == "./subdir"
+        assert path == os.path.join(".", "subdir", "myfile.txt")
+        assert directory == os.path.join(".", "subdir")
 
     def test_returns_none_none_when_not_found(self, tmp_path, monkeypatch):
         from chemsmart.utils.utils import search_file
@@ -4479,16 +4498,31 @@ class TestSearchFile:
         monkeypatch.chdir(tmp_path)
         assert search_file("nonexistent.txt") == (None, None)
 
-    def test_returns_none_none_on_called_process_error(self, monkeypatch):
-        import subprocess
-
+    def test_skips_other_files_before_a_deeper_match(
+        self, tmp_path, monkeypatch
+    ):
         from chemsmart.utils.utils import search_file
 
-        def _raise(*args, **kwargs):
-            raise subprocess.CalledProcessError(1, "find")
+        monkeypatch.chdir(tmp_path)
+        write_text_file(tmp_path / "notes.txt", "x")
+        write_text_file(tmp_path / "sub" / "target.xyz", "x")
 
-        monkeypatch.setattr("chemsmart.utils.utils.subprocess.run", _raise)
-        assert search_file("anything.txt") == (None, None)
+        path, directory = search_file("target.xyz")
+        assert path == os.path.join(".", "sub", "target.xyz")
+        assert directory == os.path.join(".", "sub")
+
+    def test_matches_wildcards_like_find(self, tmp_path, monkeypatch):
+        from chemsmart.utils.utils import search_file
+
+        monkeypatch.chdir(tmp_path)
+        write_text_file(tmp_path / "b" / "mol_2.xyz", "x")
+        write_text_file(tmp_path / "a" / "mol_1.xyz", "x")
+        write_text_file(tmp_path / "a" / "other.txt", "x")
+
+        path, directory = search_file("mol_*.xyz")
+        # Directories are searched in sorted order, so the result is stable.
+        assert path == os.path.join(".", "a", "mol_1.xyz")
+        assert directory == os.path.join(".", "a")
 
 
 class TestExtractNumber:

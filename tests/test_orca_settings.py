@@ -407,9 +407,9 @@ class TestWriteGeometry:
     ):
         settings = ORCAJobSettings(charge=0, multiplicity=1)
         outfile = tmp_path / "geom.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             settings._write_geometry(f, ethanol_molecule)
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert content.startswith("* xyz 0 1\n")
         assert content.strip().endswith("*")
         assert "O" in content
@@ -417,21 +417,21 @@ class TestWriteGeometry:
     def test_missing_charge_raises(self, ethanol_molecule, tmp_path):
         settings = ORCAJobSettings(multiplicity=1)
         outfile = tmp_path / "geom.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             with pytest.raises(AssertionError, match="No charge"):
                 settings._write_geometry(f, ethanol_molecule)
 
     def test_missing_multiplicity_raises(self, ethanol_molecule, tmp_path):
         settings = ORCAJobSettings(charge=0)
         outfile = tmp_path / "geom.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             with pytest.raises(AssertionError, match="No multiplicity"):
                 settings._write_geometry(f, ethanol_molecule)
 
     def test_missing_geometry_raises(self, tmp_path):
         settings = ORCAJobSettings(charge=0, multiplicity=1)
         outfile = tmp_path / "geom.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             with pytest.raises(AssertionError, match="No molecular geometry"):
                 settings._write_geometry(f, None)
 
@@ -1108,16 +1108,16 @@ class TestORCAIRCJobSettings:
     def test_write_irc_block_noop_when_all_options_none(self, tmp_path):
         settings = ORCAIRCJobSettings()
         outfile = tmp_path / "irc.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             settings._write_irc_block(f)
-        assert outfile.read_text() == ""
+        assert outfile.read_text(encoding="utf-8") == ""
 
     def test_write_irc_block_writes_simple_options(self, tmp_path):
         settings = ORCAIRCJobSettings(maxiter=20, printlevel=1)
         outfile = tmp_path / "irc.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             settings._write_irc_block(f)
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert content.startswith("%irc\n")
         assert "maxiter 20" in content
         assert "printlevel 1" in content
@@ -1126,7 +1126,7 @@ class TestORCAIRCJobSettings:
     def test_write_irc_block_inithess_read_requires_hess_file(self, tmp_path):
         settings = ORCAIRCJobSettings(inithess="read")
         outfile = tmp_path / "irc.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             with pytest.raises(AssertionError, match="No Hessian file"):
                 settings._write_irc_block(f)
 
@@ -1137,7 +1137,7 @@ class TestORCAIRCJobSettings:
             inithess="read", hess_filename=str(tmp_path / "missing.hess")
         )
         outfile = tmp_path / "irc.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             with pytest.raises(AssertionError, match="is not found"):
                 settings._write_irc_block(f)
 
@@ -1147,9 +1147,9 @@ class TestORCAIRCJobSettings:
         hess_file = write_tmp_file("job.hess", "dummy")
         settings = ORCAIRCJobSettings(inithess="read", hess_filename=hess_file)
         outfile = tmp_path / "irc.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             settings._write_irc_block(f)
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "inithess read" in content
         assert f'Hess_Filename "{hess_file}"' in content
         # hess_filename itself is not written as a separate key/value line
@@ -1162,9 +1162,9 @@ class TestORCAIRCJobSettings:
             monitor_internals=True, internal_modred=[[1, 2]]
         )
         outfile = tmp_path / "irc.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             settings._write_irc_block(f)
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "monitor_internals\n" in content
         assert "end\n" in content
 
@@ -1173,7 +1173,7 @@ class TestORCAIRCJobSettings:
     ):
         settings = ORCAIRCJobSettings(monitor_internals=True)
         outfile = tmp_path / "irc.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             with pytest.raises(AssertionError, match="internal modred"):
                 settings._write_irc_block(f)
 
@@ -1182,9 +1182,9 @@ class TestORCAIRCJobSettings:
     ):
         settings = ORCAIRCJobSettings(monitor_internals=False, maxiter=10)
         outfile = tmp_path / "irc.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             settings._write_irc_block(f)
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "monitor_internals" not in content
         assert "maxiter 10" in content
 
@@ -1197,9 +1197,9 @@ class TestORCAIRCJobSettings:
         to the next option."""
         settings = ORCAIRCJobSettings(inithess="calc_anfreq", maxiter=5)
         outfile = tmp_path / "irc.inp"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             settings._write_irc_block(f)
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "inithess calc_anfreq" in content
         assert "Hess_Filename" not in content
         assert "maxiter 5" in content

@@ -64,6 +64,20 @@ PROGRAM_INFO = {
         "keywords": ["x T B", "xtb version", "xtb is free software:"],
         "suffixes": [".out"],
     },
+    "pyscf": {
+        # "CHEMSMART PySCF driver" is the second line of the generated
+        # driver script, which PySCF echoes into the log before anything
+        # else. It is listed first because PySCF's own "PySCF version"
+        # banner is printed *after* that echo, and a large molecule can push
+        # it past the 200-line window this detection reads. The native
+        # banners still match a hand-run PySCF log.
+        "keywords": [
+            "CHEMSMART PySCF driver",
+            "PySCF version",
+            "PySCF path",
+        ],
+        "suffixes": [".out"],
+    },
 }
 SUPPORTED_PROGRAMS = set(PROGRAM_INFO.keys())
 ALL_SUFFIXES = tuple(
@@ -71,6 +85,20 @@ ALL_SUFFIXES = tuple(
 )
 # Folder-level detection is currently supported only for these programs
 PROGRAMS_WITH_FOLDER_DETECTION = {"xtb", "crest"}
+
+
+def file_content_begins_with(filepath, prefix):
+    """Return whether a text file begins with *prefix*.
+
+    Files are read as UTF-8 with undecodable bytes replaced.  An unreadable
+    file is treated as a non-match so callers can use this helper for format
+    detection without handling filesystem errors separately.
+    """
+    try:
+        with open(filepath, encoding="utf-8", errors="replace") as stream:
+            return stream.read(len(prefix)) == prefix
+    except OSError:
+        return False
 
 
 def get_program_output_extensions(program, default=(".log", ".out")):
@@ -396,6 +424,10 @@ def get_program_type_from_file(filepath):
         str: Program name ("gaussian", "orca", "xtb", "crest") or "unknown"
              if the format cannot be detected.
     """
+    # A binary results file has no text to scan. Only PySCF jobs write one.
+    if str(filepath).lower().endswith(".h5"):
+        return "pyscf"
+
     max_lines = 200
     try:
         with open(filepath, "r", encoding="utf-8") as f:
@@ -448,11 +480,11 @@ def discover_pka_target_companion_outputs(ha_gas_path, program=None):
 
 def check_program_availability_in_chemsmart(program_name):
     """Utility function to check if user-supplied program type is
-    supported in CHEMMART."""
-    if program_name.lower() not in {"gaussian", "orca", "xtb"}:
+    supported in CHEMSMART."""
+    if program_name.lower() not in {"gaussian", "orca", "pyscf", "xtb"}:
         raise ValueError(
             f"Unsupported program '{program_name}' for thermochemistry.\n"
-            f"Please choose one of ['gaussian', 'orca', 'xtb']."
+            f"Please choose one of ['gaussian', 'orca', 'pyscf', 'xtb']."
         )
 
 
@@ -761,6 +793,18 @@ def obtain_mols_from_cdx_via_obabel(filename: str) -> List[Chem.Mol]:
     if not mols:
         raise ValueError(
             f"Open Babel produced no valid molecules from CDX file: {filename}"
+        )
+    # Some Open Babel builds (e.g. conda-forge on Windows) read element
+    # labels such as "N" as unknown atoms (atomic number 0). Using them
+    # would give a wrong structure, so report it instead.
+    unknown = sum(
+        atom.GetAtomicNum() == 0 for mol in mols for atom in mol.GetAtoms()
+    )
+    if unknown:
+        raise ValueError(
+            f"Open Babel could not identify the element of {unknown} "
+            f"atom(s) in CDX file {filename}. Save the ChemDraw file as "
+            "CDXML instead."
         )
 
     return mols

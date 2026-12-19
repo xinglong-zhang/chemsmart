@@ -12,6 +12,8 @@ list, and LogOnceFilter's deduplication/formatting helpers.
 import logging
 import sys
 
+import pytest
+
 from chemsmart.utils.logger import LogOnceFilter, create_logger
 from tests.helpers import make_log_record
 
@@ -81,6 +83,16 @@ class TestCreateLogger:
     def test_debug_false_sets_info_level(self, clean_root_logger):
         logger = create_logger(debug=False)
         assert logger.level == logging.INFO
+
+    @pytest.mark.parametrize("package", ["matplotlib", "h5py"])
+    def test_third_party_debug_messages_are_silenced(
+        self, clean_root_logger, monkeypatch, package
+    ):
+        third_party = logging.getLogger(package)
+        # Undo what importing the CLI may already have set.
+        monkeypatch.setattr(third_party, "level", logging.NOTSET)
+        create_logger(debug=True)
+        assert third_party.level == logging.WARNING
 
     def test_stream_false_omits_stdout_handler(self, clean_root_logger):
         logger = create_logger(stream=False)

@@ -109,7 +109,11 @@ def mock_molecule():
 
 @pytest.fixture()
 def mock_jobrunner():
-    return MagicMock(spec=JobRunner)
+    # Batch children inherit the parent runner's per-job resources.
+    runner = MagicMock(spec=JobRunner)
+    runner.num_cores = 8
+    runner.mem_gb = 16
+    return runner
 
 
 @pytest.fixture()
@@ -164,7 +168,7 @@ def water_sp_inp_copy(tmp_path, water_sp_input_path):
 @pytest.fixture()
 def valid_iterate_config_toml(tmp_path):
     path = tmp_path / "config.toml"
-    path.write_text("[[skeletons]]\nfile = 'a.xyz'\n")
+    path.write_text("[[skeletons]]\nfile = 'a.xyz'\n", encoding="utf-8")
     return str(path)
 
 
@@ -172,7 +176,7 @@ def valid_iterate_config_toml(tmp_path):
 def make_dummy_files(tmp_path):
     def _make(*names):
         for name in names:
-            (tmp_path / name).write_text("dummy content\n")
+            (tmp_path / name).write_text("dummy content\n", encoding="utf-8")
         return tmp_path
 
     return _make

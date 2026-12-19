@@ -34,7 +34,8 @@ def gaussian_project_config_dir(tmp_path):
     (gaussian_cfg / "test.yaml").write_text(
         "gas:\n  functional: B3LYP\n  basis: def2-SVP\n"
         "solv:\n  functional: B3LYP\n  basis: def2-SVP\n"
-        "  solvent_model: smd\n  solvent_id: water\n"
+        "  solvent_model: smd\n  solvent_id: water\n",
+        encoding="utf-8",
     )
     return config_root
 
@@ -68,7 +69,7 @@ def legacy_server_yaml(tmp_path):
     CHEMSMART, so that tests can verify the graceful fallback behaviour.
     """
     yaml_path = tmp_path / "legacy_server.yaml"
-    yaml_path.write_text(_LEGACY_SERVER_YAML)
+    yaml_path.write_text(_LEGACY_SERVER_YAML, encoding="utf-8")
     return str(yaml_path)
 
 
@@ -116,3 +117,23 @@ def chemsmart_templates_config(mocker):
     mocker.patch("chemsmart.settings.executable.user_settings", new_settings)
 
     return template_dir
+
+
+@pytest.fixture()
+def make_ccdc_folder(tmp_path):
+    """
+    Factory for a fake CCDC installation folder under ``tmp_path``.
+
+    ``make_ccdc_folder(name="CCDC", data=True)`` creates
+    ``<tmp_path>/<name>/ccdc-software`` and, if ``data``, the sibling
+    ``ccdc-data``, and returns the installation folder.
+    """
+
+    def make(name="CCDC", data=True):
+        root = tmp_path / name
+        (root / "ccdc-software").mkdir(parents=True)
+        if data:
+            (root / "ccdc-data").mkdir()
+        return root
+
+    return make

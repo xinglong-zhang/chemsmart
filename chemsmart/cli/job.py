@@ -11,31 +11,6 @@ import click
 import numpy as np
 
 
-def load_molecules_with_indices(filepath, index=None):
-    """Read selected file structures and their original one-based indices."""
-    from chemsmart.io.molecules.structure import Molecule
-    from chemsmart.utils.utils import (
-        return_objects_and_indices_from_string_index,
-    )
-
-    is_npz = str(filepath).lower().endswith(".npz")
-    molecules = Molecule.from_filepath(
-        filepath=filepath,
-        index=index if is_npz and index is not None else ":",
-        return_list=True,
-    )
-    if molecules is None or index is None:
-        return molecules, None
-    if is_npz:
-        return molecules, [m.structure_index_in_file for m in molecules]
-    molecules, indices = return_objects_and_indices_from_string_index(
-        list_of_objects=molecules, index=index
-    )
-    if not isinstance(molecules, list):
-        return [molecules], [indices]
-    return molecules, indices
-
-
 def click_job_options(f):
     """
     Common job control options for all job types.
@@ -59,6 +34,25 @@ def click_job_options(f):
     return wrapper_common_options
 
 
+def click_nestable_options(f):
+    """Options for nestable jobs (crest/QRC/dias/traj) array child selection."""
+
+    @click.option(
+        "--child-index",
+        type=int,
+        default=None,
+        help=(
+            "1-based nestable child index. Used by scheduler array "
+            "runscripts so each task builds and runs only one child."
+        ),
+    )
+    @functools.wraps(f)
+    def wrapper_common_options(*args, **kwargs):
+        return f(*args, **kwargs)
+
+    return wrapper_common_options
+
+
 def click_pubchem_options(f):
     """
     PubChem integration options for molecular structure retrieval.
@@ -74,6 +68,30 @@ def click_pubchem_options(f):
         default=None,
         help="Queries structure from PubChem using name, smiles, cid and "
         "conformer information.",
+    )
+    @functools.wraps(f)
+    def wrapper_common_options(*args, **kwargs):
+        return f(*args, **kwargs)
+
+    return wrapper_common_options
+
+
+def click_ccdc_options(f):
+    """
+    CCDC integration options for molecular structure retrieval.
+
+    Provides command-line options for querying molecular structures
+    from the CCDC database using deposition numbers.
+    """
+
+    @click.option(
+        "-CC",
+        "--ccdc",
+        type=str,
+        default=None,
+        help="Queries structure from CCDC database using deposition number "
+        "(e.g., 1428476). Note: the short flag is -CC, since -C is "
+        "already used for custom solvent input in Gaussian jobs.",
     )
     @functools.wraps(f)
     def wrapper_common_options(*args, **kwargs):

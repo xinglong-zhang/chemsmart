@@ -2,6 +2,7 @@ import logging
 import math
 import os
 import re
+from dataclasses import dataclass
 from functools import cached_property
 
 import numpy as np
@@ -23,12 +24,14 @@ from chemsmart.utils.mixins import ORCAFileMixin
 from chemsmart.utils.periodictable import PeriodicTable
 from chemsmart.utils.repattern import (
     orca_constrained_coordinates_pattern,
+    orca_final_single_point_energy_pattern,
     orca_frozen_atoms_output_pattern,
     orca_input_coordinate_in_output,
     orca_nproc_used_line_pattern,
     standard_coord_pattern,
 )
 from chemsmart.utils.utils import (
+    FileReadError,
     get_range_from_list,
     is_float,
     string2index_1based,
@@ -37,6 +40,27 @@ from chemsmart.utils.utils import (
 p = PeriodicTable()
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ORCAMECPResult:
+    """Summary of a native ORCA SurfCrossOpt calculation."""
+
+    converged: bool
+    normal_termination: bool
+    state_1_energy: float | None
+    state_2_energy: float | None
+    energy_gap: float | None
+    final_structure: Molecule | None
+    numfreq_requested: bool
+    numfreq_completed: bool
+    state_1_frequencies: tuple[float, ...]
+    state_2_frequencies: tuple[float, ...]
+    state_1_imaginary_frequencies: tuple[float, ...]
+    state_2_imaginary_frequencies: tuple[float, ...]
+    is_minimum: bool | None
+    energy_gap_history: tuple[float, ...]
+    optimization_steps: int | None = None
 
 
 class ORCAOutput(ORCAFileMixin):
@@ -158,6 +182,225 @@ class ORCAOutput(ORCAFileMixin):
                 energy = float(line.split()[-1])
                 energies.append(energy)
         return energies
+
+    @cached_property
+    def is_mecp(self):
+        """Whether this output contains a native ORCA MECP calculation."""
+        return any(
+            "SURFCROSSOPT" in line.upper() or "%MECP" in line.upper()
+            for line in self.contents
+        )
+
+    @cached_property
+    def mecp_energy_gap_history(self):
+        """Energy differences between the two surfaces, in Hartree."""
+        pattern = re.compile(
+            r"Energy difference between (?:both|the two) states\s*"
+            r"(?::|=)?\s*([-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?)",
+            re.IGNORECASE,
+        )
+        gaps = []
+        for line in self.contents:
+            match = pattern.search(line)
+            if match:
+                gaps.append(float(match.group(1).replace("D", "E")))
+        return gaps
+
+    @cached_property
+    def mecp_optimization_steps(self):
+        """Last explicit ORCA geometry optimization cycle, if reported."""
+        pattern = re.compile(
+            r"GEOMETRY\s+OPTIMIZATION\s+CYCLE\s+(\d+)", re.IGNORECASE
+        )
+        cycles = [
+            int(match.group(1))
+            for line in self.contents
+            if (match := pattern.search(line))
+        ]
+        return cycles[-1] if cycles else None
+
+    @cached_property
+    def mecp_state_energies(self):
+        """Final PES1/PES2 energies adjacent to the last reported MECP gap."""
+        explicit = re.compile(
+            r"(?:PES|STATE)\s*([12])\s*(?:ENERGY)?\s*[:=]\s*"
+            r"([-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?)",
+            re.IGNORECASE,
+        )
+        found = {}
+        for line in self.contents:
+            match = explicit.search(line)
+            if match:
+                found[int(match.group(1))] = float(
+                    match.group(2).replace("D", "E")
+                )
+        if 1 in found and 2 in found:
+            return found[1], found[2]
+
+        # ORCA versions that do not label PES energies print the two SCF
+        # results immediately before the corresponding energy-difference line.
+        gap_index = None
+        for index, line in enumerate(self.contents):
+            if "ENERGY DIFFERENCE BETWEEN" in line.upper():
+                gap_index = index
+        if gap_index is None:
+            return None, None
+        energies = []
+        for line in self.contents[:gap_index]:
+            if "FINAL SINGLE POINT ENERGY" in line:
+                energies.append(float(line.split()[-1].replace("D", "E")))
+        if len(energies) >= 2:
+            return energies[-2], energies[-1]
+        return None, None
+
+    @cached_property
+    def mecp_result(self):
+        """Return a structured summary for a native SurfCrossOpt output."""
+        if not self.is_mecp:
+            return None
+        state_1, state_2 = self.mecp_state_energies
+        gaps = tuple(self.mecp_energy_gap_history)
+        gap = gaps[-1] if gaps else None
+        if gap is None and state_1 is not None and state_2 is not None:
+            gap = state_1 - state_2
+        try:
+            structure = self._get_mecp_stationary_point_structure()
+        except (IndexError, ValueError):
+            structure = None
+        state_1_freqs, state_2_freqs = self.mecp_numfreq_frequencies
+        numfreq_requested = any(
+            "SURFCROSSNUMFREQ" in line.upper() for line in self.contents
+        )
+        numfreq_completed = bool(
+            numfreq_requested
+            and structure is not None
+            and len(structure) > 0
+            and all(
+                tuple(mode for mode, _ in rows)
+                == tuple(range(3 * len(structure)))
+                for rows in self._mecp_numfreq_rows
+            )
+            and self.normal_termination
+        )
+        imaginary_cutoff = -1.0
+        state_1_imaginary = tuple(
+            freq for freq in state_1_freqs if freq < imaginary_cutoff
+        )
+        state_2_imaginary = tuple(
+            freq for freq in state_2_freqs if freq < imaginary_cutoff
+        )
+        is_minimum = None
+        if numfreq_completed:
+            is_minimum = not state_1_imaginary and not state_2_imaginary
+        return ORCAMECPResult(
+            converged=bool(self.converged),
+            normal_termination=self.normal_termination,
+            state_1_energy=state_1,
+            state_2_energy=state_2,
+            energy_gap=gap,
+            final_structure=structure,
+            numfreq_requested=numfreq_requested,
+            numfreq_completed=numfreq_completed,
+            state_1_frequencies=state_1_freqs,
+            state_2_frequencies=state_2_freqs,
+            state_1_imaginary_frequencies=state_1_imaginary,
+            state_2_imaginary_frequencies=state_2_imaginary,
+            is_minimum=is_minimum,
+            energy_gap_history=gaps,
+            optimization_steps=self.mecp_optimization_steps,
+        )
+
+    @cached_property
+    def mecp_numfreq_frequencies(self):
+        """Return effective-Hessian frequencies for PES1 and PES2.
+
+        ORCA labels the second surface as ``VIBRATIONAL FREQUENCIES PES2``
+        and prints the first surface under the ordinary
+        ``VIBRATIONAL FREQUENCIES`` heading.  Frequencies include the seven
+        projected zero modes of a non-linear MECP calculation.
+        """
+        return tuple(
+            tuple(frequency for _, frequency in rows)
+            for rows in self._mecp_numfreq_rows
+        )
+
+    @cached_property
+    def _mecp_numfreq_rows(self):
+        """Keep mode indices to validate all 3N rows, including zero modes.
+
+        Use the last occurrence of each table even if it is empty. Never
+        borrow rows from a following table or an earlier completed table.
+        """
+        frequency_pattern = re.compile(
+            r"^\s*(\d+):\s*([-+]?\d+(?:\.\d+)?)\s+cm\*\*-1"
+        )
+
+        def _section(header):
+            values = []
+            for index, line in enumerate(self.contents):
+                if line.strip() != header:
+                    continue
+                current = []
+                for candidate in self.contents[index + 1 :]:
+                    if candidate.strip().startswith("VIBRATIONAL FREQUENCIES"):
+                        break
+                    match = frequency_pattern.match(candidate)
+                    if match:
+                        current.append(
+                            (int(match.group(1)), float(match.group(2)))
+                        )
+                    elif current:
+                        break
+                    elif candidate.strip() and not (
+                        set(candidate.strip()) == {"-"}
+                        or candidate.strip().startswith("Scaling factor")
+                    ):
+                        break
+                values = current
+            return tuple(values)
+
+        return (
+            _section("VIBRATIONAL FREQUENCIES"),
+            _section("VIBRATIONAL FREQUENCIES PES2"),
+        )
+
+    def _get_mecp_stationary_point_structure(self):
+        """Return the geometry at ORCA's converged MECP stationary point.
+
+        A converged ``SurfCrossOpt`` output prints the stationary-point
+        geometry and then performs one final energy evaluation on each PES.
+        Consequently, the last Cartesian block in the file belongs to PES2
+        and must not be used as the optimized MECP geometry.
+        """
+        marker = "FINAL ENERGY EVALUATION AT THE STATIONARY POINT"
+        header = "CARTESIAN COORDINATES (ANGSTROEM)"
+        pattern = re.compile(standard_coord_pattern)
+
+        marker_indices = [
+            i for i, line in enumerate(self.contents) if marker in line
+        ]
+        if not marker_indices:
+            raise ValueError("No MECP stationary-point geometry was found.")
+
+        for line_index in range(marker_indices[-1] + 1, len(self.contents)):
+            if header not in self.contents[line_index]:
+                continue
+            coordinate_lines = []
+            for line in self.contents[line_index + 1 :]:
+                if pattern.match(line):
+                    coordinate_lines.append(line)
+                elif coordinate_lines:
+                    break
+            if coordinate_lines:
+                structure = CoordinateBlock(
+                    coordinate_block=coordinate_lines
+                ).molecule
+                # A crossing point has two electronic energies.  Attaching
+                # either PES value to the geometry would be ambiguous.
+                structure.energy = None
+                return structure
+
+        raise ValueError("No MECP stationary-point geometry was found.")
 
     @cached_property
     def input_coordinates_block(self):
@@ -708,30 +951,28 @@ class ORCAOutput(ORCAFileMixin):
         """
 
         # Extract all raw structure data
-        orientations = self._get_all_orientations()
-        if not orientations:
+        blocks = self._get_orientation_blocks()
+        if not blocks:
             return []  # No structures found
+        orientations = [coords for _, coords in blocks]
+        # Each geometry ORCA evaluates prints a CARTESIAN COORDINATES block
+        # followed by a FINAL SINGLE POINT ENERGY line (an optimization
+        # prints one pair per cycle plus one for the final evaluation).
+        # Pair them by position in the file, not by count: some runs
+        # (e.g. NEB-TS) print extra energies with no coordinate block.
+        block_energies = self._get_orientation_energies(blocks)
 
         # Clean duplicate structures (e.g., last
-        # structure might repeat in some cases)
+        # structure might repeat in some cases).
+        num_blocks = len(orientations)
         clean_duplicate_structure(orientations)
-
-        # Handle PBC (default to None if not present in ORCA output)
-        orientations_pbc = self._get_pbc_conditions() or [None] * len(
-            orientations
-        )
-
-        # Prepare energies and forces (adjust for length mismatches)
-        energies = (
-            self.energies
-            if self.energies is not None
-            else [None] * len(orientations)
-        )
-        forces = (
-            self.forces
-            if self.forces is not None
-            else [None] * len(orientations)
-        )
+        if len(orientations) < num_blocks:
+            dropped_energy = block_energies.pop()
+            # Same geometry printed twice with the energy only after the
+            # second copy (e.g. DLPNO-CCSD(T) single points): the kept
+            # copy takes that energy.
+            if block_energies[-1] is None:
+                block_energies[-1] = dropped_energy
 
         # Handle job termination
         if self.normal_termination:
@@ -741,9 +982,41 @@ class ORCAOutput(ORCAFileMixin):
             num_structures = max(0, len(orientations) - 1)
             if num_structures == 0:
                 return []
+        orientations = orientations[:num_structures]
+        block_energies = block_energies[:num_structures]
 
-        # Truncate energies/forces to match number of structures
-        num_structures_to_use = min(num_structures, len(energies), len(forces))
+        # Keep the structures that have an energy of their own.
+        paired = [
+            (coords, energy)
+            for coords, energy in zip(orientations, block_energies)
+            if energy is not None
+        ]
+        if not paired:
+            raise FileReadError(
+                f"Cannot build structures from ORCA output {self.filename}: "
+                f"found {num_blocks} coordinate block(s) but none is "
+                "followed by a 'FINAL SINGLE POINT ENERGY' line. Every "
+                "coordinate block needs a matching energy; the file may be "
+                "truncated or not written by ORCA."
+            )
+        orientations = [coords for coords, _ in paired]
+        energies = [energy for _, energy in paired]
+
+        # Handle PBC (default to None if not present in ORCA output).
+        # Built after the energy pairing so it matches the kept structures;
+        # if _get_pbc_conditions() ever returns one entry per coordinate
+        # block, filter it together with the energies above.
+        orientations_pbc = self._get_pbc_conditions() or [None] * len(
+            orientations
+        )
+        forces = (
+            self.forces
+            if self.forces is not None
+            else [None] * len(orientations)
+        )
+
+        # Truncate to the shortest of structures, energies and forces
+        num_structures_to_use = min(len(orientations), len(forces))
         orientations = orientations[:num_structures_to_use]
         orientations_pbc = orientations_pbc[:num_structures_to_use]
         energies = energies[:num_structures_to_use]
@@ -823,11 +1096,16 @@ class ORCAOutput(ORCAFileMixin):
         )
         return all_structures
 
-    def _get_all_orientations(self):
+    def _get_orientation_blocks(self):
         """
-        Extract all Cartesian coordinate blocks from the ORCA output.
+        Extract all Cartesian coordinate blocks with their line index.
+
+        Returns a list of ``(line_index, coordinates)`` pairs, where
+        ``line_index`` is the ``CARTESIAN COORDINATES (ANGSTROEM)`` header
+        line, so callers can match each block with what follows it.
         """
-        orientations = []
+        pattern = re.compile(standard_coord_pattern)
+        blocks = []
         for i, line in enumerate(self.contents):
             if "CARTESIAN COORDINATES (ANGSTROEM)" in line:
                 coordinate_lines = []
@@ -836,14 +1114,67 @@ class ORCAOutput(ORCAFileMixin):
                         not line_j.strip() or "----" in line_j
                     ):  # End of coordinate block
                         break
-                    pattern = re.compile(standard_coord_pattern)
                     if pattern.match(line_j):
                         coordinate_lines.append(
                             [float(val) for val in line_j.split()[1:]]
                         )
                 if coordinate_lines:
-                    orientations.append(np.array(coordinate_lines))
-        return orientations
+                    blocks.append((i, np.array(coordinate_lines)))
+        return blocks
+
+    def _get_all_orientations(self):
+        """
+        Extract all Cartesian coordinate blocks from the ORCA output.
+        """
+        return [coords for _, coords in self._get_orientation_blocks()]
+
+    def _get_orientation_energies(self, blocks):
+        """
+        Return the energy belonging to each coordinate block in *blocks*.
+
+        Each block takes a ``FINAL SINGLE POINT ENERGY`` printed after it
+        and before the next block, or ``None`` if there is none. Within
+        that span the multiscale total (a label with ``/``, e.g.
+        ``(QM/QM2)``) wins over its layer components (``(L-QM2)``,
+        ``(S-QM2)``), and otherwise the first unlabelled energy is used.
+        Energies from calculations that print no coordinate block of their
+        own (e.g. the xTB gradient and Hessian calls of an NEB-TS run) are
+        not matched to any structure, so they can't shift later energies
+        onto the wrong geometry.
+        """
+        pattern = re.compile(orca_final_single_point_energy_pattern)
+        energy_lines = []
+        for i, line in enumerate(self.contents):
+            match = pattern.search(line)
+            if match:
+                energy_lines.append(
+                    (i, match.group("label"), float(match.group("energy")))
+                )
+
+        def _rank(label):
+            if label is not None and "/" in label:
+                return 0  # multiscale total, e.g. (QM/QM2)
+            if label is None:
+                return 1  # plain energy
+            return 2  # layer component, e.g. (L-QM2)
+
+        block_starts = [start for start, _ in blocks]
+        energies = []
+        for k, start in enumerate(block_starts):
+            end = (
+                block_starts[k + 1]
+                if k + 1 < len(block_starts)
+                else len(self.contents)
+            )
+            in_span = [
+                (_rank(label), position, energy)
+                for position, (line_index, label, energy) in enumerate(
+                    energy_lines
+                )
+                if start < line_index < end
+            ]
+            energies.append(min(in_span)[2] if in_span else None)
+        return energies
 
     def _get_pbc_conditions(self):
         """
@@ -1708,7 +2039,8 @@ class ORCAOutput(ORCAFileMixin):
     def mulliken_atomic_charges(self):
         """
         Get the Mulliken atomic charges from the ORCA output file.
-        Use 1-indexed.
+        Use 1-indexed. Returns ``None`` when the output has no Mulliken
+        population analysis.
         """
         all_mulliken_atomic_charges = []
         for i, line_i in enumerate(self.contents):
@@ -1727,6 +2059,9 @@ class ORCAOutput(ORCAFileMixin):
                         line_j_elements[-1]
                     )
                 all_mulliken_atomic_charges.append(mulliken_atomic_charges)
+        if not all_mulliken_atomic_charges:
+            # No population analysis printed (e.g. ``! NoPop``).
+            return None
         return all_mulliken_atomic_charges[-1]
 
     @property
@@ -2216,63 +2551,88 @@ class ORCAOutput(ORCAFileMixin):
                         return pg.upper()
         return None
 
+    def _last_rotational_constants(self, label, *, in_rotational_spectrum):
+        """
+        Return the floats on the last ``label`` line, or ``None``.
+
+        With ``in_rotational_spectrum``, only lines inside a ``Rotational
+        spectrum`` section count; otherwise any line does (e.g. the
+        thermochemistry summary).
+        """
+        last = None
+        for i, line_i in enumerate(self.contents):
+            if in_rotational_spectrum:
+                if line_i != "Rotational spectrum":
+                    continue
+                section = []
+                for line_j in self.contents[i + 3 :]:
+                    if len(line_j) == 0:
+                        break
+                    section.append(line_j)
+            else:
+                section = [line_i]
+            for line_j in section:
+                if label in line_j:
+                    last = [
+                        float(element)
+                        for element in line_j.split()
+                        if is_float(element)
+                    ]
+        return last
+
     @property
     def rotational_constants_in_wavenumbers(self):
         """
-        Rotational constants in wavenumbers.
+        Rotational constants in wavenumbers (cm-1), or ``None``.
+
+        Taken from the ``Rotational spectrum`` section when present.
+        Otherwise (e.g. xTB frequency runs, which print no such section)
+        from the thermochemistry ``Rotational constants in cm-1`` line.
         """
-        all_rotational_constants_in_wavenumbers = []
-        for i, line_i in enumerate(self.contents):
-            rotational_constants_in_wavenumbers = []
-            if line_i == "Rotational spectrum":
-                for line_j in self.contents[i + 3 :]:
-                    if len(line_j) == 0:
-                        break
-                    if "Rotational constants in cm-1:" in line_j:
-                        line_j_elements = line_j.split()
-                        for line_j_element in line_j_elements:
-                            if is_float(line_j_element):
-                                rotational_constants_in_wavenumbers.append(
-                                    float(line_j_element)
-                                )  # noqa: PERF401
-                        all_rotational_constants_in_wavenumbers.append(
-                            rotational_constants_in_wavenumbers
-                        )
-        return all_rotational_constants_in_wavenumbers[-1]
+        label = "Rotational constants in cm-1:"
+        constants = self._last_rotational_constants(
+            label, in_rotational_spectrum=True
+        )
+        if constants is None:
+            constants = self._last_rotational_constants(
+                label, in_rotational_spectrum=False
+            )
+        return constants
 
     @property
     def rotational_constants_in_MHz(self):
-        all_rotational_constants_in_MHz = []
-        for i, line_i in enumerate(self.contents):
-            rotational_constants_in_MHz = []
-            if line_i == "Rotational spectrum":
-                for line_j in self.contents[i + 3 :]:
-                    if len(line_j) == 0:
-                        break
-                    if "Rotational constants in MHz :" in line_j:
-                        line_j_elements = line_j.split()
-                        for line_j_element in line_j_elements:
-                            if is_float(line_j_element):
-                                rotational_constants_in_MHz.append(
-                                    float(line_j_element)
-                                )  # noqa: PERF401
-                        all_rotational_constants_in_MHz.append(
-                            rotational_constants_in_MHz
-                        )
-        return all_rotational_constants_in_MHz[-1]
+        """
+        Rotational constants in MHz from the ``Rotational spectrum``
+        section, or ``None`` when ORCA did not print them.
+        """
+        return self._last_rotational_constants(
+            "Rotational constants in MHz :", in_rotational_spectrum=True
+        )
 
     @cached_property
     def rotational_constants_in_Hz(self):
         """
-        Rotational constants in Hz, as a list.
+        Rotational constants in Hz, as a list, or ``None``.
+
+        Uses the MHz values when printed; otherwise converts the cm-1
+        values (B[Hz] = B[cm-1] * c[cm/s]).
         """
-        if self.rotational_constants_in_MHz is None:
-            return None
-        rotational_constants_in_Hz = [
-            rotational_constant_in_MHz * 1e6
-            for rotational_constant_in_MHz in self.rotational_constants_in_MHz
-        ]
-        return rotational_constants_in_Hz
+        if self.rotational_constants_in_MHz is not None:
+            return [
+                rotational_constant_in_MHz * 1e6
+                for rotational_constant_in_MHz in (
+                    self.rotational_constants_in_MHz
+                )
+            ]
+        if self.rotational_constants_in_wavenumbers is not None:
+            speed_of_light_cm_per_s = units._c * 100
+            return [
+                rotational_constant_in_wavenumbers * speed_of_light_cm_per_s
+                for rotational_constant_in_wavenumbers in (
+                    self.rotational_constants_in_wavenumbers
+                )
+            ]
+        return None
 
     @cached_property
     def rotational_temperatures(self):
@@ -3486,9 +3846,7 @@ class ORCAQMMMOutput(ORCAOutput):
         qm2_energy_of_large_system = qm2_energy_of_small_system = (
             qm_qm2_energy
         ) = qm_energy = None
-        pattern = re.compile(
-            r"FINAL SINGLE POINT ENERGY(?:\s+\([^)]+\))?\s+(?P<energy>-?\d+\.\d+)"
-        )
+        pattern = re.compile(orca_final_single_point_energy_pattern)
         for line in self.contents:
             match = pattern.search(line)
             if not match:

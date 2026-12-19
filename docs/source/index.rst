@@ -10,6 +10,11 @@ CHEMSMART is a Python-based toolkit for automating quantum chemistry workflows. 
 files, submitting jobs to HPC clusters, and analyzing simulation results from Gaussian, ORCA, xTB, CREST, and other
 computational chemistry software.
 
+.. tip::
+
+   Need help using CHEMSMART? Visit the `CHEMSMART Forum <https://chemsmartforum.org/>`_ and post your question. See
+   :ref:`getting-help` for more.
+
 .. toctree::
    :maxdepth: 2
    :caption: Getting Started
@@ -52,6 +57,7 @@ computational chemistry software.
    gaussian-electronic-structure
    gaussian-qmmm-jobs
    gaussian_submitqmmmjobs
+   gaussian-mecp
    gaussian-other-jobs
 
 .. toctree::
@@ -62,8 +68,21 @@ computational chemistry software.
    orca-structure-optimization
    orca-transition-state
    orca-direct-input
+   orca-mecp
    orca-multiscale-calculations
    orca_submitqmmmjobs
+
+.. toctree::
+   :maxdepth: 2
+   :caption: PySCF Jobs
+
+   pyscf-cli-options
+   pyscf-structure-optimization
+   pyscf-transition-state
+   pyscf-electronic-structure
+   pyscf-frequency-calculations
+   pyscf-gpu-acceleration
+   pyscf-results
 
 .. toctree::
    :maxdepth: 2

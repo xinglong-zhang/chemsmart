@@ -266,7 +266,7 @@ def _pubchem_2d_to_3d(data):
     with TemporaryDirectory() as tempdir:
         # Write 2D SDF data to temporary file for RDKit processing
         raw_pubchem_sdf = os.path.join(tempdir, "raw.sdf")
-        with open(raw_pubchem_sdf, "w") as f:
+        with open(raw_pubchem_sdf, "w", encoding="utf-8") as f:
             f.write(data)
 
         # Load molecule from SDF file
