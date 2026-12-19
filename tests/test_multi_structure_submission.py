@@ -7,7 +7,7 @@ from click.testing import CliRunner
 
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
-from chemsmart.io.molecules.structure import Molecule
+from chemsmart.jobs.job import Job
 from chemsmart.settings.server import Server
 
 
@@ -32,11 +32,13 @@ def test_multi_structure_submission_replays_one_structure(
     with (
         patch("chemsmart.cli.sub.Server.current", return_value=server),
         patch.object(server, "submit") as submit,
+        patch.object(server, "submit_array_job") as array,
     ):
         result = CliRunner().invoke(
             sub,
             [
                 "--test",
+                "--print-command",
                 program,
                 "-p",
                 "test",
@@ -52,29 +54,35 @@ def test_multi_structure_submission_replays_one_structure(
             ],
         )
     assert result.exit_code == 0, (result.output, result.exception)
-    assert submit.call_count == 2
-    for index, call in enumerate(submit.call_args_list):
-        args = call.kwargs["cli_args"]
-        prepared = Path(args[args.index("--filename") + 1])
-        assert prepared != source and prepared.is_file()
-        assert "--index" not in args
-        molecule = Molecule.from_filepath(str(prepared))
-        np.testing.assert_allclose(molecule.positions[0], [float(index), 0, 0])
-        captured = []
+    if program == "xtb":
+        array.assert_not_called()
+        tasks = [call.kwargs["cli_args"] for call in submit.call_args_list]
+        jobs = [call.kwargs["job"] for call in submit.call_args_list]
+    else:
+        submit.assert_not_called()
+        array.assert_called_once()
+        tasks = array.call_args.kwargs["cli_args"]
+        jobs = array.call_args.kwargs["jobs"]
+    assert len(tasks) == len(jobs) == 2
+    for index, (args, job) in enumerate(zip(tasks, jobs)):
+        assert str(args) in result.output.splitlines()
+        if program == "xtb":
+            prepared = Path(args[args.index("--filename") + 1])
+            assert prepared != source and prepared.is_file()
+            assert "--index" not in args
         with (
-            patch("chemsmart.cli.run.JobRunner") as runner,
-            patch(
-                "chemsmart.cli.run._run_single_job",
-                side_effect=lambda job, _: captured.append(job),
-            ),
+            patch.object(Server, "current", return_value=server),
+            patch("chemsmart.cli.run.JobRunner.from_job"),
+            patch.object(Job, "run", autospec=True) as execute,
         ):
-            runner.return_value = (
-                submit.call_args_list[index].kwargs["job"].jobrunner
-            )
-            replay = CliRunner().invoke(run, args)
+            replay = CliRunner().invoke(run, args, catch_exceptions=False)
         assert replay.exit_code == 0, (replay.output, replay.exception)
-        assert len(captured) == 1
-        assert captured[0].label == call.kwargs["job"].label
+        execute.assert_called_once()
+        replayed = execute.call_args.args[0]
+        assert replayed.label == job.label
+        np.testing.assert_allclose(
+            replayed.molecule.positions[0], [float(index), 0, 0]
+        )
 
 
 def test_unsupported_multistructure_input_is_not_submitted(
@@ -117,7 +125,6 @@ def test_unsupported_multistructure_input_is_not_submitted(
 def test_batch_label_requires_one_replayed_job(count):
     import click
 
-    from chemsmart.jobs.job import Job
     from chemsmart.utils.cli import MyCommand
 
     jobs = [
@@ -133,7 +140,7 @@ def test_batch_label_requires_one_replayed_job(count):
     try:
         with (
             patch("chemsmart.cli.run.JobRunner"),
-            patch("chemsmart.cli.run._run_single_job") as execute,
+            patch.object(Job, "run", autospec=True) as execute,
         ):
             result = CliRunner().invoke(
                 run, ["--batch-label", "selected", "replay-test"]

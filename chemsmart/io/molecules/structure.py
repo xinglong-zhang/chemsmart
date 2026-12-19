@@ -1413,12 +1413,17 @@ class Molecule:
         if molecules is None or index is None:
             return molecules, None
         if selects_on_read:
-            return molecules, [m.structure_index_in_file for m in molecules]
-        molecules, indices = return_objects_and_indices_from_string_index(
-            list_of_objects=molecules, index=index
-        )
+            indices = [m.structure_index_in_file for m in molecules]
+        else:
+            molecules, indices = return_objects_and_indices_from_string_index(
+                list_of_objects=molecules, index=index
+            )
         if not isinstance(molecules, list):
             return [molecules], [indices]
+        if len(set(indices)) != len(indices):
+            raise ValueError(
+                "Duplicate structure indices would reuse job labels."
+            )
         return molecules, indices
 
     @classmethod

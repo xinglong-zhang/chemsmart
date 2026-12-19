@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers import FakeThermochemistry, write_test_backend_project
+from tests.helpers import (
+    FakeThermochemistry,
+    attach_fake_array_server,
+    write_test_backend_project,
+)
 
 
 @pytest.fixture()
@@ -38,8 +42,9 @@ def setup_sub_pka_batch_test(tmp_path, monkeypatch, captured):
     """Prepare a ``sub ... pka batch`` submission test for ``backend``: two
     acid xyz files plus a ``pka_scale.csv`` table in ``tmp_path``, a
     ``test`` project under a temporary ``CHEMSMART_CONFIG_DIR``, and a fake
-    ``dummy`` server whose ``submit`` appends ``(job, test, cli_args)`` to
-    ``captured["submissions"]``. Returns ``(table, captured)``::
+    ``dummy`` server (see ``attach_fake_array_server``) recording one dict
+    per ``submit``/``submit_array_job`` call in ``captured["submissions"]``.
+    Returns ``(table, captured)``::
 
         table, captured = setup_sub_pka_batch_test("gaussian")
     """
@@ -65,19 +70,7 @@ def setup_sub_pka_batch_test(tmp_path, monkeypatch, captured):
         config_root = write_test_backend_project(tmp_path, backend)
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
 
-        from chemsmart.settings.server import Server
-
-        fake_server = Server(name="dummy")
-        captured["submissions"] = []
-        fake_server.submit = (
-            lambda job, test=False, cli_args=None, **kw: captured[
-                "submissions"
-            ].append((job, test, cli_args))
-        )
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
+        attach_fake_array_server(monkeypatch, tmp_path, captured)
         return table, captured
 
     return _setup

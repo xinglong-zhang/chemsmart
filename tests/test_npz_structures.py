@@ -883,6 +883,14 @@ class TestNPZSelection:
         assert indices == [3, 1]
         assert [m.chemical_formula for m in molecules] == ["H2O", "CH4"]
 
+    @pytest.mark.parametrize("index", ["2,2", "5,-1"])
+    def test_duplicate_job_indices_are_rejected(
+        self, io_test_directory, index
+    ):
+        path = os.path.join(io_test_directory, "qm9_eV_subset.npz")
+        with pytest.raises(ValueError, match="Duplicate structure indices"):
+            Molecule.from_filepath_with_indices(path, index)
+
     def test_no_index_reports_no_positions(self, io_test_directory):
         path = os.path.join(io_test_directory, "qm9_eV_subset.npz")
         molecules, indices = Molecule.from_filepath_with_indices(path)

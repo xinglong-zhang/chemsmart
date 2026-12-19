@@ -109,7 +109,11 @@ def mock_molecule():
 
 @pytest.fixture()
 def mock_jobrunner():
-    return MagicMock(spec=JobRunner)
+    # Batch children inherit the parent runner's per-job resources.
+    runner = MagicMock(spec=JobRunner)
+    runner.num_cores = 8
+    runner.mem_gb = 16
+    return runner
 
 
 @pytest.fixture()
