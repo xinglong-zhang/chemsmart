@@ -5,6 +5,7 @@ the pKa/QRC sub-job orchestration (with sub-jobs mocked out).
 """
 
 import os
+from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
@@ -1660,7 +1661,7 @@ class TestORCAQRCJobDisplacedMolecules:
 
 
 class TestORCAQRCJobBothJobs:
-    def test_prepare_both_qrc_jobs_creates_forward_and_reverse(
+    def test_array_child_jobs_creates_forward_and_reverse(
         self, mock_molecule, orca_qrc_settings, mock_jobrunner
     ):
         job = ORCAQRCJob(
@@ -1675,7 +1676,7 @@ class TestORCAQRCJobBothJobs:
             reverse_job = MagicMock()
             mock_general.side_effect = [forward_job, reverse_job]
 
-            jobs = job._prepare_both_qrc_jobs()
+            jobs = job.get_array_child_jobs()
 
         assert jobs == [forward_job, reverse_job]
         assert mock_general.call_count == 2
@@ -1726,7 +1727,7 @@ class TestORCAQRCJobBothJobs:
         job1.is_complete.return_value = True
         job2 = MagicMock()
         job2.is_complete.return_value = True
-        job._prepare_both_qrc_jobs = MagicMock(return_value=[job1, job2])
+        job.get_array_child_jobs = MagicMock(return_value=[job1, job2])
 
         assert job.is_complete() is True
 
@@ -1742,6 +1743,34 @@ class TestORCAQRCJobBothJobs:
         job1.is_complete.return_value = True
         job2 = MagicMock()
         job2.is_complete.return_value = False
-        job._prepare_both_qrc_jobs = MagicMock(return_value=[job1, job2])
+        job.get_array_child_jobs = MagicMock(return_value=[job1, job2])
 
         assert job.is_complete() is False
+
+
+class TestORCAQRCChildEdgeCases:
+    @staticmethod
+    def _qrc(jobtype):
+        molecule = Molecule(
+            symbols=["H", "H"],
+            positions=[[0.0, 0.0, 0.0], [0.74, 0.0, 0.0]],
+            charge=0,
+            multiplicity=1,
+        )
+        return SimpleNamespace(
+            label="q",
+            jobtype=jobtype,
+            qrcf_molecule=molecule,
+            qrcr_molecule=molecule,
+            settings=ORCAJobSettings(),
+            jobrunner=None,
+            skip_completed=False,
+        )
+
+    def test_child_label_has_no_suffix_without_jobtype(self):
+        child = ORCAQRCJob._prepare_qrc_job(self._qrc(None), "f")
+        assert child.label == "qf"
+
+    def test_rejects_unknown_direction(self):
+        with pytest.raises(ValueError, match="Invalid QRC direction 'x'"):
+            ORCAQRCJob._prepare_qrc_job(self._qrc("opt"), "x")

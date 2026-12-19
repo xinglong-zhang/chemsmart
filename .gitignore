@@ -146,3 +146,6 @@ dmypy.json
 
 # Editor settings
 .vscode/
+
+# local HPC helper scripts
+scripts/hpc/

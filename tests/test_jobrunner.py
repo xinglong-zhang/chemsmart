@@ -4,7 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from click.testing import CliRunner
 
+from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
 from chemsmart.jobs.crest.runner import CRESTJobRunner, FakeCRESTJobRunner
 from chemsmart.jobs.gaussian import runner as gaussian_runner_module
@@ -20,8 +22,7 @@ from chemsmart.jobs.runner import (
     JobRunner,
     _executable_class_for_program,
     decide_phase_transition,
-    get_configured_max_submitters,
-    get_submitter_worker_count,
+    get_configured_array_concurrency_limit,
     run_phase_jobs,
 )
 from chemsmart.jobs.thermochemistry.runner import ThermochemistryJobRunner
@@ -1044,7 +1045,7 @@ class TestSubResourceOverrides:
 
         monkeypatch.setattr(
             Server,
-            "_check_running_jobs",
+            "check_running_jobs",
             lambda self, job: None,
         )
         monkeypatch.setattr(
@@ -1079,6 +1080,91 @@ class TestSubResourceOverrides:
         assert captured["server"] is fake_server
         assert captured["num_cores"] == 7
         assert captured["num_gpus"] == 2
+        assert captured["mem_gb"] == 23
+        assert captured["num_hours"] == 12.5
+        assert captured["queue_name"] == "debug"
+
+    def test_cli_resources_reach_array_submission_server(
+        self,
+        monkeypatch,
+        multiple_molecules_xyz_file,
+        gaussian_project_config_dir,
+    ):
+        """Array (--run-in-parallel) batches must also submit through the
+        configured server, so per-task scheduler directives honour CLI
+        resource overrides like the single-job path does."""
+        monkeypatch.setenv(
+            "CHEMSMART_CONFIG_DIR", str(gaussian_project_config_dir)
+        )
+        configured = []
+
+        def _fresh_server(name):
+            # Like a YAML lookup: every call builds a new, unconfigured
+            # Server, so only the instance sub() configured has overrides.
+            server = Server(
+                name=name,
+                NUM_CORES=2,
+                NUM_GPUS=0,
+                MEM_GB=8,
+                NUM_HOURS=1,
+                QUEUE_NAME="normal",
+            )
+            configured.append(server)
+            return server
+
+        captured = {}
+
+        def _capture_batch(self, batch_job, policy=None, **kwargs):
+            captured.update(
+                server=self,
+                num_children=len(batch_job.jobs),
+                num_cores=self.num_cores,
+                mem_gb=self.mem_gb,
+                num_hours=self.num_hours,
+                queue_name=self.queue_name,
+            )
+
+        monkeypatch.setattr(Server, "submit_batch", _capture_batch)
+        monkeypatch.setattr(
+            Server, "from_servername", staticmethod(_fresh_server)
+        )
+
+        result = CliRunner().invoke(
+            sub,
+            [
+                "--server",
+                "dummy",
+                "--test",
+                "--run-in-parallel",
+                "-M",
+                "2",
+                "--num-cores",
+                "7",
+                "--mem-gb",
+                "23",
+                "--time-hours",
+                "12.5",
+                "--queue",
+                "debug",
+                "gaussian",
+                "-p",
+                "test",
+                "-f",
+                multiple_molecules_xyz_file,
+                "-i",
+                "1,2",
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "opt",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert captured["server"] is configured[0]
+        assert captured["num_children"] == 2
+        assert captured["num_cores"] == 7
         assert captured["mem_gb"] == 23
         assert captured["num_hours"] == 12.5
         assert captured["queue_name"] == "debug"
@@ -1516,74 +1602,50 @@ class TestJobRunnerDeleteScratchDirectory:
 
 
 class TestModuleLevelHelpers:
-    def test_get_configured_max_submitters_from_env(self, monkeypatch):
+    def test_array_concurrency_limit_from_env(self, monkeypatch):
         monkeypatch.setenv("CHEMSMART_MAX_SUBMITTERS", "7")
-        assert get_configured_max_submitters(jobrunner=None) == 7
+        assert get_configured_array_concurrency_limit(jobrunner=None) == 7
 
-    def test_get_configured_max_submitters_from_runner_num_cores(
-        self, monkeypatch
-    ):
+    def test_array_concurrency_limit_ignores_num_cores(self, monkeypatch):
+        """Cores per task and array concurrency are unrelated."""
         monkeypatch.delenv("CHEMSMART_MAX_SUBMITTERS", raising=False)
-        runner = MagicMock(spec=[])
+        runner = MagicMock(spec=["num_cores"])
         runner.num_cores = 4
-        assert get_configured_max_submitters(jobrunner=runner) == 4
+        assert get_configured_array_concurrency_limit(jobrunner=runner) is None
 
-    def test_get_configured_max_submitters_zero_env_falls_through(
-        self, monkeypatch
-    ):
+    def test_array_concurrency_limit_zero_env_falls_through(self, monkeypatch):
         """A non-positive env value is treated as unset (covers
         _positive_int_or_none's `parsed <= 0` branch), falling through
         to the next resolution step instead of returning 0."""
         monkeypatch.setenv("CHEMSMART_MAX_SUBMITTERS", "0")
-        runner = MagicMock(spec=[])
-        runner.num_cores = 5
-        assert get_configured_max_submitters(jobrunner=runner) == 5
+        runner = MagicMock(spec=["max_submitters"])
+        runner.max_submitters = 5
+        assert get_configured_array_concurrency_limit(jobrunner=runner) == 5
 
-    def test_get_configured_max_submitters_from_runner_max_submitters(
+    def test_array_concurrency_limit_from_runner_max_submitters(
         self, monkeypatch
     ):
         monkeypatch.delenv("CHEMSMART_MAX_SUBMITTERS", raising=False)
         runner = MagicMock(spec=["max_submitters"])
         runner.max_submitters = 9
-        assert get_configured_max_submitters(jobrunner=runner) == 9
+        assert get_configured_array_concurrency_limit(jobrunner=runner) == 9
 
-    def test_get_configured_max_submitters_from_server_max_submitters(
-        self, monkeypatch
+    def test_array_concurrency_limit_from_server_max_submitters(
+        self, monkeypatch, pbs_server
     ):
         monkeypatch.delenv("CHEMSMART_MAX_SUBMITTERS", raising=False)
-        runner = MagicMock(spec=["server"])
-        runner.server = MagicMock(spec=["max_submitters"])
-        runner.server.max_submitters = 6
-        assert get_configured_max_submitters(jobrunner=runner) == 6
+        runner = JobRunner(server=pbs_server, fake=True)
+        monkeypatch.setattr(
+            type(pbs_server), "max_submitters", 6, raising=False
+        )
+        assert get_configured_array_concurrency_limit(jobrunner=runner) == 6
 
-    def test_get_configured_max_submitters_from_server_num_cores(
-        self, monkeypatch
-    ):
-        monkeypatch.delenv("CHEMSMART_MAX_SUBMITTERS", raising=False)
-        runner = MagicMock(spec=["server"])
-        runner.server = MagicMock(spec=["num_cores"])
-        runner.server.num_cores = 12
-        assert get_configured_max_submitters(jobrunner=runner) == 12
-
-    def test_get_configured_max_submitters_falls_back_to_cpu_count(
-        self, monkeypatch
-    ):
+    def test_array_concurrency_limit_none_when_unset(self, monkeypatch):
         monkeypatch.delenv("CHEMSMART_MAX_SUBMITTERS", raising=False)
         with patch("os.cpu_count", return_value=16):
-            assert get_configured_max_submitters(jobrunner=None) == 16
-
-    def test_get_submitter_worker_count_bounds_by_num_jobs(self, monkeypatch):
-        monkeypatch.setenv("CHEMSMART_MAX_SUBMITTERS", "10")
-        assert get_submitter_worker_count(None, num_jobs=3) == 3
-
-    def test_get_submitter_worker_count_bounds_by_max_submitters(
-        self, monkeypatch
-    ):
-        monkeypatch.setenv("CHEMSMART_MAX_SUBMITTERS", "2")
-        assert get_submitter_worker_count(None, num_jobs=10) == 2
-
-    def test_get_submitter_worker_count_at_least_one_for_zero_jobs(self):
-        assert get_submitter_worker_count(None, num_jobs=0) == 1
+            assert (
+                get_configured_array_concurrency_limit(jobrunner=None) is None
+            )
 
 
 class TestDecidePhaseTransition:
@@ -1729,3 +1791,100 @@ def test_gaussian_input_stages_reference_checkpoint(tmp_path, monkeypatch):
     )
     with pytest.raises(ValueError, match="scratch directory is required"):
         runner._scratch_job_directory(SimpleNamespace())
+
+
+class TestParallelFlagHelpText:
+    def test_run_help_describes_serial_batch_default(self):
+        result = CliRunner().invoke(run, ["--help"])
+        assert result.exit_code == 0
+        help_text = " ".join(result.output.split())
+        assert (
+            "Batch children always run serially with full resources"
+            in help_text
+        )
+        assert "use chemsmart sub for cluster concurrency" in help_text
+        assert "Max concurrent SLURM array tasks" not in help_text
+
+    def test_sub_help_describes_array_concurrency(self):
+        result = CliRunner().invoke(sub, ["--help"])
+        assert result.exit_code == 0
+        help_text = " ".join(result.output.split())
+        assert "cap concurrency with -M/--max-tasks" in help_text
+        assert "Batch children always run serially" not in help_text
+
+
+class TestJobrunnerOptionsDecorator:
+    """``click_jobrunner_options`` works bare or with an entry point."""
+
+    @staticmethod
+    def _help_for(command):
+        result = CliRunner().invoke(command, ["--help"])
+        assert result.exit_code == 0, result.output
+        return " ".join(result.output.split())
+
+    def test_factory_without_entry_point_documents_both_commands(self):
+        import click
+
+        from chemsmart.cli.jobrunner import click_jobrunner_options
+
+        @click.command()
+        @click_jobrunner_options()
+        def cmd(**kwargs):
+            pass
+
+        help_text = self._help_for(cmd)
+        assert "cap concurrency with -M/--max-tasks" in help_text
+        assert "Batch children always run serially" in help_text
+
+    def test_bare_decorator_passes_options_through(self):
+        import click
+
+        from chemsmart.cli.jobrunner import click_jobrunner_options
+
+        seen = {}
+
+        @click.command()
+        @click_jobrunner_options
+        def cmd(**kwargs):
+            seen.update(kwargs)
+
+        result = CliRunner().invoke(cmd, ["-M", "3", "--run-in-parallel"])
+        assert result.exit_code == 0, result.output
+        assert seen["array_concurrency"] == 3
+
+
+class TestMaxTasksCliOptions:
+    def test_sub_cli_accepts_m_short_flag_without_warning(self, caplog):
+        caplog.set_level("WARNING")
+        result = CliRunner().invoke(
+            sub,
+            ["-M", "2", "gaussian", "--help"],
+        )
+        assert result.exit_code == 0
+        assert not any(
+            "deprecated" in record.message.lower() for record in caplog.records
+        )
+
+    def test_sub_cli_accepts_max_tasks_long_form_without_warning(self, caplog):
+        caplog.set_level("WARNING")
+        result = CliRunner().invoke(
+            sub,
+            ["--max-tasks", "2", "gaussian", "--help"],
+        )
+        assert result.exit_code == 0
+        assert not any(
+            "deprecated" in record.message.lower() for record in caplog.records
+        )
+
+    def test_sub_cli_accepts_max_concurrency_alias_without_warning(
+        self, caplog
+    ):
+        caplog.set_level("WARNING")
+        result = CliRunner().invoke(
+            sub,
+            ["--max-concurrency", "2", "gaussian", "--help"],
+        )
+        assert result.exit_code == 0
+        assert not any(
+            "deprecated" in record.message.lower() for record in caplog.records
+        )

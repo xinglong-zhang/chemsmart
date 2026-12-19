@@ -6,9 +6,11 @@ import click
 import pytest
 from click.testing import CliRunner
 
+from chemsmart.cli.pka import rewrite_pka_batch_cli_args
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
 from tests.helpers import (
+    attach_fake_array_server,
     build_pka_batch_table,
     build_pka_outputs,
     build_pka_shared,
@@ -16,9 +18,136 @@ from tests.helpers import (
     invoke_pka_direct,
     invoke_sub_process_pipeline_directly,
     require_backend_pka_subcommand,
+    submitted_cli_args,
+    submitted_jobs,
+    submitted_pka_child_jobs,
     write_program_signature_file,
     write_test_backend_project,
 )
+
+
+def test_rewrite_pka_batch_cli_args_empty_entry_returns_copy():
+    shared = ["gaussian", "-f", "table.csv", "pka", "batch"]
+    rewritten = rewrite_pka_batch_cli_args(shared, {})
+    assert rewritten == shared
+    assert rewritten is not shared
+
+
+def test_rewrite_pka_batch_cli_args_keeps_options_the_row_leaves_unset():
+    """Row fields that are absent or None leave the shared options alone."""
+    shared = [
+        "gaussian",
+        "-f",
+        "table.csv",
+        "-c",
+        "0",
+        "-m",
+        "1",
+        "pka",
+        "batch",
+    ]
+    entry = {
+        "filepath": "acid2.xyz",
+        "label": "acid2",
+        "charge": None,
+        "multiplicity": None,
+    }
+    rewritten = rewrite_pka_batch_cli_args(shared, entry)
+    assert rewritten[rewritten.index("-c") + 1] == "0"
+    assert rewritten[rewritten.index("-m") + 1] == "1"
+    assert "--proton-index" not in rewritten
+    assert "--scheme" not in rewritten
+    assert rewritten[-1] == "submit"
+
+
+def test_rewrite_pka_batch_cli_args_replaces_table_with_submit_row():
+    shared = [
+        "gaussian",
+        "-f",
+        "table.csv",
+        "pka",
+        "--scheme",
+        "proton exchange",
+        "--reference",
+        "ref.xyz",
+        "batch",
+    ]
+    entry = {
+        "filepath": "acid2.xyz",
+        "proton_index": 3,
+        "charge": 1,
+        "multiplicity": 2,
+        "scheme": "direct",
+        "label": "acid2",
+    }
+    rewritten = rewrite_pka_batch_cli_args(shared, entry)
+    assert "batch" not in rewritten
+    assert "submit" in rewritten
+    assert "acid2.xyz" in rewritten
+    assert "table.csv" not in rewritten
+    assert rewritten[rewritten.index("--proton-index") + 1] == "3"
+    assert rewritten[rewritten.index("--charge") + 1] == "1"
+    assert rewritten[rewritten.index("--scheme") + 1] == "direct"
+    assert "--reference" not in rewritten
+    # Engine options must sit under gaussian/orca, before the pka group.
+    assert rewritten.index("--label") < rewritten.index("pka")
+    assert rewritten.index("--charge") < rewritten.index("pka")
+    assert rewritten.index("--multiplicity") < rewritten.index("pka")
+    assert rewritten[rewritten.index("--label") + 1] == "acid2"
+
+
+def test_require_pka_batch_size_rejects_fewer_than_two():
+    import click
+
+    from chemsmart.cli.pka import require_pka_batch_size
+
+    with pytest.raises(click.UsageError, match="at least 2 table rows"):
+        require_pka_batch_size(1, unit="table rows")
+
+    require_pka_batch_size(2, unit="table rows")
+
+
+def test_resolve_array_cli_args_pka_entries_use_rewrite_callback():
+    from types import SimpleNamespace
+
+    from chemsmart.cli.pka import rewrite_pka_batch_cli_args
+    from chemsmart.jobs.batch import (
+        resolve_array_cli_args,
+        set_job_batch_entry,
+    )
+
+    job1 = SimpleNamespace(label="acid1")
+    job2 = SimpleNamespace(label="acid2")
+    set_job_batch_entry(
+        job1,
+        {
+            "filepath": "acid1.xyz",
+            "proton_index": 2,
+            "charge": 0,
+            "multiplicity": 1,
+            "scheme": "direct",
+            "label": "acid1",
+        },
+    )
+    set_job_batch_entry(
+        job2,
+        {
+            "filepath": "acid2.xyz",
+            "proton_index": 2,
+            "charge": 1,
+            "multiplicity": 2,
+            "scheme": "direct",
+            "label": "acid2",
+        },
+    )
+    shared = ["gaussian", "-f", "table.csv", "pka", "-s", "direct", "batch"]
+    cli_lists = resolve_array_cli_args(
+        [job1, job2], shared, rewrite_cli=rewrite_pka_batch_cli_args
+    )
+    assert len(cli_lists) == 2
+    assert "acid1.xyz" in cli_lists[0]
+    assert "acid2.xyz" in cli_lists[1]
+    assert all("submit" in args for args in cli_lists)
 
 
 class TestPKa:
@@ -1057,7 +1186,6 @@ class TestPKa:
         orca_cli = importlib.import_module("chemsmart.cli.orca.orca")
 
         from chemsmart.io.molecules.structure import Molecule
-        from chemsmart.settings.server import Server
 
         acid1 = write_tmp_file(
             "acid1.xyz", "2\nacid1\nC 0.0 0.0 0.0\nH 0.0 0.0 1.0\n"
@@ -1078,7 +1206,9 @@ class TestPKa:
 
         captured["submissions"] = []
 
-        fake_server = Server(name="dummy")
+        fake_server, captured = attach_fake_array_server(
+            monkeypatch, tmp_path, captured
+        )
         real_from_filepath = Molecule.from_filepath
 
         def _fake_from_filepath(filepath, *args, **kwargs):
@@ -1094,14 +1224,6 @@ class TestPKa:
                 return placeholder
             return real_from_filepath(filepath, *args, **kwargs)
 
-        def _fake_submit(job, test=False, cli_args=None, **kwargs):
-            captured["submissions"].append((job, test, cli_args))
-
-        monkeypatch.setattr(fake_server, "submit", _fake_submit)
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
         monkeypatch.setattr(
             orca_cli.Molecule, "from_filepath", _fake_from_filepath
         )
@@ -1126,17 +1248,17 @@ class TestPKa:
         )
 
         assert result.exit_code == 0, result.output
-        assert len(captured["submissions"]) == 2
-        first_job, first_test, first_args = captured["submissions"][0]
-        second_job, second_test, second_args = captured["submissions"][1]
-        assert first_test is True
-        assert second_test is True
-        assert isinstance(first_args, list)
-        assert isinstance(second_args, list)
-        # Per-entry submit scripts should execute a single-row submission.
-        assert "submit" in first_args
-        assert "batch" not in first_args
-        assert table not in first_args
+        assert len(captured["submissions"]) == 1
+        submission = captured["submissions"][0]
+        assert submission["test"] is True
+        cli_args = submission["cli_args"]
+        assert isinstance(cli_args, list)
+        assert len(cli_args) == 2
+        assert all("submit" in args for args in cli_args)
+        assert str(acid1) in cli_args[0]
+        assert str(acid2) in cli_args[1]
+        children = submitted_pka_child_jobs(captured)
+        assert len(children) == 2
 
     def test_sub_orca_pka_batch_rewrites_per_entry_file_args(
         self, tmp_path, monkeypatch, captured, write_tmp_file
@@ -1145,7 +1267,6 @@ class TestPKa:
         orca_cli = importlib.import_module("chemsmart.cli.orca.orca")
 
         from chemsmart.io.molecules.structure import Molecule
-        from chemsmart.settings.server import Server
 
         acid1 = write_tmp_file(
             "acid1.xyz", "2\nacid1\nC 0.0 0.0 0.0\nH 0.0 0.0 1.0\n"
@@ -1164,9 +1285,8 @@ class TestPKa:
         config_root = write_test_backend_project(tmp_path, "orca")
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
 
-        captured["submissions"] = []
-
-        fake_server = Server(name="dummy")
+        captured = {"submissions": []}
+        attach_fake_array_server(monkeypatch, tmp_path, captured)
         real_from_filepath = Molecule.from_filepath
 
         def _fake_from_filepath(filepath, *args, **kwargs):
@@ -1182,14 +1302,6 @@ class TestPKa:
                 return placeholder
             return real_from_filepath(filepath, *args, **kwargs)
 
-        def _fake_submit(job, test=False, cli_args=None, **kwargs):
-            captured["submissions"].append((job, test, cli_args))
-
-        monkeypatch.setattr(fake_server, "submit", _fake_submit)
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
         monkeypatch.setattr(
             orca_cli.Molecule, "from_filepath", _fake_from_filepath
         )
@@ -1214,25 +1326,16 @@ class TestPKa:
         )
 
         assert result.exit_code == 0, result.output
-        assert len(captured["submissions"]) == 2
-
-        first_args = captured["submissions"][0][2]
-        second_args = captured["submissions"][1][2]
-
-        assert table not in first_args
-        assert table not in second_args
-        assert acid1 in first_args
-        assert acid2 in second_args
-        # Rewritten row-level options must be placed in the correct command scope:
-        # --charge/--multiplicity on backend command and --proton-index on pka.
-        assert "--charge" in first_args
-        assert "--multiplicity" in first_args
-        assert "--proton-index" in first_args
-        assert "submit" in first_args
-        assert "batch" not in first_args
-        assert first_args.index("--charge") < first_args.index("pka")
-        assert first_args.index("--multiplicity") < first_args.index("pka")
-        assert first_args.index("submit") < first_args.index("--proton-index")
+        assert len(captured["submissions"]) == 1
+        children = submitted_pka_child_jobs(captured)
+        assert len(children) == 2
+        cli_args = submitted_cli_args(captured)
+        assert len(cli_args) == 2
+        assert str(acid1) in cli_args[0]
+        assert str(acid2) in cli_args[1]
+        assert "submit" in cli_args[0]
+        assert "batch" not in cli_args[0]
+        assert str(table) not in cli_args[0]
 
     def test_sub_orca_pka_batch_shared_reference_loaded_once(
         self, tmp_path, monkeypatch, captured, write_tmp_file
@@ -1242,7 +1345,6 @@ class TestPKa:
 
         from chemsmart.io.molecules.structure import Molecule
         from chemsmart.jobs.orca.settings import ORCApKaJobSettings
-        from chemsmart.settings.server import Server
 
         acid1 = write_tmp_file(
             "acid1.xyz", "2\nacid1\nC 0.0 0.0 0.0\nH 0.0 0.0 1.0\n"
@@ -1267,7 +1369,7 @@ class TestPKa:
         captured["submissions"] = []
         reference_pair_call_count = {"count": 0}
 
-        fake_server = Server(name="dummy")
+        attach_fake_array_server(monkeypatch, tmp_path, captured)
         real_from_filepath = Molecule.from_filepath
         real_reference_pair_molecules = (
             ORCApKaJobSettings.reference_pair_molecules
@@ -1290,14 +1392,6 @@ class TestPKa:
             reference_pair_call_count["count"] += 1
             return real_reference_pair_molecules(self)
 
-        def _fake_submit(job, test=False, cli_args=None, **kwargs):
-            captured["submissions"].append((job, test, cli_args))
-
-        monkeypatch.setattr(fake_server, "submit", _fake_submit)
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
         monkeypatch.setattr(
             orca_cli.Molecule, "from_filepath", _fake_from_filepath
         )
@@ -1335,7 +1429,7 @@ class TestPKa:
         )
 
         assert result.exit_code == 0, result.output
-        assert len(captured["submissions"]) == 2
+        assert len(captured["submissions"]) == 1
         # In "sub ... pka batch", jobs are not executed; only submission scripts are
         # generated, so reference molecules are not built at this stage.
         assert reference_pair_call_count["count"] == 0
@@ -1347,7 +1441,6 @@ class TestPKa:
         orca_cli = importlib.import_module("chemsmart.cli.orca.orca")
 
         from chemsmart.io.molecules.structure import Molecule
-        from chemsmart.settings.server import Server
 
         acid1 = write_tmp_file(
             "acid1.xyz", "2\nacid1\nC 0.0 0.0 0.0\nH 0.0 0.0 1.0\n"
@@ -1371,7 +1464,7 @@ class TestPKa:
 
         captured["submissions"] = []
 
-        fake_server = Server(name="dummy")
+        attach_fake_array_server(monkeypatch, tmp_path, captured)
         real_from_filepath = Molecule.from_filepath
 
         def _fake_from_filepath(filepath, *args, **kwargs):
@@ -1387,14 +1480,6 @@ class TestPKa:
                 return placeholder
             return real_from_filepath(filepath, *args, **kwargs)
 
-        def _fake_submit(job, test=False, cli_args=None, **kwargs):
-            captured["submissions"].append((job, test, cli_args))
-
-        monkeypatch.setattr(fake_server, "submit", _fake_submit)
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
         monkeypatch.setattr(
             orca_cli.Molecule, "from_filepath", _fake_from_filepath
         )
@@ -1427,26 +1512,20 @@ class TestPKa:
         )
 
         assert result.exit_code == 0, result.output
-        assert len(captured["submissions"]) == 2
+        assert len(captured["submissions"]) == 1
+        children = submitted_pka_child_jobs(captured)
+        cli_args = submitted_cli_args(captured)
 
-        first_job, _, first_args = captured["submissions"][0]
-        second_job, _, second_args = captured["submissions"][1]
-
-        assert first_job.settings.scheme == "proton exchange"
-        assert second_job.settings.scheme == "direct"
-
-        assert "--scheme" in first_args
-        assert (
-            first_args[first_args.index("--scheme") + 1] == "proton exchange"
-        )
-        assert "--reference" in first_args
-
-        assert "--scheme" in second_args
-        assert second_args[second_args.index("--scheme") + 1] == "direct"
-        assert "--reference" not in second_args
-        assert "--reference-proton-index" not in second_args
-        assert "--reference-charge" not in second_args
-        assert "--reference-multiplicity" not in second_args
+        assert children[0].settings.scheme == "proton exchange"
+        assert children[1].settings.scheme == "direct"
+        assert len(cli_args) == 2
+        assert "submit" in cli_args[0]
+        assert "submit" in cli_args[1]
+        assert "--reference" in cli_args[0]
+        assert "--reference" not in cli_args[1]
+        assert "--scheme" in cli_args[1]
+        scheme_idx = cli_args[1].index("--scheme")
+        assert cli_args[1][scheme_idx + 1] == "direct"
 
     def test_run_gaussian_pka_help_is_submission_only(
         self, tmp_path, monkeypatch, single_molecule_xyz_file
@@ -1660,7 +1739,8 @@ class TestPKa:
 
         assert result.exit_code == 0, result.output
         assert "proton-index is required" not in result.output
-        assert len(captured["submissions"]) == 2
+        assert len(captured["submissions"]) == 1
+        assert len(submitted_pka_child_jobs(captured)) == 2
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_csv_table_without_batch_subcommand(
@@ -1691,7 +1771,8 @@ class TestPKa:
 
         assert result.exit_code == 0, result.output
         assert "proton-index is required" not in result.output
-        assert len(captured["submissions"]) == 2
+        assert len(captured["submissions"]) == 1
+        assert len(submitted_pka_child_jobs(captured)) == 2
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_csv_table_submit_subcommand_routes_to_batch(
@@ -1723,13 +1804,14 @@ class TestPKa:
 
         assert result.exit_code == 0, result.output
         assert "proton-index is required" not in result.output
-        assert len(captured["submissions"]) == 2
+        assert len(captured["submissions"]) == 1
+        assert len(submitted_pka_child_jobs(captured)) == 2
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_batch_reconstructed_run_args_accept_proton_index(
         self, monkeypatch, backend, captured, setup_sub_pka_batch_test
     ):
-        """Per-row chemsmart_run_*.py args must parse --proton-index under run."""
+        """Batch run script should replay the full pka batch command under run."""
         require_backend_pka_subcommand(sub, backend)
         table, captured = setup_sub_pka_batch_test(backend)
 
@@ -1755,21 +1837,32 @@ class TestPKa:
         assert result.exit_code == 0, result.output
         assert captured["submissions"]
 
-        cli_args = captured["submissions"][0][2]
-        assert "submit" in cli_args
-        assert "--proton-index" in cli_args
-        assert cli_args.index("submit") < cli_args.index("--proton-index")
+        cli_args = submitted_cli_args(captured)
+        assert len(cli_args) == 2
+        assert all("submit" in args for args in cli_args)
+        children = submitted_pka_child_jobs(captured)
+        assert len(children) == 2
+        assert children[0].batch_entry["filepath"] in cli_args[0]
+        assert children[1].batch_entry["filepath"] in cli_args[1]
 
-        from chemsmart.jobs.job import Job
+        from chemsmart.jobs.gaussian.pka import GaussianpKaJob
+        from chemsmart.jobs.orca.pka import ORCApKaJob
 
-        def _fake_run(self):
-            return None
+        run_labels = []
 
-        monkeypatch.setattr(Job, "run", _fake_run)
+        def _fake_pka_run(self, **kwargs):
+            run_labels.append(self.label)
 
-        run_result = runner.invoke(run, ["--no-scratch", "--fake"] + cli_args)
-        assert run_result.exit_code == 0, run_result.output
-        assert "proton-index is required" not in run_result.output
+        monkeypatch.setattr(GaussianpKaJob, "run", _fake_pka_run)
+        monkeypatch.setattr(ORCApKaJob, "run", _fake_pka_run)
+
+        for task_cli in cli_args:
+            run_result = runner.invoke(
+                run, ["--no-scratch", "--fake"] + list(task_cli)
+            )
+            assert run_result.exit_code == 0, run_result.output
+            assert "proton-index is required" not in run_result.output
+        assert len(run_labels) == 2
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_cdxml_batch_uses_coloured_proton_fragments(
@@ -1785,19 +1878,8 @@ class TestPKa:
         config_root = write_test_backend_project(tmp_path, backend)
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
 
-        from chemsmart.settings.server import Server
-
-        fake_server = Server(name="dummy")
-        captured["labels"] = []
-        fake_server.submit = (
-            lambda job, test=False, cli_args=None, **kw: captured[
-                "labels"
-            ].append(job.label)
-        )
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
+        captured = {"submissions": []}
+        attach_fake_array_server(monkeypatch, tmp_path, captured)
 
         runner = CliRunner()
         result = runner.invoke(
@@ -1826,8 +1908,9 @@ class TestPKa:
         assert result.exit_code == 0, result.output
         assert "Expected 5 fields" not in result.output
         assert "proton-index is required" not in result.output
-        assert len(captured["labels"]) == 2
-        assert all("_frag" in label for label in captured["labels"])
+        labels = [job.label for job in submitted_pka_child_jobs(captured)]
+        assert len(labels) == 2
+        assert all("_frag" in label for label in labels)
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_cdxml_batch_uses_molecule_charge_without_parent_flags(
@@ -1843,19 +1926,8 @@ class TestPKa:
         config_root = write_test_backend_project(tmp_path, backend)
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
 
-        from chemsmart.settings.server import Server
-
-        fake_server = Server(name="dummy")
-        captured["jobs"] = []
-        fake_server.submit = (
-            lambda job, test=False, cli_args=None, **kw: captured[
-                "jobs"
-            ].append(job)
-        )
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
+        captured = {"submissions": []}
+        attach_fake_array_server(monkeypatch, tmp_path, captured)
 
         runner = CliRunner()
         result = runner.invoke(
@@ -1878,13 +1950,11 @@ class TestPKa:
         )
 
         assert result.exit_code == 0, result.output
-        assert len(captured["jobs"]) == 2
-        for job in captured["jobs"]:
+        child_jobs = submitted_pka_child_jobs(captured)
+        assert len(child_jobs) == 2
+        for job in child_jobs:
             assert job.settings.charge == 0
             assert job.settings.multiplicity == 1
-            assert job._batch_entry["charge"] == 0
-            assert job._batch_entry["multiplicity"] == 1
-            assert job._batch_entry["label"] == job.label
 
     def test_get_pka_molecules_auto_assigns_charge_and_multiplicity(
         self, colored_proton_cdxml_file
@@ -1906,24 +1976,13 @@ class TestPKa:
         colored_proton_two_molecule_cdxml_file,
         captured,
     ):
-        """Each CDXML fragment script must submit only that fragment, not re-batch all."""
+        """Batch run script should replay the full CDXML batch command."""
         require_backend_pka_subcommand(sub, backend)
         config_root = write_test_backend_project(tmp_path, backend)
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
 
-        from chemsmart.settings.server import Server
-
-        fake_server = Server(name="dummy")
-        captured["submissions"] = []
-        fake_server.submit = (
-            lambda job, test=False, cli_args=None, **kw: captured[
-                "submissions"
-            ].append((job, test, cli_args))
-        )
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
+        captured = {"submissions": []}
+        attach_fake_array_server(monkeypatch, tmp_path, captured)
 
         runner = CliRunner()
         result = runner.invoke(
@@ -1950,41 +2009,39 @@ class TestPKa:
         )
 
         assert result.exit_code == 0, result.output
-        assert len(captured["submissions"]) == 2
+        assert len(captured["submissions"]) == 1
 
-        fragment_indices = []
-        for job, _test, cli_args in captured["submissions"]:
-            assert "batch" not in cli_args
-            assert "submit" in cli_args
-            assert "--proton-index" in cli_args
-            assert "--index" in cli_args
-            assert "--label" in cli_args
-            assert cli_args[cli_args.index("--label") + 1] == job.label
-            fragment_indices.append(cli_args[cli_args.index("--index") + 1])
+        cli_args = submitted_cli_args(captured)
+        assert len(cli_args) == 2
+        assert all("submit" in args for args in cli_args)
+        assert all(
+            str(colored_proton_two_molecule_cdxml_file) in args
+            for args in cli_args
+        )
+        assert "--index" in cli_args[0]
+        assert cli_args[0][cli_args[0].index("--index") + 1] == "1"
+        assert "--index" in cli_args[1]
+        assert cli_args[1][cli_args[1].index("--index") + 1] == "2"
 
-        assert fragment_indices == ["1", "2"]
+        from chemsmart.jobs.gaussian.pka import GaussianpKaJob
+        from chemsmart.jobs.orca.pka import ORCApKaJob
 
-        from chemsmart.jobs.job import Job
+        run_labels = []
 
-        def _fake_run(self):
-            return None
+        def _fake_pka_run(self, **kwargs):
+            run_labels.append(self.label)
 
-        monkeypatch.setattr(Job, "run", _fake_run)
+        monkeypatch.setattr(GaussianpKaJob, "run", _fake_pka_run)
+        monkeypatch.setattr(ORCApKaJob, "run", _fake_pka_run)
 
-        for job, _test, cli_args in captured["submissions"]:
-            run_labels = []
-
-            def _fake_run(self):
-                run_labels.append(self.label)
-                return None
-
-            monkeypatch.setattr(Job, "run", _fake_run)
+        for task_cli in cli_args:
             run_result = runner.invoke(
-                run, ["--no-scratch", "--fake"] + cli_args
+                run, ["--no-scratch", "--fake"] + list(task_cli)
             )
             assert run_result.exit_code == 0, run_result.output
             assert "proton-index is required" not in run_result.output
-            assert run_labels == [job.label]
+        assert len(run_labels) == 2
+        assert all("_frag" in label for label in run_labels)
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_cdxml_batch_ignores_sibling_csv(
@@ -2009,19 +2066,8 @@ class TestPKa:
         config_root = write_test_backend_project(tmp_path, backend)
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
 
-        from chemsmart.settings.server import Server
-
-        fake_server = Server(name="dummy")
-        captured["labels"] = []
-        fake_server.submit = (
-            lambda job, test=False, cli_args=None, **kw: captured[
-                "labels"
-            ].append(job.label)
-        )
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
+        captured = {"submissions": []}
+        attach_fake_array_server(monkeypatch, tmp_path, captured)
 
         runner = CliRunner()
         result = runner.invoke(
@@ -2048,8 +2094,9 @@ class TestPKa:
         )
 
         assert result.exit_code == 0, result.output
-        assert len(captured["labels"]) == 2
-        assert all("_frag" in label for label in captured["labels"])
+        labels = [job.label for job in submitted_pka_child_jobs(captured)]
+        assert len(labels) == 2
+        assert all("_frag" in label for label in labels)
 
     def test_pka_resolve_proton_index_accepts_explicit_index(self):
         from chemsmart.cli.pka import resolve_proton_index
@@ -2166,11 +2213,12 @@ class TestPKa:
                 invoke_submit_fn=lambda *a, **kw: None,
             )
 
-    def test_batch_pka_jobs_from_cdxml_calls_invoke_submit_for_single_molecule(
+    def test_batch_pka_jobs_from_cdxml_rejects_single_molecule(
         self, single_molecule_xyz_file
     ):
         """When resolve_proton_index resolves a single molecule (no
-        per-fragment list), the submit path is invoked, not create_jobs."""
+        per-fragment list), batch mode refuses it and points the user at
+        ``pka submit`` instead of creating jobs."""
         from types import SimpleNamespace
 
         from chemsmart.cli.pka import batch_pka_jobs_from_cdxml
@@ -2184,22 +2232,15 @@ class TestPKa:
             },
             parent=None,
         )
-        captured = {}
 
-        def _fake_invoke_submit(ctx, skip_completed, proton_index, color_code):
-            captured["proton_index"] = proton_index
-            return "submitted"
-
-        result = batch_pka_jobs_from_cdxml(
-            ctx,
-            skip_completed=False,
-            create_jobs_fn=lambda *a, **kw: pytest.fail(
-                "create_jobs_fn should not be called for a single molecule"
-            ),
-            invoke_submit_fn=_fake_invoke_submit,
-        )
-        assert result == "submitted"
-        assert captured["proton_index"] == 2
+        with pytest.raises(click.UsageError, match="pka submit"):
+            batch_pka_jobs_from_cdxml(
+                ctx,
+                skip_completed=False,
+                create_jobs_fn=lambda *a, **kw: pytest.fail(
+                    "create_jobs_fn should not be called for a single molecule"
+                ),
+            )
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_csv_table_cdxml_blank_proton_index_auto_detects(
@@ -2214,28 +2255,22 @@ class TestPKa:
         """CDXML rows with blank proton_index auto-detect the coloured proton."""
         require_backend_pka_subcommand(sub, backend)
 
+        acid2 = tmp_path / "acid2.xyz"
+        acid2.write_text(
+            "2\nacid2\nN 0.0 0.0 0.0\nH 0.0 0.0 1.0\n", encoding="utf-8"
+        )
         table = write_tmp_file(
             "pka_cdxml.csv",
             "filepath,proton_index,charge,multiplicity\n"
-            f"{colored_proton_cdxml_file},,0,1\n",
+            f"{colored_proton_cdxml_file},,0,1\n"
+            f"{acid2},2,0,1\n",
         )
 
         config_root = write_test_backend_project(tmp_path, backend)
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
 
-        from chemsmart.settings.server import Server
-
-        fake_server = Server(name="dummy")
-        captured["submissions"] = []
-        fake_server.submit = (
-            lambda job, test=False, cli_args=None, **kw: captured[
-                "submissions"
-            ].append((job, test, cli_args))
-        )
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
+        captured = {"submissions": []}
+        attach_fake_array_server(monkeypatch, tmp_path, captured)
 
         runner = CliRunner()
         result = runner.invoke(
@@ -2259,8 +2294,9 @@ class TestPKa:
 
         assert result.exit_code == 0, result.output
         assert len(captured["submissions"]) == 1
-        job = captured["submissions"][0][0]
-        assert job.settings.proton_index == 8
+        children = submitted_pka_child_jobs(captured)
+        assert len(children) == 2
+        assert children[0].settings.proton_index == 8
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_csv_table_cdxml_explicit_proton_index_overrides(
@@ -2275,28 +2311,22 @@ class TestPKa:
         """Explicit table proton_index overrides CDXML coloured-proton detection."""
         require_backend_pka_subcommand(sub, backend)
 
+        acid2 = tmp_path / "acid2.xyz"
+        acid2.write_text(
+            "2\nacid2\nN 0.0 0.0 0.0\nH 0.0 0.0 1.0\n", encoding="utf-8"
+        )
         table = write_tmp_file(
             "pka_cdxml.csv",
             "filepath,proton_index,charge,multiplicity\n"
-            f"{colored_proton_cdxml_file},8,0,1\n",
+            f"{colored_proton_cdxml_file},8,0,1\n"
+            f"{acid2},2,0,1\n",
         )
 
         config_root = write_test_backend_project(tmp_path, backend)
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
 
-        from chemsmart.settings.server import Server
-
-        fake_server = Server(name="dummy")
-        captured["submissions"] = []
-        fake_server.submit = (
-            lambda job, test=False, cli_args=None, **kw: captured[
-                "submissions"
-            ].append((job, test, cli_args))
-        )
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
+        captured = {"submissions": []}
+        attach_fake_array_server(monkeypatch, tmp_path, captured)
 
         runner = CliRunner()
         result = runner.invoke(
@@ -2320,8 +2350,9 @@ class TestPKa:
 
         assert result.exit_code == 0, result.output
         assert len(captured["submissions"]) == 1
-        job = captured["submissions"][0][0]
-        assert job.settings.proton_index == 8
+        children = submitted_pka_child_jobs(captured)
+        assert len(children) == 2
+        assert children[0].settings.proton_index == 8
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_csv_table_rejects_multi_molecule_cdxml_row(
@@ -2335,10 +2366,15 @@ class TestPKa:
         """Multi-molecule CDXML paths in a table row must fail clearly."""
         require_backend_pka_subcommand(sub, backend)
 
+        acid2 = tmp_path / "acid2.xyz"
+        acid2.write_text(
+            "2\nacid2\nN 0.0 0.0 0.0\nH 0.0 0.0 1.0\n", encoding="utf-8"
+        )
         table = write_tmp_file(
             "pka_cdxml.csv",
             "filepath,proton_index,charge,multiplicity\n"
-            f"{colored_proton_two_molecule_cdxml_file},,0,1\n",
+            f"{colored_proton_two_molecule_cdxml_file},,0,1\n"
+            f"{acid2},2,0,1\n",
         )
 
         config_root = write_test_backend_project(tmp_path, backend)
@@ -2601,7 +2637,7 @@ class TestPKa:
     def test_run_pka_batch_table_processing(
         self, tmp_path, monkeypatch, backend, captured
     ):
-        """pKa table batch returns multiple jobs; run executes each locally."""
+        """pKa table batch returns a BatchJob; run executes all child jobs."""
         require_backend_pka_subcommand(run, backend)
         table = build_pka_batch_table(tmp_path)
         config_root = write_test_backend_project(tmp_path, backend)
@@ -2609,12 +2645,15 @@ class TestPKa:
 
         captured["runs"] = []
 
-        from chemsmart.jobs.job import Job
+        from chemsmart.jobs.gaussian.batch import GaussianBatchJob
+        from chemsmart.jobs.orca.batch import ORCABatchJob
 
-        def _fake_run(self):
-            captured["runs"].append(self.label)
+        def _fake_batch_run(self, **kwargs):
+            for child in self.jobs:
+                captured["runs"].append(child.label)
 
-        monkeypatch.setattr(Job, "run", _fake_run)
+        monkeypatch.setattr(GaussianBatchJob, "run", _fake_batch_run)
+        monkeypatch.setattr(ORCABatchJob, "run", _fake_batch_run)
 
         runner = CliRunner()
         result = runner.invoke(
@@ -2661,12 +2700,15 @@ class TestPKa:
 
         captured["runs"] = []
 
-        from chemsmart.jobs.job import Job
+        from chemsmart.jobs.gaussian.batch import GaussianBatchJob
+        from chemsmart.jobs.orca.batch import ORCABatchJob
 
-        def _fake_run(self):
-            captured["runs"].append(self.label)
+        def _fake_batch_run(self, **kwargs):
+            for child in self.jobs:
+                captured["runs"].append(child.label)
 
-        monkeypatch.setattr(Job, "run", _fake_run)
+        monkeypatch.setattr(GaussianBatchJob, "run", _fake_batch_run)
+        monkeypatch.setattr(ORCABatchJob, "run", _fake_batch_run)
 
         runner = CliRunner()
         result = runner.invoke(
@@ -2701,9 +2743,105 @@ class TestPKa:
         ctx.obj["jobrunner"] = JobRunner(server=pbs_server, fake=True)
 
         with pytest.raises(
-            ValueError, match="Batch job submission is not supported"
+            ValueError, match="Expected a list of Job instances"
         ):
             process_pipeline.__wrapped__(ctx, ["not-a-job", "also-not-a-job"])
+
+    @pytest.mark.parametrize("backend", ["gaussian", "orca"])
+    def test_sub_pka_batch_rejects_single_row_csv(
+        self, tmp_path, monkeypatch, backend, colored_proton_cdxml_file
+    ):
+        """pka batch rejects single-row tables; use submit for one molecule."""
+        require_backend_pka_subcommand(sub, backend)
+
+        table = tmp_path / "pka_cdxml.csv"
+        table.write_text(
+            "filepath,proton_index,charge,multiplicity\n"
+            f"{colored_proton_cdxml_file},,0,1\n"
+        )
+
+        config_root = write_test_backend_project(tmp_path, backend)
+        monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
+
+        from chemsmart.settings.server import Server
+
+        fake_server = Server(name="dummy")
+        fake_server.submit = lambda job, test=False, cli_args=None, **kw: None
+        monkeypatch.setattr(
+            "chemsmart.settings.server.Server.from_servername",
+            lambda _name: fake_server,
+        )
+
+        runner = CliRunner()
+        result = runner.invoke(
+            sub,
+            [
+                "--test",
+                "--server",
+                "dummy",
+                "--no-scratch",
+                backend,
+                "-p",
+                "test",
+                "-f",
+                str(table),
+                "pka",
+                "-s",
+                "direct",
+                "batch",
+            ],
+        )
+
+        assert result.exit_code != 0
+        assert "at least 2 table rows" in result.output
+        assert "pka submit" in result.output
+
+    @pytest.mark.parametrize("backend", ["gaussian", "orca"])
+    def test_sub_pka_batch_rejects_single_fragment_cdxml(
+        self, tmp_path, monkeypatch, backend, colored_proton_cdxml_file
+    ):
+        """pka batch rejects single-fragment CDXML; use submit instead."""
+        require_backend_pka_subcommand(sub, backend)
+
+        config_root = write_test_backend_project(tmp_path, backend)
+        monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
+
+        from chemsmart.settings.server import Server
+
+        fake_server = Server(name="dummy")
+        fake_server.submit = lambda job, test=False, cli_args=None, **kw: None
+        monkeypatch.setattr(
+            "chemsmart.settings.server.Server.from_servername",
+            lambda _name: fake_server,
+        )
+
+        runner = CliRunner()
+        result = runner.invoke(
+            sub,
+            [
+                "--test",
+                "--server",
+                "dummy",
+                "--no-scratch",
+                backend,
+                "-p",
+                "test",
+                "-f",
+                colored_proton_cdxml_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "pka",
+                "-s",
+                "direct",
+                "batch",
+            ],
+        )
+
+        assert result.exit_code != 0
+        assert "single fragment" in result.output
+        assert "pka submit" in result.output
 
 
 class TestPkaCliDirectBranchCoverage:
@@ -2730,19 +2868,7 @@ class TestPkaCliDirectBranchCoverage:
         config_root = write_test_backend_project(tmp_path, backend)
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
 
-        from chemsmart.settings.server import Server
-
-        fake_server = Server(name="dummy")
-        captured = {"labels": []}
-        fake_server.submit = (
-            lambda job, test=False, cli_args=None, **kw: captured[
-                "labels"
-            ].append(job.label)
-        )
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
+        _, captured = attach_fake_array_server(monkeypatch, tmp_path)
 
         runner = CliRunner()
         result = runner.invoke(
@@ -2769,8 +2895,11 @@ class TestPkaCliDirectBranchCoverage:
         )
 
         assert result.exit_code == 0, result.output
-        assert len(captured["labels"]) == 2
-        assert all("_frag" in label for label in captured["labels"])
+        # Multiple selections are submitted together as one array.
+        assert len(captured["submissions"]) == 1
+        labels = [job.label for job in submitted_jobs(captured)]
+        assert len(labels) == 2
+        assert all("_frag" in label for label in labels)
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_submit_multi_index_creates_one_job_per_index(
@@ -2788,19 +2917,7 @@ class TestPkaCliDirectBranchCoverage:
         config_root = write_test_backend_project(tmp_path, backend)
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(config_root))
 
-        from chemsmart.settings.server import Server
-
-        fake_server = Server(name="dummy")
-        captured = {"labels": []}
-        fake_server.submit = (
-            lambda job, test=False, cli_args=None, **kw: captured[
-                "labels"
-            ].append(job.label)
-        )
-        monkeypatch.setattr(
-            "chemsmart.settings.server.Server.from_servername",
-            lambda _name: fake_server,
-        )
+        _, captured = attach_fake_array_server(monkeypatch, tmp_path)
 
         runner = CliRunner()
         result = runner.invoke(
@@ -2831,8 +2948,11 @@ class TestPkaCliDirectBranchCoverage:
         )
 
         assert result.exit_code == 0, result.output
-        assert len(captured["labels"]) == 2
-        assert all("_idx" in label for label in captured["labels"])
+        # Multiple selections are submitted together as one array.
+        assert len(captured["submissions"]) == 1
+        labels = [job.label for job in submitted_jobs(captured)]
+        assert len(labels) == 2
+        assert all("_idx" in label for label in labels)
 
     def test_batch_proton_exchange_missing_all_reference_options_raises(
         self, tmp_path, monkeypatch
@@ -3010,11 +3130,11 @@ class TestPkaCliDirectBranchCoverage:
         with ctx:
             jobs = batch_cmd.callback(
                 skip_completed=False, proton_index=None, color_code=None
-            )
+            ).jobs
 
         assert len(jobs) == 2
-        assert jobs[0]._batch_entry["scheme"] == "proton exchange"
-        assert jobs[1]._batch_entry["scheme"] == "direct"
+        assert jobs[0].batch_entry["scheme"] == "proton exchange"
+        assert jobs[1].batch_entry["scheme"] == "direct"
 
     def test_batch_job_settings_none_skips_merge(self, tmp_path, monkeypatch):
         """ctx.obj['job_settings'] falsy should skip the opt_settings.merge
@@ -3046,7 +3166,7 @@ class TestPkaCliDirectBranchCoverage:
         with ctx:
             jobs = batch_cmd.callback(
                 skip_completed=False, proton_index=None, color_code=None
-            )
+            ).jobs
 
         assert len(jobs) == 2
         assert {job.label for job in jobs} == {"acid1", "acid2"}
@@ -3091,7 +3211,7 @@ class TestPkaCliDirectBranchCoverage:
 
         jobs = pka_mod._create_pka_jobs_from_molecules(
             ctx, [water], shared, False
-        )
+        ).jobs
 
         assert len(jobs) == 1
         assert jobs[0].label == "frag_frag1_pka"
@@ -3145,7 +3265,7 @@ class TestPkaCliDirectBranchCoverage:
 
 class TestSubProcessPipelineDirectInvocation:
     """Direct-invocation tests for ``cli/sub.py``'s ``process_pipeline``
-    and its nested ``_replace_batch_table_tokens`` helper, covering
+    and the per-task ``rewrite_pka_batch_cli_args`` helper, covering
     rewrite branches that real pKa-batch CLI runs don't naturally hit."""
 
     def test_missing_subcommand_key_skips_cleanup(self):
@@ -3172,13 +3292,12 @@ class TestSubProcessPipelineDirectInvocation:
         )
         assert cli_args == ["gaussian", "-p", "test", "opt"]
 
-    def test_batch_entry_without_filename_token_leaves_args_unmatched(self):
+    def test_batch_entry_without_filename_token_injects_row_file(self):
         """When reconstructed args contain no "-f"/"--filename" token,
-        the table-filename-replacement loop must run to completion
-        without ever matching (no IndexError, no replacement)."""
-        cli_args = invoke_sub_process_pipeline_directly(
-            ["gaussian", "-p", "test", "opt"],
-            batch_entry={
+        the row's file is injected so the task replays that row."""
+        cli_args = rewrite_pka_batch_cli_args(
+            ["gaussian", "-p", "test", "pka", "submit"],
+            {
                 "filepath": "acid1.xyz",
                 "proton_index": 2,
                 "charge": 0,
@@ -3187,20 +3306,18 @@ class TestSubProcessPipelineDirectInvocation:
                 "label": None,
             },
         )
-        # No "-f" was present to rewrite, and "batch"/"pka" markers are
-        # absent too, so the args pass through with only the always-run
-        # charge/multiplicity/proton-index rewrites applied (each
-        # appended since their markers are absent).
-        assert "acid1.xyz" not in cli_args
+        idx = cli_args.index("--filename")
+        assert cli_args[idx + 1] == "acid1.xyz"
+        assert idx < cli_args.index("pka")
 
     def test_batch_scheme_and_label_none_skip_their_rewrite_blocks(self):
         """``scheme``/``label`` are always populated by the real pKa
         job-creation call sites, but the helper still defensively
         guards against them being ``None`` -- exercise that guard
         directly. See BUGS_FOUND.md #54."""
-        cli_args = invoke_sub_process_pipeline_directly(
+        cli_args = rewrite_pka_batch_cli_args(
             ["gaussian", "-p", "test", "-f", "table.csv", "pka", "submit"],
-            batch_entry={
+            {
                 "filepath": "acid1.xyz",
                 "proton_index": 2,
                 "charge": 0,
@@ -3218,7 +3335,7 @@ class TestSubProcessPipelineDirectInvocation:
     ):
         """``_drop_option`` must handle a reference flag that is the
         very last token (no following value) without raising."""
-        cli_args = invoke_sub_process_pipeline_directly(
+        cli_args = rewrite_pka_batch_cli_args(
             [
                 "gaussian",
                 "-p",
@@ -3229,7 +3346,7 @@ class TestSubProcessPipelineDirectInvocation:
                 "submit",
                 "--reference",
             ],
-            batch_entry={
+            {
                 "filepath": "acid1.xyz",
                 "proton_index": 2,
                 "charge": 0,
@@ -3245,7 +3362,7 @@ class TestSubProcessPipelineDirectInvocation:
         "--proton-index" pair (e.g. from the table's own submit-level
         option), it must be dropped and replaced by the row-specific
         value, not duplicated."""
-        cli_args = invoke_sub_process_pipeline_directly(
+        cli_args = rewrite_pka_batch_cli_args(
             [
                 "gaussian",
                 "-p",
@@ -3257,7 +3374,7 @@ class TestSubProcessPipelineDirectInvocation:
                 "--proton-index",
                 "99",
             ],
-            batch_entry={
+            {
                 "filepath": "acid1.xyz",
                 "proton_index": 2,
                 "charge": 0,
@@ -3278,7 +3395,7 @@ class TestSubProcessPipelineDirectInvocation:
         proton-index insertion (which targets the position right after
         "submit") lands before "--charge" instead of after it, keeping
         "--charge" the last token by the time ``_set_option`` runs."""
-        cli_args = invoke_sub_process_pipeline_directly(
+        cli_args = rewrite_pka_batch_cli_args(
             [
                 "gaussian",
                 "-p",
@@ -3289,7 +3406,7 @@ class TestSubProcessPipelineDirectInvocation:
                 "submit",
                 "--charge",
             ],
-            batch_entry={
+            {
                 "filepath": "acid1.xyz",
                 "proton_index": 2,
                 "charge": 0,
@@ -3304,7 +3421,7 @@ class TestSubProcessPipelineDirectInvocation:
     def test_batch_entry_short_form_charge_flag_gets_updated_value(self):
         """``_set_option`` must also resolve the short-form alias
         ("-c") when the long form isn't present."""
-        cli_args = invoke_sub_process_pipeline_directly(
+        cli_args = rewrite_pka_batch_cli_args(
             [
                 "gaussian",
                 "-p",
@@ -3315,7 +3432,7 @@ class TestSubProcessPipelineDirectInvocation:
                 "99",
                 "pka",
             ],
-            batch_entry={
+            {
                 "filepath": "acid1.xyz",
                 "proton_index": 2,
                 "charge": 0,
@@ -3338,7 +3455,7 @@ class TestSubProcessPipelineDirectInvocation:
         multiplicity rewrite updates it in place instead of appending
         a new pair after "-c", which would otherwise disturb the
         "-c is last" setup this test relies on."""
-        cli_args = invoke_sub_process_pipeline_directly(
+        cli_args = rewrite_pka_batch_cli_args(
             [
                 "gaussian",
                 "-p",
@@ -3347,10 +3464,11 @@ class TestSubProcessPipelineDirectInvocation:
                 "table.csv",
                 "-m",
                 "1",
+                "pka",
                 "submit",
                 "-c",
             ],
-            batch_entry={
+            {
                 "filepath": "acid1.xyz",
                 "proton_index": 2,
                 "charge": 0,
@@ -3362,27 +3480,22 @@ class TestSubProcessPipelineDirectInvocation:
         assert cli_args.count("-c") == 1
         assert cli_args[-1] == "-c"
 
-    def test_batch_entry_without_pka_marker_appends_options_at_end(self):
-        """When the "pka" insertion marker is absent from the
-        reconstructed args, charge/multiplicity options must be
-        appended at the end instead of raising."""
-        cli_args = invoke_sub_process_pipeline_directly(
-            ["gaussian", "-p", "test", "-f", "table.csv"],
-            batch_entry={
-                "filepath": "acid1.xyz",
-                "proton_index": 2,
-                "charge": 0,
-                "multiplicity": 1,
-                "scheme": None,
-                "label": None,
-            },
-        )
-        assert cli_args[-4:] == [
-            "--charge",
-            "0",
-            "--multiplicity",
-            "1",
-        ]
+    def test_batch_entry_without_pka_marker_raises(self):
+        """The per-task rewriter needs the "pka" job token to place
+        engine- vs pKa-level options; without it, it must fail loudly
+        rather than append options in an arbitrary position."""
+        with pytest.raises(ValueError, match="job token 'pka'"):
+            rewrite_pka_batch_cli_args(
+                ["gaussian", "-p", "test", "-f", "table.csv"],
+                {
+                    "filepath": "acid1.xyz",
+                    "proton_index": 2,
+                    "charge": 0,
+                    "multiplicity": 1,
+                    "scheme": None,
+                    "label": None,
+                },
+            )
 
     def test_print_command_flag_prints_reconstructed_args(self, capsys):
         invoke_sub_process_pipeline_directly(
@@ -3615,11 +3728,11 @@ class TestOrcaPkaCliDirectBranchCoverage:
         with ctx:
             jobs = batch_cmd.callback(
                 skip_completed=False, proton_index=None, color_code=None
-            )
+            ).jobs
 
         assert len(jobs) == 2
-        assert jobs[0]._batch_entry["scheme"] == "proton exchange"
-        assert jobs[1]._batch_entry["scheme"] == "direct"
+        assert jobs[0].batch_entry["scheme"] == "proton exchange"
+        assert jobs[1].batch_entry["scheme"] == "direct"
 
     def test_batch_job_settings_none_skips_merge(self, tmp_path, monkeypatch):
         config_root = write_test_backend_project(tmp_path, "orca")
@@ -3644,7 +3757,7 @@ class TestOrcaPkaCliDirectBranchCoverage:
         with ctx:
             jobs = batch_cmd.callback(
                 skip_completed=False, proton_index=None, color_code=None
-            )
+            ).jobs
 
         assert len(jobs) == 2
         assert {job.label for job in jobs} == {"acid1_pka", "acid2_pka"}
