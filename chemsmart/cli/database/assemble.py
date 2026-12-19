@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 @click.option(
     "-f",
     "--file",
-    "input_file",
+    "inputfile",
     type=click.Path(exists=True, dir_okay=False),
     help="Import molecular structures from an NPZ dataset.",
 )
@@ -68,7 +68,7 @@ def assemble(
     index,
     output,
     include_failed,
-    input_file,
+    inputfile,
     dataset,
     method,
     basis,
@@ -89,8 +89,8 @@ def assemble(
     if not output.lower().endswith(".db"):
         output = output + ".db"
 
-    if input_file is not None:
-        if not input_file.lower().endswith(".npz"):
+    if inputfile is not None:
+        if not inputfile.lower().endswith(".npz"):
             raise click.BadParameter(
                 "Expected an NPZ file.", param_hint="--file"
             )
@@ -102,7 +102,7 @@ def assemble(
         db = Database(db_file=output)
         db.create()
         assembler = NPZAssembler(
-            os.path.abspath(input_file),
+            os.path.abspath(inputfile),
             index=index,
             dataset=dataset,
             method=method,
