@@ -29,6 +29,7 @@ from chemsmart.jobs.orca.opt import ORCAOptJob
 from chemsmart.jobs.orca.settings import ORCApKaJobSettings
 from chemsmart.jobs.orca.singlepoint import ORCASinglePointJob
 from chemsmart.jobs.runner import decide_phase_transition, run_phase_jobs
+from chemsmart.utils.datasets import pka_output_name
 
 logger = logging.getLogger(__name__)
 
@@ -349,14 +350,14 @@ class ORCApKaJob(ORCAJob):
         protonated_job = ORCAOptJob(
             molecule=protonated_mol,
             settings=protonated_settings,
-            label=f"{self.label}_HA_opt",
+            label=pka_output_name(self.label, "_HA_opt"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         conjugate_base_job = ORCAOptJob(
             molecule=conjugate_base_mol,
             settings=conjugate_base_settings,
-            label=f"{self.label}_A_opt",
+            label=pka_output_name(self.label, "_A_opt"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
@@ -390,14 +391,14 @@ class ORCApKaJob(ORCAJob):
         protonated_sp_job = ORCASinglePointJob(
             molecule=protonated_mol,
             settings=protonated_sp_settings,
-            label=f"{self.label}_HA_sp",
+            label=pka_output_name(self.label, "_HA_sp"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         conjugate_base_sp_job = ORCASinglePointJob(
             molecule=conjugate_base_mol,
             settings=conjugate_base_sp_settings,
-            label=f"{self.label}_A_sp",
+            label=pka_output_name(self.label, "_A_sp"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )

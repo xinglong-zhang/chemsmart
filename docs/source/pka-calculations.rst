@@ -309,9 +309,34 @@ Each pKa job creates gas-phase opt+freq and solvent single-point sub-jobs. Outpu
    -  -  ``_HRef_sp`` / ``_Ref_sp``
       -  Reference solvent single-points (proton exchange only)
 
-Gaussian batch jobs use the input stem as the job label (e.g. ``acid1_HA_opt.log``). ORCA batch jobs append ``_pka`` to
-the stem (e.g. ``acid1_pka_HA_opt.out``). The output-analysis autodiscovery convention below is aligned with the
-``{basename}_pka_*`` pattern used by ORCA submission and by typical batch output tables.
+The job label ends in ``_pka``: for ``acid1.xyz`` it is ``acid1_pka``, so the outputs are ``acid1_pka_HA_opt.log``
+(Gaussian) or ``acid1_pka_HA_opt.out`` (ORCA), and so on. A ``-l`` / ``--label`` without ``pka`` gets ``_pka`` appended,
+as do batch-table rows. When ``-i`` selects several structures, each structure's index comes last, after the species
+suffix: ``acid1_pka_HA_opt_idx2.log``. Reference outputs are named from the target label in Gaussian
+(``acid1_pka_HRef_opt.log``) and from the reference file in ORCA (``ref_acid.out``, ``ref_acid_cb.out``,
+``ref_acid_sp.out``, ``ref_acid_cb_sp.out``).
+
+.. _pka-file-naming-caution:
+
+.. warning::
+
+   **Output file names connect the calculation to the analysis.** ``pka analyze`` and ``pka batch-analyze`` find the
+   companion outputs only by their names: from ``-ha acid1_pka_HA_opt.log`` they look for ``acid1_pka_A_opt.log``,
+   ``acid1_pka_HA_sp.log`` and ``acid1_pka_A_sp.log`` in the same folder. Auto-discovery silently looks for the wrong
+   files if you:
+
+   -  rename or move output files after the calculation,
+   -  give a ``-l`` / ``--label`` whose outputs no longer follow the ``<name>_pka_<species>`` pattern, or
+   -  analyze outputs from another program or an older CHEMSMART version that named them differently.
+
+   .. admonition:: Changed in version 3.6.5
+
+      For several structures, the structure index now comes last (``acid_pka_HA_opt_idx2``; before,
+      ``acid_pka_idx2_HA_opt``), and ``gaussian pka`` jobs from a table end in ``_pka``. Outputs written by earlier
+      versions are not found by auto-discovery: pass them with the explicit file options.
+
+   In those cases, pass every file explicitly (``-a``, ``-has``, ``-as``, ``-r``, ``-hrs``, ``-rs``), or list all paths
+   in the ``batch-analyze`` table, and check the files CHEMSMART reports using before trusting the pKa.
 
 .. _pka-hpc-batch-submission:
 
@@ -343,8 +368,8 @@ One array task per table row or ChemDraw fragment:
 
    chemsmart sub --test --print-command gaussian -p my_project -f pka_input.csv pka -s direct batch
 
-Output file names match local runs (for example ``acid1_HA_opt.log`` for Gaussian, or ``acid1_pka_HA_opt.out`` for
-ORCA).
+Output file names match local runs (for example ``acid1_pka_HA_opt.log`` for Gaussian, or ``acid1_pka_HA_opt.out`` for
+ORCA). See :ref:`pka-file-naming-caution` before renaming or moving them.
 
 *****************************************
  Output Analysis (``chemsmart run pka``)
@@ -427,6 +452,10 @@ patterns as ``batch-analyze``:
 -  ``<basename>_pka_Ref_opt.<ext>`` — reference conjugate base
 -  ``<basename>_pka_HRef_sp.<ext>`` — reference acid solvent SP
 -  ``<basename>_pka_Ref_sp.<ext>`` — reference conjugate base solvent SP
+
+ORCA's reference names (``ref_acid.out``, ``ref_acid_cb.out``, ``ref_acid_sp.out``, ``ref_acid_cb_sp.out``) are also
+recognised. If the ``-ha`` file ends in a structure index (``acid1_pka_HA_opt_idx2.log``), each companion is looked for
+with the same index last (``acid1_pka_A_opt_idx2.log``).
 
 Alternative suffixes (``_HRef_opt``, ``_pka_cb``, etc.) are also recognised. The file extension (``.log`` or ``.out``)
 is chosen from the detected program. Override any auto-discovered path with the corresponding flag.

@@ -690,13 +690,13 @@ class TestXTBMultiStructureBatch:
         stem = Path(multiple_molecules_xyz_file).stem
         batch_cls.assert_called_once()
         batch_kwargs = batch_cls.call_args.kwargs
-        # The solvent suffix follows the index, as in Gaussian and ORCA, so
-        # a replayed task that re-adds it rebuilds the same label.
         assert [job.label for job in batch_kwargs["jobs"]] == [
-            f"{stem}_{subcommand}_idx1{suffix}",
-            f"{stem}_{subcommand}_idx3{suffix}",
+            f"{stem}_{subcommand}{suffix}_idx1",
+            f"{stem}_{subcommand}{suffix}_idx3",
         ]
-        assert batch_kwargs["label"] == f"{stem}_{subcommand}_batch"
+        # The batch is named like its jobs, so gas-phase and solvated
+        # batches from one file get different array scripts.
+        assert batch_kwargs["label"] == f"{stem}_{subcommand}{suffix}_batch"
         assert_batch_rewriter_bound_to(batch_kwargs["rewrite_cli"], subcommand)
 
     def test_single_index_still_builds_one_job(
@@ -752,8 +752,8 @@ class TestXTBMultiStructureBatch:
         tasks = submit_array.call_args.kwargs["cli_args"]
         stem = Path(multiple_molecules_xyz_file).stem
         assert [child.label for child in children] == [
-            f"{stem}_sp_idx1{suffix}",
-            f"{stem}_sp_idx3{suffix}",
+            f"{stem}_sp{suffix}_idx1",
+            f"{stem}_sp{suffix}_idx3",
         ]
         for task_cli, child in zip(tasks, children):
             assert replay_array_task_cli(

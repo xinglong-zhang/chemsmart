@@ -29,6 +29,8 @@ import typing as t
 import click
 from click import Context
 
+from chemsmart.utils.labels import JobLabel
+
 logger = logging.getLogger(__name__)
 
 
@@ -781,7 +783,12 @@ def update_irc_label(label, direction, flat_irc):
 
 
 def create_sp_label(label, sp_settings):
-    """Helper to create label with solvent info."""
+    """Helper to create label with solvent info.
+
+    The suffix goes before any structure index, and a label that already
+    contains it is returned unchanged, so applying this twice, e.g. when
+    an array task replays ``mols_sp_gas_phase_idx1``, gives the same label.
+    """
     # either supplied or not from cli, would still want label to have model
     # and id, if both given;
     # will not be activated when both are not given, e.g., in the gaussian
@@ -794,11 +801,13 @@ def create_sp_label(label, sp_settings):
         # cause gaussian run error
         solvent_label = sp_settings.solvent_id.replace(",", "_")
         solvent_label = solvent_label.replace("-", "_")
-        label = f"{label}_{sp_settings.solvent_model}_{solvent_label}"
+        suffix = f"{sp_settings.solvent_model}_{solvent_label}"
     elif sp_settings.solvent_model is None and sp_settings.solvent_id is None:
-        label = (
-            f"{label}_gas_phase"
+        suffix = (
+            "gas_phase"
             if sp_settings.custom_solvent is None
-            else f"{label}_custom_solvent"
+            else "custom_solvent"
         )
-    return label
+    else:
+        return label
+    return str(JobLabel.parse(label).qualified(suffix))

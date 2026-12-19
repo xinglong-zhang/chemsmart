@@ -8,6 +8,8 @@ import re
 
 import numpy as np
 
+from chemsmart.utils.labels import JobLabel
+
 logger = logging.getLogger(__name__)
 
 
@@ -494,6 +496,10 @@ class PKaOutputTableEntry:
     )
 
     # Filename suffix patterns for CHEMSMART pKa job outputs (not CSV aliases).
+    # They must match the names the pKa jobs write (jobs/gaussian/pka.py,
+    # jobs/orca/pka.py) via pka_output_name; the
+    # test_pka_analysis_discovers_the_outputs_the_job_writes tests check both
+    # sides together.
     _OUTPUT_SUFFIX_CANDIDATES = {
         "ha_gas": ["_pka_HA_opt", "_pka_HA", "_pka"],
         "a_gas": ["_pka_A_opt", "_pka_A", "_pka_cb"],
@@ -508,7 +514,9 @@ class PKaOutputTableEntry:
             "_pka_cb",
             "_cb",
         ],
-        "href_sp": ["_pka_HRef_sp", "_HRef_sp"],
+        # ORCA names its reference outputs from the reference file: href,
+        # href_cb, href_sp and href_cb_sp.
+        "href_sp": ["_pka_HRef_sp", "_HRef_sp", "_sp"],
         "ref_sp": ["_pka_Ref_sp", "_Ref_sp", "_pka_cb_sp", "_cb_sp"],
     }
 
@@ -677,10 +685,11 @@ class PKaOutputTableEntry:
         paths = []
         for suffixes in suffix_candidates.values():
             for suffix in suffixes:
-                for ext in (".log", ".out"):
-                    candidate = f"{self.basename}{suffix}{ext}"
-                    if os.path.isfile(candidate):
-                        paths.append(candidate)
+                for name in pka_output_name_candidates(self.basename, suffix):
+                    for ext in (".log", ".out"):
+                        candidate = f"{name}{ext}"
+                        if os.path.isfile(candidate):
+                            paths.append(candidate)
         return paths
 
     def _detect_output_program(self, suffix_candidates):
@@ -729,21 +738,18 @@ class PKaOutputTableEntry:
             if normalize_table_cell(self.get(field)) is not None:
                 continue
 
-            found = False
-            for suffix in suffixes:
-                for ext in extensions:
-                    candidate = f"{self.basename}{suffix}{ext}"
-                    if os.path.exists(candidate):
-                        self._set_field(field, candidate)
-                        found = True
-                        break
-                if found:
-                    break
-
-            if not found:
-                self._set_field(
-                    field, f"{self.basename}{suffixes[0]}{default_ext}"
-                )
+            candidates = [
+                f"{name}{ext}"
+                for suffix in suffixes
+                for name in pka_output_name_candidates(self.basename, suffix)
+                for ext in extensions
+            ]
+            found = next(filter(os.path.exists, candidates), None)
+            self._set_field(
+                field,
+                found
+                or f"{pka_output_name(self.basename, suffixes[0])}{default_ext}",
+            )
 
         self._derive_helper_fields()
 
@@ -1249,12 +1255,47 @@ class PKaOutputTable:
         return entries
 
 
+def pka_output_name(name, suffix):
+    """Name a pKa output: *suffix* goes before any structure index.
+
+    The single naming rule shared by the pKa jobs, which write their
+    outputs as ``pka_output_name(job_label, "_HA_opt")``, and by the
+    analysis, which finds them as ``pka_output_name(basename,
+    "_pka_HA_opt")``. Labels end in the structure index, so job
+    ``mol_pka_idx2`` writes ``mol_pka_HA_opt_idx2`` and basename
+    ``mol_idx2`` finds it.
+    """
+    return str(JobLabel.parse(name).with_parts(suffix.lstrip("_")))
+
+
+def pka_output_name_candidates(basename, suffix):
+    """Output names to try for *basename*: the index-last name first, then,
+    for a basename that only looks indexed (e.g. a user label ``mol_idx2``
+    on a single-structure job), the literal one."""
+    names = [pka_output_name(basename, suffix)]
+    literal = f"{basename}{suffix}"
+    if literal not in names:
+        names.append(literal)
+    return names
+
+
 def pka_output_basename_from_path(filepath, role):
-    """Strip a known gas-phase suffix to recover the pKa job basename."""
+    """Strip a known gas-phase suffix to recover the pKa job basename.
+
+    A structure index is kept: ``mol_pka_HA_opt_idx2.log`` gives
+    ``mol_idx2``, from which :func:`pka_output_name` rebuilds each
+    companion output name.
+    """
     stem = os.path.splitext(os.path.basename(str(filepath)))[0]
-    for suffix in PKaOutputTableEntry._OUTPUT_SUFFIX_CANDIDATES.get(role, []):
-        if stem.endswith(suffix):
-            return stem[: -len(suffix)]
+    suffixes = PKaOutputTableEntry._OUTPUT_SUFFIX_CANDIDATES.get(role, [])
+    for label in (JobLabel.parse(stem), JobLabel(base=stem)):
+        for suffix in suffixes:
+            if label.base.endswith(suffix):
+                return str(
+                    JobLabel(
+                        base=label.base[: -len(suffix)], index=label.index
+                    )
+                )
     return stem
 
 
@@ -1277,11 +1318,14 @@ def discover_pka_output_path(
     suffixes = PKaOutputTableEntry._OUTPUT_SUFFIX_CANDIDATES[role]
     directory = directory or "."
     for suffix in suffixes:
-        for ext in extensions:
-            candidate = os.path.join(directory, f"{basename}{suffix}{ext}")
-            if os.path.isfile(candidate):
-                return candidate
-    return os.path.join(directory, f"{basename}{suffixes[0]}{extensions[0]}")
+        for name in pka_output_name_candidates(basename, suffix):
+            for ext in extensions:
+                candidate = os.path.join(directory, f"{name}{ext}")
+                if os.path.isfile(candidate):
+                    return candidate
+    return os.path.join(
+        directory, f"{pka_output_name(basename, suffixes[0])}{extensions[0]}"
+    )
 
 
 def discover_pka_reference_companion_outputs(href_gas_path, program=None):

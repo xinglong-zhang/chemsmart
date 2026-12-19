@@ -41,6 +41,7 @@ from chemsmart.jobs.batch import set_job_batch_entry
 from chemsmart.jobs.orca.batch import ORCABatchJob
 from chemsmart.jobs.orca.settings import ORCApKaJobSettings
 from chemsmart.utils.cli import MyCommand, MyGroup
+from chemsmart.utils.labels import JobLabel
 
 logger = logging.getLogger(__name__)
 
@@ -223,7 +224,7 @@ def submit(ctx, skip_completed, proton_index, color_code, **kwargs):
             ORCApKaJob(
                 molecule=mol,
                 settings=pka_settings,
-                label=f"{base_label}_idx{idx}",
+                label=str(JobLabel.parse(base_label).indexed(idx)),
                 jobrunner=jobrunner,
                 skip_completed=skip_completed,
                 **kwargs,

@@ -19,6 +19,7 @@ from chemsmart.utils.cli import (
     get_setting_from_jobtype_for_gaussian,
     update_irc_label,
 )
+from chemsmart.utils.labels import JobLabel
 
 
 @gaussian.command("fragment", cls=MyCommand)
@@ -164,17 +165,18 @@ def fragment(
                 **settings_kwargs,
             )
             label = ctx.obj["label"]
-            index_suffix = f"_idx{index}" if index is not None else ""
             if jobtype == "irc":
                 label = update_irc_label(
-                    label=f"{label}{index_suffix}_irc",
+                    label=f"{label}_irc",
                     direction=fragment_settings.direction,
                     flat_irc=fragment_settings.flat_irc
                     and fragment_settings.direction is not None,
                 )
                 label += "_fragment"
             else:
-                label = f"{label}_{jobtype}_fragment{index_suffix}"
+                label = f"{label}_{jobtype}_fragment"
+            # the structure index, if any, comes last
+            label = str(JobLabel(base=label).indexed(index))
             jobs.append(
                 GaussianFragmentJob(
                     molecule=molecule,

@@ -5,6 +5,7 @@ import logging
 from chemsmart.io.pyscf.output import PySCFOutput
 from chemsmart.utils.cli import create_sp_label
 from chemsmart.utils.io import get_program_type_from_file
+from chemsmart.utils.labels import JobLabel
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
 logger = logging.getLogger(__name__)
@@ -100,7 +101,9 @@ def build_pyscf_jobs(ctx, job_class, settings, skip_completed, kwargs):
     if len(molecules) > 1 and molecule_indices is not None:
         jobs = []
         for molecule, idx in zip(molecules, molecule_indices):
-            molecule_label = create_sp_label(f"{label}_idx{idx}", settings)
+            molecule_label = str(
+                JobLabel.parse(create_sp_label(label, settings)).indexed(idx)
+            )
             jobs.append(
                 job_class(
                     molecule=molecule,
