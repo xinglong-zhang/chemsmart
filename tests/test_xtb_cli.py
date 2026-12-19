@@ -689,9 +689,9 @@ class TestXTBSubmission:
         submit_script = tmp_path / "chemsmart_sub_xtb_water_sp_gas_phase.sh"
         assert run_script.exists()
         assert submit_script.exists()
-        assert "'--test'" not in run_script.read_text()
-        assert "'xtb'" in run_script.read_text()
+        assert "'--test'" not in run_script.read_text(encoding="utf-8")
+        assert "'xtb'" in run_script.read_text(encoding="utf-8")
         assert (
             "conda activate ~/anaconda3/envs/chemsmart"
-            in submit_script.read_text()
+            in submit_script.read_text(encoding="utf-8")
         )

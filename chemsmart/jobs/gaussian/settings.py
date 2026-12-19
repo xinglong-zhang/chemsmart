@@ -17,14 +17,17 @@ import os
 import re
 
 from chemsmart.io.gaussian import GAUSSIAN_SOLVATION_MODELS
-from chemsmart.io.gaussian.gengenecp import GenGenECPSection
+from chemsmart.io.gaussian.gengenecp import (
+    GenGenECPSection,
+    lists_several_basis_names,
+)
+from chemsmart.jobs.mecp import (
+    MECP_CONVERGENCE_PRESETS,
+    MECPConvergenceSettingsMixin,
+)
 from chemsmart.jobs.settings import MolecularJobSettings
 from chemsmart.utils.periodictable import PeriodicTable
-from chemsmart.utils.repattern import (
-    gaussian_freq_keywords_pattern,
-    gaussian_opt_keywords_pattern,
-    multiple_spaces_pattern,
-)
+from chemsmart.utils.utils import check_charge_and_multiplicity
 
 pt = PeriodicTable()
 
@@ -779,8 +782,10 @@ class GaussianJobSettings(MolecularJobSettings):
         """
         Check if GenECP elements are properly specified.
 
-        Verifies that both heavy elements and their basis set are
-        defined for GenECP pseudopotential calculations.
+        Verifies that both heavy elements and a concrete basis name are
+        defined. A list of per-element names (e.g. ``"6-311g, 6-31g"`` from
+        an output whose heavy elements use different basis sets) is
+        excluded: it cannot be rendered from one basis set name.
 
         Returns:
             bool: True if GenECP elements are properly specified.
@@ -788,6 +793,7 @@ class GaussianJobSettings(MolecularJobSettings):
         return (
             self.heavy_elements is not None
             and self.heavy_elements_basis is not None
+            and not lists_several_basis_names(self.heavy_elements_basis)
         )
 
     @property
@@ -820,7 +826,8 @@ class GaussianJobSettings(MolecularJobSettings):
             GenGenECPSection: GenECP section for Gaussian input.
 
         Raises:
-            ValueError: If neither GenECP elements nor file are specified.
+            ValueError: If neither a concrete basis name nor a basis file
+                is specified. Per-element basis names require a file.
         """
         if self._genecp_elements_specified:
             logger.info(
@@ -848,8 +855,22 @@ class GaussianJobSettings(MolecularJobSettings):
             genecp_section = GenGenECPSection.from_genecp_path(
                 genecp_path=self.gen_genecp_file
             )
+        elif (
+            self.heavy_elements_basis is not None
+            and lists_several_basis_names(self.heavy_elements_basis)
+        ):
+            raise ValueError(
+                f"heavy_elements_basis {self.heavy_elements_basis!r} gives "
+                f"one basis set per heavy element ({self.heavy_elements}). "
+                "Supply a complete gen_genecp_file with the per-element "
+                "basis functions and any ECPs before generating input."
+            )
         else:
-            raise ValueError("Could not get GenECPSection")
+            raise ValueError(
+                "Could not get GenECPSection. Supply an explicit "
+                "heavy_elements_basis or gen_genecp_file; an unmatched "
+                "basis/ECP cannot be reconstructed from a basis name."
+            )
         return genecp_section
 
     def prune_heavy_elements(self, molecule):
@@ -2090,6 +2111,197 @@ class GaussianIRCJobSettings(GaussianJobSettings):
         return route_string
 
 
+class GaussianMECPJobSettings(
+    MECPConvergenceSettingsMixin, GaussianJobSettings
+):
+    """Specialized settings for Gaussian MECP jobs.
+
+    Two built-in convergence presets are provided via ``convergence_preset``:
+
+    ``"standard"`` (default)
+        Suitable for most MECP searches.  Uses loose-to-medium tolerances
+        comparable to a Gaussian geometry optimisation at the ``Loose``
+        level:
+
+        ==================  ============  =====
+        Parameter           Value         Unit
+        ==================  ============  =====
+        energy_diff_tol     5.0 × 10⁻⁵   Hartree
+        force_max_tol       7.0 × 10⁻⁴   Hartree/Bohr
+        force_rms_tol       5.0 × 10⁻⁴   Hartree/Bohr
+        disp_max_tol        4.0 × 10⁻³   Bohr
+        disp_rms_tol        2.5 × 10⁻³   Bohr
+        trust_radius        0.3           Bohr
+        ==================  ============  =====
+
+    ``"tight"``
+        Publication-quality refinement.  Use for final geometry confirmation:
+
+        ==================  ============  =====
+        Parameter           Value         Unit
+        ==================  ============  =====
+        energy_diff_tol     1.0 × 10⁻⁵   Hartree
+        force_max_tol       3.0 × 10⁻⁴   Hartree/Bohr
+        force_rms_tol       1.0 × 10⁻⁴   Hartree/Bohr
+        disp_max_tol        2.0 × 10⁻³   Bohr
+        disp_rms_tol        1.0 × 10⁻³   Bohr
+        trust_radius        0.1           Bohr
+        ==================  ============  =====
+
+    Individual tolerance options (``energy_diff_tol`` etc.) always override
+    the preset values.
+    """
+
+    #: Predefined convergence thresholds.  Keys are preset names; values are
+    #: dicts mapping setting attribute names to their values.
+    CONVERGENCE_PRESETS = MECP_CONVERGENCE_PRESETS
+
+    def __init__(
+        self,
+        multiplicity_a=1,
+        multiplicity_b=3,
+        charge_a=0,
+        charge_b=0,
+        title_a="First",
+        title_b="Second",
+        max_steps=500,
+        step_size=0.1,  # Bohr^2/Hartree
+        # Convergence preset: "standard" or "tight".  Individual tolerance
+        # kwargs below override the preset values when set explicitly.
+        convergence_preset="standard",
+        # Standard convergence defaults (overridden by preset if not supplied)
+        energy_diff_tol=None,  # Hartree   – None means "use preset"
+        force_max_tol=None,  # Hartree/Bohr
+        force_rms_tol=None,  # Hartree/Bohr
+        disp_max_tol=None,  # Bohr
+        disp_rms_tol=None,  # Bohr
+        trust_radius=None,  # Bohr
+        adaptive_step_size=True,
+        step_size_method="harvey",  # "harvey", "bb", or "grow_shrink"
+        step_size_grow=1.2,  # dimensionless multiplier; grow × shrink = 0.84 (mild damping per cycle)
+        step_size_shrink=0.7,  # dimensionless multiplier; stronger than 1/grow to damp oscillations
+        step_size_min=1.0e-4,  # Bohr^2/Hartree
+        step_size_max=1.0,  # Bohr^2/Hartree
+        harvey_initial_hessian=0.7,  # Angstrom^2/Hartree
+        harvey_max_component_step=0.1,  # Angstrom
+        harvey_max_condition=1.0e12,
+        # broken-symmetry link-job mode
+        use_link=False,
+        stable="opt",  # stability analysis for link mode
+        guess="mix",  # initial guess for link mode (e.g. "mix" to break α/β symmetry)
+        # seam-minimum verification via effective Hessian analysis
+        mecp_numfreq=False,
+        mecp_numfreq_only=False,
+        hessian_method="numerical",
+        hess_step_size=1.0e-3,  # Bohr; finite-difference displacement for numerical Hessian
+        follow_seam_imaginary_mode=False,
+        seam_mode_displacement=0.05,
+        seam_mode_max_steps=30,
+        restart=True,
+        **kwargs,
+    ):
+        super().__init__(**kwargs)
+        self.multiplicity_a = multiplicity_a
+        self.multiplicity_b = multiplicity_b
+        self.charge_a = charge_a
+        self.charge_b = charge_b
+        self.title_a = title_a
+        self.title_b = title_b
+        self.max_steps = max_steps
+        self.step_size = step_size
+
+        overrides = {
+            "energy_diff_tol": energy_diff_tol,
+            "force_max_tol": force_max_tol,
+            "force_rms_tol": force_rms_tol,
+            "disp_max_tol": disp_max_tol,
+            "disp_rms_tol": disp_rms_tol,
+            "trust_radius": trust_radius,
+        }
+        self.configure_convergence(
+            convergence_preset,
+            {
+                name: value
+                for name, value in overrides.items()
+                if value is not None
+            },
+        )
+
+        self.adaptive_step_size = adaptive_step_size
+        valid_step_size_methods = {"harvey", "bb", "grow_shrink"}
+        if step_size_method not in valid_step_size_methods:
+            raise ValueError(
+                f"Unknown MECP step_size_method {step_size_method!r}; expected one of "
+                f"{sorted(valid_step_size_methods)}."
+            )
+        self.step_size_method = step_size_method
+        self.step_size_grow = step_size_grow
+        self.step_size_shrink = step_size_shrink
+        self.step_size_min = step_size_min
+        self.step_size_max = step_size_max
+        self.harvey_initial_hessian = harvey_initial_hessian
+        self.harvey_max_component_step = harvey_max_component_step
+        self.harvey_max_condition = harvey_max_condition
+        self.use_link = use_link
+        self.stable = stable
+        self.guess = guess
+        if mecp_numfreq_only and follow_seam_imaginary_mode:
+            raise ValueError("MECP numfreq-only cannot follow seam modes.")
+        self.mecp_numfreq_only = mecp_numfreq_only
+        self.mecp_numfreq = (
+            mecp_numfreq or follow_seam_imaginary_mode or mecp_numfreq_only
+        )
+        if hessian_method not in {"numerical", "analytic"}:
+            raise ValueError("hessian_method must be numerical or analytic")
+        self.hessian_method = hessian_method
+        self.hess_step_size = hess_step_size
+        self.follow_seam_imaginary_mode = follow_seam_imaginary_mode
+        self.seam_mode_displacement = seam_mode_displacement
+        self.seam_mode_max_steps = seam_mode_max_steps
+        self.restart = restart
+
+        positive_values = {
+            "max_steps": max_steps,
+            "step_size": step_size,
+            "energy_diff_tol": self.energy_diff_tol,
+            "force_max_tol": self.force_max_tol,
+            "force_rms_tol": self.force_rms_tol,
+            "disp_max_tol": self.disp_max_tol,
+            "disp_rms_tol": self.disp_rms_tol,
+            "trust_radius": self.trust_radius,
+            "step_size_min": step_size_min,
+            "step_size_max": step_size_max,
+            "harvey_initial_hessian": harvey_initial_hessian,
+            "harvey_max_component_step": harvey_max_component_step,
+            "harvey_max_condition": harvey_max_condition,
+            "hess_step_size": hess_step_size,
+            "seam_mode_displacement": seam_mode_displacement,
+            "seam_mode_max_steps": seam_mode_max_steps,
+        }
+        invalid = [
+            name for name, value in positive_values.items() if value <= 0
+        ]
+        if invalid:
+            raise ValueError(
+                "MECP settings must be positive: " + ", ".join(invalid)
+            )
+        if step_size_min > step_size_max:
+            raise ValueError("step_size_min cannot exceed step_size_max.")
+        if multiplicity_a < 1 or multiplicity_b < 1:
+            raise ValueError("MECP multiplicities must be positive integers.")
+        if charge_a == charge_b and multiplicity_a == multiplicity_b:
+            raise ValueError("MECP states A and B must not be identical.")
+
+    @classmethod
+    def from_settings(cls, settings):
+        """Create MECP settings from generic Gaussian settings."""
+        if settings is None:
+            return cls()
+        if isinstance(settings, cls):
+            return settings.copy()
+        return cls(**settings.__dict__.copy())
+
+
 class GaussianLinkJobSettings(GaussianJobSettings):
     """
     Specialized settings for Gaussian multi-step link calculations.
@@ -2160,67 +2372,118 @@ class GaussianLinkJobSettings(GaussianJobSettings):
         self.stepsize = stepsize
         self.flat_irc = flat_irc
 
+    @staticmethod
+    def _without_route_options(route, names):
+        """Remove whole top-level options, including nested parenthesized values.
+
+        Match only route keywords, never words inside another option's value.
+        This also accepts whitespace around '=' and case variations.
+        """
+        tokens = []
+        start = 0
+        depth = 0
+        for index, char in enumerate(route):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            elif char.isspace() and depth == 0:
+                if start < index:
+                    tokens.append(route[start:index])
+                start = index + 1
+        if start < len(route):
+            tokens.append(route[start:])
+
+        kept = []
+        index = 0
+        while index < len(tokens):
+            token = tokens[index]
+            keyword = re.split(r"[=(]", token, maxsplit=1)[0].lower()
+            if keyword in names:
+                # Consume a value split off by whitespace around '='.
+                if "=" in token:
+                    if token.endswith("=") and index + 1 < len(tokens):
+                        index += 1
+                elif index + 1 < len(tokens) and tokens[index + 1].startswith(
+                    "="
+                ):
+                    index += 1
+                    if tokens[index] == "=" and index + 1 < len(tokens):
+                        index += 1
+                elif index + 1 < len(tokens) and tokens[index + 1].startswith(
+                    "("
+                ):
+                    index += 1
+            else:
+                kept.append(token)
+            index += 1
+        return " ".join(kept)
+
+    def _without_task_route_options(self, route):
+        """Leave task keywords to the selected continuation settings."""
+        return self._without_route_options(
+            route, {"opt", "freq", "force", "irc"}
+        )
+
+    def _continuation_route(self, route):
+        """The writer supplies a title and charge line, requiring geom=check."""
+        route = self._without_route_options(
+            route, {"guess", "geom", "geometry", "stable", "stability"}
+        )
+        return f"{route} geom=check guess=read"
+
+    @property
+    def unrestricted_functional(self):
+        """Return the functional with Gaussian's ``U`` (unrestricted) prefix.
+
+        Linked open-shell steps need an unrestricted reference. A functional
+        that already starts with ``u`` is returned unchanged; an unset
+        functional is returned as is.
+        """
+        if not self.functional or self.functional.lower().startswith("u"):
+            return self.functional
+        return "u" + self.functional
+
     @property
     def link_route_string(self):
-        """
-        Generate the route string for the link calculation step.
-
-        Creates the route string for the second step in a link job,
-        ensuring proper geometry and orbital guess specifications
-        for continuation from the previous step.
-
-        Returns:
-            str: Route string for the link calculation step.
-        """
+        """Generate the continuation route with one geometry and guess option."""
         if self.link_route is not None:
-            link_route_string = self.link_route
-            if self.functional not in self.link_route:
-                link_route_string += f" {self.functional}"
-            if self.basis not in self.link_route:
-                link_route_string += f" {self.basis}"
-            if "geom=check" not in self.link_route:
-                link_route_string += " geom=check"
-            if "guess=read" not in self.link_route:
-                link_route_string += " guess=read"
-            logger.debug(
-                f"Link route for settings {self}: {link_route_string}"
-            )
-            return link_route_string
-
-        link_route_string = self._get_link_route_string_from_jobtype()
-        logger.debug(f"Link route for settings {self}: {link_route_string}")
-        return link_route_string
+            route = self.link_route
+            if self.functional not in route:
+                route += f" {self.functional}"
+            if self.basis not in route:
+                route += f" {self.basis}"
+            return self._continuation_route(route)
+        return self._get_link_route_string_from_jobtype()
 
     def _get_route_string_from_jobtype(self):
         """
         Generate route string for the initial stability analysis step.
 
         Creates the first route string in a link job by removing
-        optimization and frequency keywords and adding stability
-        analysis and guess method specifications.
+        optimization, frequency, and force keywords, then adding
+        stability analysis and guess method specifications.
 
         Returns:
             str: Route string for stability analysis step.
         """
         route_string = super()._get_route_string_from_jobtype()
-        # Remove opt keywords
-        route_string_final = re.sub(
-            gaussian_opt_keywords_pattern,
-            " ",
+        # The first section uses explicit coordinates and only performs the
+        # stability calculation. Link options override inherited project routes.
+        route_string_final = self._without_route_options(
             route_string,
-            flags=re.IGNORECASE,
+            {
+                "opt",
+                "freq",
+                "force",
+                "irc",
+                "guess",
+                "geom",
+                "geometry",
+                "stable",
+                "stability",
+            },
         )
-        # Remove freq keywords
-        route_string_final = re.sub(
-            gaussian_freq_keywords_pattern,
-            " ",
-            route_string_final,
-            flags=re.IGNORECASE,
-        )
-        # Clean up multiple spaces
-        route_string_final = re.sub(
-            multiple_spaces_pattern, " ", route_string_final
-        ).strip()
 
         if self.stable:
             logger.debug(f"Stable: {self.stable}")
@@ -2254,22 +2517,22 @@ class GaussianLinkJobSettings(GaussianJobSettings):
         Returns:
             str: Route string for the optimization/IRC step.
         """
-        # Special handling for IRC jobs - use GaussianIRCJobSettings
+        # Remove inherited task keywords before generating the requested task;
+        # otherwise e.g. a project opt/freq route leaks into MECP force jobs.
+        settings = self.copy()
+        settings.additional_route_parameters = (
+            self._without_task_route_options(
+                self.additional_route_parameters or ""
+            )
+        )
         if self.jobtype in ["ircf", "ircr"]:
-            # Create a temporary GaussianIRCJobSettings
-            # instance with current settings
-            irc_settings = GaussianIRCJobSettings(**self.__dict__)
-            # Get the IRC route string from the specialized class
+            irc_settings = GaussianIRCJobSettings(**settings.__dict__)
             route_string = irc_settings._get_route_string_from_jobtype()
         else:
-            # For non-IRC jobs, use the existing logic
-            route_string = super()._get_route_string_from_jobtype()
-
-        if "geom=check" not in route_string:
-            route_string += " geom=check"
-        if "guess=read" not in route_string:
-            route_string += " guess=read"
-        return route_string
+            route_string = GaussianJobSettings._get_route_string_from_jobtype(
+                settings
+            )
+        return self._continuation_route(route_string)
 
 
 class GaussianTDDFTJobSettings(GaussianJobSettings):
@@ -2338,6 +2601,263 @@ class GaussianTDDFTJobSettings(GaussianJobSettings):
         route_string += f" TD({self.states},nstates={self.nstates},root={self.root}{eqsolv})"
 
         return route_string
+
+
+class GaussianFragmentJobSettings(GaussianLinkJobSettings):
+    """Settings for a fragment guess followed by an ordinary Gaussian task.
+
+    Fragment multiplicities may be negative to orient unpaired electrons beta.
+    These specify an initial guess, not persistent charge/spin constraints.
+
+    The link base class supplies ``stable``, the IRC options and
+    ``unrestricted_functional``. The fragment workflow writes its own
+    ``Guess`` keywords and continuation route, so ``guess`` and
+    ``link_route`` must stay unset.
+    """
+
+    CONTINUATION_TYPES = (
+        "sp",
+        "opt",
+        "ts",
+        "modred",
+        "scan",
+        "irc",
+        "td",
+        "wbi",
+        "nci",
+    )
+
+    def __init__(
+        self,
+        fragment_ids=None,
+        fragment_charges=None,
+        fragment_multiplicities=None,
+        stable="opt",
+        states="singlets",
+        root=1,
+        nstates=3,
+        eqsolv=None,
+        guess=None,
+        link_route=None,
+        **kwargs,
+    ):
+        super().__init__(
+            stable=stable, guess=guess, link_route=link_route, **kwargs
+        )
+        self.fragment_ids = list(fragment_ids or [])
+        self.fragment_charges = list(fragment_charges or [])
+        self.fragment_multiplicities = list(fragment_multiplicities or [])
+        self.states = states
+        self.root = root
+        self.nstates = nstates
+        self.eqsolv = eqsolv
+
+    def validate_fragments(self, molecule):
+        """Reject incomplete partitions and incompatible electron/spin counts."""
+        from chemsmart.io.molecules.structure import QMMMMolecule
+
+        if isinstance(molecule, QMMMMolecule):
+            raise ValueError("Fragment jobs require a non-ONIOM molecule.")
+        if molecule.pbc_conditions is not None and any(
+            molecule.pbc_conditions
+        ):
+            raise ValueError("Fragment jobs require a nonperiodic molecule.")
+
+        count = self._validate_fragment_assignments(molecule.num_atoms)
+        frozen_atoms = molecule.frozen_atoms
+        if frozen_atoms is not None and len(frozen_atoms) not in (
+            0,
+            molecule.num_atoms,
+        ):
+            raise ValueError(
+                "Provide exactly one freeze flag per atom for fragment jobs."
+            )
+        for name, values in (
+            ("charges", self.fragment_charges),
+            ("multiplicities", self.fragment_multiplicities),
+        ):
+            if len(values) != count:
+                raise ValueError(
+                    f"Expected {count} fragment {name}, got {len(values)}."
+                )
+            if any(type(value) is not int for value in values):
+                raise ValueError(f"Fragment {name} must be integers.")
+
+        check_charge_and_multiplicity(self)
+        charge_sum = sum(self.fragment_charges)
+        if charge_sum != self.charge:
+            raise ValueError(
+                f"Fragment charges sum to {charge_sum}. "
+                f"The total molecular charge is {self.charge}."
+            )
+        if self.multiplicity < 1:
+            raise ValueError("Total multiplicity must be a positive integer.")
+        atomic_numbers = molecule.atomic_numbers
+        spin = 0
+        for index, (charge, multiplicity) in enumerate(
+            zip(self.fragment_charges, self.fragment_multiplicities), start=1
+        ):
+            if multiplicity == 0:
+                raise ValueError(
+                    f"Fragment {index} has multiplicity 0. "
+                    "Use a nonzero signed integer."
+                )
+            electrons = (
+                sum(
+                    atomic_number
+                    for atomic_number, fragment in zip(
+                        atomic_numbers, self.fragment_ids
+                    )
+                    if fragment == index
+                )
+                - charge
+            )
+            unpaired = abs(multiplicity) - 1
+            if electrons < unpaired or (electrons - unpaired) % 2:
+                raise ValueError(
+                    f"Fragment {index} has incompatible charge and multiplicity. "
+                    f"Charge {charge} gives {electrons} electrons for "
+                    f"multiplicity {multiplicity}."
+                )
+            spin += unpaired if multiplicity > 0 else -unpaired
+        if abs(spin) != self.multiplicity - 1:
+            raise ValueError(
+                f"Signed fragment spins imply total multiplicity {abs(spin) + 1}. "
+                f"The requested total multiplicity is {self.multiplicity}."
+            )
+        if not self.chk:
+            raise ValueError("Fragment jobs require a checkpoint file.")
+        if self.jobtype not in (*self.CONTINUATION_TYPES, "ircf", "ircr"):
+            raise ValueError("Unsupported fragment continuation job type.")
+        if self.route_to_be_written or self.input_string:
+            raise ValueError(
+                "Fragment jobs generate their own routes; raw input/route is unsupported."
+            )
+        if self.guess is not None or self.link_route is not None:
+            raise ValueError(
+                "Fragment jobs write their own Guess and continuation route; "
+                "guess and link_route are unsupported."
+            )
+        if not self.functional or self.ab_initio or self.semiempirical:
+            raise ValueError(
+                "Fragment jobs currently require a DFT functional."
+            )
+        self._extra_route_parameters()
+        self._stability_option()
+
+    def _validate_fragment_assignments(self, num_atoms):
+        """Check per-atom fragment assignments and return the fragment count."""
+        count = len(self.fragment_ids)
+        if count != num_atoms:
+            raise ValueError(
+                "Provide one fragment ID per atom. "
+                f"Got {count} IDs for a structure with {num_atoms} atoms."
+            )
+        for atom, fragment_id in enumerate(self.fragment_ids, start=1):
+            if fragment_id is None:
+                raise ValueError(f"Atom {atom} is missing a fragment ID.")
+            if type(fragment_id) is not int:
+                raise ValueError(
+                    f"The fragment ID for atom {atom} must be an integer."
+                )
+        fragment_ids = set(self.fragment_ids)
+        count = len(fragment_ids)
+        if fragment_ids != set(range(1, count + 1)):
+            raise ValueError(
+                "Fragment IDs must be consecutive integers starting at 1. "
+                f"Got {sorted(fragment_ids)}."
+            )
+        if count < 2:
+            raise ValueError(f"Provide at least two fragments. Got {count}.")
+        return count
+
+    def _extra_route_parameters(self):
+        """Check keywords managed by the fragment workflow."""
+        extra = self.additional_route_parameters or ""
+        if re.search(
+            r"(?<!\S)(?:guess|geom(?:etry)?|stable|scrf)(?=\s|[=(]|$)",
+            extra,
+            re.IGNORECASE,
+        ):
+            raise ValueError(
+                "Fragment jobs control Guess, Geom, Stable and SCRF. "
+                "Use solvent settings to specify SCRF."
+            )
+        return extra
+
+    def _stability_option(self):
+        """Return a Stable keyword value, including the legacy boolean form."""
+        if self.stable is True:
+            return "opt"
+        if self.stable is False or self.stable is None:
+            return None
+        if not isinstance(self.stable, str):
+            raise ValueError("Stable options must be a string.")
+        option = self.stable.strip()
+        if not re.fullmatch(
+            r"[A-Za-z0-9]+|\(\s*[A-Za-z0-9]+(?:\s*,\s*[A-Za-z0-9]+)*\s*\)",
+            option,
+        ):
+            raise ValueError(
+                "Use one Stable option or a parenthesized list, "
+                "such as 'noopt' or '(opt,xqc)'."
+            )
+        return option
+
+    def _get_route_string_from_jobtype(self):
+        """Return the first step's route, like other linked settings."""
+        return self.calculation_steps()[0].route_string
+
+    @property
+    def link_route_string(self):
+        """Return the target step's route after the fragment guess."""
+        return self.calculation_steps()[-1].route_string
+
+    def calculation_steps(self):
+        """Build independent settings for guess, stability and continuation."""
+        if self.jobtype in {"ircf", "ircr"}:
+            target = GaussianIRCJobSettings(**self.__dict__)
+        elif self.jobtype == "td":
+            target = GaussianTDDFTJobSettings(**self.__dict__)
+        else:
+            target = GaussianJobSettings(**self.__dict__)
+        target.functional = self.unrestricted_functional
+        single_point = GaussianJobSettings(**target.__dict__).merge(
+            {
+                "jobtype": "sp",
+                "freq": False,
+                "numfreq": False,
+                "additional_opt_options_in_route": None,
+                "modred": None,
+                "forces": False,
+                "append_additional_info": None,
+            },
+            merge_all=True,
+        )
+        initial = single_point.copy()
+        initial.solvent_model = initial.solvent_id = initial.custom_solvent = (
+            None
+        )
+        initial.additional_solvent_options = None
+        extra = self._without_task_route_options(
+            self._extra_route_parameters()
+        )
+        initial.additional_route_parameters = (
+            f"{extra} guess=(fragment={len(self.fragment_charges)},only)"
+        ).strip()
+        steps = [initial]
+        stable = self._stability_option()
+        if stable is not None:
+            stability = single_point.copy()
+            stability.additional_route_parameters = (
+                f"{extra} stable={stable} geom=check guess=read"
+            ).strip()
+            steps.append(stability)
+        target.additional_route_parameters = (
+            f"{extra} geom=check guess=read".strip()
+        )
+        steps.append(target)
+        return steps
 
 
 class GaussianQMMMJobSettings(GaussianJobSettings):
@@ -2692,7 +3212,7 @@ class GaussianQMMMJobSettings(GaussianJobSettings):
         by_index = {}
         ordered = []
 
-        with open(path) as handle:
+        with open(path, encoding="utf-8") as handle:
             for line_number, raw in enumerate(handle, start=1):
                 line = raw.strip()
                 if not line or line.startswith("#"):

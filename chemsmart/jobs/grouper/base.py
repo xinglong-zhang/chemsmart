@@ -303,7 +303,7 @@ class ResultsRecorder:
         base_name = filename[:-4]  # Remove .csv extension
 
         # Write header info to main file
-        with open(filename, "w") as f:
+        with open(filename, "w", encoding="utf-8") as f:
             for key, value in header_info:
                 # Handle empty key (title lines)
                 if key and value is not None and value != "":
@@ -337,7 +337,7 @@ class ResultsRecorder:
         matrix_data: Optional[Tuple[str, np.ndarray, List[str]]] = None,
     ):
         """Write results to plain text format."""
-        with open(filename, "w") as f:
+        with open(filename, "w", encoding="utf-8") as f:
             # Write header info
             f.write("=" * 60 + "\n")
             for key, value in header_info:
@@ -741,7 +741,7 @@ class MoleculeGrouper(ABC):
             group_filename = os.path.join(
                 full_output_path, f"{file_prefix}_{i+1}.xyz"
             )
-            with open(group_filename, "w") as f:
+            with open(group_filename, "w", encoding="utf-8") as f:
                 for j, (mol, original_idx) in enumerate(ordered_pairs):
                     # Write the molecule coordinates
                     f.write(f"{mol.num_atoms}\n")

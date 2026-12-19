@@ -33,6 +33,14 @@ frozen_coordinates_pattern = (
     r"\s*([A-Z][a-z]?)\s+(-1|0)\s+(-?\d+\.\d*)\s+(-?\d+\.\d*)\s+(-?\d+\.\d*)"
 )
 scf_energy_pattern = r"SCF Done:\s+E\([^)]*\)\s*=\s*([-.\d]+)"
+td_energy_pattern = (
+    r"^Total Energy,\s*E\(TD-HF/TD-DFT\)\s*=\s*"
+    r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][+-]?\d+)?)\s*$"
+)
+spin_squared_pattern = (
+    r"S\*\*2 before annihilation\s+([-+0-9.DEde]+),"
+    r"\s+after\s+([-+0-9.DEde]+)"
+)
 mp2_energy_pattern = r"EUMP2\s*=\s*(.*)"
 oniom_gridpoint_pattern = r"ONIOM:\s+gridpoint\s+(\d+)\s+method:\s+(\w+)\s+system:\s+(\w+)\s+energy:\s+([+-]?\d*\.\d+|\d+)"
 oniom_energy_pattern = r"ONIOM:\s+extrapolated energy\s*=\s*(.*)"
@@ -173,6 +181,9 @@ gaussian_mm_element_type_charge_pos_pattern = (
     r"^([A-Za-z][a-z]?)-(.+)-(\d+(?:\.\d+)?)$"
 )
 
+# Gaussian fragment-guess atom label, e.g. C(Fragment=1); match case-insensitively
+gaussian_fragment_id_pattern = r"\bfragment\s*=\s*(\d+)"
+
 # Pattern to find multiple consecutive spaces in strings
 element_partition_split_pattern = r"[\s:_-]+"
 element_non_alpha_pattern = r"[^A-Za-z]"
@@ -212,14 +223,18 @@ query_logic_split_pattern = r"\s+(AND|OR)\s+"
 
 
 # Gaussian gen/genecp explicit basis patterns
-# Matches a shell header line, e.g. "S 8 1.00" or "P 4 1.00"
-# Group 1: angular-momentum letter (S/P/D/F/G/H)
-basis_shell_header_pattern = r"^([SPDFGH])\s+\d+\s+[\d.]+$"
+# Matches a shell header line, e.g. "S 8 1.00", "P 4 1.00" or "SP 3 1.00"
+# Group 1: angular-momentum label (SP/S/P/D/F/G/H/I)
+basis_shell_header_pattern = r"^(SP|[SPDFGHI])\s+\d+\s+[\d.]+$"
 
 # Matches an exponent/coefficient line printed by Gaussian in verbose mode
 # e.g. "Exponent=  5.6507325256D+05 Coefficients=  2.3660314690D-04"
-# Group 1: exponent string (Fortran D-notation); Group 2: coefficient string
-basis_primitive_line_pattern = r"Exponent=\s*(\S+)\s+Coefficients=\s*(\S+)"
+# or, for an SP shell, "Exponent=  ... Coefficients=  <S coef>  <P coef>"
+# Group 1: exponent string (Fortran D-notation); Group 2: coefficient string;
+# Group 3: P coefficient string of an SP shell (None otherwise)
+basis_primitive_line_pattern = (
+    r"Exponent=\s*(\S+)\s+Coefficients=\s*(\S+)(?:\s+(\S+))?"
+)
 
 # Gaussian Pseudopotential Parameters section (genecp)
 # Matches a center-header line, e.g. "1   47   19" or "2   17"
@@ -229,3 +244,39 @@ ecp_center_header_pattern = r"^\d+(?:\s+\d+){1,2}\s*$"
 # Matches an ECP term line, e.g. "2   14.2200000  -33.68992012   0.00000000"
 # (r_power  exponent  coefficient  so_coefficient, with floats in D-notation)
 ecp_term_pattern = r"^\d+\s+\S+\s+\S+\s+\S+\s*$"
+
+# Gaussian formatted checkpoint scalar and array headers.
+gaussian_fchk_num_atoms_pattern = r"Number of atoms\s+I\s+(\d+)\s*"
+gaussian_fchk_force_constants_pattern = (
+    r"Cartesian Force Constants\s+R\s+N=\s*(\d+)\s*"
+)
+
+# CHEMSMART user settings (~/.chemsmart/usersettings.yaml), CCDC section.
+# The patterns work on lines of YAML text, so `chemsmart config ccdc` can
+# edit the file without rewriting it. Patterns with a "{key}" slot are
+# templates: fill it with re.escape(name) via .format(key=...), e.g.
+#   ccdc_live_key_line_pattern.format(key=re.escape("CSDHOME"))
+#
+# Top-level block-style CCDC header, optionally followed by a comment:
+#   "CCDC:", "CCDC:  # note"; not "CCDC: {...}" or "  CCDC:".
+ccdc_block_header_pattern = r"^CCDC:[ \t]*(#.*)?$"
+# A key line, commented or not; group 1 is "#" or "", group 2 the key:
+#   "  CSDHOME: /x", "#  GOLD_DIR: /y"; not "  - item" or "# a note".
+ccdc_key_line_pattern = r"^(#?)[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*:"
+# A key line, commented or not, whose value is the CCDC installation folder
+# placeholder (filled into "{placeholder}" with re.escape) or a path under
+# it; captures "lead" (everything before the value), "key" and "rest":
+#   "#  GOLD_DIR: /path/to/CCDC/ccdc-software/gold/GOLD"
+#   -> key "GOLD_DIR", rest "/ccdc-software/gold/GOLD"
+# not "  X: /path/to/CCDC-real" or a value with a trailing comment.
+ccdc_placeholder_line_pattern = (
+    r"^(?P<lead>#?[ \t]*(?P<key>[A-Za-z_][A-Za-z0-9_]*):[ \t]*)"
+    r"{placeholder}(?P<rest>/[^\s#]*)?[ \t]*$"
+)
+# The live (indented, uncommented) line of {key}; captures its "indent":
+#   "  CSDHOME: /x"; not "#  CSDHOME: /x" or "CSDHOME: /x".
+ccdc_live_key_line_pattern = r"^(?P<indent>[ \t]+){key}[ \t]*:"
+# A commented line of {key}: "#  CSDHOME: /x"; not "  CSDHOME: /x".
+ccdc_commented_key_line_pattern = r"^#[ \t]*{key}[ \t]*:"
+# Any line of {key}, commented or not.
+ccdc_any_key_line_pattern = r"^#?[ \t]*{key}[ \t]*:"

@@ -55,7 +55,7 @@ class PDBFile(FileMixin):
         Returns:
             list[str]: Lines with only the trailing newline removed.
         """
-        with open(self.filepath, "r") as f:
+        with open(self.filepath, "r", encoding="utf-8") as f:
             return [line.rstrip("\n") for line in f.readlines()]
 
     # ------------------------------------------------------------------

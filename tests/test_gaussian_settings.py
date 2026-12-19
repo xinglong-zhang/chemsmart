@@ -9,6 +9,7 @@ from chemsmart.io.molecules.structure import Molecule, QMMMMolecule
 from chemsmart.jobs.gaussian.opt import GaussianOptJob
 from chemsmart.jobs.gaussian.pka import GaussianpKaJob
 from chemsmart.jobs.gaussian.settings import (
+    GaussianFragmentJobSettings,
     GaussianIRCJobSettings,
     GaussianJobSettings,
     GaussianLinkJobSettings,
@@ -272,7 +273,7 @@ class TestGaussianQMMMJobSettings:
         )
 
         indexed = os.path.join(tmpdir, "indexed.dat")
-        with open(indexed, "w") as handle:
+        with open(indexed, "w", encoding="utf-8") as handle:
             handle.write("# comment\n")
             handle.write("2 CT 0.03 HC 0.09\n")
             handle.write("1 OH -0.65\n")
@@ -285,7 +286,7 @@ class TestGaussianQMMMJobSettings:
         assert records[1][3] == 0.09
 
         ordered = os.path.join(tmpdir, "ordered.dat")
-        with open(ordered, "w") as handle:
+        with open(ordered, "w", encoding="utf-8") as handle:
             handle.write("OH -0.65\n")
             handle.write("CT 0.03 HC 0.09\n")
         records = GaussianQMMMJobSettings.load_mm_atom_info(
@@ -294,13 +295,13 @@ class TestGaussianQMMMJobSettings:
         assert [r[0] for r in records] == ["OH", "CT"]
 
         bad = os.path.join(tmpdir, "bad.dat")
-        with open(bad, "w") as handle:
+        with open(bad, "w", encoding="utf-8") as handle:
             handle.write("OH -0.65\n")
         with pytest.raises(ValueError, match="expected 2"):
             GaussianQMMMJobSettings.load_mm_atom_info(bad, num_atoms=2)
 
         mixed = os.path.join(tmpdir, "mixed.dat")
-        with open(mixed, "w") as handle:
+        with open(mixed, "w", encoding="utf-8") as handle:
             handle.write("1 CT 0.03\n")
             handle.write("OH -0.65\n")
         with pytest.raises(ValueError, match="mixes indexed and unindexed"):
@@ -312,19 +313,19 @@ class TestGaussianQMMMJobSettings:
             )
 
         short = os.path.join(tmpdir, "short.dat")
-        with open(short, "w") as handle:
+        with open(short, "w", encoding="utf-8") as handle:
             handle.write("OH\n")
         with pytest.raises(ValueError, match="Invalid MM atom info line"):
             GaussianQMMMJobSettings.load_mm_atom_info(short, num_atoms=1)
 
         bad_charge = os.path.join(tmpdir, "bad_charge.dat")
-        with open(bad_charge, "w") as handle:
+        with open(bad_charge, "w", encoding="utf-8") as handle:
             handle.write("CT not-a-float\n")
         with pytest.raises(ValueError, match="Invalid MM atom info line"):
             GaussianQMMMJobSettings.load_mm_atom_info(bad_charge, num_atoms=1)
 
         out_of_range = os.path.join(tmpdir, "oor.dat")
-        with open(out_of_range, "w") as handle:
+        with open(out_of_range, "w", encoding="utf-8") as handle:
             handle.write("1 CT 0.03\n")
             handle.write("3 OH -0.65\n")
         with pytest.raises(ValueError, match="out-of-range"):
@@ -333,7 +334,7 @@ class TestGaussianQMMMJobSettings:
             )
 
         missing_index = os.path.join(tmpdir, "missing_index.dat")
-        with open(missing_index, "w") as handle:
+        with open(missing_index, "w", encoding="utf-8") as handle:
             handle.write("1 CT 0.03\n")
             handle.write("3 OH -0.65\n")
         with pytest.raises(ValueError, match="missing atom indices"):
@@ -3453,3 +3454,156 @@ class TestFromDatabase:
                     record_index=1,
                     structure_index="5",
                 )
+
+
+@pytest.mark.parametrize(
+    "updates,match",
+    [
+        ({"fragment_ids": [1]}, "one fragment ID"),
+        ({"fragment_ids": [1, 3]}, "consecutive"),
+        ({"fragment_ids": [None, 2]}, "Atom 1 is missing a fragment ID"),
+        ({"fragment_ids": ["1", 2]}, "atom 1 must be an integer"),
+        ({"fragment_charges": [0.0, 0]}, "charges must be integers"),
+        ({"fragment_charges": [1, 0]}, "sum"),
+        ({"multiplicity": 0}, "must be a positive integer"),
+        ({"jobtype": "neb"}, "Unsupported fragment continuation"),
+        ({"input_string": "raw input"}, "generate their own routes"),
+        ({"functional": None}, "require a DFT functional"),
+        ({"stable": 5}, "Stable options must be a string"),
+        ({"fragment_multiplicities": [1, -1]}, "incompatible"),
+        ({"fragment_multiplicities": [2, 2]}, "total multiplicity"),
+        ({"chk": False}, "checkpoint"),
+        ({"stable": "opt scrf=water"}, "Use one Stable option"),
+        (
+            {"additional_route_parameters": "guess(mix)"},
+            "Fragment jobs control",
+        ),
+        ({"additional_route_parameters": "Stable"}, "Fragment jobs control"),
+        (
+            {"additional_route_parameters": "scrf=(smd,solvent=water)"},
+            "Fragment jobs control",
+        ),
+        ({"guess": "mix"}, "guess and link_route are unsupported"),
+        ({"link_route": "opt"}, "guess and link_route are unsupported"),
+    ],
+)
+def test_invalid_fragments(fragment_settings, updates, match):
+    settings = fragment_settings.merge(updates, merge_all=True)
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    with pytest.raises(ValueError, match=match):
+        settings.validate_fragments(molecule)
+
+
+@pytest.mark.parametrize(
+    "molecule_cls,kwargs,match",
+    [
+        (QMMMMolecule, {}, "non-ONIOM"),
+        (Molecule, {"pbc_conditions": [1, 0, 0]}, "nonperiodic"),
+        (Molecule, {"frozen_atoms": [-1]}, "one freeze flag per atom"),
+    ],
+)
+def test_fragments_reject_unsupported_molecules(
+    fragment_settings, molecule_cls, kwargs, match
+):
+    molecule = molecule_cls(
+        symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]], **kwargs
+    )
+    with pytest.raises(ValueError, match=match):
+        fragment_settings.validate_fragments(molecule)
+
+
+@pytest.mark.parametrize(
+    "functional, expected",
+    [
+        ("b3lyp", "ub3lyp"),
+        ("UB3LYP", "UB3LYP"),
+        # Functional names starting with "r" are not restricted markers.
+        ("RevTPSSRevTPSS", "uRevTPSSRevTPSS"),
+        (None, None),
+    ],
+)
+def test_link_settings_unrestricted_functional(functional, expected):
+    settings = GaussianLinkJobSettings(functional=functional)
+    assert settings.unrestricted_functional == expected
+
+
+def test_fragment_steps_accept_functional_starting_with_r(fragment_settings):
+    fragment_settings.functional = "RevTPSSRevTPSS"
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    fragment_settings.validate_fragments(molecule)
+    steps = fragment_settings.calculation_steps()
+    assert all(step.functional == "uRevTPSSRevTPSS" for step in steps)
+
+
+def test_fragment_settings_do_not_inherit_link_guess():
+    assert GaussianLinkJobSettings().guess == "mix"
+    assert GaussianFragmentJobSettings().guess is None
+
+
+class TestGaussianLinkRouteConflicts:
+    """Project route options must not override the two link sections."""
+
+    @pytest.mark.parametrize(
+        "inherited",
+        [
+            "guess=read stable=repeat geom=allcheck",
+            "Guess = (Read, Mix) Stable = Opt Geom = (AllCheck)",
+            "guess=(read,mix) stable=(opt) geom=check",
+        ],
+    )
+    def test_link_options_override_project(self, inherited):
+        settings = GaussianLinkJobSettings(
+            functional="um062x",
+            basis="def2svp",
+            charge=0,
+            multiplicity=1,
+            jobtype="sp",
+            forces=True,
+            guess="mix,always",
+            additional_route_parameters=inherited + " scf=(xqc,maxcycle=256)",
+        )
+        first = settings.route_string.lower()
+        second = settings.link_route_string.lower()
+        assert first.count("guess=") == 1
+        assert "guess=(mix,always)" in first
+        assert first.count("stable=") == 1
+        assert "stable=opt" in first
+        assert "geom" not in first
+        assert "force" not in first
+        assert second.count("guess=") == 1
+        assert second.count("geom=") == 1
+        assert "geom=check guess=read" in second
+        assert "stable" not in second
+        assert "force" in second
+        assert "scf=(xqc,maxcycle=256)" in first
+        assert "scf=(xqc,maxcycle=256)" in second
+        assert settings.additional_route_parameters.startswith(inherited)
+
+    def test_nested_task_values_are_removed_without_damaging_scf(self):
+        settings = GaussianLinkJobSettings(
+            functional="um062x",
+            basis="def2svp",
+            jobtype="sp",
+            forces=True,
+            additional_route_parameters=(
+                "opt=(calcfc,maxstep=5) freq=(readfc,selectnormalmodes=(1,2)) "
+                "irc=(forward) scf=(xqc,maxcycle=256) integral=ultrafine"
+            ),
+        )
+        for route in (settings.route_string, settings.link_route_string):
+            assert "opt=" not in route
+            assert "freq=" not in route
+            assert "irc=" not in route
+            assert "selectnormalmodes" not in route
+            assert "scf=(xqc,maxcycle=256)" in route
+            assert "integral=ultrafine" in route
+
+    def test_custom_continuation_is_normalized(self):
+        settings = GaussianLinkJobSettings(
+            functional="um062x",
+            basis="def2svp",
+            link_route="# um062x def2svp force Guess=(Mix) Geom=AllCheck Stable=Opt",
+        )
+        assert settings.link_route_string == (
+            "# um062x def2svp force geom=check guess=read"
+        )

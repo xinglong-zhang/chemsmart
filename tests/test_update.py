@@ -117,7 +117,7 @@ class TestUpdater:
 
         # Create a temporary requirements file
         with tempfile.NamedTemporaryFile(
-            mode="w", delete=False, suffix=".txt"
+            mode="w", delete=False, suffix=".txt", encoding="utf-8"
         ) as tmp:
             tmp.write("scikit_learn>=1.6.1\n")
             tmp.write("pandas>=2.0.0\n")
@@ -161,7 +161,7 @@ class TestUpdater:
 
         # Create a temporary requirements file with underscore
         with tempfile.NamedTemporaryFile(
-            mode="w", delete=False, suffix=".txt"
+            mode="w", delete=False, suffix=".txt", encoding="utf-8"
         ) as tmp:
             tmp.write("pytest_mock>=3.14.0\n")
             tmp_path = Path(tmp.name)
@@ -193,7 +193,7 @@ class TestUpdater:
 
         # Create a temporary requirements file with dash
         with tempfile.NamedTemporaryFile(
-            mode="w", delete=False, suffix=".txt"
+            mode="w", delete=False, suffix=".txt", encoding="utf-8"
         ) as tmp:
             tmp.write("scikit-learn>=1.6.1\n")
             tmp_path = Path(tmp.name)
@@ -224,7 +224,7 @@ class TestUpdater:
 
         # Create a temporary requirements file
         with tempfile.NamedTemporaryFile(
-            mode="w", delete=False, suffix=".txt"
+            mode="w", delete=False, suffix=".txt", encoding="utf-8"
         ) as tmp:
             tmp.write("new-package>=1.0.0\n")
             tmp.write("scikit-learn>=1.6.1\n")
@@ -257,6 +257,8 @@ class TestConfigsUpdater:
     ):
         fake_home = tmp_path / "home"
         monkeypatch.setenv("HOME", str(fake_home))
+        # Windows expands "~" from USERPROFILE, not HOME.
+        monkeypatch.setenv("USERPROFILE", str(fake_home))
         template = {
             "SERVER": {"TEMPLATE_VALUE": "should-not-be-copied"},
             "FAKE_PROGRAM_A": {"EXEFOLDER": None, "LOCAL_RUN": True},
@@ -561,7 +563,8 @@ class TestGetExistingDependenciesFromPyproject:
 
     def test_reads_dependencies_from_project_table(self, dependency_updater):
         dependency_updater.pyproject_path.write_text(
-            '[project]\ndependencies = ["numpy>=1.0", "click"]\n'
+            '[project]\ndependencies = ["numpy>=1.0", "click"]\n',
+            encoding="utf-8",
         )
         deps = dependency_updater._get_existing_dependencies_from_pyproject()
         assert deps == {"numpy>=1.0", "click"}
@@ -570,7 +573,7 @@ class TestGetExistingDependenciesFromPyproject:
         self, dependency_updater
     ):
         dependency_updater.pyproject_path.write_text(
-            '[project]\nname = "chemsmart"\n'
+            '[project]\nname = "chemsmart"\n', encoding="utf-8"
         )
         assert (
             dependency_updater._get_existing_dependencies_from_pyproject()
@@ -625,7 +628,7 @@ class TestGetExistingDependencies:
     ):
         monkeypatch.chdir(tmp_path)
         dependency_updater.pyproject_path.write_text(
-            '[project]\ndependencies = ["numpy"]\n'
+            '[project]\ndependencies = ["numpy"]\n', encoding="utf-8"
         )
         write_text_file(
             tmp_path / "environment.yml", "dependencies:\n  - pandas\n"
@@ -649,19 +652,24 @@ class TestUpdateToml:
         self, dependency_updater, tmp_path
     ):
         dependency_updater.pyproject_path.write_text(
-            '[project]\ndependencies = ["numpy"]\n'
+            '[project]\ndependencies = ["numpy"]\n', encoding="utf-8"
         )
         req_file = write_text_file(tmp_path / "requirements.txt", "numpy\n")
 
-        original_text = dependency_updater.pyproject_path.read_text()
+        original_text = dependency_updater.pyproject_path.read_text(
+            encoding="utf-8"
+        )
         dependency_updater._update_toml(req_file)
-        assert dependency_updater.pyproject_path.read_text() == original_text
+        assert (
+            dependency_updater.pyproject_path.read_text(encoding="utf-8")
+            == original_text
+        )
 
     def test_appends_missing_dependency_with_gte_normalized(
         self, dependency_updater, tmp_path
     ):
         dependency_updater.pyproject_path.write_text(
-            '[project]\ndependencies = ["numpy"]\n'
+            '[project]\ndependencies = ["numpy"]\n', encoding="utf-8"
         )
         req_file = write_text_file(
             tmp_path / "requirements.txt", "Click==8.1.0\n"
@@ -669,7 +677,9 @@ class TestUpdateToml:
 
         dependency_updater._update_toml(req_file)
 
-        new_text = dependency_updater.pyproject_path.read_text()
+        new_text = dependency_updater.pyproject_path.read_text(
+            encoding="utf-8"
+        )
         assert "click>=8.1.0" in new_text
         assert "numpy" in new_text
 
@@ -714,7 +724,7 @@ class TestUpdateTomlNoVersionSpecifier:
         self, dependency_updater, tmp_path
     ):
         dependency_updater.pyproject_path.write_text(
-            "[project]\ndependencies = []\n"
+            "[project]\ndependencies = []\n", encoding="utf-8"
         )
         req_file = write_text_file(
             tmp_path / "requirements.txt", "SomePackage\n"
@@ -722,7 +732,9 @@ class TestUpdateTomlNoVersionSpecifier:
 
         dependency_updater._update_toml(req_file)
 
-        new_text = dependency_updater.pyproject_path.read_text()
+        new_text = dependency_updater.pyproject_path.read_text(
+            encoding="utf-8"
+        )
         assert "somepackage" in new_text
 
 
@@ -768,32 +780,42 @@ class TestUpdateVersionNumber:
         assert "Version file not found" in caplog.text
 
     def test_writes_version_file(self, version_updater):
-        version_updater.version_file_path.write_text("0.0.1\n")
+        version_updater.version_file_path.write_text(
+            "0.0.1\n", encoding="utf-8"
+        )
         version_updater.update_version_number("1.2.3")
-        assert version_updater.version_file_path.read_text() == "1.2.3\n"
+        assert (
+            version_updater.version_file_path.read_text(encoding="utf-8")
+            == "1.2.3\n"
+        )
 
     def test_updates_pyproject_version_field(self, version_updater):
         version_updater.pyproject_path.write_text(
-            '[project]\nname = "chemsmart"\nversion = "0.1.0"\n'
+            '[project]\nname = "chemsmart"\nversion = "0.1.0"\n',
+            encoding="utf-8",
         )
         version_updater.update_version_number("2.0.0")
-        new_text = version_updater.pyproject_path.read_text()
+        new_text = version_updater.pyproject_path.read_text(encoding="utf-8")
         assert 'version = "2.0.0"' in new_text
 
     def test_pyproject_without_version_field_warns(
         self, version_updater, caplog
     ):
         version_updater.pyproject_path.write_text(
-            '[project]\nname = "chemsmart"\n'
+            '[project]\nname = "chemsmart"\n', encoding="utf-8"
         )
         with caplog.at_level("WARNING"):
             version_updater.update_version_number("2.0.0")
         assert "not updated" in caplog.text
 
     def test_updates_docs_conf_release_field(self, version_updater):
-        version_updater.docs_conf_file_path.write_text('release = "0.1.0"\n')
+        version_updater.docs_conf_file_path.write_text(
+            'release = "0.1.0"\n', encoding="utf-8"
+        )
         version_updater.update_version_number("2.0.0")
-        new_text = version_updater.docs_conf_file_path.read_text()
+        new_text = version_updater.docs_conf_file_path.read_text(
+            encoding="utf-8"
+        )
         assert 'release = "2.0.0"' in new_text
 
     def test_missing_docs_conf_warns_but_continues(
@@ -807,7 +829,7 @@ class TestUpdateVersionNumber:
         self, version_updater, caplog
     ):
         version_updater.docs_conf_file_path.write_text(
-            'project = "CHEMSMART"\n'
+            'project = "CHEMSMART"\n', encoding="utf-8"
         )
         with caplog.at_level("WARNING"):
             version_updater.update_version_number("2.0.0")
@@ -926,7 +948,7 @@ class TestSelectServerYamlFiles:
     def test_duplicate_server_names_are_deduplicated(self, tmp_path):
         server_dir = tmp_path / "server"
         server_dir.mkdir()
-        (server_dir / "A.yaml").write_text("SERVER: {}\n")
+        (server_dir / "A.yaml").write_text("SERVER: {}\n", encoding="utf-8")
 
         updater = ConfigurationUpdater(server=["A.yaml", "A.yaml", "A"])
         selected = updater._select_server_yaml_files(
@@ -1163,7 +1185,7 @@ class TestWriteChangedFilesAndAtomicWrite:
         equal the original text is not written out."""
         yaml_file = tmp_path / "A.yaml"
         original_text = "SERVER: {}\n"
-        yaml_file.write_text(original_text)
+        yaml_file.write_text(original_text, encoding="utf-8")
         before = yaml_file.stat().st_mtime_ns
 
         updater = ConfigurationUpdater()
@@ -1180,7 +1202,7 @@ class TestWriteChangedFilesAndAtomicWrite:
         updater._write_changed_files([prepared], [report])
 
         assert yaml_file.stat().st_mtime_ns == before
-        assert yaml_file.read_text() == original_text
+        assert yaml_file.read_text(encoding="utf-8") == original_text
 
     def test_atomic_write_text_rejects_symlink(self, tmp_path):
         real_file = write_text_file(tmp_path / "real.yaml", "content\n")
@@ -1209,7 +1231,7 @@ class TestWriteChangedFilesAndAtomicWrite:
         # cleaned up, leaving only the original target file behind.
         leftovers = [p for p in tmp_path.iterdir() if p.name != "A.yaml"]
         assert leftovers == []
-        assert target.read_text() == "old content\n"
+        assert target.read_text(encoding="utf-8") == "old content\n"
 
     def test_atomic_write_text_failure_before_tmp_file_created(
         self, monkeypatch, tmp_path
@@ -1255,7 +1277,7 @@ class TestWriteChangedFilesAndAtomicWrite:
 
         leftovers = [p for p in tmp_path.iterdir() if p.name != "A.yaml"]
         assert leftovers == []
-        assert target.read_text() == "old content\n"
+        assert target.read_text(encoding="utf-8") == "old content\n"
 
 
 class TestFormatError:

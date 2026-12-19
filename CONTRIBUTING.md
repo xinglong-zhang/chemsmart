@@ -1,13 +1,13 @@
-# Contributing to chemsmart
+# Contributing to CHEMSMART
 
-Welcome to the **chemsmart** project! We appreciate contributions from the community to enhance this Chemistry Simulation and Modeling Automation Toolkit. This guide outlines the steps to contribute effectively.
+Welcome to the **CHEMSMART** project! We appreciate contributions from the community to enhance this Chemistry Simulation and Modeling Automation Toolkit. This guide outlines the steps to contribute effectively.
 
 **Note**: This project requires **Python 3.10**. Instructions are tailored for Linux-based systems (Linux, macOS, BSD, etc.).
 
 ## Getting Started
 
 ### 1. Fork the Repository
-- Navigate to the [chemsmart GitHub repository](https://github.com/xinglong-zhang/chemsmart).
+- Navigate to the [CHEMSMART GitHub repository](https://github.com/xinglong-zhang/chemsmart).
 - Click the **Fork** button to create a copy of the repository under your GitHub account.
 - Clone your fork to your local machine:
   ```bash
@@ -56,7 +56,7 @@ We recommend using a Conda environment to manage dependencies.
   ```
   Ensure all tests pass before proceeding.
 
-### 3. Configure chemsmart
+### 3. Configure CHEMSMART
 - Run the configuration to set up user-specific settings (e.g., paths to Gaussian/ORCA, HPC server details):
   ```bash
   make configure
@@ -147,6 +147,31 @@ Key commands:
 - **Commits**: Follow Conventional Commits for consistency.
 - **Pre-commit Hooks**: Enforce style, linting, and cleanup automatically, installed via `make pre-commit`.
 
+### Portable Paths and Files
+CI runs the tests on Linux, macOS and Windows. Code that only works with `/` paths or the default text encoding fails
+on Windows, so follow these rules in both `chemsmart/` and `tests/`:
+
+- **Build paths with `os.path.join`**, including glob patterns: `glob(os.path.join(folder, "*.log"))`, not
+  `glob(f"{folder}/*.log")`.
+- **Take paths apart with `os.path`**: `os.path.basename(path)` and `os.path.dirname(path)`, never `path.split("/")`.
+  Strings such as `B3LYP/def2-SVP` are not paths and may still be split on `/`.
+- **Quote paths in commands with `quote_path`** (`chemsmart.utils.utils`). Use it for every path written into a command
+  string, a submission script or a PyMOL command, then split command strings with `shlex.split`. It single-quotes on
+  Linux/macOS and double-quotes a forward-slash path on Windows, so spaces and backslashes survive on every OS. Better
+  still, pass an argument list to `subprocess` (as the xTB and CREST runners do), which needs no quoting.
+- **Open text files with `encoding="utf-8"`**: `open(path, "w", encoding="utf-8")`, `Path.read_text(encoding="utf-8")`,
+  `NamedTemporaryFile(mode="w", encoding="utf-8")`. Windows otherwise uses cp1252, which cannot write characters such
+  as `⁻` or box-drawing lines. To find calls that rely on the default, run the tests with
+  `python -X warn_default_encoding -m pytest -W default::EncodingWarning`.
+- **Build expected paths in tests the same way the code does**: `os.path.join(folder, "job.com")` or
+  `quote_path(...)`, not a hard-coded `"/folder/job.com"`.
+- **Don't rely on folder listing order**: `os.walk`, `os.listdir` and `glob` return files in a different order on each
+  OS; sort them, or use a named fixture file.
+- **Spaces in paths must still work**, even though the docs strongly discourage them for users: test with a
+  `tmp_path` subfolder such as `tmp_path / "my folder"` when code builds commands or scripts from paths.
+- **Copy only files from scratch**: check `os.path.isdir` first. Copying a folder raises `IsADirectoryError` on
+  Linux/macOS but `PermissionError` on Windows.
+
 ## Making a Release (Maintainers Only)
 Releases follow [Semantic Versioning](https://semver.org/) (e.g., `X.Y.Z`). To create a release:
 1. Ensure all changes are committed and tests pass (`make test`).
@@ -166,4 +191,4 @@ Releases follow [Semantic Versioning](https://semver.org/) (e.g., `X.Y.Z`). To c
 - For questions, contact the maintainers via GitHub or email (xinglong.zhang@cuhk.edu.hk).
 - Refer to the [README.md](README.md) for setup and usage details.
 
-Thank you for contributing to chemsmart!
+Thank you for contributing to CHEMSMART!

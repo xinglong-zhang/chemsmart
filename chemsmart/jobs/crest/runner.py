@@ -187,8 +187,8 @@ class CRESTJobRunner(JobRunner):
         )
         logger.debug(f"CREST run environment updates: {self.executable.env}")
         with (
-            open(self.job_outputfile, "w") as out,
-            open(self.job_errfile, "w") as err,
+            open(self.job_outputfile, "w", encoding="utf-8") as out,
+            open(self.job_errfile, "w", encoding="utf-8") as err,
         ):
             return subprocess.Popen(
                 command,
@@ -205,12 +205,15 @@ class CRESTJobRunner(JobRunner):
             f"Copying CREST scratch files from: {self.running_directory}"
         )
         for filepath in glob(os.path.join(self.running_directory, "*")):
+            # Only files are copied. Copying a folder raises
+            # IsADirectoryError on Linux/macOS but PermissionError on Windows.
+            if os.path.isdir(filepath):
+                continue
             destination = os.path.join(job.folder, os.path.basename(filepath))
             if os.path.abspath(filepath) == os.path.abspath(destination):
                 continue
             logger.info(f"Copying CREST file {filepath} to {job.folder}")
-            with suppress(IsADirectoryError):
-                copy(filepath, job.folder)
+            copy(filepath, job.folder)
 
 
 class FakeCRESTJobRunner(CRESTJobRunner):
@@ -273,7 +276,7 @@ class FakeCREST:
     def run(self):
         if not os.path.exists(self.xyzfile):
             raise FileNotFoundError(f"File {self.xyzfile} not found.")
-        with open(self.outputfile, "w") as out:
+        with open(self.outputfile, "w", encoding="utf-8") as out:
             out.write(" ╔════════════════════════════════════════════╗\n")
             out.write(" ║            ___ ___ ___ ___ _____           ║\n")
             out.write(" ║           / __| _ \ __/ __|_   _|          ║\n")
@@ -287,6 +290,6 @@ class FakeCREST:
             out.write(f" command: {' '.join(self.command)}\n")
             out.write("\n")
             out.write(" CREST terminated normally.\n")
-        with open(self.errfile, "w") as err:
+        with open(self.errfile, "w", encoding="utf-8") as err:
             err.write("")
         return 0

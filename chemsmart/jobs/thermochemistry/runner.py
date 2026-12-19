@@ -205,7 +205,7 @@ class ThermochemistryJobRunner(JobRunner):
             job.compute_thermochemistry()
             return 0  # Return 0 to indicate success
         except Exception as e:
-            with open(self.job_errfile, "w") as err:
+            with open(self.job_errfile, "w", encoding="utf-8") as err:
                 err.write(
                     f"Error during thermochemistry calculation: {str(e)}\n"
                 )

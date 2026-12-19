@@ -439,7 +439,9 @@ class TestPostrun:
     ):
         scratch_dir = tmp_path / "scratch"
         scratch_dir.mkdir()
-        (scratch_dir / "myjob.xyz").write_text("3\n\nO 0 0 0\n")
+        (scratch_dir / "myjob.xyz").write_text(
+            "3\n\nO 0 0 0\n", encoding="utf-8"
+        )
         job_folder = tmp_path / "jobfolder"
         job_folder.mkdir()
 
@@ -460,7 +462,9 @@ class TestPostrun:
     ):
         job_folder = tmp_path / "jobfolder"
         job_folder.mkdir()
-        (job_folder / "myjob.xyz").write_text("3\n\nO 0 0 0\n")
+        (job_folder / "myjob.xyz").write_text(
+            "3\n\nO 0 0 0\n", encoding="utf-8"
+        )
 
         runner = CRESTJobRunner(
             server=pbs_server,
@@ -558,7 +562,7 @@ class TestFakeCRESTJobRunner:
         settings = CRESTJobSettings(charge=0, multiplicity=1)
 
         def _write_xyz(path, mode="w"):
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8") as f:
                 f.write("1\n\nH 0 0 0\n")
 
         molecule = MagicMock()
@@ -578,7 +582,9 @@ class TestFakeCRESTJobRunner:
         assert job.label == "myjob_fake"
         assert os.path.exists(job.outputfile)
         assert os.path.exists(job.errfile)
-        assert "CREST terminated normally" in Path(job.outputfile).read_text()
+        assert "CREST terminated normally" in Path(job.outputfile).read_text(
+            encoding="utf-8"
+        )
 
 
 class TestFakeCREST:
@@ -594,7 +600,7 @@ class TestFakeCREST:
 
     def test_writes_output_and_empty_err_file(self, tmp_path):
         xyzfile = tmp_path / "mol.xyz"
-        xyzfile.write_text("1\n\nH 0 0 0\n")
+        xyzfile.write_text("1\n\nH 0 0 0\n", encoding="utf-8")
         outputfile = tmp_path / "job.out"
         errfile = tmp_path / "job.err"
         fake = FakeCREST(
@@ -605,7 +611,7 @@ class TestFakeCREST:
         )
         result = fake.run()
         assert result == 0
-        content = outputfile.read_text()
+        content = outputfile.read_text(encoding="utf-8")
         assert "command: crest mol.xyz --gfn2" in content
         assert "CREST terminated normally" in content
-        assert errfile.read_text() == ""
+        assert errfile.read_text(encoding="utf-8") == ""

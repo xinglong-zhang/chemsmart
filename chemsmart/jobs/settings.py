@@ -119,7 +119,7 @@ class MolecularJobSettings:
             raise ValueError(f"File {filename} does not exist!")
 
         # path to the file for custom_solvent parameters
-        with open(filename) as f:
+        with open(filename, encoding="utf-8") as f:
             lines = f.readlines()
 
         lines = [line.strip() for line in lines]
@@ -226,13 +226,30 @@ class MolecularJobSettings:
         return settings
 
 
-def read_molecular_job_yaml(filename, program="gaussian"):
+def read_molecular_job_yaml(
+    filename, program="gaussian", gas_phase_jobs=None, sp_jobs=None
+):
+    """Read a project YAML into one settings dict per jobtype.
+
+    Args:
+        filename: Path to the project YAML.
+        program: Program whose settings class supplies the default schema.
+        gas_phase_jobs: Jobtypes fed by the ``gas:`` section. ``None`` keeps
+            the historical Gaussian/ORCA list, so existing callers are
+            unaffected.
+        sp_jobs: Jobtypes fed by the ``solv:`` section. ``None`` keeps
+            ``["sp"]``.
+
+    A program that supports only a few jobtypes should pass its own lists
+    rather than inheriting the 15-entry default, which would fabricate
+    configs for jobtypes it cannot run.
+    """
     # read in defaults, if exists
     file_directory = os.path.dirname(filename)
     default_file = os.path.join(file_directory, "defaults.yaml")
     default_config = {}
     if os.path.exists(default_file):
-        with open(default_file) as f:
+        with open(default_file, encoding="utf-8") as f:
             default_config = yaml.safe_load(f)
         logger.debug(
             f"Using the following pre-set defaults: \n{default_config}"
@@ -247,6 +264,10 @@ def read_molecular_job_yaml(filename, program="gaussian"):
             from chemsmart.settings.orca import ORCAJobSettings
 
             default_config = ORCAJobSettings.default().__dict__
+        elif program == "pyscf":
+            from chemsmart.jobs.pyscf.settings import PySCFJobSettings
+
+            default_config = PySCFJobSettings.default().__dict__
         elif program == "xtb":
             from chemsmart.jobs.xtb.settings import XTBJobSettings
 
@@ -259,29 +280,32 @@ def read_molecular_job_yaml(filename, program="gaussian"):
         )
 
     # job types
-    gas_phase_jobs = [
-        "opt",
-        "modred",
-        "ts",
-        "irc",
-        "scan",
-        "nci",
-        "crest",
-        "dias",
-        "resp",
-        "set",
-        "traj",
-        "uvvis",
-        "wbi",
-        "neb",  # NEB uses gas settings, with NEB-specific options from CLI
-    ]
-    sp_job = ["sp"]
+    if gas_phase_jobs is None:
+        gas_phase_jobs = [
+            "opt",
+            "modred",
+            "ts",
+            "irc",
+            "scan",
+            "nci",
+            "crest",
+            "dias",
+            "resp",
+            "set",
+            "traj",
+            "uvvis",
+            "wbi",
+            "neb",  # NEB uses gas settings, with NEB options from CLI
+        ]
+    else:
+        gas_phase_jobs = list(gas_phase_jobs)
+    sp_job = ["sp"] if sp_jobs is None else list(sp_jobs)
     td_job = ["td"]
     qmmm_job = ["qmmm"]
     all_jobs = gas_phase_jobs + sp_job + td_job
 
     # read in project config
-    with open(filename) as f:
+    with open(filename, encoding="utf-8") as f:
         project_config = yaml.safe_load(f)
         logger.debug(
             f"Project settings from yaml {filename}: \n{project_config}"

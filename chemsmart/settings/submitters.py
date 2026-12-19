@@ -1,20 +1,22 @@
 import inspect
 import logging
 import os
-import shlex
 import sys
 from abc import abstractmethod
 from typing import Optional
 
-from chemsmart.settings.executable import (
+from chemsmart.settings.executable import (  # noqa: F401
     CRESTExecutable,
+    Executable,
     GaussianExecutable,
     NCIPLOTExecutable,
     ORCAExecutable,
+    PySCFExecutable,
     XTBExecutable,
 )
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.utils.mixins import RegistryMixin
+from chemsmart.utils.utils import quote_path
 
 user_settings = CHEMSMARTUserSettings()
 
@@ -59,7 +61,7 @@ class RunScript:
         Creates a Python script file that can be executed to run the
         computational job with the specified arguments.
         """
-        with open(self.filename, "w") as f:
+        with open(self.filename, "w", encoding="utf-8") as f:
             self._write(f)
 
     def _write(self, f):
@@ -255,31 +257,29 @@ class Submitter(RegistryMixin):
         Get the executable configuration for the job's program.
 
         Returns:
-            Executable | None: Instance of the appropriate executable handler
-            (GaussianExecutable, ORCAExecutable, XTBExecutable, or
-            NCIPLOTExecutable)
-            based on `job.PROGRAM`, or None for a job that runs in Python.
+            Executable | None: Instance of the ``Executable`` subclass
+            whose ``PROGRAM`` matches ``job.PROGRAM``, or None for a job
+            that runs in Python.
 
         Raises:
-            ValueError: If the job's program is not supported.
+            ValueError: If no executable is registered for the job's program.
+
+        Resolved from the ``Executable`` registry rather than a hardcoded
+        if/elif chain, so a newly registered program works under ``sub`` as
+        soon as it works under ``run``.
         """
-        if self.job.PROGRAM.lower() == "gaussian":
-            executable = GaussianExecutable.from_servername(self.server.name)
-        elif self.job.PROGRAM.lower() == "orca":
-            executable = ORCAExecutable.from_servername(self.server.name)
-        elif self.job.PROGRAM.lower() == "xtb":
-            executable = XTBExecutable.from_servername(self.server.name)
-        elif self.job.PROGRAM.lower() == "crest":
-            executable = CRESTExecutable.from_servername(self.server.name)
-        elif self.job.PROGRAM.lower() == "nciplot":
-            executable = NCIPLOTExecutable.from_servername(self.server.name)
-        elif self.job.PROGRAM.lower() in PYTHON_PROGRAMS:
-            executable = None
-        else:
-            # Need to add programs here to be
-            # supported for other types of programs
-            raise ValueError(f"Program {self.job.PROGRAM} not supported.")
-        return executable
+        if str(self.job.PROGRAM or "").lower() in PYTHON_PROGRAMS:
+            return None
+        program = str(self.job.PROGRAM or "").upper()
+        for executable_class in Executable.subclasses():
+            if str(executable_class.PROGRAM or "").upper() == program:
+                return executable_class.from_servername(self.server.name)
+        raise ValueError(
+            f"Program {self.job.PROGRAM} not supported: no Executable "
+            f"subclass registered with PROGRAM={program!r}. Registered "
+            f"programs: "
+            f"{sorted(str(c.PROGRAM) for c in Executable.subclasses())}"
+        )
 
     def write(self, cli_args):
         """
@@ -366,7 +366,7 @@ class Submitter(RegistryMixin):
         Args:
             num_nodes (int): Number of nodes to request.
         """
-        with open(self.array_submit_script, "w") as f:
+        with open(self.array_submit_script, "w", encoding="utf-8") as f:
             logger.debug(
                 f"Writing array submission script: {self.array_submit_script}"
             )
@@ -438,7 +438,7 @@ class Submitter(RegistryMixin):
         Creates a shell script with scheduler directives and job execution
         commands appropriate for the target cluster management system.
         """
-        with open(self.submit_script, "w") as f:
+        with open(self.submit_script, "w", encoding="utf-8") as f:
             logger.debug(f"Writing submission script to: {self.submit_script}")
             self._write_bash_header(f)
             self._write_scheduler_options(f)
@@ -504,7 +504,7 @@ class Submitter(RegistryMixin):
         Args:
             f: File handle for writing the environment setup.
         """
-        python_dir = shlex.quote(os.path.dirname(sys.executable))
+        python_dir = quote_path(os.path.dirname(sys.executable))
         f.write("# python environment\n")
         f.write(f"export PATH={python_dir}:$PATH\n\n")
 
@@ -755,7 +755,7 @@ class PBSSubmitter(Submitter):
         Args:
             f: File handle for writing directory change command.
         """
-        f.write("cd $PBS_O_WORKDIR\n\n")
+        f.write('cd "$PBS_O_WORKDIR"\n\n')
 
 
 class SLURMSubmitter(Submitter):
@@ -886,7 +886,7 @@ class SLURMSubmitter(Submitter):
         Args:
             f: File handle for writing directory change command.
         """
-        f.write("cd $SLURM_SUBMIT_DIR\n\n")
+        f.write('cd "$SLURM_SUBMIT_DIR"\n\n')
 
 
 class SLFSubmitter(Submitter):
@@ -958,7 +958,7 @@ class SLFSubmitter(Submitter):
         Args:
             f: File handle for writing directory change command.
         """
-        f.write("cd $LS_SUBCWD\n\n")
+        f.write('cd "$LS_SUBCWD"\n\n')
 
 
 class FUGAKUSubmitter(Submitter):
@@ -1028,4 +1028,4 @@ class FUGAKUSubmitter(Submitter):
         Args:
             f: File handle for writing directory change command.
         """
-        f.write("cd $PJM_O_WORKDIR\n\n")
+        f.write('cd "$PJM_O_WORKDIR"\n\n')

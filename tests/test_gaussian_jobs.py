@@ -1,5 +1,6 @@
 import os
 from filecmp import cmp
+from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
@@ -9,6 +10,7 @@ from chemsmart.jobs.gaussian import GaussianOptJob
 from chemsmart.jobs.gaussian.crest import GaussianCrestJob
 from chemsmart.jobs.gaussian.custom import GaussianCustomJob
 from chemsmart.jobs.gaussian.dias import GaussianDIASJob
+from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
 from chemsmart.jobs.gaussian.irc import GaussianIRCJob
 from chemsmart.jobs.gaussian.job import (
     GaussianComJob,
@@ -25,6 +27,7 @@ from chemsmart.jobs.gaussian.pka import (
 from chemsmart.jobs.gaussian.qrc import GaussianQRCJob
 from chemsmart.jobs.gaussian.resp import GaussianRESPJob
 from chemsmart.jobs.gaussian.settings import (
+    GaussianFragmentJobSettings,
     GaussianIRCJobSettings,
     GaussianJobSettings,
     GaussianLinkJobSettings,
@@ -115,7 +118,7 @@ class TestGaussianJobs:
         g16_file = os.path.join(tmpdir, "gaussian_pbc_constraint_opt.com")
         assert os.path.isfile(g16_file)
         # check that the written file has constraints and PBC conditions
-        lines = open(g16_file).readlines()
+        lines = open(g16_file, encoding="utf-8").readlines()
         for i in range(8):
             assert (
                 " -1 " in lines[i + 8]
@@ -143,7 +146,7 @@ class TestGaussianJobs:
         assert os.path.isfile(g16_file2)
 
         # check that the written file has constraints and PBC conditions
-        lines = open(g16_file2).readlines()
+        lines = open(g16_file2, encoding="utf-8").readlines()
         for i in range(7):
             assert (
                 " -1 " in lines[i + 8]
@@ -754,9 +757,9 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.inputfile, "w") as f:
+        with open(job.inputfile, "w", encoding="utf-8") as f:
             f.write("input")
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("output")
 
         job._backup_files()
@@ -774,7 +777,7 @@ class TestGaussianJobBackupAndOutput:
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
         for f in [job.inputfile, job.outputfile, job.chkfile]:
-            with open(f, "w") as fh:
+            with open(f, "w", encoding="utf-8") as fh:
                 fh.write("data")
 
         job._backup_files(backup_chk=True)
@@ -798,7 +801,7 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("dummy output")
 
         mock_output = MagicMock()
@@ -818,7 +821,7 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("dummy output")
 
         with patch(
@@ -834,7 +837,7 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("dummy output")
 
         mock_pbc_output = MagicMock()
@@ -938,6 +941,7 @@ class TestGaussianJobFactories:
 
         assert isinstance(job, GaussianOptJob)
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_from_jobtype_opt_without_explicit_jobrunner_creates_one(
         self, a_molecule, gaussian_settings
     ):
@@ -959,6 +963,7 @@ class TestGaussianJobFactories:
         )
         assert isinstance(job, GaussianComJob)
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_from_jobtype_com_without_explicit_jobrunner_creates_one(
         self, a_molecule, gaussian_settings
     ):
@@ -968,6 +973,7 @@ class TestGaussianJobFactories:
         assert isinstance(job, GaussianComJob)
         assert job.jobrunner is not None
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_from_jobtype_g16_without_explicit_jobrunner_works(
         self, a_molecule, gaussian_settings
     ):
@@ -3938,3 +3944,68 @@ class TestGaussianTDDFTJob:
             jobrunner=sentinel_runner,
         )
         assert job.jobrunner is sentinel_runner
+
+
+def test_fragment_fake_runner_writes_complete_linked_job(
+    fragment_settings, pbs_server, tmp_path
+):
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    job = GaussianFragmentJob(molecule, fragment_settings)
+    runner = JobRunner.from_job(job, pbs_server, fake=True, scratch=False)
+    job.jobrunner = runner
+    job.folder = str(tmp_path)
+    job.run()
+    assert (
+        Path(job.inputfile).read_text(encoding="utf-8").count("--Link1--") == 2
+    )
+    assert job.is_complete()
+
+
+@pytest.mark.parametrize("flat_irc", [False, True])
+def test_fragment_irc_keeps_fragments_and_runs_both_directions(
+    fragment_settings, mocker, flat_irc
+):
+    fragment_settings.jobtype = "irc"
+    fragment_settings.flat_irc = flat_irc
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    job = GaussianFragmentJob(
+        molecule, fragment_settings, label="hydrogen_irc_fragment"
+    )
+    jobs = job._get_irc_jobs()
+    assert [child.settings.jobtype for child in jobs] == ["ircf", "ircr"]
+    suffix = "_flat" if flat_irc else ""
+    assert [child.label for child in jobs] == [
+        f"hydrogen_ircf{suffix}_fragment",
+        f"hydrogen_ircr{suffix}_fragment",
+    ]
+    assert all(isinstance(child, GaussianFragmentJob) for child in jobs)
+    assert all(
+        child.settings.fragment_multiplicities == [2, -2] for child in jobs
+    )
+    assert jobs[0].chkfile != jobs[1].chkfile
+    run_job = mocker.patch.object(GaussianFragmentJob, "run")
+    job._run()
+    assert run_job.call_count == 2
+
+
+def test_fragment_job_requires_fragment_settings(gaussian_settings):
+    assert GaussianFragmentJob.settings_class() is GaussianFragmentJobSettings
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    with pytest.raises(ValueError, match="GaussianFragmentJobSettings"):
+        GaussianFragmentJob(molecule, gaussian_settings)
+
+
+def test_fragment_irc_subjob_requires_irc_job(fragment_settings):
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    job = GaussianFragmentJob(molecule, fragment_settings)
+    with pytest.raises(ValueError, match="only for IRC fragment jobs"):
+        job._create_irc_subjob("f")
+
+
+def test_fragment_irc_label_without_irc_suffix(fragment_settings):
+    """Labels not produced by the CLI still get an ``_irc`` suffix."""
+    fragment_settings.jobtype = "irc"
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    job = GaussianFragmentJob(molecule, fragment_settings, label="hydrogen")
+    labels = [child.label for child in job._get_irc_jobs()]
+    assert labels == ["hydrogen_ircf", "hydrogen_ircr"]

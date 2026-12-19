@@ -133,7 +133,7 @@ class GaussianOutputFolder(BaseFolder):
         """
         Generate runtime report for all output files in the folder.
         """
-        with open(job_runtime_file, "w") as f:
+        with open(job_runtime_file, "w", encoding="utf-8") as f:
             for file in self.all_output_files:
                 output_file = Gaussian16Output(file)
                 core_hours = output_file.total_core_hours

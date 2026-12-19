@@ -22,7 +22,7 @@ from chemsmart.io.xtb.input import XTBInput
 from chemsmart.io.xtb.output import XTBOutput
 from chemsmart.io.xtb.route import XTBRoute
 from chemsmart.utils.constants import kcal_per_mol_to_hartree
-from tests.helpers import bare_xtb_input
+from tests.helpers import make_bare
 
 
 class TestXTBRoute:
@@ -638,7 +638,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "[ERROR] SCF did not converge\n"
         )
         out_file = tmp_path / "error_terminated.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.normal_termination is False
@@ -682,7 +682,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "          ...................................................\n"
         )
         out_file = tmp_path / "no_termination_marker.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.normal_termination is False
 
@@ -700,7 +700,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "* finished run on 2026/01/01 at 00:00:00.000\n"
         )
         out_file = tmp_path / "no_program_call.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.route_string is None
         assert main_out.normal_termination is True
@@ -722,7 +722,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "------------------------------------------------------\n"
         )
         out_file = tmp_path / "vip_ea_fukui.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.vertical_ionization_potential == 12.345
@@ -749,7 +749,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "* finished run on 2026/01/01 at 00:00:00.000\n"
         )
         out_file = tmp_path / "no_partition_table.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.partition_function is None
 
@@ -764,7 +764,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "       T/K    H(0)-H(T)+PV         H(T)/Eh          T*S/Eh         G(T)/Eh\n"
         )
         out_file = tmp_path / "partition_heading_no_rows.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.temperature_in_K is None
@@ -791,7 +791,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "         :::::::::::::::::::::::::::::::::::::::::::::::::::::"
         )
         out_file = tmp_path / "summary_no_trailing_blank.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         blocks = main_out.get_all_summary_blocks()
@@ -812,7 +812,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "\n"
         )
         out_file = tmp_path / "summary_empty_block.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         blocks = main_out.get_all_summary_blocks()
@@ -837,7 +837,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "Hessian scale factor :   1.00000"
         )
         out_file = tmp_path / "hessian_block_no_trailing_blank.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.numerical_hessian_block == [
@@ -858,7 +858,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "INCOMPLETELY OPTIMIZED GEOMETRY\n"
         )
         out_file = tmp_path / "failed_convergence.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.geometry_optimization_converged is False
@@ -883,7 +883,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "O   1.0 0.0 0.0\n"
         )
         out_file = tmp_path / "converged_minimal.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.geometry_optimization_converged is True
@@ -926,7 +926,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "          :.................................................:"
         )
         out_file = tmp_path / "setup_truncated_no_blank.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.num_basis_functions is None
 
@@ -942,7 +942,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "some unrelated trailing line with no special markers\n"
         )
         out_file = tmp_path / "partition_heading_exhausts.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.temperature_in_K is None
@@ -960,7 +960,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "    1O      -0.113   -0.098   -0.106\n"
         )
         out_file = tmp_path / "fukui_no_closing.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.fukui_index == [
             "#        f(+)     f(-)     f(0)",
@@ -981,7 +981,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "\n"
         )
         out_file = tmp_path / "hessian_block_no_keys.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.numerical_hessian_block == [
@@ -1005,7 +1005,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "          :.................................................:\n"
         )
         out_file = tmp_path / "solvent_on_no_details.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.solvent_on is True
@@ -1032,7 +1032,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             " q only:        0.100       0.200       0.300\n"
         )
         out_file = tmp_path / "dipole_truncated.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.molecular_dipole_lines == [
@@ -1056,7 +1056,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "                xx          xy          yy          xz          yz          zz\n"
         )
         out_file = tmp_path / "quadrupole_truncated.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.molecular_quadrupole_lines == [
@@ -1076,7 +1076,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "eigval :        0.00   100.00\n"
         )
         out_file = tmp_path / "vib_freq_no_closing.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.all_vibrational_frequencies == [0.00, 100.00]
         assert main_out.vibrational_frequencies == [100.00]
@@ -1089,7 +1089,7 @@ class TestXTBMainOutSyntheticEdgeCases:
         back to an empty list rather than None."""
         content = "no frequency section here at all\n"
         out_file = tmp_path / "no_freq_section.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.all_vibrational_frequencies is None
         assert main_out.vibrational_frequencies == []
@@ -1107,7 +1107,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "   1: 12.345   2: 67.890\n"
         )
         out_file = tmp_path / "reduced_masses_no_closing.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.reduced_masses == [12.345, 67.890]
 
@@ -1124,7 +1124,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "   1: 10.000   2: 20.000\n"
         )
         out_file = tmp_path / "ir_intensities_no_closing.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.ir_intensities == [10.000, 20.000]
 
@@ -1144,7 +1144,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "   1: notanumber   2: 30.000\n"
         )
         out_file = tmp_path / "raman_intensities_no_closing.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.raman_intensities == [30.000]
 
@@ -1158,7 +1158,7 @@ class TestXTBMainOutSyntheticEdgeCases:
             "                   :: zero point energy         0.011888572359 Eh   ::"
         )
         out_file = tmp_path / "thermo_block_no_blank.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out.zero_point_energy == 0.011888572359
         # Block is present (non-empty) but doesn't contain this keyword,
@@ -1171,7 +1171,7 @@ class TestXTBMainOutSyntheticEdgeCases:
         fall back to None as well."""
         content = "nothing relevant in this file\n"
         out_file = tmp_path / "no_thermo_block.out"
-        out_file.write_text(content)
+        out_file.write_text(content, encoding="utf-8")
         main_out = XTBMainOut(str(out_file))
         assert main_out._get_thermodynamics_block() is None
         assert main_out.zero_point_energy is None
@@ -1264,7 +1264,7 @@ class TestXTBChargesFile:
         (skipped via the `except ValueError: continue` branch) -- must
         yield partial_charges=None and, in turn, total_charge=None."""
         charges_file = tmp_path / "charges"
-        charges_file.write_text("\nnot_a_number\n")
+        charges_file.write_text("\nnot_a_number\n", encoding="utf-8")
         charges = XTBChargesFile(str(charges_file))
         assert charges.partial_charges is None
         assert charges.total_charge is None
@@ -1299,7 +1299,7 @@ class TestXTBEnergyFile:
         skipped) with no actual data line -- last_energy must fall
         back to None instead of raising."""
         energy_file = tmp_path / "energy"
-        energy_file.write_text("$energy\n\n$end\n")
+        energy_file.write_text("$energy\n\n$end\n", encoding="utf-8")
         energy = XTBEnergyFile(str(energy_file))
         assert energy.last_energy is None
 
@@ -1383,7 +1383,9 @@ class TestXTBEngradFile:
         total_energy, and (via num_atoms being None) forces must all
         gracefully return None."""
         engrad_file = tmp_path / "empty.engrad"
-        engrad_file.write_text("# nothing relevant here\n# just text\n")
+        engrad_file.write_text(
+            "# nothing relevant here\n# just text\n", encoding="utf-8"
+        )
         engrad = XTBEngradFile(str(engrad_file))
         assert engrad.num_atoms is None
         assert engrad.total_energy is None
@@ -1407,7 +1409,8 @@ class TestXTBEngradFile:
             "#\n"
             "not_a_number\n"
             "also_not\n"
-            "still_not\n"
+            "still_not\n",
+            encoding="utf-8",
         )
         engrad = XTBEngradFile(str(engrad_file))
         assert engrad.num_atoms is None
@@ -1433,7 +1436,8 @@ class TestXTBEngradFile:
             "# The current gradient in Eh/bohr\n"
             "#\n"
             "       0.000000000100\n"
-            "      -0.000000000050\n"
+            "      -0.000000000050\n",
+            encoding="utf-8",
         )
         engrad = XTBEngradFile(str(engrad_file))
         assert engrad.num_atoms == 2
@@ -1492,7 +1496,7 @@ class TestXTBGradientFile:
             "-2.8568564065665E-05\n"
         )
         gradient_file = tmp_path / "gradient"
-        gradient_file.write_text(content)
+        gradient_file.write_text(content, encoding="utf-8")
         grad = XTBGradientFile(str(gradient_file))
 
         assert grad.gradients is not None
@@ -1507,7 +1511,7 @@ class TestXTBGradientFile:
         """No '$grad' marker anywhere -- gradients (and, in turn,
         forces) must fall back to None."""
         gradient_file = tmp_path / "gradient"
-        gradient_file.write_text("nothing relevant here\n")
+        gradient_file.write_text("nothing relevant here\n", encoding="utf-8")
         grad = XTBGradientFile(str(gradient_file))
         assert grad.gradients is None
         assert grad.forces is None
@@ -1558,7 +1562,7 @@ class TestXTBHessianFile:
         numeric values) -- hessian must be None rather than an empty
         array or a crash."""
         hessian_file = tmp_path / "hessian"
-        hessian_file.write_text("$hessian\n")
+        hessian_file.write_text("$hessian\n", encoding="utf-8")
         hess = XTBHessianFile(str(hessian_file))
         assert hess.hessian is None
 
@@ -1567,7 +1571,7 @@ class TestXTBHessianFile:
         can't be reshaped into an (N, N) matrix -- must raise
         ValueError rather than silently truncating/reshaping wrongly."""
         hessian_file = tmp_path / "hessian"
-        hessian_file.write_text("$hessian\n1.0 2.0 3.0\n")
+        hessian_file.write_text("$hessian\n1.0 2.0 3.0\n", encoding="utf-8")
         hess = XTBHessianFile(str(hessian_file))
         with pytest.raises(ValueError, match="not a square matrix"):
             hess.hessian
@@ -1661,7 +1665,8 @@ class TestXTBVibSpectrumFile:
         empty_file.write_text(
             "$vibrational spectrum\n"
             "#  mode     symmetry     wave number   IR intensity\n"
-            "$end\n"
+            "$end\n",
+            encoding="utf-8",
         )
         empty_vib = XTBVibSpectrumFile(str(empty_file))
         assert empty_vib.vibrational_frequencies == []
@@ -1674,7 +1679,8 @@ class TestXTBVibSpectrumFile:
             "$vibrational spectrum\n"
             "not_a_mode_index   garbage   row\n"
             "     1        a            151.34         0.04462         YES\n"
-            "$end\n"
+            "$end\n",
+            encoding="utf-8",
         )
         malformed_vib = XTBVibSpectrumFile(str(malformed_file))
         assert malformed_vib.vibrational_frequencies == [151.34]
@@ -1699,7 +1705,9 @@ class TestXTBWibergBondOrderFile:
         """Blank lines (too few tokens) and lines with non-numeric
         tokens must both be silently skipped rather than raising."""
         wbo_file = tmp_path / "wbo"
-        wbo_file.write_text("\n" "a   b   not_a_number\n" "1   2   0.5\n")
+        wbo_file.write_text(
+            "\n" "a   b   not_a_number\n" "1   2   0.5\n", encoding="utf-8"
+        )
         wbo = XTBWibergBondOrderFile(str(wbo_file))
         assert wbo.bond_orders == [(1, 2, 0.5)]
 
@@ -1707,7 +1715,7 @@ class TestXTBWibergBondOrderFile:
         """A wbo file with no valid bond-order lines at all -- both
         bond_orders and bond_order_matrix must be empty/None."""
         wbo_file = tmp_path / "wbo"
-        wbo_file.write_text("\ntoo few\n")
+        wbo_file.write_text("\ntoo few\n", encoding="utf-8")
         wbo = XTBWibergBondOrderFile(str(wbo_file))
         assert wbo.bond_orders == []
         assert wbo.bond_order_matrix is None
@@ -1948,7 +1956,7 @@ class TestXTBG98File:
             "    1          8             0       -1.143652    0.000006    0.000004\n"
         )
         g98_file = tmp_path / "g98.out"
-        g98_file.write_text(content)
+        g98_file.write_text(content, encoding="utf-8")
         g98 = XTBG98File(str(g98_file))
         assert g98.standard_orientation == [[-1.143652, 0.000006, 0.000004]]
         assert g98.symbols == ["O"]
@@ -1957,7 +1965,7 @@ class TestXTBG98File:
         """No 'Standard orientation:' heading anywhere in the file --
         both standard_orientation and symbols must be None."""
         g98_file = tmp_path / "g98.out"
-        g98_file.write_text("nothing relevant here\n")
+        g98_file.write_text("nothing relevant here\n", encoding="utf-8")
         g98 = XTBG98File(str(g98_file))
         assert g98.standard_orientation is None
         assert g98.symbols is None
@@ -1968,7 +1976,7 @@ class TestXTBG98File:
         (and therefore the whole per-block collection) stays empty, so
         nothing is appended to the overall modes list for that block."""
         g98_file = tmp_path / "g98.out"
-        g98_file.write_text("Frequencies --  1539.3017\n")
+        g98_file.write_text("Frequencies --  1539.3017\n", encoding="utf-8")
         g98 = XTBG98File(str(g98_file))
         assert g98.vibrational_modes == []
         assert g98.num_vib_modes == 0
@@ -2158,7 +2166,9 @@ class TestXTBFolder:
         """An xTB *.out file is present, but none of the common
         auxiliary marker files (xtbrestart, charges, xtbtopo.mol,
         wbo) exist -- must not be considered a valid xTB directory."""
-        (tmp_path / "job.out").write_text("x T B\nsome xtb output\n")
+        (tmp_path / "job.out").write_text(
+            "x T B\nsome xtb output\n", encoding="utf-8"
+        )
         folder = XTBFolder(str(tmp_path))
         assert folder.xtb_out_filepath is not None
         assert folder.is_xtb_calculation_directory is False
@@ -2169,9 +2179,11 @@ class TestXTBFolder:
         """A parseable-format file whose name starts with "xtbopt" is
         the optimized-geometry output, not the input geometry, and
         must be skipped by input_geometry_filepath."""
-        (tmp_path / "xtbopt.xyz").write_text("optimized geometry\n")
+        (tmp_path / "xtbopt.xyz").write_text(
+            "optimized geometry\n", encoding="utf-8"
+        )
         real_input = tmp_path / "structure.xyz"
-        real_input.write_text("input geometry\n")
+        real_input.write_text("input geometry\n", encoding="utf-8")
 
         folder = XTBFolder(str(tmp_path))
         assert folder.input_geometry_filepath == str(real_input)
@@ -2179,9 +2191,11 @@ class TestXTBFolder:
     def test_input_geometry_skips_xtbopt_prefixed_unsupported_files(
         self, tmp_path
     ):
-        (tmp_path / "xtbopt.coord").write_text("optimized geometry\n")
+        (tmp_path / "xtbopt.coord").write_text(
+            "optimized geometry\n", encoding="utf-8"
+        )
         real_input = tmp_path / "structure.coord"
-        real_input.write_text("input geometry\n")
+        real_input.write_text("input geometry\n", encoding="utf-8")
 
         folder = XTBFolder(str(tmp_path))
         assert folder.input_geometry_filepath == str(real_input)
@@ -2193,8 +2207,12 @@ class TestXTBFolder:
     def test_xtb_out_raises_for_multiple_output_files(self, tmp_path):
         import pytest
 
-        (tmp_path / "job1.out").write_text("x T B\nsome xtb output\n")
-        (tmp_path / "job2.out").write_text("x T B\nsome xtb output\n")
+        (tmp_path / "job1.out").write_text(
+            "x T B\nsome xtb output\n", encoding="utf-8"
+        )
+        (tmp_path / "job2.out").write_text(
+            "x T B\nsome xtb output\n", encoding="utf-8"
+        )
 
         folder = XTBFolder(str(tmp_path))
         with pytest.raises(ValueError, match="Multiple xTB main output"):
@@ -3020,11 +3038,11 @@ class TestXTBInputFileNotFound:
 
 class TestXTBInputGetKey:
     def test_group_not_present_returns_default(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp._get_key("cube", "step", "0.4") == "0.4"
 
     def test_key_not_present_in_group_returns_default(self):
-        inp = bare_xtb_input({"cube": ["boff=3.0"]})
+        inp = make_bare(XTBInput, content_groups={"cube": ["boff=3.0"]})
         assert inp._get_key("cube", "step", "0.4") == "0.4"
 
 
@@ -3032,12 +3050,10 @@ class TestXTBInputContentGroups:
     def test_lines_before_any_group_marker_are_ignored(self):
         """A stray non-'$'-prefixed line before any group has been
         opened has no current_group to append to."""
-        inp = XTBInput.__new__(XTBInput)
-        inp.__dict__["contents"] = [
-            "stray line with no group yet",
-            "$cube",
-            "step=0.4",
-        ]
+        inp = make_bare(
+            XTBInput,
+            contents=["stray line with no group yet", "$cube", "step=0.4"],
+        )
         assert inp.content_groups == {"cube": ["step=0.4"]}
 
 
@@ -3053,11 +3069,11 @@ class TestXTBInputChargeAndSpin:
         assert malformed_xtb_input.spin == 0
 
     def test_charge_default_when_group_absent(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp.charge == 0
 
     def test_spin_default_when_group_absent(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp.spin == 0
 
 
@@ -3070,21 +3086,21 @@ class TestXTBInputNoneOnInvalidRatherThanNumericDefault:
         assert malformed_xtb_input.atom_type is None
 
     def test_atom_type_none_when_key_absent(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp.atom_type is None
 
     def test_modef_n_none_on_malformed_value(self, malformed_xtb_input):
         assert malformed_xtb_input.modef_n is None
 
     def test_modef_n_none_when_key_absent(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp.modef_n is None
 
     def test_mode_following_none_on_malformed_value(self, malformed_xtb_input):
         assert malformed_xtb_input.mode_following is None
 
     def test_mode_following_none_when_key_absent(self):
-        inp = bare_xtb_input({})
+        inp = make_bare(XTBInput, content_groups={})
         assert inp.mode_following is None
 
 
@@ -3107,11 +3123,13 @@ class TestXTBInputOptimizationLevelFallback:
         ],
     )
     def test_integer_optlevel_maps_to_keyword(self, int_level, expected):
-        inp = bare_xtb_input({"opt": [f"optlevel={int_level}"]})
+        inp = make_bare(
+            XTBInput, content_groups={"opt": [f"optlevel={int_level}"]}
+        )
         assert inp.optimization_level == expected
 
     def test_out_of_range_integer_falls_back_to_normal(self):
-        inp = bare_xtb_input({"opt": ["optlevel=99"]})
+        inp = make_bare(XTBInput, content_groups={"opt": ["optlevel=99"]})
         assert inp.optimization_level == "normal"
 
 
@@ -3122,12 +3140,13 @@ class TestXTBInputBooleanKeywordProperties:
     False -- confirmed here rather than assumed."""
 
     def test_non_true_string_is_falsy(self):
-        inp = bare_xtb_input(
-            {
+        inp = make_bare(
+            XTBInput,
+            content_groups={
                 "embedding": ["es=nonsense"],
                 "gfn": ["scc=nonsense", "periodic=nonsense"],
                 "opt": ["exact rf=nonsense", "average conv=nonsense"],
-            }
+            },
         )
         assert inp.isotropic_electrostatic is False
         assert inp.scc is False

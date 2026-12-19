@@ -165,8 +165,8 @@ class XTBJobRunner(JobRunner):
         )
         logger.debug(f"xTB run environment updates: {self.executable.env}")
         with (
-            open(self.job_outputfile, "w") as out,
-            open(self.job_errfile, "w") as err,
+            open(self.job_outputfile, "w", encoding="utf-8") as out,
+            open(self.job_errfile, "w", encoding="utf-8") as err,
         ):
             return subprocess.Popen(
                 command,
@@ -183,12 +183,15 @@ class XTBJobRunner(JobRunner):
             f"Copying xTB scratch files from: {self.running_directory}"
         )
         for filepath in glob(os.path.join(self.running_directory, "*")):
+            # Only files are copied. Copying a folder raises
+            # IsADirectoryError on Linux/macOS but PermissionError on Windows.
+            if os.path.isdir(filepath):
+                continue
             destination = os.path.join(job.folder, os.path.basename(filepath))
             if os.path.abspath(filepath) == os.path.abspath(destination):
                 continue
             logger.info(f"Copying xTB file {filepath} to {job.folder}")
-            with suppress(IsADirectoryError):
-                copy(filepath, job.folder)
+            copy(filepath, job.folder)
 
 
 class FakeXTBJobRunner(XTBJobRunner):
@@ -257,7 +260,7 @@ class FakeXTB:
     def run(self):
         if not os.path.exists(self.xyzfile):
             raise FileNotFoundError(f"File {self.xyzfile} not found.")
-        with open(self.outputfile, "w") as out:
+        with open(self.outputfile, "w", encoding="utf-8") as out:
             out.write(
                 "------------------------------------------------------------\n"
             )
@@ -269,6 +272,6 @@ class FakeXTB:
                 "------------------------------------------------------------\n"
             )
             out.write("* finished run (fake xtb)\n")
-        with open(self.errfile, "w") as err:
+        with open(self.errfile, "w", encoding="utf-8") as err:
             err.write("")
         return 0

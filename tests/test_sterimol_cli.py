@@ -6,9 +6,7 @@ are analytical. B1 is sampled more coarsely here, so it has a wider tolerance.
 """
 
 import json
-import os
 import re
-import sys
 
 import pytest
 from click.testing import CliRunner
@@ -17,6 +15,7 @@ from chemsmart.cli.sub import sub
 from chemsmart.jobs.sterimol.runner import SterimolJobRunner
 from tests.helpers import (
     assert_sterimol_matches,
+    assert_uses_submitting_python,
     invoke_sterimol,
     run_generated_script_command,
     run_sterimol_to_json,
@@ -290,9 +289,13 @@ class TestSterimolOutputFile:
             and invoke_sterimol(*args, "--axis", 4, 2).exit_code == 0
         )
 
-        report = json.loads((tmp_path / "chain_2_4_sterimol.json").read_text())
+        report = json.loads(
+            (tmp_path / "chain_2_4_sterimol.json").read_text(encoding="utf-8")
+        )
         assert_sterimol_matches(report, MORFEUS_REFERENCE[(2, 4)])
-        report = json.loads((tmp_path / "chain_4_2_sterimol.json").read_text())
+        report = json.loads(
+            (tmp_path / "chain_4_2_sterimol.json").read_text(encoding="utf-8")
+        )
         assert_sterimol_matches(report, MORFEUS_REFERENCE[(4, 2)])
 
     def test_default_name_uses_selected_structure(
@@ -374,9 +377,9 @@ class TestSterimolSubmission:
 
         run_script = tmp_path / "chemsmart_run_sterimol_chain_2_4.py"
         submit_script = tmp_path / "chemsmart_sub_sterimol_chain_2_4.sh"
-        assert "'--test'" not in run_script.read_text()
-        submit_text = submit_script.read_text()
-        assert f"export PATH={os.path.dirname(sys.executable)}:" in submit_text
+        assert "'--test'" not in run_script.read_text(encoding="utf-8")
+        submit_text = submit_script.read_text(encoding="utf-8")
+        assert_uses_submitting_python(submit_script)
         assert "#PBS -N sterimol_chain_2_4" in submit_text
         assert "conda activate" not in submit_text
         # submitting calculates nothing
@@ -422,7 +425,9 @@ class TestSterimolSubmission:
         assert node_result.exit_code == 0, node_result.output
 
         report = json.loads(
-            (tmp_path / "chain_2_4_i1_sterimol.json").read_text()
+            (tmp_path / "chain_2_4_i1_sterimol.json").read_text(
+                encoding="utf-8"
+            )
         )
         assert report["index"] == "1"
         assert report["substituent_atoms"] == [4, 5, 6, 7, 15, 16, 17]

@@ -18,6 +18,7 @@ from shutil import SameFileError, copy
 from chemsmart.io.converter import FileConverter
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import NCIPLOTExecutable
+from chemsmart.utils.utils import quote_path
 
 logger = logging.getLogger(__name__)
 
@@ -328,7 +329,9 @@ class NCIPLOTJobRunner(JobRunner):
         """
         exe = self._get_executable()
         # Direct output to stdout without explicit output redirection
-        command = f"{exe} {self.job_inputfile}"
+        # Quoted, so paths with spaces or Windows backslashes survive
+        # shlex.split in _create_process.
+        command = f"{quote_path(exe)} {quote_path(self.job_inputfile)}"
         logger.debug(f"Generated command: {command}")
         return command
 
@@ -345,8 +348,8 @@ class NCIPLOTJobRunner(JobRunner):
             subprocess.Popen: Process object for the running command
         """
         with (
-            open(self.job_outputfile, "w") as out,
-            open(self.job_errfile, "w") as err,
+            open(self.job_outputfile, "w", encoding="utf-8") as out,
+            open(self.job_errfile, "w", encoding="utf-8") as err,
         ):
             logger.info(
                 f"Command executed: {command}\n"
@@ -384,7 +387,7 @@ class NCIPLOTJobRunner(JobRunner):
         if self.scratch:
             # If job was run in scratch, copy
             # files to job folder except temp files
-            for file in glob(f"{self.running_directory}/*"):
+            for file in glob(os.path.join(self.running_directory, "*")):
                 if not file.endswith(".tmp"):
                     logger.info(
                         f"Copying file {file} from {self.running_directory} "
@@ -541,7 +544,7 @@ class FakeNCIPLOT:
         Returns:
             int: Return code (always 0 for success)
         """
-        with open(self.output_filepath, "w") as g:
+        with open(self.output_filepath, "w", encoding="utf-8") as g:
             # Write standard NCIPLOT header
             g.write("""# ----------------- NCIPLOT ------------------------
  # --- PLOTTING NON COVALENT INTERACTION REGIONS ----
@@ -578,7 +581,7 @@ class FakeNCIPLOT:
       INPUT INFORMATION:
 -----------------------------------------------------""")
             # Include input file content in output
-            for line in open(self.input_filepath, "r"):
+            for line in open(self.input_filepath, "r", encoding="utf-8"):
                 g.write(line)
             g.write("\n")
             # Write completion timestamp

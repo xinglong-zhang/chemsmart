@@ -120,9 +120,17 @@ What ``make configure`` does on Anaconda / Miniconda PowerShell:
    -  Gaussian g16
    -  ORCA
    -  NCIPLOT
+   -  CCDC installation folder (e.g. ``%USERPROFILE%\CCDC``, containing ``ccdc-software`` and ``ccdc-data``)
 
-   Press **Enter** to skip any prompt you don't need. The entered paths are written to ``~\.chemsmart\server\*.yaml``.
-   These prompts use Python's ``click.prompt()`` and work correctly on all platforms.
+   Press **Enter** to skip any prompt you don't need. The software paths are written to ``~\.chemsmart\server\*.yaml``;
+   the CCDC folder replaces the ``/path/to/CCDC`` placeholder in ``~\.chemsmart\usersettings.yaml``, as ``chemsmart
+   config ccdc --folder <CCDC_FOLDER>`` does. A CCDC folder that does not exist or has no ``ccdc-software`` is reported
+   and skipped. These prompts use Python's ``click.prompt()`` and work correctly on all platforms.
+
+   Type Windows folders as you normally would, e.g. ``C:\Program Files\g16`` or ``C:/Program Files/g16``; spaces and
+   backslashes are kept. Even so, folders without spaces are strongly recommended (e.g. ``C:\programs\g16`` rather than
+   ``C:\Program Files\g16``). The SCRATCH folder in particular must not contain spaces, because it is also written into
+   ``export SCRATCH=...`` shell lines. See :ref:`config-paths` for editing paths in the YAML files by hand.
 
 #. **Configures the conda path** — auto-detects your conda installation via ``conda`` in PATH and updates the
    ``~/.chemsmart/server/*.yaml`` files with the correct conda path for your remote HPC cluster. If conda is not found
@@ -158,7 +166,7 @@ or
 
 .. note::
 
-   Each time ``make configure`` is run, the installer replaces the previous chemsmart block in the PS profile with the
+   Each time ``make configure`` is run, the installer replaces the previous CHEMSMART block in the PS profile with the
    latest settings. Re-running configure is therefore safe and idempotent.
 
 *****************

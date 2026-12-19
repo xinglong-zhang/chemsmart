@@ -13,6 +13,7 @@ from click.testing import CliRunner
 from chemsmart.analysis.thermochemistry import (
     BoltzmannAverageThermochemistry,
     Thermochemistry,
+    thermochemistry_from_file,
 )
 from chemsmart.cli.thermochemistry.thermochemistry import (
     resolve_entropy_cutoff,
@@ -21,6 +22,7 @@ from chemsmart.cli.thermochemistry.thermochemistry import (
 from chemsmart.io.gaussian.output import Gaussian16Output
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.io.orca.output import ORCAOutput
+from chemsmart.io.pyscf.output import PySCFOutput
 from chemsmart.io.xtb.output import XTBOutput
 from chemsmart.jobs.gaussian import GaussianOptJob
 from chemsmart.jobs.thermochemistry.boltzmann import (
@@ -48,6 +50,50 @@ from tests.helpers import (
 
 
 class TestThermochemistry:
+    @pytest.mark.parametrize(
+        "root,excitation_hartree", [(1, 0.1), (2, 0.15), (3, 0.2)]
+    )
+    def test_td_thermochemistry_uses_target_state_energy(
+        self,
+        gaussian_co2_opt_outfile,
+        write_tmp_file,
+        root,
+        excitation_hartree,
+    ):
+        """Keep the frequency corrections while shifting E and G to TD."""
+        lines = []
+        with open(gaussian_co2_opt_outfile, encoding="utf-8") as source:
+            for line in source:
+                if line.lstrip().startswith("#"):
+                    line = f"{line.rstrip()} TD=(NStates=3,Root={root})\n"
+                lines.append(line)
+                if "SCF Done:" in line:
+                    scf_energy = float(line.split("=")[1].split()[0])
+                    lines.append(
+                        " Total Energy, E(TD-HF/TD-DFT) = "
+                        f"{scf_energy + excitation_hartree:.9f}\n"
+                    )
+        td_file = write_tmp_file("co2_td.log", "".join(lines))
+        options = dict(
+            temperature=298.15, s_freq_cutoff=100, h_freq_cutoff=100
+        )
+        ground = thermochemistry_from_file(gaussian_co2_opt_outfile, **options)
+        excited = thermochemistry_from_file(td_file, **options)
+
+        shift = excitation_hartree * hartree_to_joules * units._Nav
+        assert ground.file_object.td_root is None
+        assert excited.file_object.td_root == root
+        assert (
+            excited.electronic_energy - ground.electronic_energy
+        ) == pytest.approx(shift)
+        assert (
+            excited.gibbs_free_energy - ground.gibbs_free_energy
+        ) == pytest.approx(shift)
+        assert (
+            excited.qrrho_gibbs_free_energy - ground.qrrho_gibbs_free_energy
+            == pytest.approx(shift)
+        )
+
     def test_thermochemistry_from_gaussian_output(
         self, gaussian_singlet_opt_outfile
     ):
@@ -3957,7 +4003,7 @@ class TestThermochemistryBatchMode:
         assert os.path.exists(output_file)
 
         # Read the file content after first write
-        with open(output_file, "r") as f:
+        with open(output_file, "r", encoding="utf-8") as f:
             content1 = f.read()
 
         # Verify that header is present in the first write
@@ -4020,7 +4066,7 @@ class TestThermochemistryBatchMode:
         )
 
         # Read the file content after second write
-        with open(output_file, "r") as f:
+        with open(output_file, "r", encoding="utf-8") as f:
             content2 = f.read()
 
         # Verify that header appears only ONCE in the entire file
@@ -4088,7 +4134,7 @@ class TestThermochemistryBatchMode:
         )
 
         # Read file after third write
-        with open(output_file, "r") as f:
+        with open(output_file, "r", encoding="utf-8") as f:
             content3 = f.read()
 
         # Now BOTH temperatures (298.15 & 398.15) should appear once
@@ -4159,7 +4205,7 @@ class TestThermochemistryBatchMode:
         )
 
         # Read file after overwrite
-        with open(output_file, "r") as f:
+        with open(output_file, "r", encoding="utf-8") as f:
             content4 = f.read()
 
         # After overwrite: ONLY the 198.15 K header should exist
@@ -4695,6 +4741,34 @@ class TestThermochemistryCLI:
         assert result.exit_code == 0, result.output
         assert settings is not None
 
+    def test_pyscf_result_gives_the_free_energy_its_reader_reports(
+        self, pyscf_benzene_outfolder, tmp_path, monkeypatch
+    ):
+        """End to end on a real PySCF opt+freq result.
+
+        The reader evaluates thermochemistry with most-abundant isotope
+        masses, so the CLI must agree with it under ``--no-weighted``.
+        """
+        monkeypatch.chdir(tmp_path)
+        logfile = os.path.join(
+            pyscf_benzene_outfolder, "benzene_gas_phase.out"
+        )
+        outputfile = tmp_path / "thermo.dat"
+        result = CliRunner().invoke(
+            thermochemistry,
+            ["-f", logfile, "-T", "298.15", "--no-weighted"]
+            + ["-o", str(outputfile)],
+            obj={},
+            catch_exceptions=False,
+        )
+
+        assert result.exit_code == 0, result.output
+        row = outputfile.read_text(encoding="utf-8").splitlines()[-1].split()
+        assert row[0] == "benzene_gas_phase"
+        assert float(row[-1]) == pytest.approx(
+            PySCFOutput(logfile).gibbs_free_energy, abs=1e-6
+        )
+
 
 class TestThermochemistryCLIFolderOptions:
     """Folder options are wired correctly into the ``thermochemistry`` CLI."""
@@ -5026,7 +5100,7 @@ class TestLogResultsToFileHeaderAndRowBranches:
         outputfile = os.path.join(str(tmp_path), "both.dat")
         thermochem.log_results_to_file(*result, outputfile=outputfile)
 
-        with open(outputfile) as f:
+        with open(outputfile, encoding="utf-8") as f:
             content = f.read()
 
         assert "Concentration: 1.0 mol/L" in content
@@ -5053,7 +5127,7 @@ class TestLogResultsToFileHeaderAndRowBranches:
         outputfile = os.path.join(str(tmp_path), "s_only.dat")
         thermochem.log_results_to_file(*result, outputfile=outputfile)
 
-        with open(outputfile) as f:
+        with open(outputfile, encoding="utf-8") as f:
             content = f.read()
 
         assert "Entropy Frequency Cut-off:" in content
@@ -5074,7 +5148,7 @@ class TestLogResultsToFileHeaderAndRowBranches:
         outputfile = os.path.join(str(tmp_path), "h_only.dat")
         thermochem.log_results_to_file(*result, outputfile=outputfile)
 
-        with open(outputfile) as f:
+        with open(outputfile, encoding="utf-8") as f:
             content = f.read()
 
         assert "Enthalpy Frequency Cut-off:" in content
@@ -5105,7 +5179,7 @@ class TestLogResultsToFileHeaderAndRowBranches:
             None,
             outputfile=outputfile,
         )
-        with open(outputfile) as f:
+        with open(outputfile, encoding="utf-8") as f:
             content = f.read()
         assert "NO FREQ INFO" in content
         assert "no_freq_structure" in content
@@ -5610,7 +5684,7 @@ class TestThermochemistryJobComputeAndShow:
             -99.92,
         )
         with patch(
-            "chemsmart.jobs.thermochemistry.job.Thermochemistry",
+            "chemsmart.jobs.thermochemistry.job.thermochemistry_from_file",
             return_value=mock_thermo,
         ) as mock_cls:
             job.compute_thermochemistry()
@@ -5638,7 +5712,7 @@ class TestThermochemistryJobComputeAndShow:
             -99.92,
         )
         with patch(
-            "chemsmart.jobs.thermochemistry.job.Thermochemistry",
+            "chemsmart.jobs.thermochemistry.job.thermochemistry_from_file",
             return_value=mock_thermo,
         ):
             job.compute_thermochemistry()
@@ -5652,7 +5726,7 @@ class TestThermochemistryJobComputeAndShow:
         job.settings.outputfile = str(tmp_path / "out.dat")
 
         with patch(
-            "chemsmart.jobs.thermochemistry.job.Thermochemistry",
+            "chemsmart.jobs.thermochemistry.job.thermochemistry_from_file",
             side_effect=RuntimeError("parse failed"),
         ):
             with pytest.raises(RuntimeError, match="parse failed"):
@@ -5836,7 +5910,7 @@ class TestThermochemistryJobRunnerCreateProcess:
 
         assert exit_code == 1
         assert os.path.exists(runner.job_errfile)
-        with open(runner.job_errfile) as f:
+        with open(runner.job_errfile, encoding="utf-8") as f:
             assert "boom" in f.read()
 
 
@@ -6232,3 +6306,39 @@ class TestThermochemistryResultCallback:
             )
         assert result.exit_code == 0, result.output
         assert mock_show.call_count == 2
+
+
+class TestMECPMergeCoverage:
+    def test_factory_preserves_gaussian_analysis(
+        self, gaussian_singlet_opt_outfile
+    ):
+        analysis = thermochemistry_from_file(
+            gaussian_singlet_opt_outfile, temperature=298.15
+        )
+        original = Thermochemistry(
+            gaussian_singlet_opt_outfile, temperature=298.15
+        )
+        assert type(analysis) is Thermochemistry
+        assert (
+            analysis.vibrational_frequencies
+            == original.vibrational_frequencies
+        )
+
+    def test_mecp_projected_frequency_file_is_accepted(
+        self,
+        tmp_path,
+        run_thermochemistry_and_capture_settings,
+    ):
+        frequency_file = tmp_path / "crossing_mecp_freq.log"
+        frequency_file.write_text(
+            "CHEMSMART MECP projected frequency analysis\n",
+            encoding="utf-8",
+        )
+
+        result, settings = run_thermochemistry_and_capture_settings(
+            filename=str(frequency_file),
+            detected_program=None,
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings is not None

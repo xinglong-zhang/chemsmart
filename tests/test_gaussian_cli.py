@@ -20,6 +20,7 @@ can be inspected without running an actual calculation.
 import inspect
 import os
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import click
@@ -27,11 +28,15 @@ import pytest
 from click.testing import CliRunner
 
 import chemsmart.cli.gaussian.traj  # noqa: F401 - ensures module is cached
+from chemsmart.cli.gaussian.fragment import fragment
 from chemsmart.cli.gaussian.gaussian import gaussian
+from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
 from tests.helpers import (
     make_cli_ctx_obj,
     run_gaussian_and_capture_settings,
     run_gaussian_qmmm_callback,
+    run_generated_script_command,
+    submit_for_test,
 )
 
 # ``chemsmart.cli.gaussian.__init__`` does ``from .traj import traj``,
@@ -79,9 +84,15 @@ class TestGaussianCLIPubChemOptCommand:
         )
         assert settings is not None, "GaussianOptJob was never instantiated"
 
+    @pytest.mark.parametrize(
+        "label_options, expected",
+        [([], "output_opt"), (["-a", "tag"], "output_tag")],
+    )
     def test_pubchem_default_label_uses_output_prefix(
         self,
         gaussian_jobrunner_no_scratch,
+        label_options,
+        expected,
     ):
         pubchem_molecule = MagicMock(name="pubchem_molecule")
         mock = MagicMock(name="mock")
@@ -96,6 +107,7 @@ class TestGaussianCLIPubChemOptCommand:
                     "gas_solv",
                     "--pubchem",
                     "222",
+                    *label_options,
                     "-c",
                     "0",
                     "-m",
@@ -107,7 +119,7 @@ class TestGaussianCLIPubChemOptCommand:
             )
 
         assert result.exit_code == 0, result.output
-        assert mock.call_args.kwargs["label"] == "output_opt"
+        assert mock.call_args.kwargs["label"] == expected
 
     def test_database_sid_preserved_in_default_label(
         self,
@@ -148,6 +160,83 @@ class TestGaussianCLIPubChemOptCommand:
         assert (
             mock.call_args.kwargs["label"] == f"{base}_SID-{structure_id}_opt"
         )
+
+
+class TestGaussianCLICcdcOptCommand:
+    """CLI tests for the ``-CC/--ccdc`` deposition-number input path."""
+
+    def test_ccdc_only_opt_passes_molecule_to_job(
+        self,
+        gaussian_jobrunner_no_scratch,
+    ):
+        """``--ccdc <deposition> opt`` loads a structure for the job."""
+        ccdc_molecule = MagicMock(name="ccdc_molecule")
+
+        with patch(
+            "chemsmart.io.molecules.structure.Molecule.from_ccdc",
+            return_value=[ccdc_molecule],
+        ) as mock_from_ccdc:
+            result, settings = run_gaussian_and_capture_settings(
+                "chemsmart.jobs.gaussian.opt.GaussianOptJob",
+                [
+                    "-p",
+                    "gas_solv",
+                    "-CC",
+                    "725244",
+                    "-l",
+                    "benzene",
+                    "-c",
+                    "0",
+                    "-m",
+                    "1",
+                    "opt",
+                ],
+                make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+            )
+
+        assert result.exit_code == 0, result.output
+        mock_from_ccdc.assert_called_once_with(
+            deposition_number="725244", return_list=True
+        )
+        assert settings is not None, "GaussianOptJob was never instantiated"
+
+    @pytest.mark.parametrize(
+        "label_options, expected",
+        [([], "ccdc_725244_opt"), (["-a", "tag"], "ccdc_725244_tag")],
+    )
+    def test_ccdc_default_label_uses_ccdc_prefix(
+        self,
+        gaussian_jobrunner_no_scratch,
+        label_options,
+        expected,
+    ):
+        """A CCDC job without ``-l`` gets a ``ccdc_`` label base."""
+        ccdc_molecule = MagicMock(name="ccdc_molecule")
+        mock = MagicMock(name="mock")
+        with patch(
+            "chemsmart.io.molecules.structure.Molecule.from_ccdc",
+            return_value=[ccdc_molecule],
+        ):
+            result, _ = run_gaussian_and_capture_settings(
+                "chemsmart.jobs.gaussian.opt.GaussianOptJob",
+                [
+                    "-p",
+                    "gas_solv",
+                    "-CC",
+                    "725244",
+                    *label_options,
+                    "-c",
+                    "0",
+                    "-m",
+                    "1",
+                    "opt",
+                ],
+                make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+                job_cls=mock,
+            )
+
+        assert result.exit_code == 0, result.output
+        assert mock.call_args.kwargs["label"] == expected
 
 
 class TestGaussianCLIOptCommand:
@@ -1044,6 +1133,7 @@ class TestGaussianCLIGroupValidation:
             dieze_tag=None,
             forces=False,
             pubchem=None,
+            ccdc=None,
             remove_solvent=False,
             solvent_model=None,
             solvent_id=None,
@@ -2437,13 +2527,13 @@ class TestGaussianQMMMCLI:
         gaussian_jobrunner_no_scratch,
     ):
         mm_info = os.path.join(tmpdir, "mm_atoms.dat")
-        with open(mm_info, "w") as handle:
+        with open(mm_info, "w", encoding="utf-8") as handle:
             handle.write("1 C 0.0\n")
             handle.write("2 H 0.0\n")
             handle.write("3 H 0.0\n")
             handle.write("4 H 0.0\n")
         params = os.path.join(tmpdir, "mm_params.dat")
-        with open(params, "w") as handle:
+        with open(params, "w", encoding="utf-8") as handle:
             handle.write("NonBon 3 1 0 0 0.0 0.0 0.5 0.0 0.0 0.0\n")
 
         mock_job = MagicMock(name="mock_job")
@@ -2953,6 +3043,7 @@ def _invoke_gaussian_group_forcing_qmmm_subcommand(single_molecule_xyz_file):
         dieze_tag=None,
         forces=False,
         pubchem=None,
+        ccdc=None,
         remove_solvent=False,
         solvent_model=None,
         solvent_id=None,
@@ -3092,3 +3183,1152 @@ class TestQmmmMoleculeConversionBlockInGaussianGroup:
         # still the exploding one, since the outer except left it as-is.
         assert len(ctx.obj["molecules"]) == 1
         assert ctx.obj["molecules"][0] is real_molecule
+
+
+@pytest.mark.parametrize(
+    "jobtype,options",
+    [
+        ("opt", []),
+        ("ts", []),
+        ("sp", []),
+        ("modred", ["-c", "[[1,2]]"]),
+        ("scan", ["-c", "[[1,2]]", "-s", "0.1", "-n", "3"]),
+        ("irc", ["--direction", "reverse", "--stepsize", "8"]),
+    ],
+)
+def test_fragment_reads_input_with_default_stability(
+    fragment_cli_obj, jobtype, options
+):
+    result = CliRunner().invoke(
+        fragment,
+        ["-j", jobtype, *options],
+        obj=fragment_cli_obj,
+        standalone_mode=False,
+    )
+    assert result.exit_code == 0, result.exception
+    assert isinstance(result.return_value, GaussianFragmentJob)
+    assert result.return_value.settings.stable == "opt"
+    assert result.return_value.settings.fragment_multiplicities == [2, -2]
+    assert result.return_value.settings.jobtype == jobtype
+    if jobtype in {"scan", "modred"}:
+        assert result.return_value.settings.modred is not None
+    if jobtype == "irc":
+        jobs = result.return_value._get_irc_jobs()
+        assert len(jobs) == 1
+        assert jobs[0].settings.jobtype == "ircr"
+        assert jobs[0].settings.stepsize == 8
+
+
+def test_fragment_irc_preserves_project_settings_unless_overridden(
+    fragment_cli_obj, mocker
+):
+    project = fragment_cli_obj["project_settings"]
+    irc_settings = project.irc_settings()
+    irc_settings.direction = "forward"
+    irc_settings.predictor = "HPC"
+    irc_settings.recorrect = "Always"
+    irc_settings.stepsize = 12
+    irc_settings.maxpoints = 25
+    irc_settings.flat_irc = True
+    mocker.patch.object(project, "irc_settings", return_value=irc_settings)
+
+    result = CliRunner().invoke(
+        fragment,
+        ["-j", "irc", "--stepsize", "8"],
+        obj={**fragment_cli_obj, "label": "hydrogen"},
+        standalone_mode=False,
+    )
+    assert result.exit_code == 0, result.exception
+    job = result.return_value
+    assert job.label == "hydrogen_ircf_flat_fragment"
+    (child,) = job._get_irc_jobs()
+    assert child.label == job.label
+    assert child.settings.predictor == "HPC"
+    assert child.settings.recorrect == "Always"
+    assert child.settings.maxpoints == 25
+    assert child.settings.stepsize == 8
+    assert irc_settings.stepsize == 12
+
+
+@pytest.mark.parametrize(
+    "option,value,exit_code,message",
+    [
+        ("-fi", "[[1],[1,2]]", 2, "Atom 1 is listed more than once."),
+        ("-fi", "[[1,1],[2]]", 2, "Atom 1 is listed more than once."),
+        ("-fi", "[[1],[3]]", 2, "'3' is out of bounds"),
+        ("-fi", "[[0],[2]]", 2, "'0' is out of bounds"),
+        ("-fi", "[[-1],[2]]", 2, "'-1' is out of bounds"),
+        ("-fi", "[[1],[2-999999999]]", 2, "'2-999999999' is out of bounds"),
+        ("-fi", "[[1]]", 2, "Missing atom indices 2"),
+        ("-fi", "[[1],[]]", 2, "Fragment 2 has invalid atom indices"),
+        ("-fi", "[[1],[3-2]]", 2, "The range start 3 exceeds its end 2"),
+        ("-fi", "[[1],[2]", 2, "Expected atom groups"),
+        ("-fi", "1,2,2", 1, "Got 3 IDs for a structure with 2 atoms"),
+        ("-fi", "[[1-2]]", 1, "Provide at least two fragments"),
+        ("-fc", "[0]", 1, "Expected 2 fragment charges, got 1"),
+        ("-fc", "[0,0,0]", 1, "Expected 2 fragment charges, got 3"),
+        ("-fc", "[1,0]", 1, "Fragment charges sum to 1"),
+        ("-fc", "[0,1.5]", 2, "Value 2 ('1.5') must be an integer"),
+        ("-fc", "[]", 2, "Expected at least one integer"),
+        ("-fc", "[0,x]", 2, "Expected a list of integers"),
+        ("-fc", "0", 1, "Expected 2 fragment charges, got 1"),
+        ("-fm", "[2]", 1, "Expected 2 fragment multiplicities, got 1"),
+        ("-fm", "[2,-2,2]", 1, "Expected 2 fragment multiplicities, got 3"),
+        ("-fm", "[2,0]", 1, "Fragment 2 has multiplicity 0"),
+        ("-fm", "[2,-1]", 1, "Fragment 2 has incompatible charge"),
+        (
+            "-fm",
+            "[2,2]",
+            1,
+            "Signed fragment spins imply total multiplicity 3",
+        ),
+    ],
+)
+def test_fragment_reports_invalid_fragment_options(
+    fragment_cli_obj, option, value, exit_code, message
+):
+    result = CliRunner().invoke(
+        fragment, ["-j", "sp", option, value], obj=fragment_cli_obj
+    )
+    assert result.exit_code == exit_code
+    assert message in result.output
+
+
+@pytest.mark.parametrize(
+    "options,message",
+    [
+        ([], "Provide -j/--jobtype"),
+        (["-j", "neb"], "Unsupported job type: neb"),
+        (["-j", "modred"], "Coordinates must be provided for modred job"),
+    ],
+)
+def test_fragment_reports_invalid_jobtype_options(
+    fragment_cli_obj, options, message
+):
+    result = CliRunner().invoke(fragment, options, obj=fragment_cli_obj)
+    assert result.exit_code == 2
+    assert message in result.output
+
+
+def test_fragment_reports_jobtype_missing_from_project(
+    fragment_cli_obj, mocker
+):
+    """A project YAML without a ``td`` section has no td settings."""
+    project = fragment_cli_obj["project_settings"]
+    # Only the YAML project settings class defines td_settings.
+    mocker.patch.object(project, "td_settings", return_value=None, create=True)
+    result = CliRunner().invoke(fragment, ["-j", "td"], obj=fragment_cli_obj)
+    assert result.exit_code == 2
+    assert "project has no settings for 'td'" in result.output
+
+
+def test_fragment_reports_empty_structure_selection(fragment_cli_obj):
+    """An index such as ``-i 3:2`` selects no structures."""
+    obj = {**fragment_cli_obj, "molecules": [], "molecule_indices": []}
+    result = CliRunner().invoke(fragment, ["-j", "sp"], obj=obj)
+    assert result.exit_code == 2
+    assert "Select at least one structure" in result.output
+
+
+def test_fragment_reports_invalid_input_charge_line(
+    fragment_cli_obj, fragment_input
+):
+    text = fragment_input.read_text(encoding="utf-8")
+    fragment_input.write_text(
+        text.replace("0 1 0 2 0 -2", "0 1 0 2"), encoding="utf-8"
+    )
+    result = CliRunner().invoke(fragment, ["-j", "sp"], obj=fragment_cli_obj)
+    assert result.exit_code == 1
+    assert "Incomplete fragment charge/multiplicity line" in result.output
+
+
+def test_fragment_options_replace_input_fragments(fragment_cli_obj):
+    """With all three options given, nothing is read from the input file."""
+    result = CliRunner().invoke(
+        fragment,
+        ["-j", "sp", "-fi", "[[2],[1]]", "-fc", "[1,-1]", "-fm", "[1,1]"],
+        obj=fragment_cli_obj,
+        standalone_mode=False,
+    )
+    assert result.exit_code == 0, result.exception
+    settings = result.return_value.settings
+    assert settings.fragment_ids == [2, 1]
+    assert settings.fragment_charges == [1, -1]
+    assert settings.fragment_multiplicities == [1, 1]
+
+
+def test_fragment_requires_options_for_unlabelled_input(
+    fragment_cli_obj, fragment_input
+):
+    """An ordinary .com file supplies no fragment charges or IDs."""
+    text = fragment_input.read_text(encoding="utf-8").replace(
+        "0 1 0 2 0 -2", "0 1"
+    )
+    for label in ("(Fragment=1)", "(Fragment=2)"):
+        text = text.replace(label, "")
+    fragment_input.write_text(text, encoding="utf-8")
+    result = CliRunner().invoke(fragment, ["-j", "sp"], obj=fragment_cli_obj)
+    assert result.exit_code == 1
+    assert "Got 0 IDs for a structure with 2 atoms" in result.output
+
+
+@pytest.mark.usefixtures("chemsmart_templates_config")
+def test_fragment_submission_reports_invalid_structure_index(
+    tmp_path,
+    monkeypatch,
+    server_yaml_file,
+    gaussian_yaml_settings_gas_solv_project_name,
+):
+    monkeypatch.chdir(tmp_path)
+    xyz = tmp_path / "fragments.xyz"
+    xyz.write_text(
+        "2\nFrame 1\nH 0 0 0\nH 0 0 2\n"
+        "3\nFrame 2\nH 0 0 0\nH 0 0 2\nH 0 0 4\n",
+        encoding="utf-8",
+    )
+    result = submit_for_test(
+        server_yaml_file,
+        "gaussian",
+        "-p",
+        gaussian_yaml_settings_gas_solv_project_name,
+        "-f",
+        xyz,
+        "-i",
+        "1,2",
+        "-c",
+        "0",
+        "-m",
+        "1",
+        "fragment",
+        "-j",
+        "sp",
+        "-fi",
+        "[[1],[2]]",
+        "-fc",
+        "[0,0]",
+        "-fm",
+        "[2,-2]",
+    )
+    assert result.exit_code == 2
+    assert "Invalid value for --fragment-ids" in result.output
+    assert "Structure 2. Missing atom indices 3" in result.output
+    assert not list(tmp_path.glob("chemsmart_run_*.py"))
+
+
+@pytest.mark.usefixtures("chemsmart_templates_config")
+def test_fragment_submission_reuses_linked_modred_input(
+    fragment_input,
+    tmp_path,
+    monkeypatch,
+    server_yaml_file,
+    gaussian_yaml_settings_gas_solv_project_name,
+    mocker,
+):
+    monkeypatch.chdir(tmp_path)
+    fragment_input.write_text(
+        fragment_input.read_text(encoding="utf-8")
+        + "--Link1--\n%chk=fragments.chk\n"
+        "# stable=opt umn15/def2svp geom=check guess=read\n\n"
+        "Stability check\n\n0 1\n\n"
+        "--Link1--\n%chk=fragments.chk\n"
+        "# opt=modredundant umn15/def2svp geom=check guess=read\n\n"
+        "Constrained optimization\n\n0 1\n\nB 1 2 F\n\n",
+        encoding="utf-8",
+    )
+    result = submit_for_test(
+        server_yaml_file,
+        "gaussian",
+        "-p",
+        gaussian_yaml_settings_gas_solv_project_name,
+        "-f",
+        fragment_input,
+        "fragment",
+        "-j",
+        "modred",
+        "-c",
+        "[[2,1]]",
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    (script,) = tmp_path.glob("chemsmart_run_*.py")
+    run_job = mocker.patch.object(GaussianFragmentJob, "run", autospec=True)
+    node = run_generated_script_command(script)
+    assert node.exit_code == 0, (node.output, node.exception)
+    run_job.assert_called_once()
+    settings = run_job.call_args.args[0].settings
+    assert settings.charge == 0
+    assert settings.multiplicity == 1
+    assert settings.fragment_multiplicities == [2, -2]
+    assert settings.modred == [[2, 1]]
+
+
+@pytest.mark.usefixtures("chemsmart_templates_config")
+@pytest.mark.parametrize(
+    "label_options,expected_label,stable_options,expected_stable",
+    [
+        ([], "fragments_opt_fragment", [], "opt"),
+        (
+            ["-l", "custom"],
+            "custom_opt_fragment",
+            ["--stable", "(opt,xqc)"],
+            "(opt,xqc)",
+        ),
+        (
+            ["-a", "oss"],
+            "fragments_oss_opt_fragment",
+            ["-st", "noopt"],
+            "noopt",
+        ),
+    ],
+)
+def test_sub_preserves_fragment_options_and_label(
+    fragment_input,
+    tmp_path,
+    monkeypatch,
+    server_yaml_file,
+    gaussian_yaml_settings_gas_solv_project_name,
+    mocker,
+    label_options,
+    expected_label,
+    stable_options,
+    expected_stable,
+):
+    monkeypatch.chdir(tmp_path)
+    fragment_input.write_text(
+        fragment_input.read_text(encoding="utf-8").replace(
+            "H(Fragment=2) 0.0", "H(Fragment=2) -1 0.0"
+        ),
+        encoding="utf-8",
+    )
+    result = submit_for_test(
+        server_yaml_file,
+        "gaussian",
+        "-p",
+        gaussian_yaml_settings_gas_solv_project_name,
+        "-f",
+        fragment_input,
+        *label_options,
+        "fragment",
+        "-j",
+        "opt",
+        *stable_options,
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    scripts = list(tmp_path.glob("chemsmart_run_*.py"))
+    assert len(scripts) == 1
+    run_job = mocker.patch.object(GaussianFragmentJob, "run", autospec=True)
+    node = run_generated_script_command(scripts[0])
+    assert node.exit_code == 0, (node.output, node.exception)
+    run_job.assert_called_once()
+    job = run_job.call_args.args[0]
+    assert job.label == expected_label
+    assert Path(job.inputfile).name == f"{expected_label}.com"
+    assert scripts[0].stem == f"chemsmart_run_{job.execution_name}"
+    assert job.settings.stable == expected_stable
+    assert job.settings.fragment_multiplicities == [2, -2]
+    assert job.molecule.frozen_atoms == [0, -1]
+
+
+@pytest.mark.usefixtures("chemsmart_templates_config")
+def test_fragment_irc_submission_uses_distinct_directional_scripts(
+    fragment_input,
+    tmp_path,
+    monkeypatch,
+    server_yaml_file,
+    gaussian_yaml_settings_defaults,
+    gaussian_yaml_settings_gas_solv,
+    mocker,
+):
+    monkeypatch.chdir(tmp_path)
+    defaults = Path(gaussian_yaml_settings_defaults).read_text(
+        encoding="utf-8"
+    )
+    (tmp_path / "defaults.yaml").write_text(
+        defaults + "\nstepsize: 12\nflat_irc: true\n", encoding="utf-8"
+    )
+    (tmp_path / "project.yaml").write_text(
+        Path(gaussian_yaml_settings_gas_solv).read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    for direction, options in (
+        ("forward", ["--stepsize", "20", "--no-flat-irc"]),
+        ("reverse", []),
+    ):
+        result = submit_for_test(
+            server_yaml_file,
+            "gaussian",
+            "-p",
+            str(tmp_path / "project"),
+            "-f",
+            fragment_input,
+            "fragment",
+            "-j",
+            "irc",
+            "--direction",
+            direction,
+            *options,
+        )
+        assert result.exit_code == 0, (result.output, result.exception)
+
+    scripts = sorted(tmp_path.glob("chemsmart_run_*.py"))
+    assert len(scripts) == 2
+    run_job = mocker.patch.object(GaussianFragmentJob, "run", autospec=True)
+    for script, (jobtype, stepsize, flat_irc) in zip(
+        scripts, [("ircf", 20, False), ("ircr", 12, True)]
+    ):
+        run_job.reset_mock()
+        node = run_generated_script_command(script)
+        assert node.exit_code == 0, (node.output, node.exception)
+        run_job.assert_called_once()
+        job = run_job.call_args.args[0]
+        suffix = "_flat" if flat_irc else ""
+        assert job.label == f"fragments_{jobtype}{suffix}_fragment"
+        assert script.stem == f"chemsmart_run_{job.execution_name}"
+        (child,) = job._get_irc_jobs()
+        assert child.settings.jobtype == jobtype
+        assert child.settings.stepsize == stepsize
+        assert child.settings.flat_irc is flat_irc
+        assert child.label == job.label
+
+
+@pytest.mark.usefixtures("chemsmart_templates_config")
+@pytest.mark.parametrize(
+    "fragment_options",
+    [
+        ("-fi", "[[1,4-10],[2,3]]", "-fc", "[-1,1]", "-fm", "[2,-2]"),
+        (
+            "--fragment-ids",
+            "1,2,2,1,1,1,1,1,1,1",
+            "--fragment-charges",
+            "-1,1",
+            "--fragment-multiplicities",
+            "2,-2",
+        ),
+    ],
+    ids=["grouped-indices", "legacy-per-atom-ids"],
+)
+def test_fragment_submission_replays_one_structure_per_script(
+    tmp_path,
+    monkeypatch,
+    server_yaml_file,
+    gaussian_yaml_settings_gas_solv_project_name,
+    mocker,
+    fragment_options,
+):
+    monkeypatch.chdir(tmp_path)
+    xyz = tmp_path / "fragments.xyz"
+    xyz.write_text(
+        "".join(
+            f"10\nFrame {frame}\n"
+            + "".join(f"H 0 0 {atom * separation}\n" for atom in range(10))
+            for frame, separation in enumerate((2, 3), start=1)
+        ),
+        encoding="utf-8",
+    )
+    result = submit_for_test(
+        server_yaml_file,
+        "gaussian",
+        "-p",
+        gaussian_yaml_settings_gas_solv_project_name,
+        "-f",
+        xyz,
+        "--structure-index",
+        "1,2",
+        "-c",
+        "0",
+        "-m",
+        "1",
+        "fragment",
+        "-j",
+        "opt",
+        *fragment_options,
+    )
+    assert result.exit_code == 0, result.exception
+    scripts = sorted(tmp_path.glob("chemsmart_run_*.py"))
+    assert len(scripts) == 2
+    run_job = mocker.patch.object(GaussianFragmentJob, "run", autospec=True)
+    for index, (separation, script) in enumerate(
+        zip((2, 3), scripts), start=1
+    ):
+        run_job.reset_mock()
+        node = run_generated_script_command(script)
+        assert node.exit_code == 0, node.exception
+        run_job.assert_called_once()
+        job = run_job.call_args.args[0]
+        assert job.molecule.positions[1, 2] == separation
+        assert job.settings.fragment_ids == [1, 2, 2] + [1] * 7
+        assert job.settings.fragment_charges == [-1, 1]
+        assert job.settings.fragment_multiplicities == [2, -2]
+        assert job.label == f"fragments_opt_fragment_idx{index}"
+        assert script.stem == f"chemsmart_run_{job.execution_name}"
+
+
+class TestGaussianCLIMecpCommand:
+    """CLI tests for the ``mecp`` subcommand."""
+
+    def test_mecp_defaults_state_b_to_plus_two_multiplicity(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        """Default ``multiplicity2`` is inferred as ``multiplicity1 + 2``."""
+        result, settings = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "mecp",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings.multiplicity_a == 1
+        assert settings.multiplicity_b == 3
+        assert settings.charge_a == 0
+        assert settings.charge_b == 0
+
+    def test_mecp_custom_spin_and_charge_options_are_forwarded(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        """MECP CLI options are forwarded to the GaussianMECPJob constructor."""
+        result, settings = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "1",
+                "-m",
+                "2",
+                "mecp",
+                "-m1",
+                "2",
+                "-m2",
+                "4",
+                "-c1",
+                "1",
+                "-c2",
+                "1",
+                "--max-steps",
+                "120",
+                "--step-size",
+                "0.08",
+                "--trust-radius",
+                "0.12",
+                "--energy-diff-tol",
+                "2e-4",
+                "--force-max-tol",
+                "8e-4",
+                "--force-rms-tol",
+                "6e-4",
+                "--disp-max-tol",
+                "2.0e-3",
+                "--disp-rms-tol",
+                "1.5e-3",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings.multiplicity_a == 2
+        assert settings.multiplicity_b == 4
+        assert settings.charge_a == 1
+        assert settings.charge_b == 1
+        assert settings.max_steps == 120
+        assert settings.step_size == 0.08
+        assert settings.trust_radius == 0.12
+        assert settings.energy_diff_tol == 2e-4
+        assert settings.force_max_tol == 8e-4
+        assert settings.force_rms_tol == 6e-4
+        assert settings.disp_max_tol == 2e-3
+        assert settings.disp_rms_tol == 1.5e-3
+
+    def test_mecp_adaptive_step_size_options_are_forwarded(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        """Adaptive step size CLI options are forwarded to GaussianMECPJob settings."""
+        result, settings = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "mecp",
+                "--no-adaptive-step-size",
+                "--step-size-grow",
+                "1.2",
+                "--step-size-shrink",
+                "0.6",
+                "--step-size-min",
+                "1e-3",
+                "--step-size-max",
+                "0.5",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings.adaptive_step_size is False
+        assert settings.step_size_grow == 1.2
+        assert settings.step_size_shrink == 0.6
+        assert settings.step_size_min == 1e-3
+        assert settings.step_size_max == 0.5
+
+    def test_mecp_adaptive_step_size_enabled_by_default(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        """Adaptive step size is enabled by default with Barzilai-Borwein method."""
+        result, settings = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "mecp",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings.adaptive_step_size is True
+        assert settings.step_size_method == "harvey"
+        assert settings.step_size_grow == 1.2
+        assert settings.step_size_shrink == 0.7
+        assert settings.step_size_min == 1e-4
+        assert settings.step_size_max == 1.0
+
+    def test_mecp_step_size_method_option_is_forwarded(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        """``--step-size-method`` CLI option is forwarded to GaussianMECPJob settings."""
+        result, settings = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "mecp",
+                "--step-size-method",
+                "grow_shrink",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings.step_size_method == "grow_shrink"
+
+    def test_mecp_harvey_selects_inverse_bfgs_optimizer(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        """The public ``harvey`` name selects the inverse-BFGS optimizer."""
+        result, settings = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                str(single_molecule_xyz_file),
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "mecp",
+                "--step-size-method",
+                "harvey",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings.step_size_method == "harvey"
+
+    def test_mecp_harvey_bfgs_old_name_is_rejected(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        """The removed implementation name is no longer part of the CLI."""
+        result, _ = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                str(single_molecule_xyz_file),
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "mecp",
+                "--step-size-method",
+                "harvey_bfgs",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code != 0
+        assert "Invalid value for '--step-size-method'" in result.output
+
+    def test_mecp_restart_and_frequency_options_are_forwarded(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        result, settings = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "mecp",
+                "--no-restart",
+                "--mecp-numfreq",
+                "--hess-step-size",
+                "0.002",
+                "--follow-seam-imaginary-mode",
+                "--seam-mode-displacement",
+                "0.08",
+                "--seam-mode-max-steps",
+                "5",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings.restart is False
+        assert settings.mecp_numfreq is True
+        assert settings.hess_step_size == 0.002
+        assert settings.follow_seam_imaginary_mode is True
+        assert settings.seam_mode_displacement == 0.08
+        assert settings.seam_mode_max_steps == 5
+
+
+class TestGaussianCLILinkMecpCommand:
+    """CLI tests for ``link -j mecp`` (broken-symmetry MECP via link sub-jobs)."""
+
+    def test_link_mecp_dispatches_to_gaussian_mecp_job(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        """``link -j mecp`` dispatches to ``GaussianMECPJob`` (not GaussianLinkJob)."""
+        result, settings = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "link",
+                "-j",
+                "mecp",
+                "-m1",
+                "1",
+                "-m2",
+                "3",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings.multiplicity_a == 1
+        assert settings.multiplicity_b == 3
+        assert settings.use_link is True
+
+    def test_link_mecp_defaults_multiplicity_b_to_plus_two(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        """Without ``--multiplicity2``, state 2 defaults to state 1 + 2."""
+        result, settings = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "link",
+                "-j",
+                "mecp",
+                "--multiplicity1",
+                "1",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings.multiplicity_a == 1
+        assert settings.multiplicity_b == 3
+
+    def test_link_mecp_stable_and_guess_are_forwarded(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        """``--stable`` and ``--guess`` are forwarded to the MECP link settings."""
+        result, settings = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "link",
+                "-j",
+                "mecp",
+                "--multiplicity1",
+                "1",
+                "--stable",
+                "qrhf",
+                "--guess",
+                "read",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings.stable == "qrhf"
+        assert settings.guess == "read"
+
+    def test_link_mecp_functional_prefixed_with_u(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+        run_gaussian_and_capture_settings,
+    ):
+        """Functional is prefixed with 'u' for unrestricted broken-symmetry DFT."""
+        result, settings = run_gaussian_and_capture_settings(
+            "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "link",
+                "-j",
+                "mecp",
+                "--multiplicity1",
+                "1",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert settings.functional.lower().startswith("u")
+
+
+class TestGaussianLinkMecpLabels:
+    def test_default_label_has_one_link_suffix(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+    ):
+        from click.testing import CliRunner
+
+        from chemsmart.cli.gaussian.gaussian import gaussian
+
+        args = [
+            "-p",
+            "gas_solv",
+            "-f",
+            single_molecule_xyz_file,
+            "-c",
+            "0",
+            "-m",
+            "1",
+            "link",
+            "-j",
+            "mecp",
+        ]
+        with patch("chemsmart.jobs.gaussian.mecp.GaussianMECPJob") as job:
+            result = CliRunner().invoke(
+                gaussian,
+                args,
+                obj=make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+                catch_exceptions=False,
+            )
+        assert result.exit_code == 0, result.output
+        base = os.path.splitext(os.path.basename(single_molecule_xyz_file))[0]
+        assert job.call_args.kwargs["label"] == f"{base}_harvey_mecp_link"
+
+    def test_explicit_label_link_is_preserved(
+        self,
+        single_molecule_xyz_file,
+        gaussian_jobrunner_no_scratch,
+        make_cli_ctx_obj,
+    ):
+        from click.testing import CliRunner
+
+        from chemsmart.cli.gaussian.gaussian import gaussian
+
+        args = [
+            "-p",
+            "gas_solv",
+            "-f",
+            single_molecule_xyz_file,
+            "-c",
+            "0",
+            "-m",
+            "1",
+            "-l",
+            "custom_link",
+            "link",
+            "-j",
+            "mecp",
+        ]
+        with patch("chemsmart.jobs.gaussian.mecp.GaussianMECPJob") as job:
+            result = CliRunner().invoke(
+                gaussian,
+                args,
+                obj=make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+                catch_exceptions=False,
+            )
+        assert result.exit_code == 0, result.output
+        assert job.call_args.kwargs["label"] == "custom_link_harvey_mecp_link"
+
+
+@pytest.mark.parametrize(
+    "jobtype, extra, suffix",
+    [
+        ("opt", [], "opt_link"),
+        ("sp", [], "sp_link"),
+        ("irc", [], "irc_link"),
+        ("irc", ["--direction", "forward"], "ircf_link"),
+        ("irc", ["--direction", "reverse", "--flat-irc"], "ircr_flat_link"),
+    ],
+)
+def test_regular_link_default_labels(
+    single_molecule_xyz_file,
+    gaussian_jobrunner_no_scratch,
+    make_cli_ctx_obj,
+    jobtype,
+    extra,
+    suffix,
+):
+    from click.testing import CliRunner
+
+    from chemsmart.cli.gaussian.gaussian import gaussian
+
+    args = [
+        "-p",
+        "gas_solv",
+        "-f",
+        single_molecule_xyz_file,
+        "-c",
+        "0",
+        "-m",
+        "1",
+        "link",
+        "-j",
+        jobtype,
+    ] + extra
+    with patch("chemsmart.jobs.gaussian.link.GaussianLinkJob") as job:
+        result = CliRunner().invoke(
+            gaussian,
+            args,
+            obj=make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+            catch_exceptions=False,
+        )
+    assert result.exit_code == 0, result.output
+    base = os.path.splitext(os.path.basename(single_molecule_xyz_file))[0]
+    assert job.call_args.kwargs["label"] == f"{base}_{suffix}"
+
+
+def test_regular_link_preserves_explicit_label(
+    single_molecule_xyz_file,
+    gaussian_jobrunner_no_scratch,
+    make_cli_ctx_obj,
+):
+    from click.testing import CliRunner
+
+    from chemsmart.cli.gaussian.gaussian import gaussian
+
+    args = [
+        "-p",
+        "gas_solv",
+        "-f",
+        single_molecule_xyz_file,
+        "-c",
+        "0",
+        "-m",
+        "1",
+        "-l",
+        "custom_link",
+        "link",
+        "-j",
+        "opt",
+    ]
+    with patch("chemsmart.jobs.gaussian.link.GaussianLinkJob") as job:
+        result = CliRunner().invoke(
+            gaussian,
+            args,
+            obj=make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+            catch_exceptions=False,
+        )
+    assert result.exit_code == 0, result.output
+    assert job.call_args.kwargs["label"] == "custom_link_opt_link"
+
+
+def test_link_mecp_explicit_optimizer_controls(
+    single_molecule_xyz_file, gaussian_jobrunner_no_scratch
+):
+    expected = {
+        "max_steps": 25,
+        "step_size": 0.07,
+        "energy_diff_tol": 2e-5,
+        "force_max_tol": 3e-4,
+        "force_rms_tol": 2e-4,
+        "disp_max_tol": 0.002,
+        "disp_rms_tol": 0.001,
+        "step_size_grow": 1.1,
+        "step_size_shrink": 0.6,
+        "step_size_min": 0.0002,
+        "step_size_max": 0.8,
+        "hess_step_size": 0.002,
+    }
+    args = [
+        "-p",
+        "gas_solv",
+        "-f",
+        single_molecule_xyz_file,
+        "-c",
+        "0",
+        "-m",
+        "1",
+        "link",
+        "-j",
+        "mecp",
+        "--charge1",
+        "1",
+        "--charge2",
+        "-1",
+        "--no-adaptive-step-size",
+        "--step-size-method",
+        "bb",
+    ]
+    for name, value in expected.items():
+        args.extend(["--" + name.replace("_", "-"), str(value)])
+    result, settings = run_gaussian_and_capture_settings(
+        "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+        args,
+        make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+    )
+    assert result.exit_code == 0, result.output
+    for name, value in expected.items():
+        assert getattr(settings, name) == pytest.approx(value)
+    assert (settings.charge_a, settings.charge_b) == (1, -1)
+    assert settings.adaptive_step_size is False
+    assert settings.step_size_method == "bb"
+
+
+def test_link_mecp_solvent_controls(
+    single_molecule_xyz_file, gaussian_jobrunner_no_scratch
+):
+    args = [
+        "-p",
+        "gas_solv",
+        "-f",
+        single_molecule_xyz_file,
+        "-c",
+        "0",
+        "-m",
+        "1",
+        "link",
+        "-j",
+        "mecp",
+        "--remove-solvent",
+        "-sm",
+        "smd",
+        "-si",
+        "water",
+        "-so",
+        "read",
+    ]
+    result, settings = run_gaussian_and_capture_settings(
+        "chemsmart.jobs.gaussian.mecp.GaussianMECPJob",
+        args,
+        make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+    )
+    assert result.exit_code == 0, result.output
+    assert settings.solvent_model == "smd"
+    assert settings.solvent_id == "water"
+    assert settings.additional_solvent_options == "read"

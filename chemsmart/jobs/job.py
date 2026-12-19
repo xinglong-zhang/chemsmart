@@ -13,6 +13,10 @@ from chemsmart.utils.mixins import RegistryMixin
 logger = logging.getLogger(__name__)
 
 
+class JobFailedError(RuntimeError):
+    """A job ran but did not produce a usable result."""
+
+
 class Job(RegistryMixin):
     """Class that encapsulates and runs a task.
     Args:
@@ -20,6 +24,7 @@ class Job(RegistryMixin):
         label (str): A label for the job.
         jobrunner (JobRunner): The JobRunner instance to execute the job.
         local (bool): If True, run the job locally. Defaults to False.
+        scratch_parent_folder (str, optional): Scratch grouping folder.
         skip_completed (bool): If True, completed
         jobs will not be rerun. Defaults to True.
         **kwargs: Additional keyword arguments.
@@ -34,6 +39,7 @@ class Job(RegistryMixin):
         label,
         jobrunner,
         local=False,
+        scratch_parent_folder=None,
         skip_completed=True,
         **kwargs,
     ):
@@ -42,6 +48,7 @@ class Job(RegistryMixin):
         self.label = label
         self.jobrunner = jobrunner
         self.local = local
+        self.scratch_parent_folder = scratch_parent_folder
         self.skip_completed = skip_completed
         self.kwargs = kwargs
 
@@ -180,7 +187,7 @@ class Job(RegistryMixin):
         self.folder = folder
 
     def _previous_backup_folders(self):
-        return sorted(glob.glob(f"{self.folder}/bk*"))
+        return sorted(glob.glob(os.path.join(self.folder, "bk*")))
 
     def _create_backup_folder_name(self, prefix="bk"):
         ts = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")

@@ -929,7 +929,7 @@ class TestGenerateIsotopeData:
 
         generate_isotope_data_file(isotope_txt, str(output_file))
 
-        content = output_file.read_text()
+        content = output_file.read_text(encoding="utf-8")
         assert content.startswith('"""Isotope data extracted from NIST')
         assert "isotopes = {" in content
         assert "1: {" in content

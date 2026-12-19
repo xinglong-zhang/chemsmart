@@ -15,6 +15,18 @@ Performance Computing (HPC) cluster.
 Users can customize their own HPC server settings and project settings to run different jobs without modifying the
 source code.
 
+.. _getting-help:
+
+**************
+ Getting Help
+**************
+
+If you need help using CHEMSMART, please visit the `CHEMSMART Forum <https://chemsmartforum.org/>`_ and post your
+question there. Searching the forum first may show that your question has already been answered.
+
+To report a bug or request a feature, please `open an issue on GitHub
+<https://github.com/xinglong-zhang/chemsmart/issues>`_.
+
 **********
  Citation
 **********

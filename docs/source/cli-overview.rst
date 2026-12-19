@@ -20,6 +20,48 @@ The basic command structure is:
 
    chemsmart run/sub [OPTIONS] <CMD> [CMD_OPTIONS] <SUBCMD> [SUBCMD_OPTIONS]
 
+.. _file-and-folder-names:
+
+***********************
+ File and Folder Names
+***********************
+
+.. warning::
+
+   Although CHEMSMART accepts spaces in file and folder names, they are **strongly discouraged**. Use names without
+   spaces, e.g. ``my_molecule.xyz`` in ``~/projects/catalysis``, rather than ``my molecule.xyz`` in ``~/My
+   Projects/Catalysis``; replace spaces with ``_`` or ``-``. **Many quantum chemistry programs, schedulers and HPC tools
+   do not handle spaces**, every such path must be quoted on the command line, and shell lines you write yourself (for
+   example in server ``ENVARS``) break if you forget. The rules below exist so that an existing name with spaces still
+   works, not to recommend one.
+
+This applies to every path CHEMSMART handles: input files passed with ``-f``, the folder you run or submit from, and
+paths in configuration files.
+
+-  **Quote paths with spaces on the command line**, as for any shell command:
+
+   .. code:: bash
+
+      chemsmart run gaussian -p test -f "my molecule.xyz" opt
+
+   Without the quotes the shell passes ``my`` and ``molecule.xyz`` as two separate arguments.
+
+-  **Job output names don't contain spaces.** For calculation jobs (``gaussian``, ``orca``, ``pyscf``, ``xtb``,
+   ``crest``, ``nciplot``, ``mol``, ``grouper`` and ``sterimol``), the job label comes from the input file name with
+   spaces and other special characters replaced by ``_``, so ``my molecule.xyz`` gives ``my_molecule_opt.com`` and
+   ``my_molecule_opt.log``. Use ``-l`` / ``--label`` to choose a different name.
+
+-  **Folders with spaces** work for both ``chemsmart run`` and ``chemsmart sub``. CHEMSMART quotes the folder and the
+   program paths in every command and submission script it writes.
+
+-  **Windows paths** can use ``\`` or ``/``; CHEMSMART converts them where a command needs it.
+
+-  **Configuration files** have a few extra rules, for example for shell blocks and backslashes in YAML; see
+   :ref:`config-paths`.
+
+All files CHEMSMART writes (inputs, run scripts, logs and results) are UTF-8 encoded on every operating system. On
+Windows, open them in an editor that reads UTF-8, which modern editors do by default.
+
 *****************************
  Common Options for All Jobs
 *****************************
@@ -191,6 +233,7 @@ For specific job types, see the detailed tutorials:
 
 -  :doc:`gaussian-cli-options`
 -  :doc:`orca-cli-options`
+-  :doc:`pyscf-cli-options`
 -  :doc:`xtb-cli-options`
 -  :doc:`crest-cli-options`
 -  :doc:`pymol-cli-options`

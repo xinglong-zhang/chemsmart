@@ -2,8 +2,8 @@
  Thermochemistry Analysis
 ##########################
 
-CHEMSMART provides thermochemistry analysis capabilities for computing thermodynamic properties from Gaussian, ORCA, and
-xTB output files.
+CHEMSMART provides thermochemistry analysis capabilities for computing thermodynamic properties from Gaussian, ORCA,
+PySCF, and xTB output files.
 
 *******************************
  Thermochemistry Analysis Jobs
@@ -20,7 +20,7 @@ Usage
 
 .. code:: text
 
-   chemsmart run thermochemistry [-d path/to/directory] [-p gaussian|orca|xtb] [-t filetype] [-f filename(s)]
+   chemsmart run thermochemistry [-d path/to/directory] [-p gaussian|orca|pyscf|xtb] [-t filetype] [-f filename(s)]
                                  [-csg s_freq_cutoff] [-cst s_freq_cutoff]
                                  [-ch h_freq_cutoff] [-c concentration] [-P pressure] [--weighted | --no-weighted]
                                  [-T temperature] [-a alpha] [-u hartree|eV|kcal/mol|kJ/mol]
@@ -59,9 +59,12 @@ Options
          inspected.
 
    -  -  ``-p, --program``
+
       -  string
-      -  Program that produced the output files: ``gaussian``, ``orca``, and ``xtb``. Use this when parsing depends on
-         program identity, for example to distinguish Gaussian and ORCA outputs that may share extensions.
+
+      -  Program that produced the output files: ``gaussian``, ``orca``, ``pyscf``, and ``xtb``. Use this when parsing
+         depends on program identity, for example to distinguish Gaussian and ORCA outputs that may share extensions.
+         With ``-p pyscf``, results are located through the ``.out`` log and read from the ``.h5`` file beside it.
 
    -  -  ``-t, --filetype``
       -  string
@@ -70,7 +73,7 @@ Options
 
    -  -  ``-f, --filenames``
       -  string
-      -  Specific Gaussian, ORCA, or xTB output file(s) to analyze (repeatable, mutually exclusive with ``-d``)
+      -  Specific Gaussian, ORCA, PySCF, or xTB output file(s) to analyze (repeatable, mutually exclusive with ``-d``)
 
 **Quasi-RRHO Corrections:**
 
@@ -164,7 +167,7 @@ Examples
 
 **Single file analysis:**
 
-Analyze a single Gaussian, ORCA, or xTB output file.
+Analyze a single Gaussian, ORCA, PySCF, or xTB output file.
 
 .. code:: bash
 
@@ -178,9 +181,28 @@ Output:
    ================================================================================
    water_opt               -76.323311   0.021581  -76.297951   0.021430  -76.319381
 
+**Gaussian TD-DFT excited-state thermochemistry**
+
+Run a Gaussian TD-DFT frequency calculation at the desired excited-state geometry. Set ``Root`` in the Gaussian input
+and pass the resulting log to CHEMSMART using the usual thermochemistry command.
+
+.. code:: bash
+
+   chemsmart run thermochemistry -T 298.15 -f excited_state_opt_freq.log -csg 100 -ch 100
+
+CHEMSMART uses the last valid ``Total Energy, E(TD-HF/TD-DFT)`` from the TD frequency step as the electronic energy. For
+a linked calculation, the electronic energy comes from the same step as the frequency calculation, even if a later
+single-point step is present. Reading the electronic energy of a TD or TDA step, including a separate single-point
+correction, raises an error if the target-state total energy is missing or invalid. Vertical excitation energies remain
+available through ``Gaussian16Output.excitation_energies_eV``.
+
+The standard imaginary-frequency checks apply on the excited-state surface. Vertical excitation output alone lacks the
+vibrational data required for thermochemistry. In Python, ``Gaussian16Output.td_root`` reports the selected state index
+when Gaussian marks it in the output or the corresponding route specifies ``Root``.
+
 **Multiple files:**
 
-Analyze multiple Gaussian, ORCA, or xTB output files in a single run.
+Analyze multiple Gaussian, ORCA, PySCF, or xTB output files in a single run.
 
 .. code:: bash
 

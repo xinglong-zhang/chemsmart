@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from chemsmart.jobs.orca.runner import FakeORCA, ORCAJobRunner
+from chemsmart.utils.utils import quote_path
 
 
 class TestORCAJobRunnerSetup:
@@ -73,7 +74,7 @@ class TestORCAJobRunnerSetup:
             server=pbs_server, scratch=True, scratch_dir=str(scratch_dir)
         )
         os.makedirs(os.path.dirname(orca_job.inputfile), exist_ok=True)
-        with open(orca_job.inputfile, "w") as f:
+        with open(orca_job.inputfile, "w", encoding="utf-8") as f:
             f.write("! opt\n")
 
         with (
@@ -97,7 +98,7 @@ class TestORCAJobRunnerCopyXyzFiles:
         runner._assign_variables(orca_job)
         os.makedirs(runner.running_directory, exist_ok=True)
         os.makedirs(os.path.dirname(runner.job_inputfile), exist_ok=True)
-        with open(runner.job_inputfile, "w") as f:
+        with open(runner.job_inputfile, "w", encoding="utf-8") as f:
             # Contains the marker text but no parseable .allxyz filename.
             f.write("Restart_ALLXYZFile\n")
 
@@ -115,11 +116,11 @@ class TestORCAJobRunnerCopyXyzFiles:
         os.makedirs(runner.running_directory, exist_ok=True)
 
         referenced_xyz = os.path.join(orca_job.folder, "product.xyz")
-        with open(referenced_xyz, "w") as f:
+        with open(referenced_xyz, "w", encoding="utf-8") as f:
             f.write("1\ncomment\nH 0 0 0\n")
 
         os.makedirs(os.path.dirname(runner.job_inputfile), exist_ok=True)
-        with open(runner.job_inputfile, "w") as f:
+        with open(runner.job_inputfile, "w", encoding="utf-8") as f:
             f.write('NEB_End_XYZFile "product.xyz"\n')
 
         runner._copy_over_xyz_files(orca_job)
@@ -138,7 +139,7 @@ class TestORCAJobRunnerCopyXyzFiles:
         runner._assign_variables(orca_job)
         os.makedirs(runner.running_directory, exist_ok=True)
         os.makedirs(os.path.dirname(runner.job_inputfile), exist_ok=True)
-        with open(runner.job_inputfile, "w") as f:
+        with open(runner.job_inputfile, "w", encoding="utf-8") as f:
             f.write('NEB_End_XYZFile "missing.xyz"\n')
 
         with pytest.raises(FileNotFoundError):
@@ -154,7 +155,7 @@ class TestORCAJobRunnerCopyXyzFiles:
         runner._assign_variables(orca_job)
         os.makedirs(runner.running_directory, exist_ok=True)
         os.makedirs(os.path.dirname(runner.job_inputfile), exist_ok=True)
-        with open(runner.job_inputfile, "w") as f:
+        with open(runner.job_inputfile, "w", encoding="utf-8") as f:
             f.write("! opt freq\n")
 
         # Should not raise.
@@ -171,11 +172,11 @@ class TestORCAJobRunnerCopyXyzFiles:
         os.makedirs(runner.running_directory, exist_ok=True)
 
         restart_file = os.path.join(orca_job.folder, "restart.allxyz")
-        with open(restart_file, "w") as f:
+        with open(restart_file, "w", encoding="utf-8") as f:
             f.write("dummy allxyz content")
 
         os.makedirs(os.path.dirname(runner.job_inputfile), exist_ok=True)
-        with open(runner.job_inputfile, "w") as f:
+        with open(runner.job_inputfile, "w", encoding="utf-8") as f:
             f.write("Restart_ALLXYZFile restart.allxyz\n")
 
         runner._copy_over_xyz_files(orca_job)
@@ -207,10 +208,10 @@ class TestORCAJobRunnerCopyXyzFiles:
         os.makedirs(runner.running_directory, exist_ok=True)
 
         abs_xyz = tmp_path / "abs_product.xyz"
-        abs_xyz.write_text("1\ncomment\nH 0 0 0\n")
+        abs_xyz.write_text("1\ncomment\nH 0 0 0\n", encoding="utf-8")
 
         os.makedirs(os.path.dirname(runner.job_inputfile), exist_ok=True)
-        with open(runner.job_inputfile, "w") as f:
+        with open(runner.job_inputfile, "w", encoding="utf-8") as f:
             f.write(f'NEB_End_XYZFile "{abs_xyz}"\n')
 
         runner._copy_over_xyz_files(orca_job)
@@ -226,9 +227,9 @@ class TestORCAJobRunnerCopyXyzFiles:
         os.makedirs(os.path.dirname(orca_job.inputfile), exist_ok=True)
 
         referenced_xyz = os.path.join(orca_job.folder, "product.xyz")
-        with open(referenced_xyz, "w") as f:
+        with open(referenced_xyz, "w", encoding="utf-8") as f:
             f.write("1\ncomment\nH 0 0 0\n")
-        with open(orca_job.inputfile, "w") as f:
+        with open(orca_job.inputfile, "w", encoding="utf-8") as f:
             f.write('NEB_End_XYZFile "product.xyz"\n')
 
         # Should not raise; nothing gets copied since scratch is off.
@@ -265,11 +266,11 @@ class TestORCAJobRunnerCopyExtraFiles:
         os.makedirs(runner.running_directory, exist_ok=True)
 
         cosmors_file = os.path.join(orca_job.folder, "water.cosmorsxyz")
-        with open(cosmors_file, "w") as f:
+        with open(cosmors_file, "w", encoding="utf-8") as f:
             f.write("dummy cosmors content")
 
         os.makedirs(os.path.dirname(runner.job_inputfile), exist_ok=True)
-        with open(runner.job_inputfile, "w") as f:
+        with open(runner.job_inputfile, "w", encoding="utf-8") as f:
             f.write('  solventfilename "water"\n')
 
         runner._copy_over_extra_files(orca_job)
@@ -288,7 +289,7 @@ class TestORCAJobRunnerCopyExtraFiles:
         runner._assign_variables(orca_job)
         os.makedirs(runner.running_directory, exist_ok=True)
         os.makedirs(os.path.dirname(runner.job_inputfile), exist_ok=True)
-        with open(runner.job_inputfile, "w") as f:
+        with open(runner.job_inputfile, "w", encoding="utf-8") as f:
             f.write('  solventfilename "nonexistent"\n')
 
         # Should not raise, just log and skip.
@@ -307,7 +308,9 @@ class TestORCAJobRunnerCommand:
         ):
             command = runner._get_command(orca_job)
 
-        assert command == f"/path/to/orca {runner.job_inputfile}"
+        assert command == (
+            f"{quote_path('/path/to/orca')} {quote_path(runner.job_inputfile)}"
+        )
 
     def test_create_process_invokes_subprocess_popen(
         self, pbs_server, orca_job
@@ -351,10 +354,10 @@ class TestORCAJobRunnerPostrun:
         os.makedirs(orca_job.folder, exist_ok=True)
 
         keep_file = os.path.join(runner.running_directory, "orcatest.out")
-        with open(keep_file, "w") as f:
+        with open(keep_file, "w", encoding="utf-8") as f:
             f.write("output")
         tmp_file = os.path.join(runner.running_directory, "orcatest.tmp")
-        with open(tmp_file, "w") as f:
+        with open(tmp_file, "w", encoding="utf-8") as f:
             f.write("temp")
 
         runner._postrun(orca_job)
@@ -376,7 +379,7 @@ class TestORCAJobRunnerPostrun:
         os.makedirs(orca_job.folder, exist_ok=True)
 
         keep_file = os.path.join(runner.running_directory, "orcatest.out")
-        with open(keep_file, "w") as f:
+        with open(keep_file, "w", encoding="utf-8") as f:
             f.write("output")
 
         with patch(
@@ -577,7 +580,8 @@ class TestFakeORCASpinUnrestricted:
     def test_spin_unrestricted_for_non_singlet(self, tmp_path):
         inp_path = tmp_path / "radical.inp"
         inp_path.write_text(
-            "!HF DEF2-SVP\n* xyz 0 2\nH   0.0000   0.0000   0.0000\n*\n"
+            "!HF DEF2-SVP\n* xyz 0 2\nH   0.0000   0.0000   0.0000\n*\n",
+            encoding="utf-8",
         )
         fake = FakeORCA(str(inp_path))
         assert fake.spin == "U"
@@ -589,7 +593,7 @@ class TestFakeORCARun:
         returncode = fake.run()
         assert returncode is None or returncode == 0
         assert os.path.exists(fake.output_filepath)
-        with open(fake.output_filepath) as f:
+        with open(fake.output_filepath, encoding="utf-8") as f:
             content = f.read()
         assert "O   R   C   A" in content
         assert "ORCA TERMINATED NORMALLY" in content

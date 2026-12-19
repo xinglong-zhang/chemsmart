@@ -218,9 +218,9 @@ class TestORCAJobBackupAndOutput:
         job = ORCAJob(
             molecule=a_molecule, settings=orca_settings, label="mylabel"
         )
-        with open(job.inputfile, "w") as f:
+        with open(job.inputfile, "w", encoding="utf-8") as f:
             f.write("input")
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("output")
 
         job._backup_files()
@@ -238,7 +238,7 @@ class TestORCAJobBackupAndOutput:
             molecule=a_molecule, settings=orca_settings, label="mylabel"
         )
         for f in [job.inputfile, job.outputfile, job.gbwfile]:
-            with open(f, "w") as fh:
+            with open(f, "w", encoding="utf-8") as fh:
                 fh.write("data")
 
         job._backup_files(backup_gbw=True)
@@ -262,7 +262,7 @@ class TestORCAJobBackupAndOutput:
         job = ORCAJob(
             molecule=a_molecule, settings=orca_settings, label="mylabel"
         )
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("dummy output")
 
         mock_output = MagicMock()
@@ -281,7 +281,7 @@ class TestORCAJobBackupAndOutput:
         job = ORCAJob(
             molecule=a_molecule, settings=orca_settings, label="mylabel"
         )
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("dummy output")
 
         with patch(
@@ -529,7 +529,7 @@ class TestORCAInpJob:
             label="mylabel",
             jobrunner=mock_runner,
         )
-        with open(job.inputfile, "w") as f:
+        with open(job.inputfile, "w", encoding="utf-8") as f:
             f.write("dummy input")
 
         job._copy_input()
@@ -980,9 +980,9 @@ class TestSubjobOutputHelpers:
         )
         job.folder = str(tmp_path)
         first = tmp_path / "first.out"
-        first.write_text("x")
+        first.write_text("x", encoding="utf-8")
         second = tmp_path / "legacy.out"
-        second.write_text("x")
+        second.write_text("x", encoding="utf-8")
         child = MagicMock()
         child.outputfile = str(first)
         child.jobrunner = None
@@ -1006,9 +1006,9 @@ class TestSubjobOutputHelpers:
         )
         job.folder = str(tmp_path)
         first = tmp_path / "first.out"
-        first.write_text("x")
+        first.write_text("x", encoding="utf-8")
         second = tmp_path / "legacy.out"
-        second.write_text("x")
+        second.write_text("x", encoding="utf-8")
         child = MagicMock()
         child.outputfile = str(first)
         child.jobrunner = None
@@ -1046,7 +1046,7 @@ class TestSubjobOutputHelpers:
         )
         job.folder = str(tmp_path)
         outfile = tmp_path / "done.out"
-        outfile.write_text("dummy")
+        outfile.write_text("dummy", encoding="utf-8")
         child = MagicMock()
         child.outputfile = str(outfile)
         child.jobrunner = None
@@ -1062,7 +1062,7 @@ class TestSubjobOutputHelpers:
         )
         job.folder = str(tmp_path)
         outfile = tmp_path / "broken.out"
-        outfile.write_text("dummy")
+        outfile.write_text("dummy", encoding="utf-8")
         child = MagicMock()
         child.outputfile = str(outfile)
         child.jobrunner = None
@@ -1092,7 +1092,7 @@ class TestSubjobOutputHelpers:
         )
         job.folder = str(tmp_path)
         outfile = tmp_path / "done.out"
-        outfile.write_text("dummy")
+        outfile.write_text("dummy", encoding="utf-8")
         child = MagicMock()
         child.outputfile = str(outfile)
         child.jobrunner = None
@@ -1111,7 +1111,7 @@ class TestSubjobOutputHelpers:
         )
         job.folder = str(tmp_path)
         outfile = tmp_path / "broken.out"
-        outfile.write_text("dummy")
+        outfile.write_text("dummy", encoding="utf-8")
         child = MagicMock()
         child.outputfile = str(outfile)
         child.jobrunner = None

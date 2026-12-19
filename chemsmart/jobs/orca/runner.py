@@ -20,13 +20,11 @@ from shutil import copy
 from chemsmart.io.orca.input import ORCAInput
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import ORCAExecutable
-from chemsmart.utils.periodictable import PeriodicTable
 from chemsmart.utils.repattern import (
     allxyz_filename_pattern,
     solventfilename_block_pattern,
 )
-
-pt = PeriodicTable()
+from chemsmart.utils.utils import quote_path
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +66,7 @@ class ORCAJobRunner(JobRunner):
         "orcairc",
         "orcaqmmm",
         "orcaneb",
+        "orcamecp",
         "orcapka",
     ]
 
@@ -242,7 +241,7 @@ class ORCAJobRunner(JobRunner):
             self.job_inputfile if self.scratch else job.inputfile
         )
 
-        with open(input_file_to_read, "r") as f:
+        with open(input_file_to_read, "r", encoding="utf-8") as f:
             for line in f:
                 # First, try the generic XYZ filename pattern (typically matches *.xyz)
                 match = re.search(xyz_filename_pattern, line)
@@ -319,7 +318,7 @@ class ORCAJobRunner(JobRunner):
         if not os.path.exists(input_file_to_read):
             return
 
-        with open(input_file_to_read, "r") as f:
+        with open(input_file_to_read, "r", encoding="utf-8") as f:
             for line in f:
                 match = re.search(solventfilename_block_pattern, line)
                 if match:
@@ -346,6 +345,26 @@ class ORCAJobRunner(JobRunner):
                     )
                     copy(cosmorsxyz_path, dest)
                     logger.info(f"Copied {cosmorsxyz_path} to {dest}.")
+                    continue
+
+                moinp_match = re.search(
+                    r'^\s*moinp\s+["\']([^"\']+)["\']', line, re.IGNORECASE
+                )
+                if moinp_match:
+                    source = getattr(job.settings, "moinp", None)
+                    if source is None:
+                        source = moinp_match.group(1)
+                    if not os.path.isabs(source):
+                        source = os.path.join(job.folder, source)
+                    if not os.path.isfile(source):
+                        raise FileNotFoundError(
+                            f"MECP PES2 orbital file does not exist: {source}"
+                        )
+                    destination = os.path.join(
+                        self.running_directory, os.path.basename(source)
+                    )
+                    if os.path.abspath(source) != os.path.abspath(destination):
+                        copy(source, destination)
 
     def _write_input(self, job):
         """
@@ -388,7 +407,9 @@ class ORCAJobRunner(JobRunner):
             str: Command string for job execution
         """
         exe = self._get_executable()
-        command = f"{exe} {self.job_inputfile}"
+        # Quoted, so paths with spaces or Windows backslashes survive
+        # shlex.split in _create_process.
+        command = f"{quote_path(exe)} {quote_path(self.job_inputfile)}"
         return command
 
     def _create_process(self, job, command, env):
@@ -404,8 +425,8 @@ class ORCAJobRunner(JobRunner):
             subprocess.Popen: Process object for the running job
         """
         with (
-            open(self.job_outputfile, "w") as out,
-            open(self.job_errfile, "w") as err,
+            open(self.job_outputfile, "w", encoding="utf-8") as out,
+            open(self.job_errfile, "w", encoding="utf-8") as err,
         ):
             logger.info(
                 f"Command executed: {command}\n"
@@ -445,7 +466,9 @@ class ORCAJobRunner(JobRunner):
             logger.debug(f"Running directory: {self.running_directory}")
             # if job was run in scratch, copy files to
             # job folder except files containing .tmp
-            for file in glob(f"{self.running_directory}/{job.label}*"):
+            for file in glob(
+                os.path.join(self.running_directory, f"{job.label}*")
+            ):
                 if not file.endswith((".tmp", ".tmp.*")):
                     logger.info(
                         f"Copying file {file} from {self.running_directory} "
@@ -458,6 +481,15 @@ class ORCAJobRunner(JobRunner):
                             f"Failed to copy file {file} to {job.folder}: {e}"
                         )
                         raise
+
+        # Native ORCA MECP calculations produce many auxiliary files.  Write
+        # one concise report after the output has been copied back from
+        # scratch, matching the report-file convention used by Gaussian MECP.
+        if job.TYPE == "orcamecp":
+            try:
+                job.log_results()
+            except (OSError, ValueError) as e:
+                logger.error(f"Failed to write ORCA MECP quality report: {e}")
 
 
 class FakeORCAJobRunner(ORCAJobRunner):
@@ -719,7 +751,7 @@ class FakeORCA:
         Returns:
             list: List of atomic numbers
         """
-        return [pt.to_atomic_number(s) for s in self.atomic_symbols]
+        return self.molecule.atomic_numbers
 
     @property
     def atomic_coordinates(self):
@@ -753,10 +785,10 @@ class FakeORCA:
         """
 
         # get input lines
-        with open(self.input_filepath) as f:
+        with open(self.input_filepath, encoding="utf-8") as f:
             input_lines = f.readlines()
 
-        with open(self.output_filepath, "w") as g:
+        with open(self.output_filepath, "w", encoding="utf-8") as g:
             g.write("\n")
             g.write("""                                 *****************
                                  * O   R   C   A *

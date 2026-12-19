@@ -96,7 +96,7 @@ class TestAssembleCommand:
         assert result.exit_code != 0
         assert isinstance(result.exception, ValueError)
 
-    def test_no_program_uses_both_supported_programs(self, mocker, tmp_path):
+    def test_no_program_scans_all_supported_programs(self, mocker, tmp_path):
         mock_folder = MagicMock()
         mock_folder.get_all_output_files_in_current_folder_and_subfolders_by_program.return_value = (
             []
@@ -106,10 +106,15 @@ class TestAssembleCommand:
         )
         result = invoke(["assemble", "-d", str(tmp_path)])
         assert result.exit_code == 0, result.output
-        assert (
-            mock_folder.get_all_output_files_in_current_folder_and_subfolders_by_program.call_count
-            == 3
+        scan = (
+            mock_folder.get_all_output_files_in_current_folder_and_subfolders_by_program
         )
+        assert {call.kwargs["program"] for call in scan.call_args_list} == {
+            "gaussian",
+            "orca",
+            "pyscf",
+            "xtb",
+        }
 
     def test_no_files_found_returns_none(self, mocker, tmp_path):
         mocker.patch.object(
@@ -360,7 +365,7 @@ class TestAssembleCommand:
 class TestExportCommandValidation:
     def _mock_db_checks(self, mocker, tmp_path, valid=True, schema_error=None):
         db_file = tmp_path / "my.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         mocker.patch(
             "chemsmart.database.utils.is_chemsmart_database",
             return_value=valid,
@@ -598,7 +603,7 @@ class TestExportParseMethodBasis:
 class TestExportCommandSuccess:
     def _mock_db_checks(self, mocker, tmp_path):
         db_file = tmp_path / "my.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         mocker.patch(
             "chemsmart.database.utils.is_chemsmart_database",
             return_value=True,
@@ -665,7 +670,7 @@ class TestExportCommandSuccess:
 class TestInspectCommand:
     def _mock_db_checks(self, mocker, tmp_path, valid=True, schema_error=None):
         db_file = tmp_path / "my.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         mocker.patch(
             "chemsmart.database.utils.is_chemsmart_database",
             return_value=valid,
@@ -811,7 +816,7 @@ class TestInspectCommand:
 class TestQueryCommand:
     def _mock_db_checks(self, mocker, tmp_path, valid=True, schema_error=None):
         db_file = tmp_path / "my.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         mocker.patch(
             "chemsmart.database.utils.is_chemsmart_database",
             return_value=valid,

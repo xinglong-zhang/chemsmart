@@ -435,7 +435,7 @@ class TestWriteOutputs:
         runner._write_outputs(results, job)
 
         assert os.path.exists("results.xyz")
-        with open("results.xyz") as f:
+        with open("results.xyz", encoding="utf-8") as f:
             content = f.read()
         assert "combo1" in content
         assert content.count("2\n") == 1  # only one successful molecule

@@ -27,6 +27,7 @@ from chemsmart.jobs.runner import (
 from chemsmart.jobs.thermochemistry.runner import ThermochemistryJobRunner
 from chemsmart.jobs.xtb.runner import FakeXTBJobRunner, XTBJobRunner
 from chemsmart.settings.server import Server
+from chemsmart.utils.utils import quote_path
 from tests.helpers import ConcreteJobRunner, dummy_job
 
 
@@ -118,6 +119,9 @@ class TestProgramAwareNames:
         job.inputfile = str(tmp_path / "molecule_opt.log")
         job.outputfile = str(tmp_path / "molecule_opt.out")
         job.errfile = str(tmp_path / "molecule_opt.err")
+        if program == "Gaussian":
+            job.chkfile = str(tmp_path / "molecule_opt.chk")
+            job.oldchkfile = None
 
         runner._set_up_variables_in_scratch(job)
 
@@ -336,7 +340,8 @@ def _write_server_yaml(
         "    LOCAL_RUN: True\n"
         f"{xtb_line}"
         "    ENVARS: |\n"
-        "        export SCRATCH=~/scratch\n"
+        "        export SCRATCH=~/scratch\n",
+        encoding="utf-8",
     )
     return path
 
@@ -504,8 +509,17 @@ class TestGaussianJobRunnerDirectHelpers:
     indirectly (and incompletely) through full job-run integration
     tests elsewhere."""
 
-    def test_init_defaults_scratch_to_class_attribute(self, pbs_server):
-        runner = GaussianJobRunner(server=pbs_server, scratch=None, fake=True)
+    def test_init_defaults_scratch_to_class_attribute(
+        self, pbs_server, tmp_path
+    ):
+        # An existing scratch_dir keeps scratch on; otherwise it depends on
+        # whether the server's ~/scratch exists on this machine.
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=None,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         assert runner.scratch is GaussianJobRunner.SCRATCH
 
     def test_executable_property_wraps_filenotfounderror(
@@ -689,8 +703,8 @@ class TestGaussianJobRunnerDirectHelpers:
         runner = GaussianJobRunner(server=pbs_server, scratch=False, fake=True)
         monkeypatch.setattr(runner, "_get_executable", lambda: "/opt/g16")
         runner.job_inputfile = "/scratch/job/mytest.com"
-        assert (
-            runner._get_command(job=None) == "/opt/g16 /scratch/job/mytest.com"
+        assert runner._get_command(job=None) == (
+            f"{quote_path('/opt/g16')} {quote_path('/scratch/job/mytest.com')}"
         )
 
     def test_get_executable_delegates_to_executable_object(
@@ -762,16 +776,24 @@ class TestGaussianJobRunnerDirectHelpers:
         job_folder = tmp_path / "job_folder"
         job_folder.mkdir()
 
-        (running_dir / "copy_job.log").write_text("fake log contents")
+        (running_dir / "copy_job.log").write_text(
+            "fake log contents", encoding="utf-8"
+        )
 
-        runner = GaussianJobRunner(server=pbs_server, scratch=True, fake=True)
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=True,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         runner.running_directory = str(running_dir)
+        runner.job_chkfile = str(running_dir / "copy_job.chk")
         job = dummy_job("gaussian", folder=job_folder, label="copy_job")
 
         runner._postrun(job)
 
         assert (job_folder / "copy_job.log").exists()
-        assert (job_folder / "copy_job.log").read_text() == (
+        assert (job_folder / "copy_job.log").read_text(encoding="utf-8") == (
             "fake log contents"
         )
         assert os.path.exists(str(running_dir / "copy_job.log"))
@@ -788,13 +810,23 @@ class TestGaussianJobRunnerDirectHelpers:
         monkeypatch.chdir(tmp_path)
 
         os.makedirs("Gau-scratch")
-        with open(os.path.join("Gau-scratch", "prefixed_job.log"), "w") as f:
+        with open(
+            os.path.join("Gau-scratch", "prefixed_job.log"),
+            "w",
+            encoding="utf-8",
+        ) as f:
             f.write("should not be copied")
         job_folder = tmp_path / "job_folder"
         job_folder.mkdir()
 
-        runner = GaussianJobRunner(server=pbs_server, scratch=True, fake=True)
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=True,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         runner.running_directory = "Gau-scratch"
+        runner.job_chkfile = os.path.join("Gau-scratch", "prefixed_job.chk")
         job = dummy_job("gaussian", folder=job_folder, label="prefixed_job")
 
         runner._postrun(job)
@@ -808,15 +840,21 @@ class TestGaussianJobRunnerDirectHelpers:
         running_dir.mkdir()
         job_folder = tmp_path / "job_folder2"
         job_folder.mkdir()
-        (running_dir / "fail_job.log").write_text("contents")
+        (running_dir / "fail_job.log").write_text("contents", encoding="utf-8")
 
         def _raise_copy(src, dst):
             raise OSError("disk full")
 
         monkeypatch.setattr(gaussian_runner_module, "copy", _raise_copy)
 
-        runner = GaussianJobRunner(server=pbs_server, scratch=True, fake=True)
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=True,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         runner.running_directory = str(running_dir)
+        runner.job_chkfile = str(running_dir / "fail_job.chk")
         job = dummy_job("gaussian", folder=job_folder, label="fail_job")
 
         runner._postrun(job)  # should not raise; failure is logged
@@ -942,20 +980,20 @@ class TestFakeGaussianDirect:
         path = make_gaussian_com_file(route="# opt freq b3lyp/gen")
         # append a gen/genecp-style basis-set block (content_groups[3:]),
         # separated from the coordinate block by a blank line.
-        with open(path, "a") as f:
+        with open(path, "a", encoding="utf-8") as f:
             f.write("\nC 0\n6-31g(d)\n****\n\n")
 
         fake = FakeGaussian(path)
         assert len(fake.input_blocks) > 3
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "6-31g(d)" in output
 
     def test_run_uses_semiempirical_energy_line(self, make_gaussian_com_file):
         path = make_gaussian_com_file(route="# opt freq pm6")
         fake = FakeGaussian(path)
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "E(PM6)" in output
 
     def test_run_uses_ab_initio_energy_line(self, make_gaussian_com_file):
@@ -967,7 +1005,7 @@ class TestFakeGaussianDirect:
         assert fake.input_object.functional is None
         assert fake.input_object.ab_initio == "hf"
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "E(hf)" in output
 
     def test_run_uses_unknown_method_energy_line(self, make_gaussian_com_file):
@@ -977,7 +1015,7 @@ class TestFakeGaussianDirect:
         assert fake.input_object.semiempirical is None
         assert fake.input_object.ab_initio is None
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "E(Unknow Method)" in output
 
 
@@ -1327,7 +1365,7 @@ class TestJobRunnerErrFileCleanup:
         job.folder = str(tmp_path)
         job.label = "myjob"
         for suffix in [".err", ".pbserr", ".slurmerr"]:
-            (tmp_path / f"myjob{suffix}").write_text("x")
+            (tmp_path / f"myjob{suffix}").write_text("x", encoding="utf-8")
 
         concrete_jobrunner._remove_err_files(job)
 
@@ -1600,3 +1638,94 @@ class TestRunPhaseJobs:
             logger_obj=None,
             phase_label="opt",
         )
+
+
+@pytest.mark.parametrize("explicit_source", [False, True])
+def test_orca_mecp_stages_orbital_guess(tmp_path, explicit_source):
+    folder = tmp_path / "job"
+    scratch = tmp_path / "scratch"
+    folder.mkdir()
+    scratch.mkdir()
+    source = folder / "state.gbw"
+    source.write_bytes(b"reference orbitals")
+    inp = scratch / "crossing.inp"
+    inp.write_text('%mecp\n moinp "state.gbw"\nend\n', encoding="utf-8")
+    runner = object.__new__(ORCAJobRunner)
+    runner.scratch = True
+    runner.scratch_dir = str(scratch)
+    runner.running_directory = str(scratch)
+    runner.job_inputfile = str(inp)
+    job = SimpleNamespace(
+        folder=str(folder),
+        inputfile=str(inp),
+        settings=SimpleNamespace(
+            moinp=str(source) if explicit_source else None
+        ),
+    )
+    runner._copy_over_extra_files(job)
+    assert (scratch / "state.gbw").read_bytes() == source.read_bytes()
+    source.unlink()
+    with pytest.raises(FileNotFoundError, match="orbital file does not exist"):
+        runner._copy_over_extra_files(job)
+
+
+def test_gaussian_analytic_hessian_requires_checkpoint(tmp_path):
+    runner = object.__new__(GaussianJobRunner)
+    job = SimpleNamespace(chkfile=str(tmp_path / "missing.chk"))
+    with pytest.raises(RuntimeError, match="Missing analytic checkpoint"):
+        runner.format_hessian_checkpoint(job)
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("disk error"), ValueError("invalid report")]
+)
+def test_orca_postrun_logs_quality_report_failure(error, caplog):
+    runner = object.__new__(ORCAJobRunner)
+    runner.scratch = False
+    job = SimpleNamespace(
+        TYPE="orcamecp", log_results=MagicMock(side_effect=error)
+    )
+    runner._postrun(job)
+    job.log_results.assert_called_once_with()
+    assert "Failed to write ORCA MECP quality report" in caplog.text
+
+
+def test_gaussian_postrun_preserves_custom_checkpoint_name(tmp_path):
+    scratch = tmp_path / "scratch"
+    folder = tmp_path / "job"
+    scratch.mkdir()
+    folder.mkdir()
+    checkpoint = scratch / "shared_A.chk"
+    checkpoint.write_bytes(b"analytic reference")
+    runner = object.__new__(GaussianJobRunner)
+    runner.scratch = True
+    runner.running_directory = str(scratch)
+    runner.job_chkfile = str(checkpoint)
+    runner._postrun(
+        SimpleNamespace(folder=str(folder), label="crossing_step1_A")
+    )
+    assert (folder / checkpoint.name).read_bytes() == checkpoint.read_bytes()
+
+
+def test_gaussian_input_stages_reference_checkpoint(tmp_path, monkeypatch):
+    from chemsmart.jobs.gaussian import writer as writer_module
+
+    source = tmp_path / "reference.chk"
+    source.write_bytes(b"reference wavefunction")
+    target = tmp_path / "scratch"
+    target.mkdir()
+    runner = object.__new__(GaussianJobRunner)
+    runner.scratch = True
+    runner.running_directory = str(target)
+    writer = MagicMock()
+    monkeypatch.setattr(
+        writer_module, "GaussianInputWriter", lambda job: writer
+    )
+    runner._write_input(SimpleNamespace(oldchkfile=str(source)))
+    writer.write.assert_called_once_with(target_directory=str(target))
+    assert (target / source.name).read_bytes() == source.read_bytes()
+    monkeypatch.setattr(
+        GaussianJobRunner, "scratch_dir", property(lambda self: None)
+    )
+    with pytest.raises(ValueError, match="scratch directory is required"):
+        runner._scratch_job_directory(SimpleNamespace())

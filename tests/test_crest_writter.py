@@ -27,7 +27,9 @@ class TestCRESTInputWriter:
         )
         CRESTInputWriter(job=job).write(target_directory=tmpdir)
 
-        content = open(os.path.join(tmpdir, "constraints.inp")).read()
+        content = open(
+            os.path.join(tmpdir, "constraints.inp"), encoding="utf-8"
+        ).read()
         dist = methane_molecule.get_distance(1, 2)
         angle = methane_molecule.get_angle(2, 1, 3)
         dihedral = methane_molecule.get_dihedral(2, 1, 3, 4)

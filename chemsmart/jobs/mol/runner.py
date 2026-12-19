@@ -294,7 +294,7 @@ class PyMOLJobRunner(JobRunner):
                 f"Style file {style_file_path} does not exist!"
             )
 
-        with open(style_file_path, "r") as file:
+        with open(style_file_path, "r", encoding="utf-8") as file:
             style_script = file.read()
 
         new_script = style_script
@@ -318,7 +318,7 @@ class PyMOLJobRunner(JobRunner):
                 f"Modifying style file {style_file_path} "
                 f"for job {job.label}."
             )
-            with open(style_file_path, "w") as file:
+            with open(style_file_path, "w", encoding="utf-8") as file:
                 file.write(new_script)
 
         return style_file_path
@@ -735,8 +735,8 @@ class PyMOLJobRunner(JobRunner):
         job_logfile = os.path.abspath(job.logfile)
         file_mode = "a" if append_mode else "w"
         with (
-            open(job_errfile, file_mode) as err,
-            open(job_logfile, file_mode) as out,
+            open(job_errfile, file_mode, encoding="utf-8") as err,
+            open(job_logfile, file_mode, encoding="utf-8") as out,
         ):
             logger.info(
                 f"Command executed: {command}\n"
@@ -923,7 +923,7 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         )
         if os.path.exists(pml_file):
             logger.warning(f"PML file {pml_file} already exists! Overwriting.")
-        with open(pml_file, "w") as f:
+        with open(pml_file, "w", encoding="utf-8") as f:
             logger.info(f"Writing pml file to {pml_file}")
             logger.debug("Writing default pymol style..")
             self._write_default_pymol_style(job, f)
@@ -1594,7 +1594,7 @@ class PyMOLMOJobRunner(PyMOLVisualizationJobRunner):
         if os.path.exists(pml_file):
             logger.warning(f"PML file {pml_file} already exists! Overwriting.")
         positive_color, negative_color = _resolve_mo_phase_colors(job)
-        with open(pml_file, "w") as f:
+        with open(pml_file, "w", encoding="utf-8") as f:
             f.write(f"load {job.mo_basename}.cube\n")
             f.write(
                 f"isosurface pos_iso, {job.mo_basename}, {job.isosurface_value}\n"
@@ -1746,7 +1746,7 @@ class PyMOLSpinJobRunner(PyMOLVisualizationJobRunner):
         pml_file = os.path.join(job.folder, f"{job.spin_basename}.pml")
         if os.path.exists(pml_file):
             logger.warning(f"PML file {pml_file} already exists. Overwriting.")
-        with open(pml_file, "w") as f:
+        with open(pml_file, "w", encoding="utf-8") as f:
             f.write(f"load {job.spin_basename}.cube\n")
             f.write(
                 f"isosurface pos_iso_spin, {job.spin_basename}, {job.isosurface_value}\n"

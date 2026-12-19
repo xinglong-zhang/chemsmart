@@ -8,6 +8,7 @@ specialized decorators for function caching and ordered set implementation.
 
 import ast
 import copy
+import fnmatch
 import hashlib
 import logging
 import os
@@ -24,6 +25,22 @@ from typing import Tuple, Union
 import numpy as np
 
 logger = logging.getLogger(__name__)
+
+
+def remove_word_from_parenthesized_option(match, word):
+    """Remove *word* from a matched comma-separated option list.
+
+    The regular-expression match must capture the option name in group 1 and
+    the parenthesized contents in group 2.  The option is removed entirely
+    when no values remain.
+    """
+    option_name = match.group(1)
+    options = [
+        option.strip()
+        for option in match.group(2).split(",")
+        if option.strip().lower() != word.lower()
+    ]
+    return f"{option_name}=({','.join(options)})" if options else ""
 
 
 class OrderedSet:
@@ -277,7 +294,7 @@ def write_list_of_lists_as_a_string_with_empty_line_between_lists(
     return string
 
 
-def get_list_from_string_range(string_of_range):
+def get_list_from_string_range(string_of_range, *, max_index=None):
     """
     Parse 1-indexed index ranges from a string.
 
@@ -292,6 +309,7 @@ def get_list_from_string_range(string_of_range):
 
     Args:
         string_of_range: Range specification string.
+        max_index: Optional largest atom index. Checked before expanding ranges.
 
     Returns:
         list: 1-indexed integer indices.
@@ -332,34 +350,33 @@ def get_list_from_string_range(string_of_range):
             if ":" in token:
                 start_s, end_s = token.split(":", 1)
                 start, end = int(start_s), int(end_s)
-                if start <= 0 or end <= 0 or start > end:
-                    raise ValueError(
-                        f"Invalid atom index range {token!r}. "
-                        "Expected 1-indexed ranges such as '1-10,15' or '1:10 15'."
-                    )
-                indices.extend(range(start, end + 1))
             elif "-" in token and not token.startswith("-"):
                 start_s, end_s = token.split("-", 1)
                 start, end = int(start_s), int(end_s)
-                if start <= 0 or end <= 0 or start > end:
-                    raise ValueError(
-                        f"Invalid atom index range {token!r}. "
-                        "Expected 1-indexed ranges such as '1-10,15' or '1:10 15'."
-                    )
-                indices.extend(range(start, end + 1))
             else:
-                value = int(token)
-                if value <= 0:
-                    raise ValueError(
-                        f"Invalid atom index {token!r}. "
-                        "Expected 1-indexed indices such as '1,15' or '15'."
-                    )
-                indices.append(value)
+                start = end = int(token)
         except ValueError:
             raise ValueError(
                 f"Invalid atom index token {token!r} in {original!r}. "
                 "Expected 1-indexed ranges such as '1-10,15' or '1:10 15'."
             ) from None
+        # Check bounds before expanding, so a huge range is never built.
+        if start > end:
+            raise ValueError(
+                f"Invalid atom index token {token!r}. "
+                f"The range start {start} exceeds its end {end}."
+            )
+        if max_index is not None and (start < 1 or end > max_index):
+            raise ValueError(
+                f"Atom index or range {token!r} is out of bounds. "
+                f"This structure has {max_index} atoms "
+                f"(valid indices 1 through {max_index})."
+            )
+        if start < 1:
+            raise ValueError(
+                f"Invalid atom index token {token!r}. Atom indices start at 1."
+            )
+        indices.extend(range(start, end + 1))
 
     if not indices:
         raise ValueError(
@@ -1223,9 +1240,9 @@ def two_files_have_similar_contents(
     Returns:
         bool: True if files have similar contents, False otherwise.
     """
-    with open(reference_file, "r") as f:
+    with open(reference_file, "r", encoding="utf-8") as f:
         reference_lines = f.readlines()
-    with open(output_file, "r") as f:
+    with open(output_file, "r", encoding="utf-8") as f:
         output_lines = f.readlines()
     for reference_line, output_line in zip(
         reference_lines, output_lines, strict=False
@@ -1468,9 +1485,7 @@ def check_charge_and_multiplicity(settings):
         ValueError: If charge or multiplicity is None.
     """
     if settings.charge is None or settings.multiplicity is None:
-        raise ValueError(
-            "Charge and multiplicity must be set for Gaussian/ORCA jobs."
-        )
+        raise ValueError("Charge and multiplicity must be set for this job.")
 
 
 def cmp_with_ignore(f1, f2, ignore_string=None):
@@ -1508,7 +1523,10 @@ def cmp_with_ignore(f1, f2, ignore_string=None):
             raise ValueError(
                 "ignore_string should be either a string or a list of strings."
             )
-    with open(f1, "r") as fp1, open(f2, "r") as fp2:
+    with (
+        open(f1, "r", encoding="utf-8") as fp1,
+        open(f2, "r", encoding="utf-8") as fp2,
+    ):
         for line1, line2 in zip(fp1, fp2):
             # Skip lines containing the ignore_string
             if ignore_string and any(
@@ -1725,54 +1743,27 @@ def extract_number(filename):
 
 def search_file(filename):
     """
-    Search for a file in current directory and subdirectories.
+    Search for a file in the current directory and its subdirectories.
 
-    Searches for a file in the current directory and its subdirectories
-    using the system's find command. Returns both absolute file path
-    and directory path.
+    Works on every OS (it used to call the Unix ``find`` command, which
+    Windows does not have). Like ``find -name``, ``filename`` may contain
+    shell wildcards.
 
     Args:
-        filename (str): Name of the file to search for.
+        filename (str): Name (or wildcard pattern) of the file to find.
 
     Returns:
-        tuple: (absolute_file_path, absolute_file_dir) or (None, None)
-               if file is not found or an error occurs.
+        tuple: (file_path, file_dir) relative to the current directory,
+            e.g. ("./subdir/name.xyz", "./subdir") with the OS's path
+            separator, or (None, None) if no file matches.
     """
-    try:
-        # Search for the absolute file path
-        result = subprocess.run(
-            ["find", ".", "-name", filename],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        absolute_file_path = (
-            result.stdout.strip().split("\n")[0]
-            if result.stdout.strip()
-            else None
-        )
-
-        # Search for the absolute directory path
-        result = subprocess.run(
-            ["find", ".", "-name", filename, "-exec", "dirname", "{}", ";"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        absolute_file_dir = (
-            result.stdout.strip().split("\n")[0]
-            if result.stdout.strip()
-            else None
-        )
-
-        if absolute_file_path and absolute_file_dir:
-            return absolute_file_path, absolute_file_dir
-        else:
-            logger.error(f"{filename} not found! Check your Excel file.")
-            return None, None
-    except subprocess.CalledProcessError:
-        logger.error(f"Error occurred while searching for {filename}.")
-        return None, None
+    for directory, subdirectories, files in os.walk("."):
+        subdirectories.sort()
+        for name in sorted(files):
+            if fnmatch.fnmatch(name, filename):
+                return os.path.join(directory, name), directory
+    logger.error(f"{filename} not found! Check your Excel file.")
+    return None, None
 
 
 def iterative_compare(input_list):

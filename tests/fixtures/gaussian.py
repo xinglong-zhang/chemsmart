@@ -1,16 +1,88 @@
-"""Gaussian writer, pKa/UV-Vis job and data-file fixtures."""
+"""Gaussian writer, MECP, pKa/UV-Vis job and data-file fixtures."""
 
 import os
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 
+from chemsmart.io.gaussian.input import Gaussian16Input
+from chemsmart.io.molecules.structure import Molecule
+from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
+from chemsmart.jobs.gaussian.settings import (
+    GaussianFragmentJobSettings,
+    GaussianJobSettings,
+    GaussianMECPJobSettings,
+)
 from chemsmart.jobs.nciplot.settings import NCIPLOTJobSettings
 from tests.helpers import (
     ConcreteGaussianProjectSettings,
     FakePKaSettings,
     make_pka_sub_job_factory,
 )
+
+############ Gaussian MECP Fixtures ##################
+
+MECP_DRIVER_SETTINGS = dict(
+    step_size=0.1,
+    trust_radius=0.3,
+    adaptive_step_size=False,
+    step_size_method="bb",
+    restart=False,
+    mecp_numfreq=False,
+    energy_diff_tol=1e-4,
+    force_max_tol=1e-3,
+    force_rms_tol=1e-3,
+    disp_max_tol=1e-3,
+    disp_rms_tol=1e-3,
+)
+
+
+@pytest.fixture()
+def make_mecp_job(
+    tmp_path,
+    gaussian_full_gen_outfile,
+    gaussian_jobrunner_no_scratch,
+):
+    """Build a real GaussianMECPJob rooted in ``tmp_path``.
+
+    The molecule defaults to the final geometry of the
+    bromochloromethane Gaussian output fixture; keyword arguments are
+    forwarded to :class:`GaussianMECPJobSettings`.
+    """
+
+    def _make(label="crossing", molecule=None, **settings_kwargs):
+        if molecule is None:
+            molecule = Molecule.from_filepath(gaussian_full_gen_outfile)
+        job = GaussianMECPJob(
+            molecule=molecule,
+            settings=GaussianMECPJobSettings(**settings_kwargs),
+            label=label,
+            jobrunner=gaussian_jobrunner_no_scratch,
+        )
+        job.set_folder(str(tmp_path))
+        return job
+
+    return _make
+
+
+@pytest.fixture()
+def make_driver_job(make_mecp_job):
+    """MECP job on a single H atom with fast optimizer settings."""
+
+    def _make(max_steps=2, **settings_kwargs):
+        settings = {**MECP_DRIVER_SETTINGS, **settings_kwargs}
+        job = make_mecp_job(
+            label="driver",
+            molecule=Molecule(symbols=["H"], positions=np.zeros((1, 3))),
+            max_steps=max_steps,
+            **settings,
+        )
+        job._export_final_gaussian_logs = lambda sources: None
+        return job
+
+    return _make
+
 
 ############ Gaussian Writer Fixtures ##################
 
@@ -431,6 +503,20 @@ def gaussian_full_genecp_outfile(gaussian_outputs_test_directory):
         gaussian_outputs_test_directory,
         "silver_chloride_full_genecp.log",
     )
+
+
+@pytest.fixture()
+def gaussian_custom_ecp_outfile(tmp_path, gaussian_full_genecp_outfile):
+    """The Ag genecp output with one ECP coefficient changed, so the
+    orbital functions still match def2-TZVP but the ECP does not."""
+    with open(gaussian_full_genecp_outfile, encoding="utf-8") as f:
+        source = f.read()
+    assert source.count("-33.68992012") == 1
+    output = tmp_path / "silver_chloride_custom_ecp.log"
+    output.write_text(
+        source.replace("-33.68992012", "-34.68992012", 1), encoding="utf-8"
+    )
+    return str(output)
 
 
 # Gaussian output file for frozen coordinates
@@ -1018,3 +1104,48 @@ def concrete_gaussian_project_settings():
     """A fresh hardcoded (non-YAML) :class:`ConcreteGaussianProjectSettings`
     instance, exercising ``GaussianProjectSettings``' default methods."""
     return ConcreteGaussianProjectSettings()
+
+
+@pytest.fixture
+def fragment_input(tmp_path):
+    path = tmp_path / "fragments.com"
+    path.write_text(
+        "%chk=fragments.chk\n#p umn15/def2svp Guess=(Fragment=2,Only)\n\n"
+        "Fragment guess\n\n0 1 0 2 0 -2\n"
+        "H(Fragment=1) 0.0 0.0 0.0\nH(Fragment=2) 0.0 0.0 2.0\n\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.fixture
+def fragment_cli_obj(fragment_input, concrete_gaussian_project_settings):
+    """Click context object for invoking ``fragment`` on ``fragment_input``."""
+    return {
+        "project_settings": concrete_gaussian_project_settings,
+        "job_settings": GaussianJobSettings(charge=0, multiplicity=1),
+        "keywords": ("charge", "multiplicity"),
+        "filename": str(fragment_input),
+        "molecules": [Gaussian16Input(str(fragment_input)).molecule],
+        "label": "hydrogen_fragment",
+        "jobrunner": None,
+    }
+
+
+@pytest.fixture
+def fragment_settings():
+    return GaussianFragmentJobSettings(
+        functional="mn15",
+        basis="def2svp",
+        charge=0,
+        multiplicity=1,
+        jobtype="opt",
+        freq=True,
+        title="Fragment test",
+        fragment_ids=[1, 2],
+        fragment_charges=[0, 0],
+        fragment_multiplicities=[2, -2],
+        solvent_model="smd",
+        solvent_id="generic",
+        custom_solvent="eps=7.55\n",
+    )
