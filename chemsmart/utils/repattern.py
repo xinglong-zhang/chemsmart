@@ -106,6 +106,14 @@ constrained_dihedrals_pattern_in_input = r"\|\s*(\d+)>.*\{\s*D\s+(\d+)\s+(\d+)\s
 # etc.
 orca_frozen_atoms_output_pattern = r"Will constrain atom \d+ coordinate \d"
 
+# e.g. "FINAL SINGLE POINT ENERGY      -76.377481488944" or, in multiscale
+# runs, "FINAL SINGLE POINT ENERGY (QM/QM2)     -216.436379933903".
+# Groups: optional "label" (e.g. L-QM2, S-QM2, QM/QM2) and "energy".
+orca_final_single_point_energy_pattern = (
+    r"FINAL SINGLE POINT ENERGY(?:\s*\((?P<label>[^)]+)\))?"
+    r"\s+(?P<energy>-?\d+\.\d+)"
+)
+
 # regex pattern for constrained coordinates in orca
 # \s+[BAD] : B, A, or D with whitespace.
 # example lines for match:
