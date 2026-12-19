@@ -65,6 +65,26 @@ class TestClusterHelperSlurm:
         job_ids = helper._get_running_job_ids_on_slurm()
         assert job_ids == [12345, 67890]
 
+    def test_get_running_job_ids_on_slurm_parses_array_ids(self, mocker):
+        """Array IDs use the numeric parent before the underscore."""
+        mocker.patch("os.getlogin", return_value="alice")
+        squeue_output = (
+            b"  JOBID PARTITION     NAME     USER\n"
+            b"  1001       main   water_sp alice\n"
+            b"  123_[1-4]  main   mols_opt_batch_array alice\n"
+            b"  456_1      main   mols_sp_batch_array alice\n"
+        )
+        mocker.patch(
+            "chemsmart.utils.cluster.subprocess.Popen",
+            side_effect=[
+                FakeCompletedProcess(b""),
+                FakeCompletedProcess(squeue_output),
+            ],
+        )
+        helper = ClusterHelper()
+        job_ids = helper._get_running_job_ids_on_slurm()
+        assert job_ids == [1001, 123, 456]
+
     def test_get_running_job_ids_on_slurm_no_matches(self, mocker):
         mocker.patch("os.getlogin", return_value="alice")
         mocker.patch(

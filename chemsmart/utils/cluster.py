@@ -118,7 +118,7 @@ class ClusterHelper:
             line = raw_line.strip()
             if self.username in line:
                 line_elem = line.split()
-                job_id = int(line_elem[0])
+                job_id = int(line_elem[0].split("_", 1)[0])
                 running_job_ids.append(job_id)
         return running_job_ids
 
