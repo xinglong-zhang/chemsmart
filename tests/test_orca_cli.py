@@ -23,6 +23,7 @@ from chemsmart.cli.orca.orca import orca
 from chemsmart.jobs.job import Job
 from chemsmart.jobs.orca.settings import ORCAJobSettings
 from tests.helpers import (
+    assert_batch_rewriter_bound_to,
     invoke_engine_multi_index_batch,
     invoke_orca_cli,
     run_orca_and_capture_settings,
@@ -763,14 +764,6 @@ class TestORCARunSubNoParallelIntegration:
         raise AssertionError(f"index option missing from {args!r}")
 
     @staticmethod
-    def _assert_rewriter_bound_to(rewrite_cli, job_token):
-        """Assert the batch rewriter is bound to *job_token*."""
-        from chemsmart.jobs.batch import rewrite_batch_cli_args
-
-        assert rewrite_cli.func is rewrite_batch_cli_args
-        assert rewrite_cli.keywords == {"job_token": job_token}
-
-    @staticmethod
     def _mock_opt_job_factory(*, prefix="job"):
         counter = {"n": 0}
 
@@ -913,7 +906,7 @@ class TestORCARunSubNoParallelIntegration:
         assert mock_job_cls.call_count == 2
         assert mock_submit_batch.call_count == 1
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "opt")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "opt")
         assert mock_submit_array.call_count == 1
         assert mock_submit_array.call_args.kwargs["test"] is True
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 1
@@ -987,7 +980,7 @@ class TestORCARunSubNoParallelIntegration:
 
         assert result.exit_code == 0, result.output
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "ts")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "ts")
         child_labels = [job.label for job in batch_job.jobs]
         assert all("optts" in label for label in child_labels)
         cli_args = mock_submit_array.call_args.kwargs["cli_args"]

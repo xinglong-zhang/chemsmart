@@ -672,6 +672,40 @@ def invoke_engine_multi_index_batch(
     return result, job_cls, batch_cls
 
 
+def assert_batch_rewriter_bound_to(rewrite_cli, job_token):
+    """Assert a ``BatchJob.rewrite_cli`` is the shared batch rewriter bound
+    to the engine job-group token ``job_token`` (e.g. ``opt``/``sp``)."""
+    from chemsmart.jobs.batch import rewrite_batch_cli_args
+
+    assert rewrite_cli.func is rewrite_batch_cli_args
+    assert rewrite_cli.keywords == {"job_token": job_token}
+
+
+def replay_array_task_cli(task_cli, server, job_cls):
+    """Replay one array task's CLI under ``chemsmart run`` on ``server``.
+
+    ``job_cls.run`` is replaced so nothing executes; returns the labels of
+    the jobs it was called on, which a correct task narrows to one.
+    """
+    from chemsmart.cli.run import run
+
+    run_labels = []
+
+    def _fake_run(self, **kwargs):
+        run_labels.append(self.label)
+
+    with (
+        patch("chemsmart.cli.run.Server.from_servername", return_value=server),
+        patch.object(job_cls, "run", _fake_run),
+    ):
+        result = CliRunner().invoke(
+            run, ["--no-scratch", "--fake"] + list(task_cli)
+        )
+    assert result.exit_code == 0, result.output
+    assert run_labels, f"expected {job_cls.__name__}.run to be invoked"
+    return run_labels
+
+
 def run_pyscf_and_capture_settings(cli_args, jobtype="sp", num_gpus=0):
     """Run the pyscf CLI with a patched job class and capture its settings."""
     job_class_paths = {
