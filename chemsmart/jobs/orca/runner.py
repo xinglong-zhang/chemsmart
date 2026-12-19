@@ -615,6 +615,9 @@ class FakeORCA:
         empirical_formula (str): Empirical chemical formula string.
     """
 
+    # Placeholder energy (Eh) written to every fake output.
+    FAKE_ENERGY = -76.32331101
+
     def __init__(self, file_to_run):
         """
         Initialize the fake ORCA simulator.
@@ -842,16 +845,30 @@ class FakeORCA:
             g.write(
                 "                  *******************************************************\n"
             )
+            # Like a converged ORCA optimization's final evaluation: one
+            # coordinate block, then the energy line that pairs with it.
+            # The geometry comes from the parsed input molecule, since the
+            # input file also holds route, %pal, %maxcore and * xyz lines.
             g.write(" ---------------------------------\n")
             g.write(" CARTESIAN COORDINATES (ANGSTROEM)\n")
             g.write(" ---------------------------------\n")
-            for line in input_lines[2:-2]:
-                g.write(f"{line}")
+            for symbol, (x, y, z) in zip(
+                self.atomic_symbols, self.atomic_coordinates
+            ):
+                g.write(f"  {symbol:<2s} {x:14.6f}{y:14.6f}{z:14.6f}\n")
+            g.write("\n")
             g.write(" ----------------\n")
             g.write(" TOTAL SCF ENERGY\n")
             g.write(" ----------------\n")
             g.write(
-                " Total Energy       :          -76.32331101 Eh           -2076.86288 eV\n"
+                f" Total Energy       :          {self.FAKE_ENERGY:.8f} Eh"
+                "           -2076.86288 eV\n"
+            )
+            g.write("\n")
+            g.write(
+                "-------------------------   --------------------\n"
+                f"FINAL SINGLE POINT ENERGY      {self.FAKE_ENERGY:.12f}\n"
+                "-------------------------   --------------------\n"
             )
             g.write(
                 "                              ****ORCA TERMINATED NORMALLY****\n"

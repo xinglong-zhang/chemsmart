@@ -30,6 +30,7 @@ from chemsmart.utils.repattern import (
     standard_coord_pattern,
 )
 from chemsmart.utils.utils import (
+    FileReadError,
     get_range_from_list,
     is_float,
     string2index_1based,
@@ -985,6 +986,21 @@ class ORCAOutput(ORCAFileMixin):
 
         # Truncate energies/forces to match number of structures
         num_structures_to_use = min(num_structures, len(energies), len(forces))
+        if num_structures_to_use == 0:
+            # Each geometry ORCA evaluates prints a CARTESIAN COORDINATES
+            # block followed by a FINAL SINGLE POINT ENERGY line (an
+            # optimization prints one pair per cycle plus one for the
+            # final evaluation). Structures are paired with energies and
+            # forces by position, so with none of either left there is
+            # nothing to build.
+            raise FileReadError(
+                f"Cannot build structures from ORCA output {self.filename}: "
+                f"found {num_structures} usable coordinate block(s) but "
+                f"{len(energies)} 'FINAL SINGLE POINT ENERGY' line(s) and "
+                f"{len(forces)} gradient block(s). Every coordinate block "
+                "needs a matching energy; the file may be truncated or not "
+                "written by ORCA."
+            )
         orientations = orientations[:num_structures_to_use]
         orientations_pbc = orientations_pbc[:num_structures_to_use]
         energies = energies[:num_structures_to_use]
@@ -1949,7 +1965,8 @@ class ORCAOutput(ORCAFileMixin):
     def mulliken_atomic_charges(self):
         """
         Get the Mulliken atomic charges from the ORCA output file.
-        Use 1-indexed.
+        Use 1-indexed. Returns ``None`` when the output has no Mulliken
+        population analysis.
         """
         all_mulliken_atomic_charges = []
         for i, line_i in enumerate(self.contents):
@@ -1968,6 +1985,9 @@ class ORCAOutput(ORCAFileMixin):
                         line_j_elements[-1]
                     )
                 all_mulliken_atomic_charges.append(mulliken_atomic_charges)
+        if not all_mulliken_atomic_charges:
+            # No population analysis printed (e.g. ``! NoPop``).
+            return None
         return all_mulliken_atomic_charges[-1]
 
     @property

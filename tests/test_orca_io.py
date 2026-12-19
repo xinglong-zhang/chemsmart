@@ -3371,11 +3371,14 @@ class TestORCAOutputDirectPropertyCoverage:
         into a list and unconditionally index `[-1]` at the end, with
         no `if len(...) == 0` guard -- so every one of them raises
         IndexError (instead of returning None/{}) when its section
-        marker never appears. See BUGS_FOUND.md #100."""
+        marker never appears. See BUGS_FOUND.md #100.
+
+        ``mulliken_atomic_charges`` is fixed and now returns None (see
+        ``test_mulliken_charges_none_without_population_analysis``):
+        ``all_structures`` reads it for every final structure."""
         path = write_tmp_file("no_population_sections.out", "UNRELATED LINE\n")
         oo = ORCAOutput(filename=path)
         for attr in (
-            "mulliken_atomic_charges",
             "loewdin_atomic_charges",
             "mayer_mulliken_gross_atomic_population",
             "mayer_total_nuclear_charge",
@@ -3906,6 +3909,42 @@ class TestORCAOutputDirectPropertyCoverage:
         path = write_tmp_file("no_coords.out", content)
         oo = ORCAOutput(filename=path)
         assert oo.all_structures == []
+
+    def test_mulliken_charges_none_without_population_analysis(
+        self, write_tmp_file
+    ):
+        path = write_tmp_file(
+            "no_pop.out", "****ORCA TERMINATED NORMALLY****\n"
+        )
+        assert ORCAOutput(filename=path).mulliken_atomic_charges is None
+
+    def test_all_structures_without_energy_lines_explains_the_failure(
+        self, write_tmp_file
+    ):
+        """Coordinates but no FINAL SINGLE POINT ENERGY line: structures
+        can't be paired with energies, so raise a clear FileReadError
+        instead of an IndexError from deep inside the parser."""
+        from chemsmart.utils.utils import FileReadError
+
+        content = (
+            "CARTESIAN COORDINATES (ANGSTROEM)\n"
+            "----------------------------------\n"
+            "  O   0.000000   0.000000   0.087341\n"
+            "  H  -0.755205   0.000000  -0.509670\n"
+            "  H   0.755205   0.000000  -0.509670\n"
+            "\n"
+            "****ORCA TERMINATED NORMALLY****\n"
+        )
+        path = write_tmp_file("no_energy.out", content)
+        oo = ORCAOutput(filename=path)
+
+        with pytest.raises(FileReadError) as exc:
+            oo.all_structures
+
+        message = str(exc.value)
+        assert "no_energy.out" in message
+        assert "1 usable coordinate block(s)" in message
+        assert "0 'FINAL SINGLE POINT ENERGY' line(s)" in message
 
     def test_abnormal_termination_with_multiple_structures_keeps_earlier_ones(
         self, write_tmp_file

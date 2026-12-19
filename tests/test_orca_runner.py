@@ -6,6 +6,7 @@ construction, scratch handling, file copying, environment) and the
 import os
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 
 from chemsmart.jobs.orca.runner import FakeORCA, ORCAJobRunner
@@ -588,6 +589,41 @@ class TestFakeORCASpinUnrestricted:
 
 
 class TestFakeORCARun:
+    def test_run_output_parses_back_to_input_molecule_and_energy(
+        self, tmp_path
+    ):
+        """The fake output must read back like a real converged ORCA run:
+        every atom of the input (not the route/%pal/%maxcore lines) in
+        the coordinate block, plus a matching FINAL SINGLE POINT ENERGY."""
+        from chemsmart.io.orca.output import ORCAOutput
+
+        inp = tmp_path / "water_opt.inp"
+        inp.write_text(
+            "! Opt Freq M062X def2-SVP\n"
+            "# Number of processors\n"
+            "%pal nprocs 12 end\n"
+            "# Memory per core\n"
+            "%maxcore 2500\n"
+            "* xyz 0 1\n"
+            "O        0.0000000000    0.0000000000    0.0000000000\n"
+            "H        0.0000000000    0.0000000000    0.9600000000\n"
+            "H        0.9300000000    0.0000000000   -0.2400000000\n"
+            "*\n",
+            encoding="utf-8",
+        )
+        fake = FakeORCA(str(inp))
+        fake.run()
+
+        out = ORCAOutput(filename=fake.output_filepath)
+        assert out.normal_termination
+        assert out.energies == [pytest.approx(FakeORCA.FAKE_ENERGY)]
+        molecule = out.molecule
+        assert molecule.chemical_symbols == ["O", "H", "H"]
+        assert np.allclose(
+            molecule.positions,
+            [[0.0, 0.0, 0.0], [0.0, 0.0, 0.96], [0.93, 0.0, -0.24]],
+        )
+
     def test_run_writes_fake_output_file(self, water_sp_inp_copy):
         fake = FakeORCA(water_sp_inp_copy)
         returncode = fake.run()
