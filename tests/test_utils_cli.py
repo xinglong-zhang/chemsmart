@@ -8,6 +8,8 @@ from click.testing import CliRunner
 
 from chemsmart.utils.cli import (
     CtxObjArguments,
+    LazyGroup,
+    LazyMyGroup,
     MyCommand,
     MyGroup,
     check_scan_coordinates_gaussian,
@@ -20,6 +22,46 @@ from chemsmart.utils.cli import (
     update_irc_label,
 )
 from tests.helpers import make_ctx_option_kwargs
+
+
+class TestLazyGroup:
+    """LazyGroup imports a subcommand only when it is dispatched."""
+
+    LAZY = {"update": "chemsmart.cli.update:update"}
+
+    def test_lists_lazy_names_without_loading_them(self):
+        group = LazyGroup(name="g", lazy_subcommands=self.LAZY)
+        assert group.list_commands(click.Context(group)) == ["update"]
+        assert group.commands == {}
+
+    def test_dispatch_resolves_and_caches_the_command(self):
+        from chemsmart.cli.update import update
+
+        group = LazyGroup(name="g", lazy_subcommands=self.LAZY)
+        ctx = click.Context(group)
+        assert group.get_command(ctx, "update") is update
+        assert group.commands == {"update": update}
+        assert group.get_command(ctx, "missing") is None
+
+    def test_target_that_is_not_a_command_raises(self):
+        group = LazyGroup(name="g", lazy_subcommands={"echo": "click:echo"})
+        with pytest.raises(TypeError, match="not a click.Command"):
+            group.get_command(click.Context(group), "echo")
+
+    def test_lazy_my_group_still_records_the_subcommand_chain(self):
+        @click.group(cls=LazyMyGroup, lazy_subcommands={})
+        @click.pass_context
+        def cli(ctx):
+            pass
+
+        @cli.command(cls=MyCommand)
+        @click.pass_context
+        def leaf(ctx):
+            click.echo([entry["name"] for entry in ctx.obj["subcommand"]])
+
+        result = CliRunner().invoke(cli, ["leaf"], obj={})
+        assert result.exit_code == 0, result.output
+        assert "['cli', 'leaf']" in result.output
 
 
 class TestMyGroupAndCommand:

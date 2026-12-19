@@ -15,13 +15,13 @@ from chemsmart.cli.logger import logger_options
 from chemsmart.cli.subcommands import subcommands
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.server import Server
-from chemsmart.utils.cli import CtxObjArguments, MyGroup
+from chemsmart.utils.cli import CtxObjArguments, LazyMyGroup
 from chemsmart.utils.logger import create_logger
 
 logger = logging.getLogger(__name__)
 
 
-@click.group(name="sub", cls=MyGroup)
+@click.group(name="sub", cls=LazyMyGroup, lazy_subcommands=subcommands)
 @click.pass_context
 @click_jobrunner_options
 @logger_options
@@ -361,7 +361,3 @@ def process_pipeline(ctx, *args, **kwargs):  # noqa: PLR0915
     else:
         job.jobrunner = jobrunner
         _process_single_job(job=job)
-
-
-for subcommand in subcommands:
-    sub.add_command(subcommand)
