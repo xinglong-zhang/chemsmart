@@ -32,9 +32,12 @@ from chemsmart.cli.gaussian.fragment import fragment
 from chemsmart.cli.gaussian.gaussian import gaussian
 from chemsmart.cli.main import entry_point
 from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
+from chemsmart.jobs.gaussian.opt import GaussianOptJob
 from tests.helpers import (
+    assert_batch_rewriter_bound_to,
     invoke_engine_multi_index_batch,
     make_cli_ctx_obj,
+    replay_array_task_cli,
     run_gaussian_and_capture_settings,
     run_gaussian_qmmm_callback,
     run_generated_script_command,
@@ -4476,14 +4479,6 @@ class TestGaussianRunSubNoParallelIntegration:
                 ), f"{opt!r} must precede {job!r} in {args!r}"
 
     @staticmethod
-    def _assert_rewriter_bound_to(rewrite_cli, job_token):
-        """Assert the batch rewriter is bound to *job_token*."""
-        from chemsmart.jobs.batch import rewrite_batch_cli_args
-
-        assert rewrite_cli.func is rewrite_batch_cli_args
-        assert rewrite_cli.keywords == {"job_token": job_token}
-
-    @staticmethod
     def _mock_opt_job_factory(*, prefix="job"):
         counter = {"n": 0}
 
@@ -4493,35 +4488,6 @@ class TestGaussianRunSubNoParallelIntegration:
             return MagicMock(label=label)
 
         return _factory
-
-    @staticmethod
-    def _round_trip_array_task_cli(task_cli, server, job_cls=None):
-        """Replay one array task CLI under ``chemsmart run``."""
-        from chemsmart.cli.run import run
-        from chemsmart.jobs.gaussian.opt import GaussianOptJob
-
-        if job_cls is None:
-            job_cls = GaussianOptJob
-
-        runner = CliRunner()
-        run_labels = []
-
-        def _fake_run(self, **kwargs):
-            run_labels.append(self.label)
-
-        with (
-            patch(
-                "chemsmart.cli.run.Server.from_servername",
-                return_value=server,
-            ),
-            patch.object(job_cls, "run", _fake_run),
-        ):
-            result = runner.invoke(
-                run, ["--no-scratch", "--fake"] + list(task_cli)
-            )
-        assert result.exit_code == 0, result.output
-        assert run_labels, f"expected {job_cls.__name__}.run to be invoked"
-        return run_labels
 
     def test_run_no_run_in_parallel_builds_serial_batch_job(
         self,
@@ -4646,7 +4612,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert mock_job_cls.call_count == 2
         assert mock_submit_batch.call_count == 1
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "opt")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "opt")
         assert mock_submit_array.call_count == 1
         assert mock_submit_array.call_args.kwargs["test"] is True
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 1
@@ -4670,7 +4636,7 @@ class TestGaussianRunSubNoParallelIntegration:
             and "--max-concurrency" not in args
             for args in cli_args
         )
-        self._round_trip_array_task_cli(cli_args[0], pbs_server)
+        replay_array_task_cli(cli_args[0], pbs_server, GaussianOptJob)
 
     def test_sub_default_is_serial_array_throttle(
         self,
@@ -4726,7 +4692,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert result.exit_code == 0, result.output
         assert mock_submit_batch.call_count == 1
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "opt")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "opt")
         assert mock_submit_array.call_count == 1
         # -M 4 ignored for throttle when serial default applies
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 1
@@ -4735,7 +4701,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert self._cli_index(cli_args[1]) == "2"
         for task_cli in cli_args:
             self._assert_engine_options_before_job(task_cli, job="opt")
-        self._round_trip_array_task_cli(cli_args[0], pbs_server)
+        replay_array_task_cli(cli_args[0], pbs_server, GaussianOptJob)
 
     def test_sub_run_in_parallel_uses_array_concurrency_throttle(
         self,
@@ -4792,7 +4758,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert result.exit_code == 0, result.output
         assert mock_submit_batch.call_count == 1
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "opt")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "opt")
         assert mock_submit_array.call_count == 1
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 2
         assert len(mock_submit_array.call_args.kwargs["jobs"]) == 3
@@ -4803,7 +4769,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert self._cli_index(cli_args[2]) == "3"
         for task_cli in cli_args:
             self._assert_engine_options_before_job(task_cli, job="opt")
-        self._round_trip_array_task_cli(cli_args[0], pbs_server)
+        replay_array_task_cli(cli_args[0], pbs_server, GaussianOptJob)
 
     def test_sub_run_in_parallel_without_n_ignores_num_cores(
         self,
@@ -4860,7 +4826,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert result.exit_code == 0, result.output
         assert mock_submit_batch.call_count == 1
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "opt")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "opt")
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 3
         cli_args = mock_submit_array.call_args.kwargs["cli_args"]
         assert len(cli_args) == 3
@@ -4922,13 +4888,13 @@ class TestGaussianRunSubNoParallelIntegration:
 
         assert result.exit_code == 0, result.output
         batch_job = mock_submit_batch.call_args.args[0]
-        self._assert_rewriter_bound_to(batch_job.rewrite_cli, "sp")
+        assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "sp")
         child_labels = [job.label for job in batch_job.jobs]
         cli_args = mock_submit_array.call_args.kwargs["cli_args"]
         assert len(cli_args) == 2
         for task_cli, child_label in zip(cli_args, child_labels):
             self._assert_engine_options_before_job(task_cli, job="sp")
-            assert self._round_trip_array_task_cli(
+            assert replay_array_task_cli(
                 task_cli, pbs_server, job_cls=GaussianSinglePointJob
             ) == [child_label]
 

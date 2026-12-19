@@ -23,10 +23,16 @@ def sp(ctx, skip_completed, **kwargs):
     check_charge_and_multiplicity(sp_settings)
     logger.info(f"Final xTB sp settings: {sp_settings.__dict__}")
 
+    from chemsmart.jobs.xtb.batch import XTBBatchJob
     from chemsmart.jobs.xtb.singlepoint import XTBSinglePointJob
     from chemsmart.utils.cli import create_sp_label
 
-    ctx.obj["label"] = create_sp_label(ctx.obj["label"], sp_settings)
     return build_jobs(
-        ctx, XTBSinglePointJob, sp_settings, skip_completed, kwargs
+        ctx,
+        XTBSinglePointJob,
+        sp_settings,
+        skip_completed,
+        kwargs,
+        batch_cls=XTBBatchJob,
+        finalize_label=lambda label: create_sp_label(label, sp_settings),
     )

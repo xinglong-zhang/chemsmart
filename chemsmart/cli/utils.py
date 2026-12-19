@@ -4,6 +4,7 @@ import re
 
 import click
 
+from chemsmart.jobs.batch import prepare_batch_jobs
 from chemsmart.utils.utils import (
     get_list_from_string_range,
     get_range_from_list,
@@ -12,19 +13,46 @@ from chemsmart.utils.utils import (
 logger = logging.getLogger(__name__)
 
 
-def build_jobs(ctx, job_cls, settings, skip_completed, kwargs):
-    """Build one or more jobs from molecules stored on the Click context."""
+def build_jobs(
+    ctx,
+    job_cls,
+    settings,
+    skip_completed,
+    kwargs,
+    *,
+    batch_cls=None,
+    finalize_label=None,
+):
+    """Build one or more jobs from molecules stored on the Click context.
+
+    Args:
+        batch_cls: ``BatchJob`` subclass that collects the jobs of several
+            selected structures, so ``chemsmart sub`` submits them as one
+            scheduler array whose tasks each replay a single ``--index``.
+            When None, several structures are returned as a plain list.
+        finalize_label: Function deriving the job label from the label the
+            command replays, e.g. adding a single-point solvent suffix. A
+            replayed array task re-applies it, so it is applied after the
+            ``_idx<N>`` suffix and the replayed label is the one before it.
+    """
     jobrunner = ctx.obj["jobrunner"]
     molecules = ctx.obj["molecules"]
     molecule_indices = ctx.obj["molecule_indices"]
     label = ctx.obj["label"]
+    if finalize_label is None:
+
+        def finalize_label(job_label):
+            return job_label
 
     if len(molecules) > 1 and molecule_indices is not None:
         jobs = []
+        replay_labels = []
         for molecule, idx in zip(molecules, molecule_indices):
             # Preserve one output directory per selected structure.
-            molecule_label = f"{label}_idx{idx}"
+            replay_label = f"{label}_idx{idx}"
+            molecule_label = finalize_label(replay_label)
             logger.info(f"Creating job {molecule_label}")
+            replay_labels.append(replay_label)
             jobs.append(
                 job_cls(
                     molecule=molecule,
@@ -35,9 +63,24 @@ def build_jobs(ctx, job_cls, settings, skip_completed, kwargs):
                     **kwargs,
                 )
             )
-        return jobs
+        if batch_cls is None:
+            return jobs
+
+        rewrite_cli = prepare_batch_jobs(
+            jobs,
+            molecule_indices,
+            job_token=ctx.info_name,
+            filepath=ctx.obj.get("filename"),
+            labels=replay_labels,
+        )
+        return batch_cls(
+            jobs=jobs,
+            label=f"{label}_batch",
+            rewrite_cli=rewrite_cli,
+        )
 
     molecule = molecules[-1]
+    label = finalize_label(label)
     logger.info(f"Creating job {label}")
     return job_cls(
         molecule=molecule,
