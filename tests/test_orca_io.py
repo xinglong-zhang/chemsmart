@@ -3318,16 +3318,11 @@ class TestORCAOutputDirectPropertyCoverage:
         oo9 = ORCAOutput(filename=path)
         assert oo9.point_group is None
         oo10 = ORCAOutput(filename=path)
-        # rotational_constants_in_wavenumbers/MHz only append to their
-        # outer accumulator inside the "label found" branch (unlike
-        # the dipole properties above, which always append their
-        # default), so "marker found but label absent" crashes with
-        # IndexError here too -- the same bug #100 pattern.
-        with pytest.raises(IndexError):
-            _ = oo10.rotational_constants_in_wavenumbers
+        # "Rotational spectrum" marker found but its label lines absent:
+        # the rotational constants are reported as missing (None).
+        assert oo10.rotational_constants_in_wavenumbers is None
         oo11 = ORCAOutput(filename=path)
-        with pytest.raises(IndexError):
-            _ = oo11.rotational_constants_in_MHz
+        assert oo11.rotational_constants_in_MHz is None
         oo12 = ORCAOutput(filename=path)
         assert oo12.all_vibrational_frequencies == [0.0]
 
@@ -3398,19 +3393,17 @@ class TestORCAOutputDirectPropertyCoverage:
             "dipole_moment_magnitude_in_debye",
             "dipole_moment_along_axis_in_au",
             "dipole_moment_along_axis_in_debye",
-            "rotational_constants_in_wavenumbers",
-            "rotational_constants_in_MHz",
         ):
             with pytest.raises(IndexError):
                 getattr(oo, attr)
-        # rotational_constants_in_Hz/rotational_temperatures guard against
-        # rotational_constants_in_MHz being *None*, but it never is --
-        # it crashes instead, so the guard's None branch is unreachable
-        # and the crash simply propagates.
-        with pytest.raises(IndexError):
-            oo.rotational_constants_in_Hz
-        with pytest.raises(IndexError):
-            oo.rotational_temperatures
+        # The rotational constants (and the Hz values and rotational
+        # temperatures derived from them) are fixed: they return None
+        # when absent, as all_structures reads them for every final
+        # structure that has a point group (e.g. xTB NEB-TS outputs).
+        assert oo.rotational_constants_in_wavenumbers is None
+        assert oo.rotational_constants_in_MHz is None
+        assert oo.rotational_constants_in_Hz is None
+        assert oo.rotational_temperatures is None
 
     def test_spin_wavefunction_type_not_r_or_u_returns_none(
         self, write_tmp_file
@@ -3943,8 +3936,8 @@ class TestORCAOutputDirectPropertyCoverage:
 
         message = str(exc.value)
         assert "no_energy.out" in message
-        assert "1 usable coordinate block(s)" in message
-        assert "0 'FINAL SINGLE POINT ENERGY' line(s)" in message
+        assert "found 1 coordinate block(s)" in message
+        assert "none is followed by a 'FINAL SINGLE POINT ENERGY'" in message
 
     def test_abnormal_termination_with_multiple_structures_keeps_earlier_ones(
         self, write_tmp_file
@@ -4665,6 +4658,96 @@ class TestORCANEB:
         assert orca_neb.ts_max_abs_force == 0.00543
         assert orca_neb.ts_energy == -219.09056
         assert orca_neb.preopt_ends
+
+    def test_neb_ts_structures_pair_with_their_own_energies(
+        self, orca_neb_output_file
+    ):
+        """An NEB-TS run prints three energies with no coordinate block of
+        their own (the xTB gradient call that starts the TS optimization,
+        the final evaluation and the Hessian). Pairing by count would
+        shift every TS-optimization energy by one and crash on the
+        missing rotational-spectrum section; each structure must instead
+        take the energy printed right after its geometry."""
+        neb = ORCANEBOutput(filename=orca_neb_output_file)
+        structures = neb.all_structures
+
+        assert len(structures) == 547
+        assert len(neb.energies) == 550
+        # Block 116 starts the TS optimization; the unpaired energy
+        # printed just before it (-219.0833212007) must not be used.
+        assert structures[115].energy == pytest.approx(-219.08489713692)
+        assert structures[116].energy == pytest.approx(-219.08557026533)
+        final = structures[-1]
+        assert final.energy == pytest.approx(neb.ts_energy, abs=1e-5)
+        assert final.is_optimized_structure
+        # xTB frequency runs print rotational constants only in cm-1.
+        assert neb.rotational_constants_in_MHz is None
+        assert neb.rotational_constants_in_wavenumbers == [
+            0.000981,
+            0.000939,
+            0.000596,
+        ]
+        assert final.rotational_constants == pytest.approx(
+            [b * units._c * 100 for b in (0.000981, 0.000939, 0.000596)]
+        )
+
+    def test_unpaired_energy_does_not_shift_later_structures(
+        self, write_tmp_file
+    ):
+        coords = (
+            "CARTESIAN COORDINATES (ANGSTROEM)\n"
+            "----------------------------------\n"
+            "  O   0.000000   0.000000   {z:.6f}\n"
+            "  H  -0.755205   0.000000  -0.509670\n"
+            "  H   0.755205   0.000000  -0.509670\n"
+            "\n"
+        )
+        content = (
+            coords.format(z=0.08)
+            + "FINAL SINGLE POINT ENERGY   -76.100000\n"
+            # an energy from a calculation that printed no coordinates
+            + "FINAL SINGLE POINT ENERGY   -99.999999\n"
+            + coords.format(z=0.09)
+            + "FINAL SINGLE POINT ENERGY   -76.200000\n"
+            + "****ORCA TERMINATED NORMALLY****\n"
+        )
+        path = write_tmp_file("unpaired_energy.out", content)
+        structures = ORCAOutput(filename=path).all_structures
+
+        assert [m.energy for m in structures] == [-76.1, -76.2]
+
+    def test_oniom_structure_takes_multiscale_total_energy(
+        self, orca_two_layer_qmmmm_output_file
+    ):
+        """A 2-layer ONIOM run prints the layer energies (L-QM2, S-QM2),
+        the high-level small-region energy and the (QM/QM2) total; the
+        structure's energy is the total."""
+        structures = ORCAOutput(
+            filename=orca_two_layer_qmmmm_output_file
+        ).all_structures
+
+        assert len(structures) == 1
+        assert structures[0].energy == pytest.approx(-216.436379933903)
+
+    def test_rotational_constants_from_thermochemistry_line(
+        self, write_tmp_file
+    ):
+        """Without a 'Rotational spectrum' section the cm-1 values come
+        from the thermochemistry line, and Hz is converted from cm-1."""
+        path = write_tmp_file(
+            "thermo_rot.out",
+            "Point Group:  C1, Symmetry Number:   1\n"
+            "Rotational constants in cm-1:     0.100000     0.200000"
+            "     0.300000\n",
+        )
+        out = ORCAOutput(filename=path)
+
+        assert out.rotational_constants_in_wavenumbers == [0.1, 0.2, 0.3]
+        assert out.rotational_constants_in_MHz is None
+        assert out.rotational_constants_in_Hz == pytest.approx(
+            [b * units._c * 100 for b in (0.1, 0.2, 0.3)]
+        )
+        assert out.rotational_temperatures is not None
 
     def test_absent_markers_return_none_or_false(self, write_tmp_file):
         path = write_tmp_file("empty_neb.out", "SOME UNRELATED LINE\n")
