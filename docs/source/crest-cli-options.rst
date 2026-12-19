@@ -38,7 +38,8 @@ Project and File Options
 
    -  -  ``-l, --label``
       -  string
-      -  Custom output filename (without extension)
+      -  Custom output filename (without extension). The job type, e.g. ``opt``, is appended if the label doesn't
+         contain it.
 
    -  -  ``-a, --append-label``
       -  string
@@ -79,7 +80,8 @@ Use ``-l`` to set a custom label:
 
    chemsmart sub -s server crest -p test -f molecule.xyz -l custom_name conformers
 
-This creates a job folder labeled ``custom_name`` instead of the default ``molecule_conformers``.
+This creates a job folder labeled ``custom_name_conformers`` instead of the default ``molecule_conformers``. The job
+type is added to a label that doesn't already contain it (see :doc:`cli-overview`).
 
 Use ``-a`` to append a string to the base filename:
 
@@ -109,7 +111,7 @@ Fetch structures directly from PubChem:
 
    chemsmart sub -s server crest -p test -P 356 -c 0 -m 1 -l octane conformers
 
-This fetches octane (CID 356) and runs CREST labeled ``octane``.
+This fetches octane (CID 356) and runs CREST labeled ``octane_conformers``.
 
 Molecular Properties Options
 ============================

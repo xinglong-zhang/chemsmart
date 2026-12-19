@@ -79,13 +79,23 @@ is ``acid1_pka`` and typical outputs are:
    acid1_pka_A_opt.out
    acid1_pka_HA_sp.out
    acid1_pka_A_sp.out
-   acid1_pka_HRef_opt.out    # proton exchange
-   acid1_pka_Ref_opt.out
-   acid1_pka_HRef_sp.out
-   acid1_pka_Ref_sp.out
 
-These names align with the ``batch-analyze`` autodiscovery convention ``<basename>_pka_*`` when ``basename`` is
-``acid1``.
+For proton exchange, the reference outputs are named from the reference file, e.g. for ``-r ref_acid.xyz``:
+
+.. code:: text
+
+   ref_acid.out              # HRef gas-phase
+   ref_acid_cb.out           # Ref- gas-phase
+   ref_acid_sp.out           # HRef solvent SP
+   ref_acid_cb_sp.out        # Ref- solvent SP
+
+With several structures selected by ``-i``, the structure index comes last: ``acid1_pka_HA_opt_idx2.out``. These names
+follow the ``batch-analyze`` autodiscovery convention ``<basename>_pka_*`` with ``basename`` ``acid1``.
+
+.. warning::
+
+   ``pka analyze`` finds the companion outputs by these names. Renaming or moving the files breaks auto-discovery; see
+   :ref:`pka-file-naming-caution`.
 
 ************************************
  Batch Processing with Input Tables
@@ -151,7 +161,7 @@ For cluster submission of multi-fragment CDXML, see :ref:`cli-batch-array-submis
 
    chemsmart run pka analyze \
        -ha acid1_pka_HA_opt.out \
-       -hr ref_acid_pka_HRef_opt.out \
+       -hr ref_acid.out \
        -rp 6.75 \
        -T 298.15
 
@@ -296,7 +306,7 @@ Example 4: Analyze Completed ORCA Outputs
 
    chemsmart run pka analyze \
        -ha phenol_pka_HA_opt.out \
-       -hr ref_acid_pka_HRef_opt.out \
+       -hr ref_acid.out \
        -rp 6.75 \
        -T 298.15 -c 1.0 -csg 100 -ch 100
 

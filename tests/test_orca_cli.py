@@ -2938,7 +2938,8 @@ class TestOrcaQmmmSubcommand:
             )
         assert result.exit_code == 0, result.output
         _, kwargs = mock_new.call_args
-        assert kwargs["label"] == "myjob_qmmm"
+        # The job type goes before the user's trailing _qmmm.
+        assert kwargs["label"] == "myjob_opt_qmmm"
 
     def test_high_level_h_bond_length_option_parses_dict_literal(
         self,
@@ -3537,8 +3538,152 @@ class TestORCACLIMultiIndexBatch:
 
         assert result.exit_code == 0, result.output
         labels = [c.kwargs["label"] for c in job_cls.call_args_list]
-        assert labels == ["mols_idx1", "mols_idx3"]
+        # -l mols does not name the subcommand, so it is appended.
+        assert labels == [f"mols_{subcommand}_idx1", f"mols_{subcommand}_idx3"]
         batch_kwargs = batch_cls.call_args.kwargs
-        assert batch_kwargs["label"] == "mols_batch"
+        assert batch_kwargs["label"] == f"mols_{subcommand}_batch"
         assert [j.label for j in batch_kwargs["jobs"]] == labels
         assert callable(batch_kwargs["rewrite_cli"])
+
+    @pytest.mark.parametrize("index", ["2", "1,3"])
+    def test_neb_rerun_flag_reaches_every_job(
+        self, index, multiple_molecules_xyz_file
+    ):
+        result, job_cls, _ = invoke_engine_multi_index_batch(
+            orca,
+            "chemsmart.jobs.orca.neb.ORCANEBJob",
+            "chemsmart.jobs.orca.batch.ORCABatchJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                multiple_molecules_xyz_file,
+                "-i",
+                index,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "neb",
+                "-j",
+                "NEB-TS",
+                "-e",
+                multiple_molecules_xyz_file,
+                "-R",
+            ],
+            {"jobrunner": None},
+        )
+
+        assert result.exit_code == 0, result.output
+        assert job_cls.call_count == len(index.split(","))
+        assert all(
+            c.kwargs["skip_completed"] is False for c in job_cls.call_args_list
+        )
+
+    @pytest.mark.parametrize(
+        ("subcommand", "job_class_path", "sub_args", "batch_label"),
+        [
+            # Single points with different solvents get different scripts.
+            (
+                "sp",
+                "chemsmart.jobs.orca.singlepoint.ORCASinglePointJob",
+                ["-sm", "cpcm", "-si", "water"],
+                "mols_sp_cpcm_water_batch",
+            ),
+            # The TS search type renames "ts" in the jobs and their batch
+            # alike, so OptTS and ScanTS batches get different scripts.
+            (
+                "ts",
+                "chemsmart.jobs.orca.ts.ORCATSJob",
+                ["-ts", "optts"],
+                "mols_optts_batch",
+            ),
+            (
+                "ts",
+                "chemsmart.jobs.orca.ts.ORCATSJob",
+                [
+                    "-ts",
+                    "scants",
+                    "-c",
+                    "[[1,2]]",
+                    "-x",
+                    "1.0",
+                    "-y",
+                    "2.0",
+                    "-n",
+                    "5",
+                ],
+                "mols_scants_batch",
+            ),
+        ],
+    )
+    def test_batch_is_named_like_its_jobs(
+        self,
+        subcommand,
+        job_class_path,
+        sub_args,
+        batch_label,
+        multiple_molecules_xyz_file,
+    ):
+        result, job_cls, batch_cls = invoke_engine_multi_index_batch(
+            orca,
+            job_class_path,
+            "chemsmart.jobs.orca.batch.ORCABatchJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                multiple_molecules_xyz_file,
+                "-i",
+                "1,3",
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "-l",
+                f"mols_{subcommand}",
+                subcommand,
+                *sub_args,
+            ],
+            {"jobrunner": None},
+        )
+
+        assert result.exit_code == 0, result.output
+        assert batch_cls.call_args.kwargs["label"] == batch_label
+
+    @pytest.mark.parametrize(
+        ("label", "expected"),
+        [
+            # only a whole "ts" part is renamed
+            ("tests_ts", "tests_optts"),
+            # a replayed array task's label is already renamed
+            ("mols_optts_idx1", "mols_optts_idx1"),
+        ],
+    )
+    def test_ts_search_type_renames_the_ts_label_part(
+        self, label, expected, single_molecule_xyz_file
+    ):
+        job_cls = MagicMock(name="job_cls")
+        result, _ = run_orca_and_capture_settings(
+            "chemsmart.jobs.orca.ts.ORCATSJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "-l",
+                label,
+                "ts",
+                "-ts",
+                "optts",
+            ],
+            {"jobrunner": None},
+            job_cls=job_cls,
+        )
+
+        assert result.exit_code == 0, result.output
+        assert job_cls.call_args.kwargs["label"] == expected

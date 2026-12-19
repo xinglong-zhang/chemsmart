@@ -4051,7 +4051,7 @@ class TestLabelAndAppendLabel:
             _get_label(
                 label="custom", append_label="suffix", base_label="base"
             )
-        assert "Only give label or append_label" in str(excinfo.value)
+        assert "but not both" in str(excinfo.value)
 
     def test_label_in_output_directory(self, multiple_molecules_xyz_file):
         """Test that label parameter affects output directory name."""

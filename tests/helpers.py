@@ -389,12 +389,15 @@ def make_cli_ctx_obj(jobrunner, **extra):
     return {"jobrunner": jobrunner, **extra}
 
 
-def make_cli_ctx(molecules, molecule_indices, label, jobrunner=None):
+def make_cli_ctx(
+    molecules, molecule_indices, label, jobrunner=None, info_name=None
+):
     """Factory for a lightweight stand-in for a Click context.
 
-    Returns an object exposing only ``.obj``, which is sufficient for
-    helpers such as ``chemsmart.cli.utils.build_jobs`` that read state
-    from ``ctx.obj``. A ``MagicMock`` jobrunner is used when none is given.
+    Returns an object exposing ``.obj`` and ``.info_name`` (the invoked
+    command's name), which is sufficient for helpers such as
+    ``chemsmart.cli.utils.build_jobs`` that read state from ``ctx.obj``.
+    A ``MagicMock`` jobrunner is used when none is given.
     """
     from types import SimpleNamespace
 
@@ -406,7 +409,8 @@ def make_cli_ctx(molecules, molecule_indices, label, jobrunner=None):
             molecules=molecules,
             molecule_indices=molecule_indices,
             label=label,
-        )
+        ),
+        info_name=info_name,
     )
 
 
@@ -1556,6 +1560,55 @@ def submitted_jobs(captured):
         else:
             jobs.append(entry[0])
     return jobs
+
+
+def assert_pka_analysis_finds_job_outputs(directory, outputs, program):
+    """Check that ``pka analyze`` discovers the outputs a pKa job writes.
+
+    ``outputs`` maps each discovery role to the label a real pKa job gave
+    that output: ``ha_gas``, ``a``, ``ha_solv``, ``a_solv`` and, with a
+    reference, ``href_gas``, ``ref``, ``href_solv``, ``ref_solv``. An
+    empty file is written for each, then auto-discovery starts from the
+    ``ha_gas`` (and ``href_gas``) file as ``-ha`` (``-hr``) would. The jobs
+    and the analysis name these files in different modules, so this is
+    what catches a naming change on one side only.
+    """
+    from chemsmart.utils.datasets import (
+        discover_pka_reference_companion_outputs,
+    )
+    from chemsmart.utils.io import (
+        discover_pka_target_companion_outputs,
+        get_program_output_extensions,
+    )
+
+    extension = get_program_output_extensions(program)[0]
+    paths = {
+        role: os.path.join(directory, f"{label}{extension}")
+        for role, label in outputs.items()
+    }
+    for path in paths.values():
+        open(path, "w").close()
+
+    found = discover_pka_target_companion_outputs(
+        paths["ha_gas"], program=program
+    )
+    if "href_gas" in paths:
+        found.update(
+            discover_pka_reference_companion_outputs(
+                paths["href_gas"], program=program
+            )
+        )
+    expected = {
+        role: path
+        for role, path in paths.items()
+        if role not in ("ha_gas", "href_gas")
+    }
+    missed = {
+        role: (os.path.basename(found[role]), os.path.basename(path))
+        for role, path in expected.items()
+        if found.get(role) != path
+    }
+    assert not missed, f"analysis looked for (found, written): {missed}"
 
 
 def submitted_pka_child_jobs(captured):

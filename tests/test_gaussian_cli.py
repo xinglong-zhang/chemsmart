@@ -1154,19 +1154,10 @@ class TestGaussianCLIGroupValidation:
         return ctx
 
     def test_empty_filename_falls_back_to_output_label(self):
-        """Covers the `if filename: ... else: label = "output"` False
-        arm with an empty-string filename, which a real CLI run never
-        passes (the real-CLI ``None`` case is covered by
-        test_pubchem_only_without_label_falls_back_to_output). The
-        subcommand suffix is appended unconditionally (the old
-        `if ctx.invoked_subcommand:` guard was removed, since a real Click
-        invocation of this group always has a non-None
-        `invoked_subcommand` by the time this callback runs), so this
-        synthetic direct invocation with `_invoked_subcommand=None`
-        documents that unconditional append rather than a reachable
-        branch."""
+        """An empty filename falls back to "output"; with no subcommand
+        there is nothing to append (this used to give "output_None")."""
         ctx = self._direct_invoke_gaussian_group(_invoked_subcommand=None)
-        assert ctx.obj["label"] == "output_None"
+        assert ctx.obj["label"] == "output"
 
     def test_invoked_subcommand_suffixes_default_label_when_present(self):
         """Covers the (now unconditional) subcommand-suffix append in
@@ -2639,7 +2630,9 @@ class TestGaussianQMMMCLI:
         assert molecule.scale_factors == {(3, 4): [0.709]}
         assert molecule.frozen_atoms[4] == -1
 
-        assert call_kwargs["label"] == "testjob_qmmm"
+        # -l testjob does not name the job type, so it is added before
+        # the _qmmm suffix, as in default labels.
+        assert call_kwargs["label"] == "testjob_opt_qmmm"
 
     def test_opt_qmmm_without_mm_sidecar_options(
         self,
@@ -2806,7 +2799,8 @@ class TestGaussianQmmmSubcommand:
         assert result.exit_code == 0, result.output
         assert mock_job_cls.call_count == 1
         _, kwargs = mock_job_cls.call_args
-        assert kwargs["label"] == "myjob_qmmm"
+        # The job type goes before the user's trailing _qmmm.
+        assert kwargs["label"] == "myjob_opt_qmmm"
 
     def test_label_containing_but_not_ending_with_qmmm_gets_suffixed_once(
         self,
@@ -2814,9 +2808,8 @@ class TestGaussianQmmmSubcommand:
         gaussian_jobrunner_no_scratch,
     ):
         """A label containing "qmmm" but not literally ending with the
-        "_qmmm" suffix (e.g. it appears at the start) skips the first
-        append check but still gets suffixed by the later endswith
-        check."""
+        "_qmmm" suffix (e.g. it appears at the start) gets the job type
+        and then the "_qmmm" suffix appended once."""
         mock_job_cls = MagicMock(name="mock_job_cls")
         result, _ = run_gaussian_and_capture_settings(
             "chemsmart.jobs.gaussian.qmmm.GaussianQMMMJob",
@@ -2845,7 +2838,7 @@ class TestGaussianQmmmSubcommand:
         )
         assert result.exit_code == 0, result.output
         _, kwargs = mock_job_cls.call_args
-        assert kwargs["label"] == "qmmm_experiment_qmmm"
+        assert kwargs["label"] == "qmmm_experiment_opt_qmmm"
 
     def test_project_qmmm_settings_loaded_from_yaml(
         self,
@@ -5135,8 +5128,114 @@ class TestGaussianCLIMultiIndexBatch:
 
         assert result.exit_code == 0, result.output
         labels = [c.kwargs["label"] for c in job_cls.call_args_list]
-        assert labels == ["mols_idx1", "mols_idx3"]
+        # -l mols does not name the subcommand, so it is appended.
+        assert labels == [f"mols_{subcommand}_idx1", f"mols_{subcommand}_idx3"]
         batch_kwargs = batch_cls.call_args.kwargs
-        assert batch_kwargs["label"] == "mols_batch"
+        assert batch_kwargs["label"] == f"mols_{subcommand}_batch"
         assert [j.label for j in batch_kwargs["jobs"]] == labels
         assert callable(batch_kwargs["rewrite_cli"])
+
+
+class TestGaussianCLIRerunCompleted:
+    """``-R`` reaches the job, so completed jobs are rerun."""
+
+    @pytest.mark.parametrize("index", ["2", "1,3"])
+    @pytest.mark.parametrize(
+        ("subcommand", "job_class_path", "sub_args"),
+        [
+            (
+                "modred",
+                "chemsmart.jobs.gaussian.modred.GaussianModredJob",
+                ["-c", "[[1,2]]"],
+            ),
+            (
+                "scan",
+                "chemsmart.jobs.gaussian.scan.GaussianScanJob",
+                ["-c", "[[1,2]]", "-s", "0.1", "-n", "10"],
+            ),
+            (
+                "sp",
+                "chemsmart.jobs.gaussian.singlepoint.GaussianSinglePointJob",
+                [],
+            ),
+        ],
+    )
+    def test_rerun_flag_reaches_every_job(
+        self,
+        subcommand,
+        job_class_path,
+        sub_args,
+        index,
+        multiple_molecules_xyz_file,
+        gaussian_jobrunner_no_scratch,
+    ):
+        result, job_cls, _ = invoke_engine_multi_index_batch(
+            gaussian,
+            job_class_path,
+            "chemsmart.jobs.gaussian.batch.GaussianBatchJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                multiple_molecules_xyz_file,
+                "-i",
+                index,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                subcommand,
+                *sub_args,
+                "-R",
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        assert job_cls.call_count == len(index.split(","))
+        assert all(
+            c.kwargs["skip_completed"] is False for c in job_cls.call_args_list
+        )
+
+
+@pytest.mark.parametrize(
+    ("solvent_args", "suffix"),
+    [([], "_smd_toluene"), (["-sm", "smd", "-si", "water"], "_smd_water")],
+)
+def test_sp_batch_is_named_with_its_solvent(
+    solvent_args,
+    suffix,
+    multiple_molecules_xyz_file,
+    gaussian_jobrunner_no_scratch,
+):
+    """Single points with different solvents get different array scripts."""
+    result, _, batch_cls = invoke_engine_multi_index_batch(
+        gaussian,
+        "chemsmart.jobs.gaussian.singlepoint.GaussianSinglePointJob",
+        "chemsmart.jobs.gaussian.batch.GaussianBatchJob",
+        [
+            "-p",
+            "gas_solv",
+            "-f",
+            multiple_molecules_xyz_file,
+            "-i",
+            "1,3",
+            "-c",
+            "0",
+            "-m",
+            "1",
+            "-l",
+            "mols",
+            "sp",
+            *solvent_args,
+        ],
+        make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+    )
+
+    assert result.exit_code == 0, result.output
+    batch_kwargs = batch_cls.call_args.kwargs
+    assert batch_kwargs["label"] == f"mols_sp{suffix}_batch"
+    assert [j.label for j in batch_kwargs["jobs"]] == [
+        f"mols_sp{suffix}_idx1",
+        f"mols_sp{suffix}_idx3",
+    ]
