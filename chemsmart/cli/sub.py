@@ -321,10 +321,13 @@ def process_pipeline(ctx, *args, **kwargs):
         _process_batch_job(job)
     else:
         job.jobrunner = jobrunner
-        nestable_children = get_nestable_array_children(job)
         # Default / --no-run-in-parallel: one parent job with nested serial
-        # children. --run-in-parallel: expand nestable parents to an array.
-        if nestable_children is not None and not jobrunner.no_run_in_parallel:
+        # children, so don't build them here. --run-in-parallel: expand
+        # nestable parents to an array, building each child once.
+        nestable_children = None
+        if not jobrunner.no_run_in_parallel:
+            nestable_children = get_nestable_array_children(job)
+        if nestable_children is not None:
             _process_nestable_array_job(job, nestable_children)
         else:
             _process_single_job(job=job)

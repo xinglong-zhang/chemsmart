@@ -2431,6 +2431,24 @@ class TestSubProcessPipelineDispatch:
         # Children are built once, not again inside the array submission.
         parent.get_array_child_jobs.assert_called_once_with()
 
+    def test_serial_nestable_job_submits_parent_without_building_children(
+        self,
+    ):
+        parent, _ = self._nestable_parent()
+
+        captured = self._invoke(
+            parent,
+            subcommand_list=self.ENGINE_SUBCOMMANDS,
+            jobrunner_attrs={
+                **self.PARALLEL_RUNNER,
+                "no_run_in_parallel": True,
+            },
+        )
+
+        assert "batch_job" not in captured
+        assert captured["cli_args"] is not None
+        parent.get_array_child_jobs.assert_not_called()
+
     def test_nestable_expansion_needs_engine_job_token(self):
         parent, _ = self._nestable_parent()
 
