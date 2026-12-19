@@ -2160,3 +2160,328 @@ class TestBatchExecutionModes:
 
         child_a.run.assert_called_once()
         child_b.run.assert_not_called()
+
+
+class TestBatchGuardsAndEdgeCases:
+    """Error paths and no-runner fallbacks in ``chemsmart.jobs.batch``."""
+
+    @staticmethod
+    def _batch(jobs, jobrunner=None):
+        from chemsmart.jobs.batch import BatchJob
+
+        class _Batch(BatchJob):
+            PROGRAM = "dummy"
+
+        return _Batch(jobs=jobs, jobrunner=jobrunner, label="b")
+
+    @staticmethod
+    def _child(label, complete=True):
+        child = Mock(label=label)
+        child.run.return_value = None
+        child.is_complete.return_value = complete
+        return child
+
+    @staticmethod
+    def _nestable_parent(children, jobrunner=None):
+        parent = Mock(label="parent", jobrunner=jobrunner)
+        parent.num_array_children = len(children)
+        parent.get_array_child_job.side_effect = children.__getitem__
+        return parent
+
+    @staticmethod
+    def _clear_array_env(monkeypatch):
+        for key in ("SLURM_ARRAY_TASK_ID", "PBS_ARRAYID", "LSB_JOBINDEX"):
+            monkeypatch.delenv(key, raising=False)
+
+    def test_non_integer_array_task_id_is_rejected(self, monkeypatch):
+        from chemsmart.jobs.batch import resolve_array_task_id
+
+        self._clear_array_env(monkeypatch)
+        monkeypatch.setenv("PBS_ARRAYID", "abc")
+        with pytest.raises(ValueError, match="Invalid PBS_ARRAYID='abc'"):
+            resolve_array_task_id()
+
+    def test_nestable_mixin_requires_subclass_hooks(self):
+        from chemsmart.jobs.batch import NestableJobMixin
+
+        mixin = NestableJobMixin()
+        with pytest.raises(NotImplementedError, match="num_array_children"):
+            mixin.num_array_children
+        with pytest.raises(NotImplementedError, match="get_array_child_job"):
+            mixin.get_array_child_job(0)
+
+    def test_array_task_without_task_id_raises(self, monkeypatch):
+        self._clear_array_env(monkeypatch)
+        with pytest.raises(RuntimeError, match="array_task mode requires"):
+            self._batch([self._child("a")])._run_array_task()
+
+    def test_array_task_with_no_children_raises(self, monkeypatch):
+        self._clear_array_env(monkeypatch)
+        monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "1")
+        with pytest.raises(ValueError, match="no child jobs to run"):
+            self._batch([]).run()
+
+    def test_local_batch_without_runner_runs_children(self, monkeypatch):
+        self._clear_array_env(monkeypatch)
+        children = [self._child("a"), self._child("b")]
+        batch = self._batch(children)
+
+        assert batch._runner_resources() == (None, None)
+        batch.run()
+
+        for child in children:
+            child.run.assert_called_once()
+
+    def test_incomplete_child_is_reported_as_failure(self, monkeypatch):
+        from chemsmart.jobs.batch import BatchExecutionError
+
+        self._clear_array_env(monkeypatch)
+        batch = self._batch([self._child("ok"), self._child("bad", False)])
+
+        with pytest.raises(BatchExecutionError, match="1 of 2") as exc:
+            batch.run()
+
+        assert "bad: job incomplete after execution" in str(exc.value)
+
+    def test_is_complete_tracks_children(self):
+        assert self._batch([]).is_complete() is True
+        assert self._batch([self._child("a")]).is_complete() is True
+        assert (
+            self._batch(
+                [self._child("a"), self._child("b", False)]
+            ).is_complete()
+            is False
+        )
+        # BatchJob has no files of its own to back up.
+        assert self._batch([])._backup_files() is None
+
+    def test_run_child_jobs_as_batch_without_parent_runner(self, monkeypatch):
+        from chemsmart.jobs.batch import BatchJob, run_child_jobs_as_batch
+
+        class _Batch(BatchJob):
+            PROGRAM = "dummy"
+
+        self._clear_array_env(monkeypatch)
+        children = [self._child("a"), self._child("b")]
+        parent = Mock(label="parent", jobrunner=None)
+
+        batch = run_child_jobs_as_batch(
+            batch_cls=_Batch, jobs=children, parent=parent
+        )
+
+        assert batch.label == "parent_batch"
+        assert all(c.run.call_count == 1 for c in children)
+
+    def test_nestable_child_index_guards(self):
+        from chemsmart.jobs.batch import run_nestable_job
+
+        empty = self._nestable_parent([])
+        empty.child_index = 1
+        with pytest.raises(ValueError, match="has no child jobs"):
+            run_nestable_job(empty, run_local=Mock())
+
+        parent = self._nestable_parent([self._child("fwd")])
+        parent.child_index = 2
+        with pytest.raises(ValueError, match="Child index 2 out of range"):
+            run_nestable_job(parent, run_local=Mock())
+
+    def test_nestable_child_runs_without_parent_runner(self):
+        from chemsmart.jobs.batch import run_nestable_job
+
+        children = [self._child("fwd"), self._child("rev")]
+        parent = self._nestable_parent(children, jobrunner=None)
+        parent.child_index = 2
+        run_local = Mock()
+
+        run_nestable_job(parent, run_local=run_local)
+
+        children[0].run.assert_not_called()
+        children[1].run.assert_called_once()
+        run_local.assert_not_called()
+
+    def test_batch_entry_helpers_reject_bad_input(self):
+        from chemsmart.jobs.batch import (
+            attach_batch_entries,
+            get_job_batch_entry,
+            prepare_nestable_batch_jobs,
+        )
+
+        with pytest.raises(ValueError, match="empty job list"):
+            prepare_nestable_batch_jobs([], job_token="qrc")
+        with pytest.raises(ValueError, match="2 job\\(s\\) vs 1"):
+            attach_batch_entries([Mock(), Mock()], [{}])
+        assert get_job_batch_entry(SimpleNamespace(batch_entry="x")) is None
+        assert get_job_batch_entry(SimpleNamespace()) is None
+
+    def test_prepare_batch_jobs_without_filepath_omits_it(self):
+        from chemsmart.jobs.batch import prepare_batch_jobs
+
+        jobs = [SimpleNamespace(label="a"), SimpleNamespace(label="b")]
+        rewrite = prepare_batch_jobs(jobs, [1, 2], job_token="opt")
+
+        assert callable(rewrite)
+        assert jobs[0].batch_entry == {"molecule_index": 1, "label": "a"}
+
+    @pytest.mark.parametrize(
+        ("tokens", "expected"),
+        [
+            # a boolean long flag before the token does not consume it
+            (["gaussian", "--forces", "opt"], 2),
+            # -R / -S are flags, so "opt" after them is the job token
+            (["gaussian", "-R", "opt"], 2),
+            (["gaussian", "-S", "opt"], 2),
+            # value-taking options consume "opt"; the later one wins
+            (["gaussian", "--label", "opt", "opt"], 3),
+            (["gaussian", "-l", "opt", "opt"], 3),
+        ],
+    )
+    def test_find_job_token_index_skips_option_values(self, tokens, expected):
+        from chemsmart.jobs.batch import _find_job_token_index
+
+        assert _find_job_token_index(tokens, "opt") == expected
+
+    def test_find_job_token_index_missing_token_raises(self):
+        from chemsmart.jobs.batch import _find_job_token_index
+
+        with pytest.raises(ValueError, match="Cannot locate job token"):
+            _find_job_token_index(["gaussian", "--label", "opt"], "opt")
+
+    def test_patch_cli_option_requires_long_opt_with_value(self):
+        from chemsmart.jobs.batch import patch_cli_option
+
+        with pytest.raises(ValueError, match="long_opt is required"):
+            patch_cli_option(["gaussian"], value="3")
+
+
+class TestSubProcessPipelineDispatch:
+    """How ``chemsmart sub`` dispatches lists, batches and nestable jobs."""
+
+    ENGINE_SUBCOMMANDS = [
+        {"name": "sub", "kwargs": {}},
+        {"name": "gaussian", "kwargs": {}},
+        {"name": "qrc", "kwargs": {}},
+    ]
+    PARALLEL_RUNNER = {
+        "no_run_in_parallel": False,
+        "cli_array_concurrency": None,
+        "max_submitters": None,
+    }
+
+    @staticmethod
+    def _invoke(job, **kwargs):
+        from tests.helpers import invoke_sub_process_pipeline_directly
+
+        captured = {}
+        invoke_sub_process_pipeline_directly(
+            ["gaussian", "qrc"], job=job, captured=captured, **kwargs
+        )
+        return captured
+
+    @staticmethod
+    def _nestable_parent(num_children=2):
+        children = [
+            SimpleNamespace(label=f"ts_qrc_{i}") for i in range(num_children)
+        ]
+        parent = Mock(label="ts_qrc", PROGRAM="gaussian")
+        parent.get_array_child_jobs.return_value = children
+        return parent, children
+
+    def test_empty_job_list_submits_nothing(self):
+        captured = self._invoke([])
+        assert captured == {"cli_args": None}
+
+    def test_job_list_with_non_job_is_rejected(self):
+        with pytest.raises(ValueError, match="list of Job instances"):
+            self._invoke([SimpleNamespace(label="x")])
+
+    def test_empty_batch_job_is_rejected(self):
+        from chemsmart.jobs.gaussian.batch import GaussianBatchJob
+
+        with pytest.raises(ValueError, match="has no child jobs to submit"):
+            self._invoke(GaussianBatchJob(jobs=[], label="empty"))
+
+    def test_batch_job_is_submitted_as_array(self):
+        from chemsmart.jobs.gaussian.batch import GaussianBatchJob
+
+        batch = GaussianBatchJob(
+            jobs=[SimpleNamespace(label="a"), SimpleNamespace(label="b")],
+            label="mols_batch",
+        )
+        captured = self._invoke(batch, jobrunner_attrs=self.PARALLEL_RUNNER)
+
+        assert captured["batch_job"] is batch
+        assert captured["batch_cli_args"] == ["gaussian", "qrc"]
+
+    def test_parallel_nestable_job_is_expanded_into_array(self):
+        parent, children = self._nestable_parent()
+
+        captured = self._invoke(
+            parent,
+            subcommand_list=self.ENGINE_SUBCOMMANDS,
+            jobrunner_attrs=self.PARALLEL_RUNNER,
+        )
+
+        batch_job = captured["batch_job"]
+        assert batch_job.label == "ts_qrc_array"
+        assert batch_job.jobs == children
+        assert [c.batch_entry for c in children] == [
+            {"child_index": 1},
+            {"child_index": 2},
+        ]
+        # Children are built once, not again inside the array submission.
+        parent.get_array_child_jobs.assert_called_once_with()
+
+    def test_nestable_expansion_needs_engine_job_token(self):
+        parent, _ = self._nestable_parent()
+
+        with pytest.raises(ValueError, match="engine job-group token"):
+            self._invoke(
+                parent,
+                subcommand_list=[{"name": "sub", "kwargs": {}}],
+                jobrunner_attrs=self.PARALLEL_RUNNER,
+            )
+
+
+class TestRunBatchJobErrors:
+    """``chemsmart run`` on a BatchJob: empty batches and child failures."""
+
+    @staticmethod
+    def _run(pbs_server, mocker, batch):
+        import click
+
+        from chemsmart.cli.run import process_pipeline, run
+
+        jobrunner = JobRunner(server=pbs_server, fake=True)
+        ctx = click.Context(run)
+        ctx.ensure_object(dict)
+        ctx.obj["jobrunner"] = jobrunner
+        mocker.patch.object(JobRunner, "from_job", return_value=jobrunner)
+        return process_pipeline.__wrapped__(ctx, batch)
+
+    @staticmethod
+    def _batch(jobs):
+        from chemsmart.jobs.batch import BatchJob
+
+        class _DummyBatch(BatchJob):
+            PROGRAM = "test"
+
+        return _DummyBatch(jobs=jobs, label="top_batch")
+
+    def test_empty_batch_is_rejected(self, pbs_server, mocker):
+        with pytest.raises(ValueError, match="has no child jobs to run"):
+            self._run(pbs_server, mocker, self._batch([]))
+
+    def test_child_failure_becomes_click_exception(
+        self, pbs_server, mocker, monkeypatch
+    ):
+        import click
+
+        from chemsmart.jobs.job import Job
+
+        for key in ("SLURM_ARRAY_TASK_ID", "PBS_ARRAYID", "LSB_JOBINDEX"):
+            monkeypatch.delenv(key, raising=False)
+        child = Mock(spec=Job, label="bad_child", TYPE="g16opt")
+        child.run.side_effect = RuntimeError("boom")
+
+        with pytest.raises(click.ClickException, match="bad_child: boom"):
+            self._run(pbs_server, mocker, self._batch([child]))

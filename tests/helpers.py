@@ -643,6 +643,35 @@ def run_gaussian_and_capture_settings(
     return result, captured_settings
 
 
+def invoke_engine_multi_index_batch(
+    group, job_class_path, batch_class_path, cli_args, ctx_obj=None
+):
+    """Invoke an engine CLI group (``gaussian`` / ``orca``) with several
+    ``-i`` indices, patching the job and batch classes.
+
+    Each job-class call returns a ``MagicMock`` carrying the ``label`` it
+    was given, so tests can check per-index labels. Returns
+    ``(result, job_cls, batch_cls)``.
+    """
+
+    def _job_factory(*args, **kwargs):
+        return MagicMock(label=kwargs.get("label"))
+
+    job_cls = MagicMock(name="job_cls", side_effect=_job_factory)
+    batch_cls = MagicMock(name="batch_cls")
+    with (
+        patch(job_class_path, new=job_cls),
+        patch(batch_class_path, new=batch_cls),
+    ):
+        result = CliRunner().invoke(
+            group,
+            cli_args,
+            obj={} if ctx_obj is None else ctx_obj,
+            catch_exceptions=False,
+        )
+    return result, job_cls, batch_cls
+
+
 def run_pyscf_and_capture_settings(cli_args, jobtype="sp", num_gpus=0):
     """Run the pyscf CLI with a patched job class and capture its settings."""
     job_class_paths = {
@@ -1555,6 +1584,9 @@ def invoke_sub_process_pipeline_directly(
     batch_entry=None,
     subcommand_list=None,
     _omit_subcommand_key=False,
+    job=None,
+    captured=None,
+    jobrunner_attrs=None,
     **result_kwargs,
 ):
     """Directly invoke ``sub``'s result callback with a stubbed
@@ -1565,6 +1597,12 @@ def invoke_sub_process_pipeline_directly(
     invocation normally populates) so that ``_replace_batch_table_tokens``
     can be driven with exact, hand-picked token lists to reach its less
     common rewrite branches.
+
+    Pass ``job`` to submit something other than a bare stand-in (a list,
+    a ``BatchJob`` or a nestable parent), ``jobrunner_attrs`` to set
+    attributes on the mock jobrunner, and a ``captured`` dict to receive
+    ``cli_args`` plus, for array submissions, ``batch_job`` and
+    ``batch_cli_args``.
     """
     from types import SimpleNamespace
     from unittest.mock import MagicMock, patch
@@ -1582,16 +1620,24 @@ def invoke_sub_process_pipeline_directly(
             return ["placeholder"] + list(cli_tokens)
 
     fake_server = Server(name="dummy")
-    captured = {"cli_args": None}
+    if captured is None:
+        captured = {}
+    captured.setdefault("cli_args", None)
     fake_server.submit = (
         lambda job, test=False, cli_args=None, **kw: captured.update(
             cli_args=cli_args
         )
     )
+    fake_server.submit_batch = (
+        lambda batch_job, policy=None, test=False, cli_args=None: (
+            captured.update(batch_job=batch_job, batch_cli_args=cli_args)
+        )
+    )
 
-    job = SimpleNamespace()
-    if batch_entry is not None:
-        job._batch_entry = batch_entry
+    if job is None:
+        job = SimpleNamespace()
+        if batch_entry is not None:
+            job._batch_entry = batch_entry
 
     if subcommand_list is None:
         subcommand_list = [{"name": "sub", "kwargs": {}}]
@@ -1609,6 +1655,8 @@ def invoke_sub_process_pipeline_directly(
         ctx = click.Context(sub_module.sub)
         mock_jobrunner = MagicMock()
         mock_jobrunner.server = fake_server
+        for name, value in (jobrunner_attrs or {}).items():
+            setattr(mock_jobrunner, name, value)
         ctx.obj = {"jobrunner": mock_jobrunner}
         if not _omit_subcommand_key:
             ctx.obj["subcommand"] = subcommand_list

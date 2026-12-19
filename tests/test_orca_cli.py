@@ -19,9 +19,14 @@ import pytest
 from click.testing import CliRunner
 
 from chemsmart.cli.main import entry_point
+from chemsmart.cli.orca.orca import orca
 from chemsmart.jobs.job import Job
 from chemsmart.jobs.orca.settings import ORCAJobSettings
-from tests.helpers import invoke_orca_cli, run_orca_and_capture_settings
+from tests.helpers import (
+    invoke_engine_multi_index_batch,
+    invoke_orca_cli,
+    run_orca_and_capture_settings,
+)
 
 
 class TestORCASolventCLISpCommand:
@@ -3500,3 +3505,47 @@ def test_orca_mecp_cli_invalid_settings_do_not_create_job(
     assert message in str(result.exception)
     job_cls.assert_not_called()
     assert settings is None
+
+
+class TestORCACLIMultiIndexBatch:
+    """Several ``-i`` indices make one job per structure in a BatchJob."""
+
+    @pytest.mark.parametrize(
+        ("subcommand", "job_class_path"),
+        [
+            ("irc", "chemsmart.jobs.orca.irc.ORCAIRCJob"),
+            ("qrc", "chemsmart.jobs.orca.qrc.ORCAQRCJob"),
+        ],
+    )
+    def test_multi_index_builds_batch_of_per_index_jobs(
+        self, subcommand, job_class_path, multiple_molecules_xyz_file
+    ):
+        result, job_cls, batch_cls = invoke_engine_multi_index_batch(
+            orca,
+            job_class_path,
+            "chemsmart.jobs.orca.batch.ORCABatchJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                multiple_molecules_xyz_file,
+                "-i",
+                "1,3",
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "-l",
+                "mols",
+                subcommand,
+            ],
+            {"jobrunner": None},
+        )
+
+        assert result.exit_code == 0, result.output
+        labels = [c.kwargs["label"] for c in job_cls.call_args_list]
+        assert labels == ["mols_idx1", "mols_idx3"]
+        batch_kwargs = batch_cls.call_args.kwargs
+        assert batch_kwargs["label"] == "mols_batch"
+        assert [j.label for j in batch_kwargs["jobs"]] == labels
+        assert callable(batch_kwargs["rewrite_cli"])

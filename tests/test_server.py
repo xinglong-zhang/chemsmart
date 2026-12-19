@@ -1693,6 +1693,16 @@ class TestSchedulerArrayPolicy:
         )
         assert policy.array_throttle(10) == 2
 
+    def test_zero_tasks_still_throttles_to_one(self):
+        from chemsmart.settings.server import SchedulerArrayPolicy
+
+        policy = SchedulerArrayPolicy(
+            no_run_in_parallel=False,
+            array_concurrency=None,
+            max_concurrent=None,
+        )
+        assert policy.array_throttle(0) == 1
+
     def test_parallel_without_explicit_n_runs_all_tasks(self):
         from chemsmart.settings.server import SchedulerArrayPolicy
 
@@ -2064,3 +2074,14 @@ class TestCheckRunningJobs:
 
         batch = GaussianBatchJob(jobs=[], label=None)
         self._server().check_running_jobs(batch)
+
+
+class TestServerNumNodes:
+    def test_num_nodes_defaults_to_one_and_casts(self):
+        from chemsmart.settings.server import Server
+
+        server = Server(name="dummy")
+        server.num_nodes = None
+        assert server.num_nodes == 1
+        server.num_nodes = "3"
+        assert server.num_nodes == 3

@@ -26,6 +26,40 @@ from tests.helpers import (
 )
 
 
+def test_rewrite_pka_batch_cli_args_empty_entry_returns_copy():
+    shared = ["gaussian", "-f", "table.csv", "pka", "batch"]
+    rewritten = rewrite_pka_batch_cli_args(shared, {})
+    assert rewritten == shared
+    assert rewritten is not shared
+
+
+def test_rewrite_pka_batch_cli_args_keeps_options_the_row_leaves_unset():
+    """Row fields that are absent or None leave the shared options alone."""
+    shared = [
+        "gaussian",
+        "-f",
+        "table.csv",
+        "-c",
+        "0",
+        "-m",
+        "1",
+        "pka",
+        "batch",
+    ]
+    entry = {
+        "filepath": "acid2.xyz",
+        "label": "acid2",
+        "charge": None,
+        "multiplicity": None,
+    }
+    rewritten = rewrite_pka_batch_cli_args(shared, entry)
+    assert rewritten[rewritten.index("-c") + 1] == "0"
+    assert rewritten[rewritten.index("-m") + 1] == "1"
+    assert "--proton-index" not in rewritten
+    assert "--scheme" not in rewritten
+    assert rewritten[-1] == "submit"
+
+
 def test_rewrite_pka_batch_cli_args_replaces_table_with_submit_row():
     shared = [
         "gaussian",

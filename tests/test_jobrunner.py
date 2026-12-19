@@ -1813,6 +1813,46 @@ class TestParallelFlagHelpText:
         assert "Batch children always run serially" not in help_text
 
 
+class TestJobrunnerOptionsDecorator:
+    """``click_jobrunner_options`` works bare or with an entry point."""
+
+    @staticmethod
+    def _help_for(command):
+        result = CliRunner().invoke(command, ["--help"])
+        assert result.exit_code == 0, result.output
+        return " ".join(result.output.split())
+
+    def test_factory_without_entry_point_documents_both_commands(self):
+        import click
+
+        from chemsmart.cli.jobrunner import click_jobrunner_options
+
+        @click.command()
+        @click_jobrunner_options()
+        def cmd(**kwargs):
+            pass
+
+        help_text = self._help_for(cmd)
+        assert "cap concurrency with -M/--max-tasks" in help_text
+        assert "Batch children always run serially" in help_text
+
+    def test_bare_decorator_passes_options_through(self):
+        import click
+
+        from chemsmart.cli.jobrunner import click_jobrunner_options
+
+        seen = {}
+
+        @click.command()
+        @click_jobrunner_options
+        def cmd(**kwargs):
+            seen.update(kwargs)
+
+        result = CliRunner().invoke(cmd, ["-M", "3", "--run-in-parallel"])
+        assert result.exit_code == 0, result.output
+        assert seen["array_concurrency"] == 3
+
+
 class TestMaxTasksCliOptions:
     def test_sub_cli_accepts_m_short_flag_without_warning(self, caplog):
         caplog.set_level("WARNING")

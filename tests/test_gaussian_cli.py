@@ -33,6 +33,7 @@ from chemsmart.cli.gaussian.gaussian import gaussian
 from chemsmart.cli.main import entry_point
 from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
 from tests.helpers import (
+    invoke_engine_multi_index_batch,
     make_cli_ctx_obj,
     run_gaussian_and_capture_settings,
     run_gaussian_qmmm_callback,
@@ -5110,3 +5111,66 @@ class TestGaussianRunSubNoParallelIntegration:
         mock_submit_array.assert_not_called()
         assert mock_submit.call_count == 1
         assert mock_submit.call_args.kwargs["job"] is mock_qrc
+
+
+class TestGaussianCLIMultiIndexBatch:
+    """Several ``-i`` indices make one job per structure in a BatchJob."""
+
+    @pytest.mark.parametrize(
+        ("project", "subcommand", "job_class_path", "sub_args"),
+        [
+            (
+                "gas_solv",
+                "scan",
+                "chemsmart.jobs.gaussian.scan.GaussianScanJob",
+                ["-c", "[[1,2]]", "-s", "0.1", "-n", "10"],
+            ),
+            # td settings only exist in the "solv" test project
+            (
+                "solv",
+                "td",
+                "chemsmart.jobs.gaussian.tddft.GaussianTDDFTJob",
+                [],
+            ),
+            ("gas_solv", "ts", "chemsmart.jobs.gaussian.ts.GaussianTSJob", []),
+        ],
+    )
+    def test_multi_index_builds_batch_of_per_index_jobs(
+        self,
+        project,
+        subcommand,
+        job_class_path,
+        sub_args,
+        multiple_molecules_xyz_file,
+        gaussian_jobrunner_no_scratch,
+    ):
+        result, job_cls, batch_cls = invoke_engine_multi_index_batch(
+            gaussian,
+            job_class_path,
+            "chemsmart.jobs.gaussian.batch.GaussianBatchJob",
+            [
+                "-p",
+                project,
+                "-f",
+                multiple_molecules_xyz_file,
+                "-i",
+                "1,3",
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "-l",
+                "mols",
+                subcommand,
+                *sub_args,
+            ],
+            make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+
+        assert result.exit_code == 0, result.output
+        labels = [c.kwargs["label"] for c in job_cls.call_args_list]
+        assert labels == ["mols_idx1", "mols_idx3"]
+        batch_kwargs = batch_cls.call_args.kwargs
+        assert batch_kwargs["label"] == "mols_batch"
+        assert [j.label for j in batch_kwargs["jobs"]] == labels
+        assert callable(batch_kwargs["rewrite_cli"])

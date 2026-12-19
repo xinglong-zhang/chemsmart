@@ -1,6 +1,7 @@
 import os
 from filecmp import cmp
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -4037,3 +4038,68 @@ def test_fragment_irc_label_without_irc_suffix(fragment_settings):
     job = GaussianFragmentJob(molecule, fragment_settings, label="hydrogen")
     labels = [child.label for child in job._get_irc_jobs()]
     assert labels == ["hydrogen_ircf", "hydrogen_ircr"]
+
+
+class TestNestableChildEdgeCases:
+    """Per-child construction and guard branches of nestable jobs.
+
+    The guard methods only read a few attributes, so they are called on a
+    ``SimpleNamespace`` instead of a fully constructed job.
+    """
+
+    def test_crest_builds_single_conformer_child(
+        self, ethanol_conformers, gaussian_settings
+    ):
+        job = GaussianCrestJob(
+            molecules=ethanol_conformers,
+            settings=gaussian_settings,
+            label="crest_test",
+            jobrunner=None,
+            num_confs_to_run=2,
+        )
+
+        assert job.num_array_children == 2
+        child = job.get_array_child_job(1)
+        assert child.label == "crest_test_c2"
+        # The child gets a copy of the selected conformer.
+        assert (
+            child.molecule.positions == ethanol_conformers[1].positions
+        ).all()
+        with pytest.raises(ValueError, match="out of range"):
+            job.get_array_child_job(2)
+
+    @pytest.mark.parametrize(
+        ("num_structures_to_run", "expected"),
+        [(None, [0, 1, 2]), (0, []), (-1, [])],
+    )
+    def test_traj_selected_structure_indices(
+        self, num_structures_to_run, expected
+    ):
+        job = SimpleNamespace(
+            num_unique_structures=3,
+            num_structures_to_run=num_structures_to_run,
+        )
+        assert GaussianTrajJob._selected_structure_indices(job) == expected
+
+    def test_dias_rejects_unknown_mode_for_sampled_point(self):
+        job = SimpleNamespace(mode="bogus")
+        with pytest.raises(ValueError, match="Invalid mode: bogus"):
+            GaussianDIASJob._sampled_whole_molecule_at_point(job, 0)
+
+    def test_qrc_rejects_unknown_direction(self):
+        job = SimpleNamespace(label="q", jobtype=None)
+        with pytest.raises(ValueError, match="Invalid QRC direction 'x'"):
+            GaussianQRCJob._prepare_qrc_job(job, "x")
+
+    def test_qrc_batch_errors_propagate(self):
+        job = SimpleNamespace(
+            label="q", get_array_child_jobs=lambda: [MagicMock()]
+        )
+        with (
+            patch(
+                "chemsmart.jobs.gaussian.qrc.run_child_jobs_as_batch",
+                side_effect=RuntimeError("boom"),
+            ),
+            pytest.raises(RuntimeError, match="boom"),
+        ):
+            GaussianQRCJob._run_both_jobs(job)

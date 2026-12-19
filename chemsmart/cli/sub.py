@@ -242,20 +242,15 @@ def process_pipeline(ctx, *args, **kwargs):
             )
         return job_token
 
-    def _process_nestable_array_job(parent_job):
-        """Expand nestable children and submit as a scheduler array.
+    def _process_nestable_array_job(parent_job, children):
+        """Submit the nestable *children* of *parent_job* as a scheduler array.
 
         Each array task re-runs the parent CLI with ``--child-index`` selecting
-        one nested child.
+        one nested child. *children* is the non-empty list already built by
+        ``get_nestable_array_children``.
         """
         if kwargs.get("test"):
             logger.warning('Not submitting as "test" flag specified.')
-
-        children = get_nestable_array_children(parent_job)
-        if not children:
-            raise ValueError(
-                f"Nestable job {parent_job} has no children to array-submit."
-            )
 
         program = (parent_job.PROGRAM or "").lower()
         batch_cls = ORCABatchJob if program == "orca" else GaussianBatchJob
@@ -330,7 +325,7 @@ def process_pipeline(ctx, *args, **kwargs):
         # Default / --no-run-in-parallel: one parent job with nested serial
         # children. --run-in-parallel: expand nestable parents to an array.
         if nestable_children is not None and not jobrunner.no_run_in_parallel:
-            _process_nestable_array_job(job)
+            _process_nestable_array_job(job, nestable_children)
         else:
             _process_single_job(job=job)
 

@@ -915,3 +915,94 @@ class TestLSFSubmitterWithoutUserSettings:
         with patch("chemsmart.settings.submitters.user_settings", None):
             submitter._write_scheduler_options(buf)
         assert "#BSUB -P" not in buf.getvalue()
+
+
+class TestArraySchedulerOptionBranches:
+    """Optional directives and label handling in array submit scripts."""
+
+    def test_array_log_stem_keeps_existing_array_suffix(self, pbs_test_server):
+        submitter = PBSSubmitter(
+            job=make_mock_job(label="mylabel"), server=pbs_test_server
+        )
+        submitter.batch_label = "mols_opt_array"
+        assert submitter.array_log_stem == "mols_opt_array"
+        assert (
+            submitter.array_run_script
+            == "chemsmart_run_array_mols_opt_array.py"
+        )
+
+    def test_unsupported_scheduler_rejects_array_and_uses_plain_logs(self):
+        server = Server(
+            "fugaku-server", SCHEDULER="FUGAKU", NUM_CORES=8, MEM_GB=24
+        )
+        submitter = FUGAKUSubmitter(
+            job=make_mock_job(label="mylabel"), server=server
+        )
+        submitter.batch_label = "b"
+        assert submitter.array_stdout_file == "b_array.out"
+        assert submitter.array_stderr_file == "b_array.err"
+        with pytest.raises(ValueError, match="'FUGAKU'"):
+            submitter._write_array_scheduler_options(
+                StringIO(), array_concurrency=None
+            )
+
+    def test_pbs_array_gpu_and_project_without_queue_or_walltime(self):
+        server = Server(
+            "pbs-gpu",
+            SCHEDULER="PBS",
+            NUM_CORES=8,
+            MEM_GB=24,
+            NUM_GPUS=1,
+            QUEUE_NAME=None,
+            NUM_HOURS=None,
+        )
+        submitter = PBSSubmitter(
+            job=make_mock_job(label="mylabel"), server=server
+        )
+        submitter.jobs = [make_mock_job(), make_mock_job()]
+        buf = StringIO()
+        with patch.object(user_settings, "data", {"PROJECT": "proj9"}):
+            submitter._write_array_scheduler_options(buf, array_concurrency=2)
+        content = buf.getvalue()
+        assert "#PBS -J 1-2%2" in content
+        assert "#PBS -l gpus=1" in content
+        assert "#PBS -P proj9" in content
+        assert "#PBS -q" not in content
+        assert "walltime" not in content
+
+    def test_pbs_array_without_user_settings_omits_project(
+        self, pbs_test_server
+    ):
+        submitter = PBSSubmitter(
+            job=make_mock_job(label="mylabel"), server=pbs_test_server
+        )
+        buf = StringIO()
+        with patch("chemsmart.settings.submitters.user_settings", None):
+            submitter._write_array_scheduler_options(
+                buf, array_concurrency=None
+            )
+        assert "#PBS -P" not in buf.getvalue()
+
+    def test_lsf_array_unthrottled_with_project_and_gpus(self):
+        server = Server(
+            "lsf-gpu",
+            SCHEDULER="LSF",
+            NUM_CORES=8,
+            MEM_GB=24,
+            NUM_GPUS=2,
+            NUM_HOURS=4,
+        )
+        submitter = LSFSubmitter(
+            job=make_mock_job(label="mylabel"), server=server
+        )
+        submitter.jobs = [make_mock_job() for _ in range(3)]
+        submitter.batch_label = "b"
+        buf = StringIO()
+        with patch.object(user_settings, "data", {"PROJECT": "proj9"}):
+            submitter._write_array_scheduler_options(
+                buf, array_concurrency=None
+            )
+        content = buf.getvalue()
+        assert '#BSUB -J "b_array[1-3]"' in content
+        assert "#BSUB -P proj9" in content
+        assert "#BSUB -gpu num=2" in content
