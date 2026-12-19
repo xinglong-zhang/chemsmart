@@ -4729,6 +4729,62 @@ class TestORCANEB:
         assert len(structures) == 1
         assert structures[0].energy == pytest.approx(-216.436379933903)
 
+    def test_multiscale_energy_ranking_within_a_span(self, write_tmp_file):
+        """In a multi-cycle ONIOM run the next cycle's layer energies
+        ((L-QM2), (S-QM2)) print before its geometry, so they fall in the
+        previous structure's span. The (QM/QM2) total wins, then a plain
+        energy; a layer component is used only when nothing else is."""
+        coords = (
+            "CARTESIAN COORDINATES (ANGSTROEM)\n"
+            "----------------------------------\n"
+            "  O   0.000000   0.000000   {z:.6f}\n"
+            "  H  -0.755205   0.000000  -0.509670\n"
+            "  H   0.755205   0.000000  -0.509670\n"
+            "\n"
+        )
+        content = (
+            coords.format(z=0.07)
+            + "FINAL SINGLE POINT ENERGY (L-QM2)      -36.500000\n"
+            + "FINAL SINGLE POINT ENERGY      -194.400000\n"
+            + "FINAL SINGLE POINT ENERGY (QM/QM2)     -216.400000\n"
+            + coords.format(z=0.08)
+            + "FINAL SINGLE POINT ENERGY (S-QM2)      -14.500000\n"
+            + "FINAL SINGLE POINT ENERGY      -194.500000\n"
+            + coords.format(z=0.09)
+            + "FINAL SINGLE POINT ENERGY (L-QM2)      -36.600000\n"
+            + "****ORCA TERMINATED NORMALLY****\n"
+        )
+        path = write_tmp_file("oniom_ranking.out", content)
+        structures = ORCAOutput(filename=path).all_structures
+
+        assert [m.energy for m in structures] == [-216.4, -194.5, -36.6]
+
+    def test_duplicate_final_geometry_keeps_its_own_energy(
+        self, write_tmp_file
+    ):
+        """When the trailing duplicate geometry is dropped and the kept
+        copy already has an energy, that energy is kept (only an
+        energy-less kept copy inherits the dropped copy's energy)."""
+        coords = (
+            "CARTESIAN COORDINATES (ANGSTROEM)\n"
+            "----------------------------------\n"
+            "  O   0.000000   0.000000   0.080000\n"
+            "  H  -0.755205   0.000000  -0.509670\n"
+            "  H   0.755205   0.000000  -0.509670\n"
+            "\n"
+        )
+        content = (
+            coords
+            + "FINAL SINGLE POINT ENERGY   -76.100000\n"
+            + coords
+            + "FINAL SINGLE POINT ENERGY   -76.100001\n"
+            + "****ORCA TERMINATED NORMALLY****\n"
+        )
+        path = write_tmp_file("duplicate_final.out", content)
+        structures = ORCAOutput(filename=path).all_structures
+
+        assert [m.energy for m in structures] == [-76.1]
+
     def test_rotational_constants_from_thermochemistry_line(
         self, write_tmp_file
     ):
