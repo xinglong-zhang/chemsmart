@@ -3,6 +3,7 @@
 import pickle
 from dataclasses import dataclass, field
 from functools import cached_property
+from importlib import import_module
 from typing import Optional
 from zipfile import ZipFile
 
@@ -447,7 +448,7 @@ class _NumpyArrayUnpickler(pickle.Unpickler):
             "_reconstruct",
             "scalar",
         ):
-            return getattr(np.core.multiarray, name)
+            return getattr(import_module(module), name)
         raise pickle.UnpicklingError(
             f"Disallowed pickle global: {module}.{name}"
         )

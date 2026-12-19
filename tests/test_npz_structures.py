@@ -602,20 +602,31 @@ class TestNPZStructures:
         assert result.exit_code == 0, (result.output, result.exception)
         job.assert_called_once()
         assert list(job.call_args.kwargs["molecule"].symbols) == ["H", "H"]
-        if backend != "crest":
-            assert reader.call_args.kwargs["index"] == selection
-            assert ctx_obj["molecule_indices"] == [2]
+        assert reader.call_args.kwargs["index"] == selection
+        assert ctx_obj["molecule_indices"] == [2]
 
     @pytest.mark.parametrize(
-        "backend,project,job_path",
+        "backend,project,job_path,subcommand",
         [
             (
                 "gaussian",
                 "gas_solv",
                 "chemsmart.jobs.gaussian.opt.GaussianOptJob",
+                "opt",
             ),
-            ("orca", "gas_solv", "chemsmart.jobs.orca.opt.ORCAOptJob"),
-            ("xtb", "test", "chemsmart.jobs.xtb.opt.XTBOptJob"),
+            (
+                "orca",
+                "gas_solv",
+                "chemsmart.jobs.orca.opt.ORCAOptJob",
+                "opt",
+            ),
+            ("xtb", "test", "chemsmart.jobs.xtb.opt.XTBOptJob", "opt"),
+            (
+                "crest",
+                "test",
+                "chemsmart.jobs.crest.conformers.CRESTConformerSearchJob",
+                "conformers",
+            ),
         ],
     )
     def test_cli_npz_preserves_selected_order(
@@ -624,6 +635,7 @@ class TestNPZStructures:
         backend,
         project,
         job_path,
+        subcommand,
         gaussian_jobrunner_no_scratch,
     ):
         path = tmp_path / "revQM9.npz"
@@ -646,7 +658,7 @@ class TestNPZStructures:
                     "0",
                     "-m",
                     "1",
-                    "opt",
+                    subcommand,
                 ],
                 obj=ctx_obj,
             )

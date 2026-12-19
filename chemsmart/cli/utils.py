@@ -67,7 +67,10 @@ def prepare_structure_inputs(jobs, source, commands):
     eligible = (
         len(jobs) > 1
         and source
-        and any(c.get("name") in {"xtb", "gaussian", "orca"} for c in commands)
+        and any(
+            c.get("name") in {"xtb", "crest", "gaussian", "orca"}
+            for c in commands
+        )
         and all(not getattr(job, "_batch_entry", None) for job in jobs)
     )
     if eligible and not str(source).lower().endswith((".npz", ".xyz")):

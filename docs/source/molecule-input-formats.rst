@@ -743,11 +743,13 @@ For multi-structure files, use ``-i`` to select a specific structure:
    # Use 1-based indexing
    chemsmart sub -s server gaussian -p project -f scan.log -i 15 sp
 
-When submitting multiple selected structures from an NPZ or multi-frame XYZ file to xTB, Gaussian, or ORCA, CHEMSMART
-writes a separate XYZ input for each job. Keep the generated ``chemsmart_inputs_*`` directory accessible to the compute
-nodes until all submitted jobs finish. For example, ``-i ':'`` selects all structures in the file.
+For Gaussian and ORCA, multi-structure selections (such as ``-i ':'`` or ``-i 1,2``) are submitted as scheduler array
+jobs that select each structure directly from the input file.
 
-For multi-structure submission from other file formats, first convert the structures to a multi-frame XYZ file.
+For xTB and CREST, when submitting multiple selected structures from an NPZ or multi-frame XYZ file, CHEMSMART writes a
+separate XYZ input for each job. Keep the generated ``chemsmart_inputs_*`` directory accessible to the compute nodes
+until all submitted jobs finish. For multi-structure submission from other file formats with xTB or CREST, first convert
+the structures to a multi-frame XYZ file.
 
 .. warning::
 
