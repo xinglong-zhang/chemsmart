@@ -118,6 +118,8 @@ class ClusterHelper:
             line = raw_line.strip()
             if self.username in line:
                 line_elem = line.split()
+                # e.g., job_id = 123_[1-4] should return 123 for the base job ID
+                # where [1-4] corresponds to the first to fourth job in the array.
                 job_id = int(line_elem[0].split("_", 1)[0])
                 running_job_ids.append(job_id)
         return running_job_ids
