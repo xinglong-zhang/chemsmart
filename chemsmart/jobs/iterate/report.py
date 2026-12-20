@@ -185,6 +185,7 @@ class IterateReport:
     algorithm_name: str = ""
     algorithm_options: dict = field(default_factory=dict)
     combination_mode: str = ""
+    min_substituted_sites: int = 1
     max_substituted_sites: Optional[int] = None
     nprocs: int = 1
     timeout_seconds: float = 0.0
@@ -323,6 +324,8 @@ class IterateReport:
         lines += [
             f" Algorithm:               {self.algorithm_name}",
             f" Combination mode:        {self.combination_mode}",
+            f" Minimum substituted sites: "
+            f"{_format_min_substituted_sites(self.min_substituted_sites)}",
             f" Maximum substituted sites: "
             f"{_format_max_substituted_sites(self.max_substituted_sites)}",
             "",
@@ -588,6 +591,12 @@ def _format_sites(entry: dict) -> str:
         ]
         return "; ".join(parts)
     return _format_list(entry.get("link_index"))
+
+
+def _format_min_substituted_sites(value: Optional[int]) -> str:
+    if value is None:
+        return "1"
+    return str(value)
 
 
 def _format_max_substituted_sites(value: Optional[int]) -> str:

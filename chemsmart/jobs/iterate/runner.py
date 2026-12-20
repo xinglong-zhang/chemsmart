@@ -1086,6 +1086,7 @@ class IterateJobRunner(JobRunner):
         substituent_list = job.settings.substituent_list or []
         algorithm_config = job.settings.algorithm_config
         combination_mode = job.settings.combination_mode
+        min_substituted_sites = job.settings.min_substituted_sites
         max_substituted_sites = job.settings.max_substituted_sites
 
         # --- Load substituents into pool ---
@@ -1191,7 +1192,8 @@ class IterateJobRunner(JobRunner):
                         position_options,
                         algorithm_config,
                         combinations,
-                        max_substituted_sites,
+                        min_substituted_sites=min_substituted_sites,
+                        max_substituted_sites=max_substituted_sites,
                     )
                 else:
                     # independent: each slot group independently, union results
@@ -1206,7 +1208,9 @@ class IterateJobRunner(JobRunner):
                             position_options,
                             algorithm_config,
                             combinations,
-                            max_substituted_sites,
+                            min_substituted_sites=min_substituted_sites,
+                            max_substituted_sites=max_substituted_sites,
+                            slot_group=slot["group"],
                         )
             else:
                 # --- No explicit slots: one virtual slot with one implicit group ---
@@ -1247,7 +1251,8 @@ class IterateJobRunner(JobRunner):
                     position_options,
                     algorithm_config,
                     combinations,
-                    max_substituted_sites,
+                    min_substituted_sites=min_substituted_sites,
+                    max_substituted_sites=max_substituted_sites,
                 )
 
         combinations = self._dedupe_combinations(combinations)
@@ -1370,9 +1375,11 @@ class IterateJobRunner(JobRunner):
         position_options: dict[int, list[IterateAssignment]],
         algorithm_config: IterateAlgorithmConfig,
         combinations: list[IterateCombination],
+        min_substituted_sites: int = 1,
         max_substituted_sites: Optional[int] = None,
+        slot_group: Optional[int] = None,
     ) -> None:
-        """Take the Cartesian product of position options and create combinations.
+        """Take the Cartesian product of position options for combinations.
 
         Parameters
         ----------
@@ -1388,13 +1395,28 @@ class IterateJobRunner(JobRunner):
             Resolved algorithm configuration for the generated combinations.
         combinations : list[IterateCombination]
             Output list to append to.
+        min_substituted_sites : int, optional
+            Minimum non-empty assignments per combination (default ``1``).
         max_substituted_sites : int or None, optional
             Maximum non-empty assignments per combination. ``None`` means
-            unlimited and preserves the historical Cartesian-product path.
+            unlimited and preserves the historical Cartesian-product path
+            when ``min_substituted_sites == 1``.
+        slot_group : int or None, optional
+            Explicit slot group number for warning context in independent mode.
         """
         if not position_options:
             logger.warning(
                 f"Skeleton '{skel_label}': no valid position options."
+            )
+            return
+
+        if len(position_options) < min_substituted_sites:
+            scope = f" (group {slot_group})" if slot_group is not None else ""
+            logger.warning(
+                f"Skeleton '{skel_label}'{scope}: only "
+                f"{len(position_options)} available attachment site(s), "
+                f"fewer than min_substituted_sites={min_substituted_sites}; "
+                f"skipping."
             )
             return
 
@@ -1404,12 +1426,14 @@ class IterateJobRunner(JobRunner):
         for pos in sorted_positions:
             per_position_choices.append([None] + position_options[pos])
 
-        if max_substituted_sites is not None and max_substituted_sites < len(
-            sorted_positions
+        if min_substituted_sites > 1 or (
+            max_substituted_sites is not None
+            and max_substituted_sites < len(sorted_positions)
         ):
             assignment_lists = self._bounded_assignment_products(
                 per_position_choices,
-                max_substituted_sites,
+                min_substituted_sites=min_substituted_sites,
+                max_substituted_sites=max_substituted_sites,
             )
         else:
             assignment_lists = (
@@ -1435,21 +1459,51 @@ class IterateJobRunner(JobRunner):
     @staticmethod
     def _bounded_assignment_products(
         per_position_choices: list[list[Optional[IterateAssignment]]],
-        max_substituted_sites: int,
+        min_substituted_sites: int = 1,
+        max_substituted_sites: Optional[int] = None,
     ):
-        """Yield assignment lists without exploring over-limit branches."""
+        """Yield assignment lists within [min, max], pruning dead branches."""
+        n_positions = len(per_position_choices)
+        has_candidate = [
+            any(choice is not None for choice in choices)
+            for choices in per_position_choices
+        ]
+        fillable_from = [0] * (n_positions + 1)
+        for idx in range(n_positions - 1, -1, -1):
+            fillable_from[idx] = fillable_from[idx + 1] + int(
+                has_candidate[idx]
+            )
+
+        if min_substituted_sites > fillable_from[0]:
+            return
+        if (
+            max_substituted_sites is not None
+            and min_substituted_sites > max_substituted_sites
+        ):
+            return
+
         assignments: list[IterateAssignment] = []
 
         def visit(position_index: int, occupied_count: int):
-            if position_index == len(per_position_choices):
-                if assignments:
+            if position_index == n_positions:
+                if assignments and occupied_count >= min_substituted_sites:
                     yield list(assignments)
                 return
 
+            remaining_after = fillable_from[position_index + 1]
+            can_skip = (
+                occupied_count + remaining_after >= min_substituted_sites
+            )
+            can_fill = (
+                max_substituted_sites is None
+                or occupied_count < max_substituted_sites
+            )
+
             for choice in per_position_choices[position_index]:
                 if choice is None:
-                    yield from visit(position_index + 1, occupied_count)
-                elif occupied_count < max_substituted_sites:
+                    if can_skip:
+                        yield from visit(position_index + 1, occupied_count)
+                elif can_fill:
                     assignments.append(choice)
                     yield from visit(
                         position_index + 1,
@@ -1513,7 +1567,16 @@ class IterateJobRunner(JobRunner):
                 )
                 output_paths = output_writer.finalize(results)
             else:
-                logger.debug("No valid combinations to process.")
+                logger.warning("No valid combinations to process.")
+                if (
+                    not input_errors
+                    and output_writer.remove_stale_merged_output()
+                ):
+                    logger.warning(
+                        "Removed stale merged output file %s after "
+                        "0-combination run.",
+                        job.outputfile,
+                    )
                 results = []
                 output_paths = []
 
@@ -1666,6 +1729,7 @@ class IterateJobRunner(JobRunner):
             algorithm_name=settings.algorithm_config.name,
             algorithm_options=dict(settings.algorithm_config.options),
             combination_mode=settings.combination_mode,
+            min_substituted_sites=settings.min_substituted_sites,
             max_substituted_sites=settings.max_substituted_sites,
             nprocs=job.nprocs,
             timeout_seconds=job.timeout,
@@ -1719,6 +1783,7 @@ class IterateJobRunner(JobRunner):
             algorithm_name=settings.algorithm_config.name,
             algorithm_options=dict(settings.algorithm_config.options),
             combination_mode=settings.combination_mode,
+            min_substituted_sites=settings.min_substituted_sites,
             max_substituted_sites=settings.max_substituted_sites,
             nprocs=job.nprocs,
             timeout_seconds=job.timeout,

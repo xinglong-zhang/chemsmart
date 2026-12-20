@@ -144,6 +144,26 @@ def _validate_non_negative_int(value) -> None:
         raise ValueError("expected an integer >= 0")
 
 
+def normalize_min_substituted_sites(value) -> int:
+    """Normalize the runtime minimum substituted-site bound.
+
+    ``None`` defaults to ``1``. Positive integers (>= 1) are retained.
+    Zero, negative values, and non-integers (including ``bool``) are rejected.
+    """
+    if value is None:
+        return 1
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            "min_substituted_sites must be None or a positive integer "
+            "(>= 1); bool is not accepted."
+        )
+    if value < 1:
+        raise ValueError(
+            "min_substituted_sites must be None or a positive integer (>= 1)."
+        )
+    return value
+
+
 def normalize_max_substituted_sites(value) -> int | None:
     """Normalize the runtime maximum substituted-site limit.
 
@@ -164,6 +184,53 @@ def normalize_max_substituted_sites(value) -> int | None:
     if value == 0:
         return None
     return value
+
+
+def normalize_substituted_site_bounds(
+    min_substituted_sites=None,
+    max_substituted_sites=None,
+    exact_substituted_sites=None,
+) -> tuple[int, int | None]:
+    """Validate and resolve substituted-site bounds to ``(min, max)``.
+
+    ``exact_substituted_sites=k`` resolves to ``(k, k)`` and cannot be combined
+    with a non-``None`` ``min_substituted_sites`` or ``max_substituted_sites``
+    (including ``max_substituted_sites=0``). Otherwise, unset
+    ``min_substituted_sites`` defaults to ``1``, ``max_substituted_sites=0``
+    normalizes to ``None`` (unlimited), and ``min > max`` (when ``max`` is
+    finite) is rejected.
+    """
+    if exact_substituted_sites is not None:
+        if isinstance(exact_substituted_sites, bool) or not isinstance(
+            exact_substituted_sites, int
+        ):
+            raise ValueError(
+                "exact_substituted_sites must be None or a positive integer "
+                "(>= 1); bool is not accepted."
+            )
+        if exact_substituted_sites < 1:
+            raise ValueError(
+                "exact_substituted_sites must be None or a positive integer "
+                "(>= 1)."
+            )
+        if (
+            min_substituted_sites is not None
+            or max_substituted_sites is not None
+        ):
+            raise ValueError(
+                "exact_substituted_sites cannot be combined with "
+                "min_substituted_sites or max_substituted_sites."
+            )
+        return exact_substituted_sites, exact_substituted_sites
+
+    resolved_min = normalize_min_substituted_sites(min_substituted_sites)
+    resolved_max = normalize_max_substituted_sites(max_substituted_sites)
+    if resolved_max is not None and resolved_min > resolved_max:
+        raise ValueError(
+            f"min_substituted_sites ({resolved_min}) cannot be greater than "
+            f"max_substituted_sites ({resolved_max})."
+        )
+    return resolved_min, resolved_max
 
 
 # RDKit stores the ETKDG random seed in a C++ 32-bit signed int; values
@@ -508,7 +575,9 @@ class IterateJobSettings:
         config_file=None,
         algorithm_config=None,
         combination_mode="independent",
+        min_substituted_sites=None,
         max_substituted_sites=None,
+        exact_substituted_sites=None,
     ):
         """
         Initialize iterate job settings.
@@ -528,10 +597,21 @@ class IterateJobSettings:
             independently, results are merged.
             'global': all groups merge into one pool of position
             options, then a single Cartesian product is taken.
+        min_substituted_sites : int or None, optional
+            Runtime minimum number of substituted skeleton sites per
+            combination. ``None`` defaults to ``1``; integers >= 1 are
+            accepted. This is not read from YAML configuration.
         max_substituted_sites : int or None, optional
             Runtime maximum number of substituted skeleton sites per
             combination. ``None`` and ``0`` mean unlimited; positive integers
             enable the limit. This is not read from YAML configuration.
+        exact_substituted_sites : int or None, optional
+            Runtime exact number of substituted skeleton sites per
+            combination. Resolves canonically to
+            ``min_substituted_sites = k, max_substituted_sites = k`` and
+            cannot be combined with non-``None`` ``min_substituted_sites`` or
+            ``max_substituted_sites``. This is not read from YAML
+            configuration.
         """
         logger.debug("Initialized iterate job settings.")
 
@@ -548,8 +628,13 @@ class IterateJobSettings:
         self.skeleton_list: list[dict] = []
         self.substituent_list: list[dict] = []
         self.combination_mode = combination_mode
-        self.max_substituted_sites = normalize_max_substituted_sites(
-            max_substituted_sites
+        (
+            self.min_substituted_sites,
+            self.max_substituted_sites,
+        ) = normalize_substituted_site_bounds(
+            min_substituted_sites=min_substituted_sites,
+            max_substituted_sites=max_substituted_sites,
+            exact_substituted_sites=exact_substituted_sites,
         )
 
         # Funnel every construction path (default, YAML, CLI, direct Python)

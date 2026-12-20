@@ -66,18 +66,79 @@ def click_iterate_combination_options(f):
     """Common combination-generation options for Iterate inputs."""
 
     @click.option(
-        "-ms",
+        "-mins",
+        "--min-substituted-sites",
+        default=None,
+        type=click.IntRange(min=1),
+        help="Minimum number of substituted skeleton attachment sites per "
+        "combination. Unset defaults to 1.",
+    )
+    @click.option(
+        "-maxs",
         "--max-substituted-sites",
         default=None,
         type=click.IntRange(min=0),
         help="Maximum number of substituted skeleton attachment sites per "
         "combination. Unset or 0 means unlimited.",
     )
+    @click.option(
+        "-es",
+        "--exact-substituted-sites",
+        default=None,
+        type=click.IntRange(min=1),
+        help="Exact number of substituted skeleton attachment sites per "
+        "combination. Cannot be combined with -mins or -maxs.",
+    )
     @functools.wraps(f)
     def wrapper_iterate_combination_options(*args, **kwargs):
         return f(*args, **kwargs)
 
     return wrapper_iterate_combination_options
+
+
+def validate_iterate_combination_options(
+    ctx,
+    *,
+    min_substituted_sites: int | None,
+    max_substituted_sites: int | None,
+    exact_substituted_sites: int | None,
+) -> None:
+    """Validate Iterate substituted-site combination options."""
+    source_min = ctx.get_parameter_source("min_substituted_sites")
+    source_max = ctx.get_parameter_source("max_substituted_sites")
+    source_exact = ctx.get_parameter_source("exact_substituted_sites")
+
+    has_min = (
+        source_min == click.core.ParameterSource.COMMANDLINE
+        or min_substituted_sites is not None
+    )
+    has_max = (
+        source_max == click.core.ParameterSource.COMMANDLINE
+        or max_substituted_sites is not None
+    )
+    has_exact = (
+        source_exact == click.core.ParameterSource.COMMANDLINE
+        or exact_substituted_sites is not None
+    )
+
+    if has_exact and (has_min or has_max):
+        raise click.UsageError(
+            "Option '-es' / '--exact-substituted-sites' cannot be combined "
+            "with '-mins' / '--min-substituted-sites' or "
+            "'-maxs' / '--max-substituted-sites'."
+        )
+
+    if (
+        min_substituted_sites is not None
+        and max_substituted_sites is not None
+        and max_substituted_sites > 0
+        and min_substituted_sites > max_substituted_sites
+    ):
+        raise click.UsageError(
+            f"Option '-mins' / '--min-substituted-sites' "
+            f"({min_substituted_sites}) cannot be greater than "
+            f"'-maxs' / '--max-substituted-sites' ({max_substituted_sites})."
+        )
 
 
 def validate_iterate_output_options(

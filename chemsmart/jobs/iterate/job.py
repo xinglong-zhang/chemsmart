@@ -191,6 +191,18 @@ class IterateJob(Job):
         return output_paths
 
     @classmethod
+    def _report_min_substituted_sites(cls, lines) -> int:
+        value = cls._report_value(lines, "Minimum substituted sites")
+        if value is None:
+            return 1
+        parsed = int(value)
+        if parsed < 1:
+            raise ValueError(
+                f"Invalid Minimum substituted sites value: {value!r}"
+            )
+        return parsed
+
+    @classmethod
     def _report_max_substituted_sites(cls, lines) -> Optional[int]:
         value = cls._report_value(lines, "Maximum substituted sites")
         if value is None:
@@ -198,7 +210,11 @@ class IterateJob(Job):
         if value.lower() == "unlimited":
             return None
         parsed = int(value)
-        return parsed if parsed > 0 else None
+        if parsed < 1:
+            raise ValueError(
+                f"Invalid Maximum substituted sites value: {value!r}"
+            )
+        return parsed
 
     def is_complete(self) -> bool:
         """Return whether a matching normal report and outputs exist."""
@@ -211,6 +227,11 @@ class IterateJob(Job):
             nonempty_lines = [line.strip() for line in lines if line.strip()]
             if not nonempty_lines or not nonempty_lines[-1].startswith(
                 "Normal termination of CHEMSMART Iterate"
+            ):
+                return False
+
+            if self._report_min_substituted_sites(lines) != getattr(
+                self.settings, "min_substituted_sites", 1
             ):
                 return False
 
