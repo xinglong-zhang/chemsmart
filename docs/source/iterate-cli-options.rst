@@ -88,13 +88,29 @@ These options belong to the ``yaml`` command and are **algorithm-agnostic**.
       -  Combination strategy for explicit skeleton slots: ``independent`` (default) or ``global``. Skeletons using
          ``link_index`` have one implicit group, so both modes produce the same combinations for that skeleton.
 
-   -  -  ``-ms, --max-substituted-sites``
+   -  -  ``-mins, --min-substituted-sites``
 
       -  int
 
-      -  Maximum number of substituted skeleton attachment sites allowed in one generated combination. When omitted, or
-         when set to ``0``, the limit is ``unlimited``. Only positive integers enable the limit. This is a CLI-only
-         runtime option and is not accepted in the YAML configuration file.
+      -  Minimum number of substituted skeleton attachment sites required in one generated combination (integer >= 1).
+         When omitted, defaults to ``1``. This is a CLI-only runtime option and is not accepted in the YAML
+         configuration file.
+
+   -  -  ``-maxs, --max-substituted-sites``
+
+      -  int
+
+      -  Maximum number of substituted skeleton attachment sites allowed in one generated combination (integer >= 0).
+         When omitted, or when set to ``0``, the limit is ``unlimited``. Only positive integers enable the limit. This
+         is a CLI-only runtime option and is not accepted in the YAML configuration file.
+
+   -  -  ``-es, --exact-substituted-sites``
+
+      -  int
+
+      -  Exact number of substituted skeleton attachment sites required in one generated combination (integer >= 1).
+         Equivalent to setting both ``-mins k`` and ``-maxs k``, and cannot be combined with ``-mins`` or ``-maxs``
+         (including ``-maxs 0``). This is a CLI-only runtime option and is not accepted in the YAML configuration file.
 
    -  -  ``-g, --generate-template``
       -  string
@@ -108,8 +124,9 @@ These options belong to the ``yaml`` command and are **algorithm-agnostic**.
 Direct input accepts ordered, repeated skeleton and substituent entries through command-line options and converts them
 to the same standard Iterate configuration used by YAML input. It does not accept ``--generate-template`` because
 template generation belongs to the YAML tooling path. It accepts the same execution, output and algorithm options as
-YAML input, including ``-t/--timeout``, ``-cm/--combination-mode``, ``-ms/--max-substituted-sites``,
-``-o/--outputfile``, ``--separate-outputs`` and the ``etkdg``/``jlgo`` algorithm subcommands.
+YAML input, including ``-t/--timeout``, ``-cm/--combination-mode``, ``-mins/--min-substituted-sites``,
+``-maxs/--max-substituted-sites``, ``-es/--exact-substituted-sites``, ``-o/--outputfile``, ``--separate-outputs`` and
+the ``etkdg``/``jlgo`` algorithm subcommands.
 
 Each substituent optionally accepts ``remove_branch_start`` (default ``null``) and ``skip_cleanup`` (default ``false``)
 in YAML. The branch start is a 1-based atom number in the original input structure, directly bonded to its link atom.
@@ -225,28 +242,43 @@ command with ``noglob``:
 Quoting or ``noglob`` only affects shell expansion; Click still receives the literal list strings such as
 ``[[1,2,3],[4,5,6]]``.
 
-Maximum Substituted Sites
-=========================
+Substituted Site Bounds
+=======================
 
-``-ms/--max-substituted-sites`` limits the number of non-empty skeleton-site assignments in each generated combination:
+``-mins/--min-substituted-sites``, ``-maxs/--max-substituted-sites`` and ``-es/--exact-substituted-sites`` control the
+number of non-empty skeleton-site assignments in each generated combination:
 
 .. code:: bash
 
-   chemsmart run iterate yaml -f config.yaml -ms 2
-   chemsmart run iterate yaml -f config.yaml --max-substituted-sites 2
-   chemsmart run iterate yaml -f config.yaml -ms 2 jlgo
+   chemsmart run iterate yaml -f config.yaml -mins 2
+   chemsmart run iterate yaml -f config.yaml -maxs 2
+   chemsmart run iterate yaml -f config.yaml -mins 2 -maxs 3
+   chemsmart run iterate yaml -f config.yaml -mins 2 -maxs 0
+   chemsmart run iterate yaml -f config.yaml -es 2
+   chemsmart run iterate yaml -f config.yaml -es 2 jlgo
 
-The default is unlimited. Passing ``-ms 0`` is also treated as unlimited; negative values, floats and non-numeric values
-are rejected as CLI usage errors before generation begins.
+Defaults and validation rules:
 
-In ``independent`` mode the limit applies to the current independently expanded slot/group. In ``global`` mode it
-applies to the total assignments in the current skeleton combination across all participating slots/groups. The limit is
-applied per skeleton and does not accumulate across different skeleton entries.
+-  ``-mins/--min-substituted-sites`` defaults to ``1`` when omitted and accepts integers ``>= 1``. ``0``, negative
+   values, floats and non-numeric values are rejected as CLI usage errors.
+-  ``-maxs/--max-substituted-sites`` defaults to ``unlimited`` when omitted; passing ``-maxs 0`` is also treated as
+   ``unlimited``. Negative values, floats and non-numeric values are rejected as CLI usage errors.
+-  ``-es/--exact-substituted-sites`` accepts integers ``>= 1`` and resolves canonically to ``-mins k -maxs k``.
+-  Combining ``-es`` with ``-mins`` or ``-maxs`` (including ``-es 3 -maxs 0``) is rejected as a CLI usage error.
+-  Passing ``-mins`` greater than a finite ``-maxs`` (``-maxs > 0``) is rejected as a CLI usage error. Combining
+   ``-mins 2 -maxs 0`` is valid (minimum 2, unlimited maximum).
+-  ``min_substituted_sites``, ``max_substituted_sites`` and ``exact_substituted_sites`` are CLI-only runtime options;
+   adding any of them to the top-level YAML file, the ``algorithm`` block, a skeleton entry or a substituent entry is
+   rejected by configuration validation.
+
+In ``independent`` mode the bounds apply to the current independently expanded slot/group. In ``global`` mode they apply
+to the total assignments in the current skeleton combination across all participating slots/groups. The bounds are
+applied per skeleton and do not accumulate across different skeleton entries. If a skeleton or slot has fewer available
+attachment sites than the minimum, Iterate logs a warning and skips it while continuing remaining skeletons/slots; if 0
+combinations remain overall, Iterate logs a warning and writes a normal 0-combination report.
 
 For a skeleton using ``link_index`` rather than explicit ``slots``, all listed link atoms belong to one automatically
-assigned implicit group and participate in the same combination expansion. ``max_substituted_sites`` is not a YAML key;
-adding it to the top-level file, the ``algorithm`` block, a skeleton entry or a substituent entry is rejected by
-configuration validation.
+assigned implicit group and participate in the same combination expansion.
 
 Output Options
 ==============

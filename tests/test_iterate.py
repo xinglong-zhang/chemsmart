@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import ast
 import importlib
+import logging
+import os
 import shlex
 import sys
 from collections import Counter
@@ -27,6 +29,7 @@ from chemsmart.cli.iterate.direct_cmd import build_iterate_direct_config
 from chemsmart.cli.main import entry_point
 from chemsmart.cli.run import run
 from chemsmart.jobs.iterate.job import IterateExecutionError, IterateJob
+from chemsmart.jobs.iterate.output import IterateOutputWriter
 from chemsmart.jobs.iterate.report import (
     ERROR_CODE_INPUT,
     ERROR_CODE_INTERNAL,
@@ -130,7 +133,9 @@ def _build_job_from_config_path(
     *,
     combination_mode: str = "independent",
     timeout: float = 120,
+    min_substituted_sites: int | None = None,
     max_substituted_sites: int | None = None,
+    exact_substituted_sites: int | None = None,
 ) -> IterateJob:
     raw_config = yaml.safe_load(config_path.read_text())
     config = validate_yaml_config(raw_config, str(config_path))
@@ -141,7 +146,9 @@ def _build_job_from_config_path(
         config_file=str(config_path),
         algorithm_config=algorithm_config,
         combination_mode=combination_mode,
+        min_substituted_sites=min_substituted_sites,
         max_substituted_sites=max_substituted_sites,
+        exact_substituted_sites=exact_substituted_sites,
     )
     settings.skeleton_list = config["skeletons"]
     settings.substituent_list = config["substituents"]
@@ -183,7 +190,9 @@ def _build_job(
     *,
     combination_mode: str = "independent",
     timeout: float = 120,
+    min_substituted_sites: int | None = None,
     max_substituted_sites: int | None = None,
+    exact_substituted_sites: int | None = None,
 ) -> IterateJob:
     """Build a real IterateJob from one of the small v2 YAML fixtures."""
     return _build_job_from_config_path(
@@ -192,7 +201,9 @@ def _build_job(
         tmp_path,
         combination_mode=combination_mode,
         timeout=timeout,
+        min_substituted_sites=min_substituted_sites,
         max_substituted_sites=max_substituted_sites,
+        exact_substituted_sites=exact_substituted_sites,
     )
 
 
@@ -294,6 +305,7 @@ def _capture_iterate_jobs(monkeypatch) -> list[IterateJob]:
 def _minimal_iterate_report(
     max_substituted_sites: int | None,
     *,
+    min_substituted_sites: int = 1,
     error: bool = False,
 ) -> IterateReport:
     return IterateReport(
@@ -309,6 +321,7 @@ def _minimal_iterate_report(
         algorithm_name="etkdg",
         algorithm_options={},
         combination_mode="independent",
+        min_substituted_sites=min_substituted_sites,
         max_substituted_sites=max_substituted_sites,
         extra_error_codes=[ERROR_CODE_INTERNAL] if error else [],
         exit_code_override=1 if error else None,
@@ -1439,7 +1452,7 @@ def test_iterate_sub_test_writes_rerunnable_python_native_scripts(
             "yaml",
             "-f",
             str(config_path),
-            "-ms",
+            "-maxs",
             "2",
             "etkdg",
             "--num-conformers",
@@ -1480,6 +1493,8 @@ def test_iterate_sub_test_writes_rerunnable_python_native_scripts(
     assert "--skip-completed" in reconstructed_args
     max_sites_index = reconstructed_args.index("--max-substituted-sites")
     assert reconstructed_args[max_sites_index + 1] == "2"
+    assert "--min-substituted-sites" not in reconstructed_args
+    assert "--exact-substituted-sites" not in reconstructed_args
     assert (
         reconstructed_args[reconstructed_args.index("--num-conformers") + 1]
         == "3"
@@ -1505,6 +1520,118 @@ def test_iterate_sub_test_writes_rerunnable_python_native_scripts(
         f"{shlex.quote(sys.executable)} ./{run_script.name} &"
         in submit_contents
     )
+
+
+def test_iterate_sub_test_exact_omits_unset_min_and_max(
+    tmp_path: Path,
+    monkeypatch,
+):
+    """``sub --test`` with ``-es 3`` does not emit unset min/max options."""
+    monkeypatch.chdir(tmp_path)
+    config_path = CONFIG_DIR / "etkdg_generation.yaml"
+
+    result = CliRunner().invoke(
+        entry_point,
+        [
+            "sub",
+            "--server",
+            "SLURM",
+            "--num-cores",
+            "2",
+            "--test",
+            "iterate",
+            "yaml",
+            "-f",
+            str(config_path),
+            "-es",
+            "3",
+        ],
+        obj={},
+    )
+    assert result.exit_code == 0, result.output
+
+    run_script = tmp_path / "chemsmart_run_etkdg_generation_iterate.py"
+    run_tree = ast.parse(run_script.read_text())
+    cli_assignment = next(
+        node
+        for node in ast.walk(run_tree)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "cli_args"
+            for target in node.targets
+        )
+    )
+    reconstructed_args = ast.literal_eval(cli_assignment.value)
+
+    exact_idx = reconstructed_args.index("--exact-substituted-sites")
+    assert reconstructed_args[exact_idx + 1] == "3"
+    assert "--min-substituted-sites" not in reconstructed_args
+    assert "--max-substituted-sites" not in reconstructed_args
+
+    # Re-invoking `chemsmart run` with reconstructed args must succeed.
+    captured_jobs = _capture_iterate_jobs(monkeypatch)
+    rerun = CliRunner().invoke(run, reconstructed_args, obj={})
+    assert rerun.exit_code == 0, rerun.output
+    assert len(captured_jobs) == 1
+    assert captured_jobs[0].settings.min_substituted_sites == 3
+    assert captured_jobs[0].settings.max_substituted_sites == 3
+
+
+def test_iterate_sub_test_min_and_zero_max_reconstructs_cleanly(
+    tmp_path: Path,
+    monkeypatch,
+):
+    """``sub --test`` with ``-mins 2 -maxs 0`` preserves both options."""
+    monkeypatch.chdir(tmp_path)
+    config_path = CONFIG_DIR / "etkdg_generation.yaml"
+
+    result = CliRunner().invoke(
+        entry_point,
+        [
+            "sub",
+            "--server",
+            "SLURM",
+            "--num-cores",
+            "2",
+            "--test",
+            "iterate",
+            "yaml",
+            "-f",
+            str(config_path),
+            "-mins",
+            "2",
+            "-maxs",
+            "0",
+        ],
+        obj={},
+    )
+    assert result.exit_code == 0, result.output
+
+    run_script = tmp_path / "chemsmart_run_etkdg_generation_iterate.py"
+    run_tree = ast.parse(run_script.read_text())
+    cli_assignment = next(
+        node
+        for node in ast.walk(run_tree)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "cli_args"
+            for target in node.targets
+        )
+    )
+    reconstructed_args = ast.literal_eval(cli_assignment.value)
+
+    min_idx = reconstructed_args.index("--min-substituted-sites")
+    max_idx = reconstructed_args.index("--max-substituted-sites")
+    assert reconstructed_args[min_idx + 1] == "2"
+    assert reconstructed_args[max_idx + 1] == "0"
+    assert "--exact-substituted-sites" not in reconstructed_args
+
+    captured_jobs = _capture_iterate_jobs(monkeypatch)
+    rerun = CliRunner().invoke(run, reconstructed_args, obj={})
+    assert rerun.exit_code == 0, rerun.output
+    assert len(captured_jobs) == 1
+    assert captured_jobs[0].settings.min_substituted_sites == 2
+    assert captured_jobs[0].settings.max_substituted_sites is None
 
 
 def test_iterate_cli_rejects_link_outside_skeleton_indices(tmp_path: Path):
@@ -1664,29 +1791,47 @@ def test_iterate_cli_rejects_missing_config_file(tmp_path: Path):
 
 
 @pytest.mark.parametrize(
-    ("option_args", "expected"),
+    ("option_args", "expected_min", "expected_max"),
     [
-        pytest.param(["-ms", "2"], 2, id="short"),
+        pytest.param(["-maxs", "2"], 1, 2, id="max-short"),
         pytest.param(
             ["--max-substituted-sites", "2"],
+            1,
             2,
-            id="long",
+            id="max-long",
         ),
-        pytest.param([], None, id="unset"),
-        pytest.param(["-ms", "0"], None, id="zero"),
-        pytest.param(["-ms", "2", "jlgo"], 2, id="before-algorithm"),
+        pytest.param([], 1, None, id="unset"),
+        pytest.param(["-maxs", "0"], 1, None, id="max-zero"),
+        pytest.param(["-maxs", "2", "jlgo"], 1, 2, id="max-before-algorithm"),
+        pytest.param(["-mins", "2"], 2, None, id="min-short"),
+        pytest.param(
+            ["--min-substituted-sites", "3"],
+            3,
+            None,
+            id="min-long",
+        ),
+        pytest.param(["-mins", "2", "-maxs", "3"], 2, 3, id="min-and-max"),
+        pytest.param(["-mins", "2", "-maxs", "2"], 2, 2, id="min-eq-max"),
+        pytest.param(["-mins", "2", "-maxs", "0"], 2, None, id="min-max-zero"),
+        pytest.param(["-es", "3"], 3, 3, id="exact-short"),
+        pytest.param(
+            ["--exact-substituted-sites", "2"],
+            2,
+            2,
+            id="exact-long",
+        ),
+        pytest.param(["-es", "2", "jlgo"], 2, 2, id="exact-before-algorithm"),
     ],
 )
 def test_iterate_cli_max_substituted_sites_option(
     option_args: list[str],
-    expected: int | None,
+    expected_min: int,
+    expected_max: int | None,
     monkeypatch,
 ):
-    """The YAML input command forwards the reusable Iterate limit option."""
-    # [sterp 1] : Capture the job built from the parameterized max-site CLI args.
+    """The YAML input command forwards substituted-site bound options."""
     captured_jobs = _capture_iterate_jobs(monkeypatch)
 
-    # [sterp 2] : Invoke iterate YAML with option_args before job execution.
     result = CliRunner().invoke(
         run,
         [
@@ -1699,30 +1844,91 @@ def test_iterate_cli_max_substituted_sites_option(
         obj={},
     )
 
-    # [sterp 3] : Confirm one job is created with the normalized max-site value.
     assert result.exit_code == 0, result.output
     assert len(captured_jobs) == 1
-    assert captured_jobs[0].settings.max_substituted_sites == expected
+    assert captured_jobs[0].settings.min_substituted_sites == expected_min
+    assert captured_jobs[0].settings.max_substituted_sites == expected_max
+
+
+@pytest.mark.parametrize(
+    ("option_args", "expected_min", "expected_max"),
+    [
+        pytest.param(["-mins", "2"], 2, None, id="min-only"),
+        pytest.param(["-maxs", "2"], 1, 2, id="max-only"),
+        pytest.param(["-mins", "2", "-maxs", "0"], 2, None, id="min-max-zero"),
+        pytest.param(["-mins", "2", "-maxs", "3"], 2, 3, id="min-max-range"),
+        pytest.param(["-es", "3"], 3, 3, id="exact"),
+        pytest.param(["-es", "2", "jlgo"], 2, 2, id="exact-before-algorithm"),
+    ],
+)
+def test_iterate_direct_cli_substituted_sites_options(
+    option_args: list[str],
+    expected_min: int,
+    expected_max: int | None,
+    monkeypatch,
+):
+    """The direct input command forwards min/max/exact site options."""
+    captured_jobs = _capture_iterate_jobs(monkeypatch)
+
+    result = CliRunner().invoke(
+        run,
+        [
+            "iterate",
+            "direct",
+            "-skf",
+            str(INPUT_DIR / "benzene.xyz"),
+            "-skg",
+            "[1,3,5]",
+            "-subf",
+            str(INPUT_DIR / "methane.xyz"),
+            "-subi",
+            "1",
+            "-subg",
+            "[1]",
+            *option_args,
+        ],
+        obj={},
+    )
+
+    assert result.exit_code == 0, result.output
+    assert len(captured_jobs) == 1
+    assert captured_jobs[0].settings.min_substituted_sites == expected_min
+    assert captured_jobs[0].settings.max_substituted_sites == expected_max
 
 
 @pytest.mark.parametrize(
     "option_args",
     [
-        pytest.param(["-ms", "-1"], id="negative"),
-        pytest.param(["-ms", "1.5"], id="float"),
-        pytest.param(["-ms", "abc"], id="nonnumeric"),
-        pytest.param(["-ms"], id="missing-short-value"),
+        pytest.param(["-ms", "2"], id="legacy-ms-removed"),
+        pytest.param(["-maxs", "-1"], id="max-negative"),
+        pytest.param(["-maxs", "1.5"], id="max-float"),
+        pytest.param(["-maxs", "abc"], id="max-nonnumeric"),
+        pytest.param(["-maxs"], id="max-missing-short-value"),
+        pytest.param(["-mins", "0"], id="min-zero"),
+        pytest.param(["-mins", "-1"], id="min-negative"),
+        pytest.param(["-mins", "1.5"], id="min-float"),
+        pytest.param(["-mins", "abc"], id="min-nonnumeric"),
+        pytest.param(["-es", "0"], id="exact-zero"),
+        pytest.param(["-es", "-1"], id="exact-negative"),
+        pytest.param(["-es", "1.5"], id="exact-float"),
+        pytest.param(["-es", "abc"], id="exact-nonnumeric"),
+        pytest.param(["-es", "3", "-mins", "1"], id="exact-with-min"),
+        pytest.param(["-es", "3", "-maxs", "0"], id="exact-with-max-zero"),
+        pytest.param(["-es", "3", "-maxs", "3"], id="exact-with-max"),
+        pytest.param(
+            ["-es", "2", "-mins", "2", "-maxs", "2"],
+            id="exact-with-both",
+        ),
+        pytest.param(["-mins", "3", "-maxs", "2"], id="min-gt-max"),
     ],
 )
 def test_iterate_cli_rejects_invalid_max_substituted_sites(
     option_args: list[str],
     monkeypatch,
 ):
-    """Invalid limits fail as Click usage errors before job execution."""
-    # [sterp 1] : Stub job execution while passing parameterized invalid limit args.
+    """Invalid substituted-site bounds fail as Click usage errors."""
     captured_jobs = _capture_iterate_jobs(monkeypatch)
 
-    # [sterp 2] : Invoke iterate YAML with the invalid max-substituted-sites form.
     result = CliRunner().invoke(
         run,
         [
@@ -1735,7 +1941,48 @@ def test_iterate_cli_rejects_invalid_max_substituted_sites(
         obj={},
     )
 
-    # [sterp 3] : Confirm Click rejects the option before dispatching any job.
+    assert result.exit_code == 2
+    assert "Error:" in result.output
+    assert captured_jobs == []
+
+
+@pytest.mark.parametrize(
+    "option_args",
+    [
+        pytest.param(["-mins", "0"], id="min-zero"),
+        pytest.param(["-es", "0"], id="exact-zero"),
+        pytest.param(["-es", "3", "-maxs", "0"], id="exact-with-max-zero"),
+        pytest.param(["-es", "3", "-mins", "1"], id="exact-with-min"),
+        pytest.param(["-mins", "3", "-maxs", "2"], id="min-gt-max"),
+    ],
+)
+def test_iterate_direct_cli_rejects_invalid_substituted_sites(
+    option_args: list[str],
+    monkeypatch,
+):
+    """Direct CLI enforces the same substituted-site usage validation."""
+    captured_jobs = _capture_iterate_jobs(monkeypatch)
+
+    result = CliRunner().invoke(
+        run,
+        [
+            "iterate",
+            "direct",
+            "-skf",
+            str(INPUT_DIR / "benzene.xyz"),
+            "-skg",
+            "[1,3,5]",
+            "-subf",
+            str(INPUT_DIR / "methane.xyz"),
+            "-subi",
+            "1",
+            "-subg",
+            "[1]",
+            *option_args,
+        ],
+        obj={},
+    )
+
     assert result.exit_code == 2
     assert "Error:" in result.output
     assert captured_jobs == []
@@ -1903,56 +2150,190 @@ def test_iterate_three_site_combination_traversal(
 
 
 @pytest.mark.parametrize(
-    ("raw_value", "expected"),
+    ("kwargs", "expected_min", "expected_max"),
     [
-        pytest.param(None, None, id="none"),
-        pytest.param(0, None, id="zero"),
-        pytest.param(2, 2, id="positive"),
+        pytest.param({}, 1, None, id="defaults"),
+        pytest.param({"max_substituted_sites": None}, 1, None, id="max-none"),
+        pytest.param({"max_substituted_sites": 0}, 1, None, id="max-zero"),
+        pytest.param({"max_substituted_sites": 2}, 1, 2, id="max-positive"),
+        pytest.param({"min_substituted_sites": 2}, 2, None, id="min-only"),
+        pytest.param(
+            {"min_substituted_sites": 2, "max_substituted_sites": 0},
+            2,
+            None,
+            id="min-with-zero-max",
+        ),
+        pytest.param(
+            {"min_substituted_sites": 2, "max_substituted_sites": 3},
+            2,
+            3,
+            id="min-and-max",
+        ),
+        pytest.param(
+            {"min_substituted_sites": 2, "max_substituted_sites": 2},
+            2,
+            2,
+            id="min-equals-max",
+        ),
+        pytest.param(
+            {"exact_substituted_sites": 3},
+            3,
+            3,
+            id="exact-resolves-canonically",
+        ),
     ],
 )
 def test_iterate_settings_normalizes_max_substituted_sites(
-    raw_value,
-    expected,
+    kwargs: dict,
+    expected_min: int,
+    expected_max: int | None,
 ):
-    """None, zero, and positive max-site settings normalize to runtime values."""
-    # [sterp 1] : Construct settings with the parameterized raw max-site value.
-    settings = IterateJobSettings(max_substituted_sites=raw_value)
+    """Substituted-site bounds normalize to canonical (min, max) values."""
+    settings = IterateJobSettings(**kwargs)
 
-    # [sterp 2] : Confirm zero becomes unlimited and positive integers remain set.
-    assert settings.max_substituted_sites == expected
+    assert settings.min_substituted_sites == expected_min
+    assert settings.max_substituted_sites == expected_max
 
 
 @pytest.mark.parametrize(
-    "raw_value",
+    ("kwargs", "match"),
     [
-        pytest.param(-1, id="negative"),
-        pytest.param(1.0, id="float"),
-        pytest.param("1", id="string"),
-        pytest.param(True, id="true-bool"),
-        pytest.param(False, id="false-bool"),
+        pytest.param(
+            {"max_substituted_sites": -1},
+            "max_substituted_sites",
+            id="max-negative",
+        ),
+        pytest.param(
+            {"max_substituted_sites": 1.0},
+            "max_substituted_sites",
+            id="max-float",
+        ),
+        pytest.param(
+            {"max_substituted_sites": "1"},
+            "max_substituted_sites",
+            id="max-string",
+        ),
+        pytest.param(
+            {"max_substituted_sites": True},
+            "max_substituted_sites",
+            id="max-true-bool",
+        ),
+        pytest.param(
+            {"max_substituted_sites": False},
+            "max_substituted_sites",
+            id="max-false-bool",
+        ),
+        pytest.param(
+            {"min_substituted_sites": 0},
+            "min_substituted_sites",
+            id="min-zero",
+        ),
+        pytest.param(
+            {"min_substituted_sites": -1},
+            "min_substituted_sites",
+            id="min-negative",
+        ),
+        pytest.param(
+            {"min_substituted_sites": 1.0},
+            "min_substituted_sites",
+            id="min-float",
+        ),
+        pytest.param(
+            {"min_substituted_sites": "2"},
+            "min_substituted_sites",
+            id="min-string",
+        ),
+        pytest.param(
+            {"min_substituted_sites": True},
+            "min_substituted_sites",
+            id="min-true-bool",
+        ),
+        pytest.param(
+            {"min_substituted_sites": False},
+            "min_substituted_sites",
+            id="min-false-bool",
+        ),
+        pytest.param(
+            {"exact_substituted_sites": 0},
+            "exact_substituted_sites",
+            id="exact-zero",
+        ),
+        pytest.param(
+            {"exact_substituted_sites": -1},
+            "exact_substituted_sites",
+            id="exact-negative",
+        ),
+        pytest.param(
+            {"exact_substituted_sites": 1.5},
+            "exact_substituted_sites",
+            id="exact-float",
+        ),
+        pytest.param(
+            {"exact_substituted_sites": "2"},
+            "exact_substituted_sites",
+            id="exact-string",
+        ),
+        pytest.param(
+            {"exact_substituted_sites": True},
+            "exact_substituted_sites",
+            id="exact-true-bool",
+        ),
+        pytest.param(
+            {"exact_substituted_sites": False},
+            "exact_substituted_sites",
+            id="exact-false-bool",
+        ),
+        pytest.param(
+            {"exact_substituted_sites": 3, "min_substituted_sites": 1},
+            "exact_substituted_sites",
+            id="exact-with-min",
+        ),
+        pytest.param(
+            {"exact_substituted_sites": 3, "max_substituted_sites": 0},
+            "exact_substituted_sites",
+            id="exact-with-max-zero",
+        ),
+        pytest.param(
+            {"exact_substituted_sites": 3, "max_substituted_sites": 3},
+            "exact_substituted_sites",
+            id="exact-with-max",
+        ),
+        pytest.param(
+            {"min_substituted_sites": 3, "max_substituted_sites": 2},
+            "min_substituted_sites",
+            id="min-gt-max",
+        ),
     ],
 )
-def test_iterate_settings_rejects_invalid_max_substituted_sites(raw_value):
-    """Negative, non-integer, and bool max-site settings are rejected."""
-    # [sterp 1] : Use the parameterized invalid raw max-site value.
-    with pytest.raises(ValueError, match="max_substituted_sites"):
-        # [sterp 2] : Construct settings and require a max_substituted_sites error.
-        IterateJobSettings(max_substituted_sites=raw_value)
+def test_iterate_settings_rejects_invalid_max_substituted_sites(
+    kwargs: dict,
+    match: str,
+):
+    """Invalid min/max/exact settings and conflicting combinations fail."""
+    with pytest.raises(ValueError, match=match):
+        IterateJobSettings(**kwargs)
 
 
 def test_iterate_settings_copy_preserves_max_substituted_sites():
-    """Copying settings preserves limited and unlimited max-site values."""
-    # [sterp 1] : Create one limited settings object and one zero-as-unlimited object.
-    limited = IterateJobSettings(max_substituted_sites=2)
-    unlimited = IterateJobSettings(max_substituted_sites=0)
+    """Copying settings preserves resolved min and max substituted sites."""
+    limited = IterateJobSettings(
+        min_substituted_sites=2, max_substituted_sites=3
+    )
+    unlimited = IterateJobSettings(
+        min_substituted_sites=2, max_substituted_sites=0
+    )
+    exact = IterateJobSettings(exact_substituted_sites=3)
 
-    # [sterp 2] : Copy both settings objects and inspect their normalized limits.
     limited_copy = limited.copy()
     unlimited_copy = unlimited.copy()
+    exact_copy = exact.copy()
 
-    # [sterp 3] : Confirm the copy retains the limited value and unlimited None.
-    assert limited_copy.max_substituted_sites == 2
+    assert limited_copy.min_substituted_sites == 2
+    assert limited_copy.max_substituted_sites == 3
+    assert unlimited_copy.min_substituted_sites == 2
     assert unlimited_copy.max_substituted_sites is None
+    assert exact_copy.min_substituted_sites == 3
+    assert exact_copy.max_substituted_sites == 3
 
 
 def test_iterate_independent_max_substituted_sites_limits_current_group(
@@ -2282,11 +2663,19 @@ substituents:
 
 
 @pytest.mark.parametrize(
-    ("content", "message"),
+    "key_name",
+    [
+        "min_substituted_sites",
+        "max_substituted_sites",
+        "exact_substituted_sites",
+    ],
+)
+@pytest.mark.parametrize(
+    ("template", "message"),
     [
         pytest.param(
             """\
-max_substituted_sites: 2
+{key}: 2
 skeletons: []
 substituents: []
 """,
@@ -2297,7 +2686,7 @@ substituents: []
             """\
 algorithm:
   name: etkdg
-  max_substituted_sites: 2
+  {key}: 2
 skeletons: []
 substituents: []
 """,
@@ -2310,7 +2699,7 @@ skeletons:
   - file_path: skeleton.xyz
     label: skel
     link_index: 1
-    max_substituted_sites: 2
+    {key}: 2
 substituents: []
 """,
             "Unknown key(s) in skeleton entry",
@@ -2327,7 +2716,7 @@ substituents:
     label: sub
     link_index: 1
     groups: [1]
-    max_substituted_sites: 2
+    {key}: 2
 """,
             "Unknown key(s) in substituent entry",
             id="substituent",
@@ -2335,21 +2724,421 @@ substituents:
     ],
 )
 def test_iterate_yaml_rejects_max_substituted_sites_key(
-    content: str,
+    key_name: str,
+    template: str,
     message: str,
     tmp_path: Path,
 ):
-    """YAML rejects max_substituted_sites at every unsupported config level."""
-    # [sterp 1] : Use the parameterized YAML block containing max_substituted_sites.
+    """YAML rejects min/max/exact substituted-site keys at every level."""
     config_path = tmp_path / "bad.yaml"
+    content = template.format(key=key_name)
 
-    # [sterp 2] : Validate the YAML and capture the BadParameter exception.
     with pytest.raises(click.BadParameter) as exc_info:
         validate_yaml_config(yaml.safe_load(content), str(config_path))
 
-    # [sterp 3] : Confirm the rejected field and owning config level are reported.
     assert message in str(exc_info.value)
-    assert "max_substituted_sites" in str(exc_info.value)
+    assert key_name in str(exc_info.value)
+
+
+def test_bounded_assignment_products_pruning_and_deterministic_order():
+    """Bounded product matches filtered product order and prunes dead paths."""
+
+    class _CountingChoices(list):
+        def __init__(self, items):
+            super().__init__(items)
+            self.visits = 0
+
+        def __iter__(self):
+            self.visits += 1
+            return super().__iter__()
+
+    choices = [
+        [
+            None,
+            IterateAssignment(0, "A", 1, pos),
+            IterateAssignment(1, "B", 1, pos),
+        ]
+        for pos in (1, 3, 5, 7)
+    ]
+
+    for min_s in (1, 2, 3, 4, 5):
+        for max_s in (None, 1, 2, 3, 4):
+            if max_s is not None and min_s > max_s:
+                expected = []
+            else:
+                expected = [
+                    [a for a in combo if a is not None]
+                    for combo in product(*choices)
+                    if min_s <= sum(1 for a in combo if a is not None)
+                    and (
+                        max_s is None
+                        or sum(1 for a in combo if a is not None) <= max_s
+                    )
+                ]
+            actual = list(
+                IterateJobRunner._bounded_assignment_products(
+                    choices,
+                    min_substituted_sites=min_s,
+                    max_substituted_sites=max_s,
+                )
+            )
+            assert actual == expected
+
+    # Verify zero unreachable branches are visited for (n=4, min=3, max=3).
+    # Each choice list is scanned once to precompute fillable positions, then
+    # visited once per reachable prefix:
+    # pos 0: 1, pos 1: 2, pos 2: 3, pos 3: 4 (vs 1, 2, 4, 8 unpruned).
+    counting = [
+        _CountingChoices([None, IterateAssignment(0, "A", 1, pos)])
+        for pos in (1, 2, 3, 4)
+    ]
+    exact_3 = list(
+        IterateJobRunner._bounded_assignment_products(
+            counting,
+            min_substituted_sites=3,
+            max_substituted_sites=3,
+        )
+    )
+    assert len(exact_3) == 4
+    assert [c.visits - 1 for c in counting] == [1, 2, 3, 4]
+
+    # Same check for (n=4, min=1, max=1): over-limit fills pruned.
+    counting_max1 = [
+        _CountingChoices([None, IterateAssignment(0, "A", 1, pos)])
+        for pos in (1, 2, 3, 4)
+    ]
+    exact_1 = list(
+        IterateJobRunner._bounded_assignment_products(
+            counting_max1,
+            min_substituted_sites=1,
+            max_substituted_sites=1,
+        )
+    )
+    assert len(exact_1) == 4
+    assert [c.visits - 1 for c in counting_max1] == [1, 2, 3, 4]
+
+    # Large site count with tight lower/upper bounds prunes exponentially.
+    big_choices = [
+        [None, IterateAssignment(0, "A", 1, i)] for i in range(1, 31)
+    ]
+    exact_29 = list(
+        IterateJobRunner._bounded_assignment_products(
+            big_choices,
+            min_substituted_sites=29,
+            max_substituted_sites=29,
+        )
+    )
+    assert len(exact_29) == 30
+    assert all(len(item) == 29 for item in exact_29)
+
+
+def test_iterate_skips_skeleton_and_slot_below_min_while_continuing(
+    iterate_jobrunner,
+    tmp_path: Path,
+    caplog,
+):
+    """Skeletons and slots with fewer sites than min are skipped cleanly."""
+    benzene = INPUT_DIR / "benzene.xyz"
+    methane = INPUT_DIR / "methane.xyz"
+    water = INPUT_DIR / "water.xyz"
+    config_path = _write_iterate_config(
+        tmp_path,
+        "partial_skip.yaml",
+        f"""\
+skeletons:
+  - file_path: "{benzene}"
+    label: too_small_skel
+    skeleton_indices: "1-6"
+    link_index: "1"
+  - file_path: "{benzene}"
+    label: mixed_slots
+    skeleton_indices: "1-6"
+    slots:
+      - group: 2
+        link_indices: "1"
+      - group: 3
+        link_indices: "1,3,5"
+substituents:
+  - file_path: "{methane}"
+    label: Me
+    link_index: 1
+    groups: [1, 2, 3]
+  - file_path: "{water}"
+    label: OH
+    link_index: 1
+    groups: [3]
+""",
+    )
+    job = _build_job_from_config_path(
+        config_path,
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode="independent",
+        min_substituted_sites=2,
+        max_substituted_sites=2,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        _, combinations, input_errors, _ = (
+            iterate_jobrunner._generate_combinations(job)
+        )
+
+    assert input_errors == []
+    assert len(combinations) == 12
+    assert all(combo.skeleton_label == "mixed_slots" for combo in combinations)
+    assert all(len(combo.assignments) == 2 for combo in combinations)
+    warning_text = "\n".join(caplog.messages)
+    assert "too_small_skel" in warning_text
+    assert "mixed_slots" in warning_text
+    assert "group 2" in warning_text
+
+
+def test_iterate_zero_combinations_writes_normal_report(
+    iterate_jobrunner,
+    tmp_path: Path,
+    caplog,
+):
+    """0 remaining combinations logs a warning and writes a normal report."""
+    job = _build_job(
+        "combination_traversal.yaml",
+        iterate_jobrunner,
+        tmp_path,
+        min_substituted_sites=4,
+    )
+    job.folder = str(tmp_path)
+
+    with caplog.at_level(logging.WARNING):
+        summary = iterate_jobrunner.run(job)
+
+    assert summary.exit_code == 0
+    assert summary.total == 0
+    assert summary.structures_written == 0
+    assert summary.error_codes == []
+    assert summary.output_paths == []
+    assert not Path(job.outputfile).exists()
+    assert summary.summary_path is not None
+    report_text = Path(summary.summary_path).read_text()
+    assert "Minimum substituted sites: 4" in report_text
+    assert "Maximum substituted sites: unlimited" in report_text
+    assert "Total combinations:      0" in report_text
+    assert "Structures written:      0" in report_text
+    assert "Normal termination of CHEMSMART Iterate" in report_text
+    assert any(
+        "No valid combinations" in message for message in caplog.messages
+    )
+    assert job.is_complete() is True
+
+
+def test_iterate_zero_combinations_rerun_removes_stale_merged_xyz(
+    iterate_jobrunner,
+    tmp_path: Path,
+    caplog,
+):
+    """Clean 0-combination merged rerun removes stale XYZ and logs warning."""
+    benzene = INPUT_DIR / "benzene.xyz"
+    methane = INPUT_DIR / "methane.xyz"
+    config_path = _write_iterate_config(
+        tmp_path,
+        "stale_cleanup.yaml",
+        f"""\
+algorithm:
+  name: etkdg
+  options:
+    use_global_optimization: false
+    num_conformers: 1
+    random_seed: 42
+    max_iterations: 2000
+    use_random_coordinates: true
+    enforce_chirality: false
+    force_field: none
+
+skeletons:
+  - file_path: "{benzene}"
+    label: "benzene"
+    skeleton_indices: "1-6"
+    slots:
+      - group: 1
+        link_indices: "1"
+
+substituents:
+  - file_path: "{methane}"
+    label: "Me"
+    link_index: 1
+    groups: [1]
+""",
+    )
+
+    first_job = _build_job_from_config_path(
+        config_path,
+        iterate_jobrunner,
+        tmp_path,
+        min_substituted_sites=1,
+    )
+    first_job.folder = str(tmp_path)
+    first_summary = first_job.run()
+    assert first_summary is not None
+    assert first_summary.exit_code == 0
+    assert first_summary.structures_written == 1
+    assert Path(first_job.outputfile).exists()
+    assert first_job.is_complete() is True
+
+    rerun_job = _build_job_from_config_path(
+        config_path,
+        iterate_jobrunner,
+        tmp_path,
+        min_substituted_sites=4,
+    )
+    rerun_job.folder = str(tmp_path)
+    assert rerun_job.outputfile == first_job.outputfile
+    assert rerun_job.reportfile == first_job.reportfile
+    assert rerun_job.is_complete() is False
+
+    with caplog.at_level(logging.WARNING):
+        rerun_summary = rerun_job.run()
+
+    assert rerun_summary is not None
+    assert rerun_summary.exit_code == 0
+    assert rerun_summary.total == 0
+    assert rerun_summary.structures_written == 0
+    assert rerun_summary.error_codes == []
+    assert rerun_summary.output_paths == []
+    assert not Path(rerun_job.outputfile).exists()
+    assert any(
+        "Removed stale merged output file" in message
+        for message in caplog.messages
+    )
+    assert rerun_summary.summary_path is not None
+    report_text = Path(rerun_summary.summary_path).read_text()
+    assert "Minimum substituted sites: 4" in report_text
+    assert "Total combinations:      0" in report_text
+    assert "Structures written:      0" in report_text
+    assert "Normal termination of CHEMSMART Iterate" in report_text
+    assert rerun_job.is_complete() is True
+
+
+def test_iterate_zero_combinations_input_error_preserves_stale_merged_xyz(
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """Input-error 0-combination runs preserve pre-existing merged XYZ."""
+    missing = tmp_path / "missing.xyz"
+    methane = INPUT_DIR / "methane.xyz"
+    config_path = _write_iterate_config(
+        tmp_path,
+        "missing_skeleton_rerun.yaml",
+        f"""\
+skeletons:
+  - file_path: "{missing}"
+    label: "missing_skel"
+    slots:
+      - group: 1
+        link_indices: "1"
+
+substituents:
+  - file_path: "{methane}"
+    label: "Me"
+    link_index: 1
+    groups: [1]
+""",
+    )
+    job = _build_job_from_config_path(
+        config_path,
+        iterate_jobrunner,
+        tmp_path,
+    )
+    job.folder = str(tmp_path)
+    stale_xyz = Path(job.outputfile)
+    stale_content = "stale merged xyz content\n"
+    stale_xyz.write_text(stale_content)
+
+    summary = iterate_jobrunner.run(job)
+
+    assert summary.exit_code == 1
+    assert summary.total == 0
+    assert summary.input_error_count > 0
+    assert ERROR_CODE_INPUT in summary.error_codes
+    assert stale_xyz.exists()
+    assert stale_xyz.read_text() == stale_content
+    assert job.is_complete() is False
+
+
+def test_iterate_zero_combinations_separate_outputs_preserves_existing_xyz(
+    iterate_jobrunner,
+    tmp_path: Path,
+    caplog,
+):
+    """Separate-output 0-combination runs do not delete existing XYZ files."""
+    output_dir = tmp_path / "separate_outputs"
+    output_dir.mkdir()
+    existing_xyz = output_dir / "benzene_1Me.xyz"
+    existing_content = "existing separate xyz content\n"
+    existing_xyz.write_text(existing_content)
+
+    job = _build_job(
+        "combination_traversal.yaml",
+        iterate_jobrunner,
+        tmp_path,
+        min_substituted_sites=4,
+    )
+    job.folder = str(tmp_path)
+    job.separate_outputs = True
+    job.output_directory = str(output_dir)
+
+    with caplog.at_level(logging.WARNING):
+        summary = iterate_jobrunner.run(job)
+
+    assert summary.exit_code == 0
+    assert summary.total == 0
+    assert summary.structures_written == 0
+    assert existing_xyz.exists()
+    assert existing_xyz.read_text() == existing_content
+    assert not any(
+        "Removed stale merged output file" in message
+        for message in caplog.messages
+    )
+    assert job.is_complete() is True
+
+
+def test_iterate_zero_combinations_stale_remove_oserror_writes_error_report(
+    iterate_jobrunner,
+    tmp_path: Path,
+    monkeypatch,
+):
+    """OSError during stale XYZ removal writes an abnormal error report."""
+    job = _build_job(
+        "combination_traversal.yaml",
+        iterate_jobrunner,
+        tmp_path,
+        min_substituted_sites=4,
+    )
+    job.folder = str(tmp_path)
+    stale_xyz = Path(job.outputfile)
+    stale_xyz.write_text("stale merged xyz content\n")
+
+    real_remove = os.remove
+
+    def fail_remove(path):
+        if os.path.abspath(path) == os.path.abspath(job.outputfile):
+            raise PermissionError("cannot remove stale merged output")
+        return real_remove(path)
+
+    monkeypatch.setattr(os, "remove", fail_remove)
+
+    writer = IterateOutputWriter(job)
+    with pytest.raises(PermissionError, match="cannot remove stale merged"):
+        writer.remove_stale_merged_output()
+
+    summary = iterate_jobrunner.run(job)
+
+    assert summary.exit_code == 1
+    assert ERROR_CODE_INTERNAL in summary.error_codes
+    assert stale_xyz.exists()
+    assert summary.summary_path is not None
+    report_text = Path(summary.summary_path).read_text()
+    assert "cannot remove stale merged output" in report_text
+    assert ERROR_CODE_INTERNAL in report_text
+    assert "Error termination of CHEMSMART Iterate" in report_text
+    assert job.is_complete() is False
 
 
 def test_iterate_independent_and_global_combination_modes(
@@ -2824,77 +3613,215 @@ def test_iterate_combination_signature_uses_structured_identity():
 
 
 @pytest.mark.parametrize(
-    ("raw_value", "expected_text"),
+    ("min_value", "max_value", "expected_min_text", "expected_max_text"),
     [
-        pytest.param(None, "Maximum substituted sites: unlimited", id="none"),
-        pytest.param(2, "Maximum substituted sites: 2", id="positive"),
+        pytest.param(
+            1,
+            None,
+            "Minimum substituted sites: 1",
+            "Maximum substituted sites: unlimited",
+            id="default-bounds",
+        ),
+        pytest.param(
+            2,
+            3,
+            "Minimum substituted sites: 2",
+            "Maximum substituted sites: 3",
+            id="min-and-max",
+        ),
+        pytest.param(
+            3,
+            3,
+            "Minimum substituted sites: 3",
+            "Maximum substituted sites: 3",
+            id="exact-bounds",
+        ),
     ],
 )
 def test_iterate_report_renders_max_substituted_sites(
-    raw_value,
-    expected_text: str,
+    min_value: int,
+    max_value: int | None,
+    expected_min_text: str,
+    expected_max_text: str,
 ):
-    """Normal reports render unlimited and positive max-site limits."""
-    # [sterp 1] : Render a normal report with the parameterized max-site value.
-    text = _minimal_iterate_report(raw_value).render()
+    """Normal reports render both minimum and maximum substituted sites."""
+    text = _minimal_iterate_report(
+        max_value, min_substituted_sites=min_value
+    ).render()
 
-    # [sterp 2] : Confirm the report includes the limit text and normal termination.
-    assert expected_text in text
+    assert expected_min_text in text
+    assert expected_max_text in text
     assert "Normal termination of CHEMSMART Iterate" in text
 
 
 def test_iterate_error_report_renders_max_substituted_sites():
-    """Error reports keep the max-site limit alongside internal error status."""
-    # [sterp 1] : Render an error report with max_substituted_sites set to 2.
-    text = _minimal_iterate_report(2, error=True).render()
+    """Error reports keep both min and max substituted-site bounds."""
+    text = _minimal_iterate_report(
+        3, min_substituted_sites=2, error=True
+    ).render()
 
-    # [sterp 2] : Confirm the limit, internal code, and error termination are present.
-    assert "Maximum substituted sites: 2" in text
+    assert "Minimum substituted sites: 2" in text
+    assert "Maximum substituted sites: 3" in text
     assert ERROR_CODE_INTERNAL in text
     assert "Error termination of CHEMSMART Iterate" in text
 
 
 @pytest.mark.parametrize(
-    ("report_value", "current_value", "expected"),
+    (
+        "report_min",
+        "report_max",
+        "settings_kwargs",
+        "expected",
+    ),
     [
-        pytest.param("unlimited", None, True, id="unlimited-unset"),
-        pytest.param("unlimited", 2, False, id="unlimited-to-two"),
-        pytest.param("2", None, False, id="two-to-unlimited"),
-        pytest.param("2", 3, False, id="two-to-three"),
-        pytest.param("2", 2, True, id="two-to-two"),
-        pytest.param(None, None, True, id="legacy-unset"),
-        pytest.param(None, 2, False, id="legacy-to-two"),
+        pytest.param(
+            "1",
+            "unlimited",
+            {},
+            True,
+            id="default-matches",
+        ),
+        pytest.param(
+            "1",
+            "unlimited",
+            {"max_substituted_sites": 2},
+            False,
+            id="unlimited-to-two",
+        ),
+        pytest.param(
+            "1",
+            "2",
+            {},
+            False,
+            id="two-to-unlimited",
+        ),
+        pytest.param(
+            "1",
+            "2",
+            {"max_substituted_sites": 3},
+            False,
+            id="two-to-three",
+        ),
+        pytest.param(
+            "1",
+            "2",
+            {"max_substituted_sites": 2},
+            True,
+            id="two-to-two",
+        ),
+        pytest.param(
+            None,
+            None,
+            {},
+            True,
+            id="legacy-no-min-no-max-matches-default",
+        ),
+        pytest.param(
+            None,
+            None,
+            {"min_substituted_sites": 2},
+            False,
+            id="legacy-no-min-rejects-min-two",
+        ),
+        pytest.param(
+            None,
+            "2",
+            {"max_substituted_sites": 2},
+            True,
+            id="legacy-no-min-treated-as-one",
+        ),
+        pytest.param(
+            None,
+            "2",
+            {"min_substituted_sites": 1, "max_substituted_sites": 2},
+            True,
+            id="legacy-no-min-matches-explicit-min-one",
+        ),
+        pytest.param(
+            None,
+            "2",
+            {"exact_substituted_sites": 2},
+            False,
+            id="legacy-no-min-rejects-exact-two",
+        ),
+        pytest.param(
+            "3",
+            "3",
+            {"exact_substituted_sites": 3},
+            True,
+            id="exact-matches-exact",
+        ),
+        pytest.param(
+            "3",
+            "3",
+            {"min_substituted_sites": 3, "max_substituted_sites": 3},
+            True,
+            id="exact-report-matches-min-max-equivalent",
+        ),
+        pytest.param(
+            "2",
+            "3",
+            {"exact_substituted_sites": 3},
+            False,
+            id="range-report-rejects-exact",
+        ),
+        pytest.param(
+            "3",
+            "unlimited",
+            {"min_substituted_sites": 3, "max_substituted_sites": 0},
+            True,
+            id="min-with-zero-max-matches",
+        ),
+        pytest.param(
+            "0",
+            "unlimited",
+            {},
+            False,
+            id="corrupted-min-zero-rejected",
+        ),
+        pytest.param(
+            "1",
+            "0",
+            {},
+            False,
+            id="corrupted-max-zero-rejected",
+        ),
+        pytest.param(
+            "1",
+            "-2",
+            {},
+            False,
+            id="corrupted-max-negative-rejected",
+        ),
     ],
 )
 def test_iterate_skip_completed_compares_max_substituted_sites(
-    report_value: str | None,
-    current_value: int | None,
+    report_min: str | None,
+    report_max: str | None,
+    settings_kwargs: dict,
     expected: bool,
     tmp_path: Path,
 ):
-    """Skip-completed compares recorded and current max-site limits."""
-    # [sterp 1] : Create a job whose current max-site limit is parameterized.
+    """Skip-completed compares both recorded and current min/max bounds."""
     settings = IterateJobSettings(
         config_file=str(tmp_path / "complete.yaml"),
-        max_substituted_sites=current_value,
+        **settings_kwargs,
     )
     job = IterateJob(settings=settings)
     job.folder = str(tmp_path)
 
     report_lines = ["CHEMSMART ITERATE JOB REPORT\n"]
-    if report_value is not None:
-        report_lines.append(f" Maximum substituted sites: {report_value}\n")
+    if report_min is not None:
+        report_lines.append(f" Minimum substituted sites: {report_min}\n")
+    if report_max is not None:
+        report_lines.append(f" Maximum substituted sites: {report_max}\n")
     report_lines += [
         " Structures written: 0\n",
         " Normal termination of CHEMSMART Iterate at 2026-01-01 00:00:00.\n",
     ]
     Path(job.reportfile).write_text("".join(report_lines))
 
-    # [sterp 2] : Evaluate completion against the parameterized report value.
-    is_complete = job.is_complete()
-
-    # [sterp 3] : Confirm only matching recorded/current limits allow skipping.
-    assert is_complete is expected
+    assert job.is_complete() is expected
 
 
 def test_iterate_cli_separate_outputs(tmp_path: Path):

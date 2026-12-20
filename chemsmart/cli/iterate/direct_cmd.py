@@ -14,6 +14,7 @@ from .builder import build_iterate_job
 from .options import (
     click_iterate_combination_options,
     click_iterate_execution_options,
+    validate_iterate_combination_options,
     validate_iterate_output_options,
 )
 
@@ -367,7 +368,9 @@ def direct_cmd(
     directory,
     separate_outputs,
     combination_mode,
+    min_substituted_sites,
     max_substituted_sites,
+    exact_substituted_sites,
     skip_completed,
 ):
     """
@@ -383,6 +386,12 @@ def direct_cmd(
         outputfile=outputfile,
         directory=directory,
         separate_outputs=separate_outputs,
+    )
+    validate_iterate_combination_options(
+        ctx,
+        min_substituted_sites=min_substituted_sites,
+        max_substituted_sites=max_substituted_sites,
+        exact_substituted_sites=exact_substituted_sites,
     )
     ctx.obj["iterate"] = {
         "config": None,
@@ -403,7 +412,9 @@ def direct_cmd(
         "directory": directory,
         "separate_outputs": separate_outputs,
         "combination_mode": combination_mode,
+        "min_substituted_sites": min_substituted_sites,
         "max_substituted_sites": max_substituted_sites,
+        "exact_substituted_sites": exact_substituted_sites,
         "skip_completed": skip_completed,
     }
 

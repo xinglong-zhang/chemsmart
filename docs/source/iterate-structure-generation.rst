@@ -107,17 +107,21 @@ Shell quoting matters only before Click receives the arguments. Bash usually pas
 zsh expands square brackets as globs, so quote list arguments or prefix the command with ``noglob``. Click still
 receives the literal list string, for example ``[[1,2,3],[4,5,6]]``.
 
-To cap the number of substituted sites in each generated combination, use the CLI-only ``-ms/--max-substituted-sites``
-option:
+To bound the number of substituted sites in each generated combination, use the CLI-only
+``-mins/--min-substituted-sites``, ``-maxs/--max-substituted-sites`` or ``-es/--exact-substituted-sites`` options:
 
 .. code:: bash
 
-   chemsmart run iterate yaml -f config.yaml -ms 2
-   chemsmart run iterate yaml -f config.yaml --max-substituted-sites 2
+   chemsmart run iterate yaml -f config.yaml -mins 2
+   chemsmart run iterate yaml -f config.yaml -maxs 2
+   chemsmart run iterate yaml -f config.yaml -mins 2 -maxs 3
+   chemsmart run iterate yaml -f config.yaml -es 2
 
-When this option is omitted, or when it is set to ``0``, Iterate uses the unlimited historical behavior. Positive
-integers enable the limit. The value belongs to the command line only; it is not supported in the YAML manifest or the
-YAML template.
+When omitted, ``-mins`` defaults to ``1`` and ``-maxs`` is ``unlimited`` (passing ``-maxs 0`` is also treated as
+unlimited). ``-es k`` selects combinations with exactly ``k`` substituted sites and cannot be combined with ``-mins`` or
+``-maxs`` (including ``-maxs 0``). Passing ``-mins`` greater than a finite ``-maxs`` (``> 0``) is rejected as a CLI
+usage error. These values belong to the command line only; none of them is supported in the YAML manifest or the YAML
+template.
 
 Skeleton entries
 ================
@@ -254,14 +258,18 @@ For skeletons using ``link_index`` instead of explicit ``slots``, all listed lin
 virtual slot. ``independent`` and ``global`` therefore produce the same combination set for that skeleton, and both
 modes allow multi-site substitutions within the implicit group.
 
-``-ms/--max-substituted-sites`` counts the non-empty assignments in each generated combination. In ``independent`` mode
-the count is limited within the current independently expanded slot/group. In ``global`` mode the count is limited
-across all slots/groups participating in the current skeleton's combination, so with ``-ms 2`` the two assignments may
-come from one group or from two different groups. The limit is evaluated separately for each skeleton in the YAML file.
+``-mins/--min-substituted-sites``, ``-maxs/--max-substituted-sites`` and ``-es/--exact-substituted-sites`` count the
+non-empty assignments in each generated combination. In ``independent`` mode the bounds apply within the current
+independently expanded slot/group. In ``global`` mode they apply across all slots/groups participating in the current
+skeleton's combination, so with ``-maxs 2`` or ``-es 2`` the two assignments may come from one group or from two
+different groups. The bounds are evaluated separately for each skeleton in the YAML file. If a skeleton or slot has
+fewer available attachment sites than ``-mins``, it is skipped with a warning while remaining skeletons/slots continue;
+if no combinations remain overall, Iterate logs a warning and writes a normal 0-combination report.
 
 .. code:: bash
 
-   chemsmart run iterate yaml -f config.yaml -ms 2 jlgo
+   chemsmart run iterate yaml -f config.yaml -maxs 2 jlgo
+   chemsmart run iterate yaml -f config.yaml -es 2 jlgo
 
 .. important::
 
@@ -270,8 +278,9 @@ come from one group or from two different groups. The limit is evaluated separat
 
 .. note::
 
-   ``max_substituted_sites`` is intentionally not a YAML field. If it appears at the top level, in ``algorithm``, in a
-   skeleton entry or in a substituent entry, the existing unknown-key validation rejects the configuration.
+   ``min_substituted_sites``, ``max_substituted_sites`` and ``exact_substituted_sites`` are intentionally not YAML
+   fields. If any of them appears at the top level, in ``algorithm``, in a skeleton entry or in a substituent entry, the
+   existing unknown-key validation rejects the configuration.
 
 *********************
  Algorithm Selection

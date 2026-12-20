@@ -190,6 +190,21 @@ class IterateOutputWriter:
             result.structure_index = index
         return [output_path]
 
+    def remove_stale_merged_output(self) -> bool:
+        """Remove a stale merged XYZ output file if present.
+
+        Returns ``True`` when an existing merged output file was removed and
+        ``False`` in separate-output mode or when no merged file exists.
+        Other :class:`OSError` exceptions propagate to the caller.
+        """
+        if self.job.separate_outputs:
+            return False
+        try:
+            os.remove(self.job.outputfile)
+        except FileNotFoundError:
+            return False
+        return True
+
     def abort(self) -> None:
         """Discard only uncommitted merged-output temporary data."""
         if self._spool is not None:

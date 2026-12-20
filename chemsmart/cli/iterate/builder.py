@@ -53,7 +53,9 @@ def build_iterate_job(
         config_file=data.get("config_file"),
         algorithm_config=algorithm_config,
         combination_mode=data["combination_mode"],
-        max_substituted_sites=data["max_substituted_sites"],
+        min_substituted_sites=data.get("min_substituted_sites"),
+        max_substituted_sites=data.get("max_substituted_sites"),
+        exact_substituted_sites=data.get("exact_substituted_sites"),
     )
     job_settings.skeleton_list = config["skeletons"]
     job_settings.substituent_list = config["substituents"]
