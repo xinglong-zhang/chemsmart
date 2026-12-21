@@ -225,8 +225,9 @@ class Submitter(RegistryMixin):
 
     NAME: Optional[str] = None
     SUPPORTS_ARRAY_JOBS: bool = False
+    batch_prefix: Optional[str] = None
 
-    def __init__(self, name, job, server, **kwargs):
+    def __init__(self, name, job, server, batch_label=None, **kwargs):
         """
         Initialize the job submitter.
 
@@ -234,6 +235,7 @@ class Submitter(RegistryMixin):
             name (str): Name identifier for this submitter instance.
             job: Job instance to be submitted.
             server: Server configuration for submission.
+            batch_label (str, optional): Label for batch submissions.
             **kwargs: Additional submission parameters.
         """
         self.name = name
@@ -241,8 +243,9 @@ class Submitter(RegistryMixin):
         self.server = server
         self.kwargs = kwargs
         self.jobs = None
+        self.num_nodes = None
         self.array_concurrency = None
-        self.batch_label = None
+        self.batch_label = batch_label
 
     def __str__(self):
         """
@@ -1065,8 +1068,9 @@ class SLURMSubmitter(Submitter):
         """
         super().__init__(name=name, job=job, server=server, **kwargs)
 
-    @staticmethod
+    @classmethod
     def write_streaming_npz_job(
+        cls,
         *,
         server,
         script_path,
@@ -1078,7 +1082,7 @@ class SLURMSubmitter(Submitter):
         hours=None,
     ):
         """Write the outer SLURM script for a streaming NPZ batch."""
-        writer = SLURMSubmitter(server=server, job=None)
+        writer = cls(server=server, job=None)
         executable_class = {
             "gaussian": GaussianExecutable,
             "orca": ORCAExecutable,
@@ -1109,7 +1113,12 @@ class SLURMSubmitter(Submitter):
         if queue:
             f.write(f"#SBATCH --partition={queue}\n")
         if hours:
-            f.write(f"#SBATCH --time={hours}:00:00\n")
+            total_seconds = round(float(hours) * 3600)
+            whole_hours, remainder = divmod(total_seconds, 3600)
+            minutes, seconds = divmod(remainder, 60)
+            f.write(
+                f"#SBATCH --time={whole_hours}:{minutes:02d}:{seconds:02d}\n"
+            )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
                 f.write(f"#SBATCH --account={user_settings.data['PROJECT']}\n")
@@ -1212,14 +1221,18 @@ class SLURMSubmitter(Submitter):
 
     @property
     def batch_prefix(self):
-        label = self.kwargs.get("batch_label")
+        from chemsmart.utils.repattern import unsafe_filename_chars_pattern
+
+        label = self.batch_label or self.kwargs.get("batch_label")
         if label:
             program = self.job.PROGRAM
             if program:
                 label = f"{program.lower()}_{label}"
         else:
             label = self.job.execution_name or "batch"
-        label = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.basename(label))
+        label = re.sub(
+            unsafe_filename_chars_pattern, "_", os.path.basename(label)
+        )
         return label[:100]
 
     @property

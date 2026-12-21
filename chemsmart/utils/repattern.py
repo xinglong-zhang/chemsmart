@@ -288,3 +288,7 @@ ccdc_live_key_line_pattern = r"^(?P<indent>[ \t]+){key}[ \t]*:"
 ccdc_commented_key_line_pattern = r"^#[ \t]*{key}[ \t]*:"
 # Any line of {key}, commented or not.
 ccdc_any_key_line_pattern = r"^#?[ \t]*{key}[ \t]*:"
+
+# Characters disallowed in scheduler job names and generated batch filenames
+# (replaced with "_" when sanitizing labels).
+unsafe_filename_chars_pattern = r"[^A-Za-z0-9_.-]+"

@@ -334,12 +334,9 @@ def xtb(
                 f"Obtained database molecule {molecules} from {filename}"
             )
         else:
-            if (
-                index is None
-                and filename.lower().endswith(".npz")
-                and ctx.find_root().params.get("num_nodes") is not None
-            ):
-                index = ":"
+            from chemsmart.cli.utils import default_npz_batch_index
+
+            index = default_npz_batch_index(ctx, filename, index)
             molecules, molecule_indices = Molecule.from_filepath_with_indices(
                 filepath=filename, index=index
             )

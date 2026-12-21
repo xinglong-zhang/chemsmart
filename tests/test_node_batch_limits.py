@@ -333,7 +333,10 @@ def test_unsupported_writer():
         Submitter.write_batch_job(SimpleNamespace(NAME="custom"), [], 1)
 
 
-def test_default_npz_selection(tmp_path, monkeypatch, mocker):
+@pytest.mark.parametrize("program", ["xtb", "gaussian", "orca"])
+def test_default_npz_selection(
+    tmp_path, monkeypatch, mocker, program, multi_structure_project
+):
     from pathlib import Path
 
     from click.testing import CliRunner
@@ -358,9 +361,9 @@ def test_default_npz_selection(tmp_path, monkeypatch, mocker):
             "-m",
             "2",
             "--test",
-            "xtb",
+            program,
             "-p",
-            "test",
+            multi_structure_project,
             "-f",
             str(source),
             "-c",
@@ -370,7 +373,7 @@ def test_default_npz_selection(tmp_path, monkeypatch, mocker):
             "sp",
         ],
     )
-    assert result.exit_code == 0, result.exception
+    assert result.exit_code == 0, (result.output, result.exception)
     assert len(submit.call_args.kwargs["jobs"]) == len(
         NPZFile(str(source)).get_molecules(return_list=True)
     )
@@ -597,3 +600,75 @@ def test_directory_streaming_empty_mixed_npz_and_ignores_subdirs(tmp_path):
     assert [idx for idx, _, _ in results] == [1, 2]
     assert all(err is None for _, _, err in results)
     assert [float(mol.positions[0, 2]) for _, mol, _ in results] == [0.0, 2.0]
+
+
+def test_deferred_npz_fractional_hours_and_sanitized_label(
+    tmp_path, monkeypatch, mocker
+):
+    from tests.helpers import fake_executable_configuration
+
+    xyz = tmp_path / "my dataset.xyz"
+    xyz.write_text("1\na\nH 0 0 0\n")
+    server = Server(
+        "test", SCHEDULER="SLURM", NUM_CORES=8, MEM_GB=16, NUM_GPUS=0
+    )
+    monkeypatch.chdir(tmp_path)
+    mocker.patch(
+        "chemsmart.settings.server.Server.current", return_value=server
+    )
+    mocker.patch(
+        "chemsmart.settings.executable.XTBExecutable.from_servername",
+        return_value=fake_executable_configuration(),
+    )
+    assert maybe_submit_deferred_npz(
+        [
+            "sub",
+            "-N",
+            "1",
+            "-t",
+            "1.5",
+            "--test",
+            "xtb",
+            "-f",
+            str(xyz),
+            "-l",
+            "dir/my job",
+            "sp",
+        ]
+    )
+    script = tmp_path / "dir_my_job_sp_deferred_npz.sh"
+    assert script.is_file()
+    text = script.read_text()
+    assert "#SBATCH --job-name=dir_my_job_sp" in text
+    assert "#SBATCH --time=1:30:00" in text
+
+
+def test_main_handles_deferred_click_exception_cleanly(monkeypatch, capsys):
+    import sys
+
+    from chemsmart.cli.main import main
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["chemsmart", "sub", "-N", "0", "xtb", "-f", "a.xyz", "sp"],
+    )
+    monkeypatch.setattr(
+        "chemsmart.settings.server.Server.current",
+        lambda: Server("test", SCHEDULER="SLURM", NUM_CORES=4, MEM_GB=8),
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        main()
+    assert exc_info.value.code == 2
+    assert "at least 1" in capsys.readouterr().err
+
+
+def test_unsafe_filename_chars_pattern():
+    import re
+
+    from chemsmart.utils.repattern import unsafe_filename_chars_pattern
+
+    assert re.sub(unsafe_filename_chars_pattern, "_", "a/b c:d") == "a_b_c_d"
+    assert re.sub(unsafe_filename_chars_pattern, "_", "safe_Name-1.2") == (
+        "safe_Name-1.2"
+    )

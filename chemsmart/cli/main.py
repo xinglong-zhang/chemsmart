@@ -7,6 +7,7 @@ banner display.
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -235,6 +236,7 @@ def maybe_submit_deferred_npz(arguments):
             "--label and --append-label cannot be used together."
         )
     from chemsmart.utils.labels import JobLabel
+    from chemsmart.utils.repattern import unsafe_filename_chars_pattern
 
     job_label = JobLabel.from_cli(
         label=label,
@@ -242,7 +244,10 @@ def maybe_submit_deferred_npz(arguments):
         source=JobLabel.source_name(Path(filename)),
         subcommand=invoked_subcommand,
     )
-    label = str(job_label)[:100]
+    label = (
+        re.sub(unsafe_filename_chars_pattern, "_", str(job_label))[:100]
+        or "batch"
+    )
     test = _has_option(global_arguments, "--test")
     script = Path(f"{label}_deferred_npz.sh")
 
@@ -353,8 +358,12 @@ def main():  # pragma: no cover
         * List all available tasks
         * Run an application (Flask, FastAPI, Django, etc.)
     """
-    if maybe_submit_deferred_npz(sys.argv[1:]):
-        return
+    try:
+        if maybe_submit_deferred_npz(sys.argv[1:]):
+            return
+    except click.ClickException as error:
+        error.show()
+        raise SystemExit(error.exit_code) from error
     obj = {}
     entry_point(obj=obj)
 

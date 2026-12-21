@@ -11,6 +11,7 @@ from chemsmart.database.assemble import (
 )
 from chemsmart.database.database import Database
 from chemsmart.io.folder import BaseFolder
+from chemsmart.io.npz import NPZ_DATASETS
 from chemsmart.io.xtb.folder import XTBFolder
 from chemsmart.utils.cli import MyCommand
 
@@ -37,7 +38,7 @@ logger = logging.getLogger(__name__)
 )
 @click.option(
     "--dataset",
-    type=click.Choice(["revqm9", "qm9"], case_sensitive=False),
+    type=click.Choice(list(NPZ_DATASETS), case_sensitive=False),
     help="Identify the NPZ dataset and its units.",
 )
 @click.option(

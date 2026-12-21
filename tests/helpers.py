@@ -1723,10 +1723,8 @@ def invoke_sub_process_pipeline_directly(
     if captured is None:
         captured = {}
     captured.setdefault("cli_args", None)
-    fake_server.submit = (
-        lambda job, test=False, cli_args=None, **kw: captured.update(
-            cli_args=cli_args
-        )
+    fake_server.submit = lambda job, test=False, cli_args=None, **kw: (
+        captured.update(cli_args=cli_args)
     )
     fake_server.submit_batch = (
         lambda batch_job, policy=None, test=False, cli_args=None: (
@@ -2619,3 +2617,56 @@ def make_orca_mecp_settings(**kwargs):
     }
     values.update(kwargs)
     return ORCAMECPJobSettings(**values)
+
+
+class IncompleteTestJob(Job):
+    """Minimal Job subclass whose ``is_complete`` always returns False."""
+
+    def _run(self, **kwargs):
+        pass
+
+    def is_complete(self):
+        return False
+
+
+def invoke_test_sub_jobs(args, count=2):
+    """Invoke ``sub`` with a temporary Click command returning ``count`` jobs."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+
+    import click
+    from click.testing import CliRunner
+
+    from chemsmart.cli.sub import sub
+    from chemsmart.utils.cli import MyCommand
+
+    jobs = [
+        Job(molecule=None, label=f"structure_{index}", jobrunner=None)
+        for index in range(count)
+    ]
+
+    @click.command("test-batch", cls=MyCommand)
+    def test_batch():
+        return jobs
+
+    sub.add_command(test_batch)
+    server = SimpleNamespace(
+        kwargs={},
+        num_cores=8,
+        num_gpus=0,
+        mem_gb=24,
+        submit=Mock(),
+        submit_batch_job=Mock(),
+    )
+    try:
+        with (
+            patch("chemsmart.cli.sub.Server.current", return_value=server),
+            patch(
+                "chemsmart.cli.sub.JobRunner",
+                return_value=SimpleNamespace(server=server),
+            ),
+        ):
+            result = CliRunner().invoke(sub, args, catch_exceptions=False)
+    finally:
+        sub.commands.pop("test-batch", None)
+    return result, server, jobs

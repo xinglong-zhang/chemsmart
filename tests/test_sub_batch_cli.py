@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import click
 from click.testing import CliRunner
@@ -8,43 +8,11 @@ from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
 from chemsmart.jobs.job import Job
 from chemsmart.utils.cli import MyCommand
-
-
-def _invoke_test_jobs(args, count=2):
-    jobs = [
-        Job(molecule=None, label=f"structure_{index}", jobrunner=None)
-        for index in range(count)
-    ]
-
-    @click.command("test-batch", cls=MyCommand)
-    def test_batch():
-        return jobs
-
-    sub.add_command(test_batch)
-    server = SimpleNamespace(
-        kwargs={},
-        num_cores=8,
-        num_gpus=0,
-        mem_gb=24,
-        submit=Mock(),
-        submit_batch_job=Mock(),
-    )
-    try:
-        with (
-            patch("chemsmart.cli.sub.Server.current", return_value=server),
-            patch(
-                "chemsmart.cli.sub.JobRunner",
-                return_value=SimpleNamespace(server=server),
-            ),
-        ):
-            result = CliRunner().invoke(sub, args, catch_exceptions=False)
-    finally:
-        sub.commands.pop("test-batch", None)
-    return result, server, jobs
+from tests.helpers import IncompleteTestJob, invoke_test_sub_jobs
 
 
 def test_num_nodes_routes_job_list_to_one_batch_submission():
-    result, server, jobs = _invoke_test_jobs(
+    result, server, jobs = invoke_test_sub_jobs(
         ["-N", "2", "--test", "test-batch"]
     )
 
@@ -60,7 +28,7 @@ def test_num_nodes_routes_job_list_to_one_batch_submission():
 
 
 def test_omitting_num_nodes_keeps_individual_submissions():
-    result, server, jobs = _invoke_test_jobs(["--test", "test-batch"])
+    result, server, jobs = invoke_test_sub_jobs(["--test", "test-batch"])
 
     assert result.exit_code == 0, result.output
     assert server.submit.call_count == len(jobs)
@@ -68,14 +36,7 @@ def test_omitting_num_nodes_keeps_individual_submissions():
 
 
 def test_batch_run_marks_incomplete_job_as_failed():
-    class IncompleteJob(Job):
-        def _run(self, **kwargs):
-            pass
-
-        def is_complete(self):
-            return False
-
-    job = IncompleteJob(molecule=None, label="structure_1", jobrunner=None)
+    job = IncompleteTestJob(molecule=None, label="structure_1", jobrunner=None)
 
     @click.command("test-batch-run", cls=MyCommand)
     def test_batch_run():
@@ -102,9 +63,60 @@ def test_batch_run_marks_incomplete_job_as_failed():
 
 
 def test_empty_node_batch_is_not_submitted():
-    result, server, _ = _invoke_test_jobs(["-N", "1", "test-batch"], count=0)
+    result, server, _ = invoke_test_sub_jobs(
+        ["-N", "1", "test-batch"], count=0
+    )
     assert result.exit_code == 0
     server.submit_batch_job.assert_not_called()
+
+
+def test_batch_run_rejects_batchjob_and_handles_single_job_list(
+    tmp_path, monkeypatch
+):
+    from chemsmart.jobs.batch import BatchJob
+
+    child = Job(molecule=None, label="orig", jobrunner=None)
+    batch = BatchJob(jobs=[child], label="parent")
+
+    @click.command("test-batch-reject", cls=MyCommand)
+    def test_batch_reject():
+        return batch
+
+    @click.command("test-single-list", cls=MyCommand)
+    def test_single_list():
+        return [child]
+
+    run.add_command(test_batch_reject)
+    run.add_command(test_single_list)
+    label_file = tmp_path / "resolved_label.txt"
+    monkeypatch.setenv("CHEMSMART_BATCH_LABEL_FILE", str(label_file))
+    monkeypatch.setenv("CHEMSMART_BATCH_RETRY", "1")
+    try:
+        with (
+            patch(
+                "chemsmart.cli.run.JobRunner",
+                return_value=SimpleNamespace(),
+            ),
+            patch("chemsmart.cli.run._run_single_job"),
+            patch.object(Job, "is_complete", return_value=True),
+        ):
+            bad = CliRunner().invoke(
+                run, ["--batch-label", "sub_1", "test-batch-reject"]
+            )
+            assert bad.exit_code != 0
+            assert "BatchJob" in str(bad.exception)
+
+            good = CliRunner().invoke(
+                run, ["--batch-label", "sub_1", "test-single-list"]
+            )
+            assert good.exit_code == 0, (good.output, good.exception)
+    finally:
+        run.commands.pop("test-batch-reject", None)
+        run.commands.pop("test-single-list", None)
+
+    assert child.label == "sub_1"
+    assert child.skip_completed is False
+    assert label_file.read_text() == "sub_1"
 
 
 def test_sub_num_nodes_preserves_node_capacity_and_writes_batch_scripts(

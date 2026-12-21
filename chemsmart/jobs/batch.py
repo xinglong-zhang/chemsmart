@@ -879,10 +879,14 @@ def iter_batch_structures(manifest):
             ):
                 sequence += 1
                 yield (
-                    sequence
-                    if manifest.get("format") == "directory"
-                    else index
-                ), molecule, error
+                    (
+                        sequence
+                        if manifest.get("format") == "directory"
+                        else index
+                    ),
+                    molecule,
+                    error,
+                )
         except (OSError, ValueError, TypeError, IndexError) as error:
             if manifest.get("format") != "directory":
                 raise
@@ -1157,7 +1161,9 @@ def _append_status(status_file, record, lock):
 
 
 def _safe_label(label):
-    label = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(label or "task"))
+    from chemsmart.utils.repattern import unsafe_filename_chars_pattern
+
+    label = re.sub(unsafe_filename_chars_pattern, "_", str(label or "task"))
     return label[:100] or "task"
 
 

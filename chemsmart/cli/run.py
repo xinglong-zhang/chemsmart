@@ -148,22 +148,29 @@ def process_pipeline(ctx, *args, **kwargs):
     is_batch_task = (
         batch_label is not None or ctx.obj.get("batch_index") is not None
     )
-    if batch_label is not None:
+    if is_batch_task:
+        if isinstance(job, BatchJob):
+            raise ValueError(
+                "A batch subtask must resolve to a single job, not a BatchJob."
+            )
+        target_job = None
         if isinstance(job, list):
             if len(job) != 1:
                 raise ValueError(
                     "A batch subtask must resolve to exactly one job."
                 )
-            job[0].label = batch_label
+            target_job = job[0]
         elif isinstance(job, Job):
-            job.label = batch_label
+            target_job = job
 
-    if is_batch_task and isinstance(job, Job):
-        label_file = os.environ.get("CHEMSMART_BATCH_LABEL_FILE")
-        if label_file:
-            Path(label_file).write_text(job.label)
-        if os.environ.get("CHEMSMART_BATCH_RETRY") == "1":
-            job.skip_completed = False
+        if target_job is not None:
+            if batch_label is not None:
+                target_job.label = batch_label
+            label_file = os.environ.get("CHEMSMART_BATCH_LABEL_FILE")
+            if label_file:
+                Path(label_file).write_text(target_job.label)
+            if os.environ.get("CHEMSMART_BATCH_RETRY") == "1":
+                target_job.skip_completed = False
 
     # Handle None return (e.g., from post-processing subcommands like
     # boltzmann)

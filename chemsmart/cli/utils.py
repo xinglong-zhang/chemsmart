@@ -131,6 +131,18 @@ def build_jobs(
     )
 
 
+def default_npz_batch_index(ctx, filename, index):
+    """Default an unset index to ``":"`` for ``.npz`` under ``sub -N``."""
+    if (
+        index is None
+        and filename
+        and str(filename).lower().endswith(".npz")
+        and ctx.find_root().params.get("num_nodes") is not None
+    ):
+        return ":"
+    return index
+
+
 def prepare_structure_inputs(jobs, source, commands, prepare_single=False):
     """Yield ``(job, input_path)`` pairs for geometry-only batch inputs.
 
