@@ -22,7 +22,11 @@ from chemsmart.jobs.batch import (
 )
 from chemsmart.jobs.job import Job
 from chemsmart.jobs.runner import JobRunner
-from chemsmart.settings.server import SchedulerArrayPolicy, Server
+from chemsmart.settings.server import (
+    NodeBatchPolicy,
+    SchedulerArrayPolicy,
+    Server,
+)
 from chemsmart.utils.cli import CtxObjArguments, MyGroup
 from chemsmart.utils.logger import create_logger
 
@@ -41,6 +45,17 @@ logger = logging.getLogger(__name__)
     help="Time limit in hours for the job (e.g., 48.0).",
 )
 @click.option("-q", "--queue", type=str, help="Queue name for job submission.")
+@click.option(
+    "-N",
+    "--num-nodes",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Run all jobs in one SLURM allocation of this many nodes. -n/-m/-g "
+    "then set the resources of each job (-m defaults to the node's memory "
+    "in proportion to -n), each node runs as many jobs at once as they "
+    "allow, and a job starts as soon as another finishes. Always runs jobs "
+    "in parallel; -M does not apply.",
+)
 @click.option(
     "-v/",
     "--verbose/--no-verbose",
@@ -72,6 +87,7 @@ def sub(
     stream,
     time_hours,
     queue,
+    num_nodes,
     verbose,
     test,
     print_command,
@@ -98,12 +114,24 @@ def sub(
         server.num_hours = time_hours
     if queue is not None:
         server.queue_name = queue
-    if num_cores is not None:
-        server.kwargs["NUM_CORES"] = num_cores
-    if num_gpus is not None:
-        server.kwargs["NUM_GPUS"] = num_gpus
-    if mem_gb is not None:
-        server.kwargs["MEM_GB"] = mem_gb
+    if num_nodes is not None:
+        # The server keeps describing one whole node; -n/-m/-g describe
+        # each job packed onto it.
+        if mem_gb is None:
+            task_cores = num_cores or server.num_cores
+            mem_gb = max(1, server.mem_gb * task_cores // server.num_cores)
+        if array_concurrency is not None:
+            logger.warning(
+                "-M/--max-tasks throttles scheduler arrays; it is ignored "
+                "with -N/--num-nodes."
+            )
+    else:
+        if num_cores is not None:
+            server.kwargs["NUM_CORES"] = num_cores
+        if num_gpus is not None:
+            server.kwargs["NUM_GPUS"] = num_gpus
+        if mem_gb is not None:
+            server.kwargs["MEM_GB"] = mem_gb
 
     jobrunner = JobRunner(
         server=server,
@@ -123,6 +151,7 @@ def sub(
     # Store the jobrunner and other options in the context object
     ctx.ensure_object(dict)  # Ensure ctx.obj is initialized as a dict
     ctx.obj["jobrunner"] = jobrunner
+    ctx.obj["num_nodes"] = num_nodes
     # Commands that calculate as they parse must return a job here instead
     ctx.obj["submitting"] = True
 
@@ -165,11 +194,16 @@ def process_pipeline(ctx, *args, **kwargs):
                 "test",
                 "print_command",
                 "array_concurrency",
+                "num_nodes",
             ]
 
             for keyword in keywords_not_in_run:
                 # Remove keyword if it exists
                 command["kwargs"].pop(keyword, None)
+            mem_gb = command["kwargs"].get("mem_gb")
+            if ctx.obj.get("num_nodes") is not None and mem_gb is not None:
+                # Each task must run with its share of the node's memory.
+                mem_gb["value"] = ctx.obj["jobrunner"].mem_gb
 
     def _clean_command(ctx):
         """
@@ -220,6 +254,28 @@ def process_pipeline(ctx, *args, **kwargs):
             else:
                 print(cli_args)
         return cli_args
+
+    def _batch_policy():
+        """Return how batches run: packed onto -N nodes, or as an array."""
+        if ctx.obj.get("num_nodes") is not None:
+            return NodeBatchPolicy.from_jobrunner(
+                jobrunner, ctx.obj["num_nodes"]
+            )
+        return SchedulerArrayPolicy.from_jobrunner(jobrunner)
+
+    def _process_node_batch(jobs, cli_args):
+        """Submit standalone *jobs* as one -N node batch.
+
+        *cli_args* holds one replay CLI per job.
+        """
+        if kwargs.get("test"):
+            logger.warning('Not submitting as "test" flag specified.')
+        jobrunner.server.submit_batch(
+            BatchJob(jobs=jobs, label=jobs[0].label, jobrunner=jobrunner),
+            policy=_batch_policy(),
+            test=kwargs.get("test"),
+            cli_args=cli_args,
+        )
 
     def _process_single_job(job):
         if kwargs.get("test"):
@@ -276,15 +332,15 @@ def process_pipeline(ctx, *args, **kwargs):
         shared_cli_args = _reconstruct_cli_args(ctx, batch_job)
         logger.info(
             "Expanding nestable job %r into array of %s child task(s) "
-            "(--run-in-parallel)",
+            "(parallel)",
             parent_job.label,
             len(children),
         )
         # Submit through the configured server so CLI resource overrides
-        # (-n/-m/-g/-t/-q) reach the array scheduler directives.
+        # (-n/-m/-g/-t/-q) reach the scheduler directives.
         jobrunner.server.submit_batch(
             batch_job,
-            policy=SchedulerArrayPolicy.from_jobrunner(jobrunner),
+            policy=_batch_policy(),
             test=kwargs.get("test"),
             cli_args=shared_cli_args,
         )
@@ -296,10 +352,10 @@ def process_pipeline(ctx, *args, **kwargs):
 
         shared_cli_args = _reconstruct_cli_args(ctx, batch_job)
         # Submit through the configured server so CLI resource overrides
-        # (-n/-m/-g/-t/-q) reach the array scheduler directives.
+        # (-n/-m/-g/-t/-q) reach the scheduler directives.
         jobrunner.server.submit_batch(
             batch_job,
-            policy=SchedulerArrayPolicy.from_jobrunner(jobrunner),
+            policy=_batch_policy(),
             test=kwargs.get("test"),
             cli_args=shared_cli_args,
         )
@@ -322,6 +378,13 @@ def process_pipeline(ctx, *args, **kwargs):
         )
         for single_job in job:
             single_job.jobrunner = jobrunner
+        if ctx.obj.get("num_nodes") is not None:
+            _process_node_batch(
+                job,
+                [_reconstruct_cli_args(ctx, single_job) for single_job in job],
+            )
+            return
+        for single_job in job:
             _process_single_job(job=single_job)
     elif isinstance(job, BatchJob):
         if not job.jobs:
@@ -331,13 +394,16 @@ def process_pipeline(ctx, *args, **kwargs):
     else:
         job.jobrunner = jobrunner
         # Default / --no-run-in-parallel: one parent job with nested serial
-        # children, so don't build them here. --run-in-parallel: expand
-        # nestable parents to an array, building each child once.
+        # children, so don't build them here. --run-in-parallel or -N: expand
+        # nestable parents to parallel tasks, building each child once.
+        num_nodes = ctx.obj.get("num_nodes")
         nestable_children = None
-        if not jobrunner.no_run_in_parallel:
+        if num_nodes is not None or not jobrunner.no_run_in_parallel:
             nestable_children = get_nestable_array_children(job)
         if nestable_children is not None:
             _process_nestable_array_job(job, nestable_children)
+        elif num_nodes is not None:
+            _process_node_batch([job], [_reconstruct_cli_args(ctx, job)])
         else:
             _process_single_job(job=job)
 

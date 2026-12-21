@@ -63,7 +63,7 @@ def click_jobrunner_options(f=None, *, entry_point=None):
         @click.option(
             "-n",
             "--num-cores",
-            type=int,
+            type=click.IntRange(min=1),
             help="Number of cores for each job.",
         )
         @click.option(

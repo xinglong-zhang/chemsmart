@@ -824,6 +824,10 @@ class Database:
                     "gibbs_free_energy": row.get("gibbs_free_energy"),
                 }
             )
+        elif row.get("rotational_constants_json") is not None:
+            results["rotational_constants_in_Hz"] = from_json(
+                row.get("rotational_constants_json")
+            )
         return results
 
     @staticmethod
