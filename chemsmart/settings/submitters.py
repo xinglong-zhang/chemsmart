@@ -427,14 +427,6 @@ class Submitter(RegistryMixin):
         return f"{self.node_batch_stem}.json"
 
     @property
-    def node_batch_stdout_file(self):
-        return f"{self.node_batch_stem}.out"
-
-    @property
-    def node_batch_stderr_file(self):
-        return f"{self.node_batch_stem}.err"
-
-    @property
     def run_script(self):
         """
         Get the run script filename.
@@ -559,6 +551,10 @@ class Submitter(RegistryMixin):
         up the job environment on whichever node runs the task; the
         scheduler's ``_node_batch_placement`` says how tasks reach a node.
 
+        Submitters that set ``SUPPORTS_NODE_BATCH`` provide
+        ``_node_batch_placement``, ``_write_node_batch_scheduler_options``
+        and the ``node_batch_stdout_file``/``node_batch_stderr_file`` logs.
+
         Args:
             batch_job: ``BatchJob`` whose children are the tasks, in order
                 (task id 1 is the first child); its label names the scripts.
@@ -646,13 +642,6 @@ class Submitter(RegistryMixin):
             f.write('echo $? >"$2.status"\n')
         os.chmod(self.node_batch_task_script, 0o755)
 
-    def _node_batch_placement(self):
-        """Return how node batch tasks reach a node, for the manifest."""
-        raise ValueError(
-            f"Node-limited batch submission is not supported for scheduler "
-            f"{self.NAME or self.name!r}."
-        )
-
     def _host_placement(self, host_file_env, launchers):
         """Place tasks on hosts listed in *host_file_env*.
 
@@ -670,13 +659,6 @@ class Submitter(RegistryMixin):
             "host_file_env": host_file_env,
             "launchers": [list(launcher) for launcher in launchers],
         }
-
-    def _write_node_batch_scheduler_options(self, f, num_nodes):
-        """Write scheduler options for a node batch allocation."""
-        raise ValueError(
-            f"Node-limited batch submission is not supported for scheduler "
-            f"{self.NAME or self.name!r}."
-        )
 
     def _write_array_runscripts(self, jobs, cli_args):
         """Write the per-array run script with a TASK_CLI map."""
