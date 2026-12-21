@@ -302,7 +302,7 @@ class TestPyMOLJobs:
             "set surface_color, grey, all\n",
             "set transparency, 0.7, all\n",
         ]
-        with open(pml_file, "r") as f:
+        with open(pml_file, "r", encoding="utf-8") as f:
             assert f.readlines() == group_selection_commands
         assert os.path.exists(style_file)
         assert os.path.exists(pse_file)
@@ -354,7 +354,7 @@ class TestPyMOLJobs:
             "set surface_color, grey, all\n",
             "set transparency, 0.7, all\n",
         ]
-        with open(pml_file, "r") as f:
+        with open(pml_file, "r", encoding="utf-8") as f:
             content = f.readlines()
             for i in group_selection_commands:
                 assert i in content
@@ -414,7 +414,7 @@ class TestPyMOLJobs:
             "set_color light_S, [0.9, 0.8, 0.7]\n",
         ]
 
-        with open(pml_file, "r") as f:
+        with open(pml_file, "r", encoding="utf-8") as f:
             content = f.readlines()
             for line in group_selection_commands:
                 assert line in content
@@ -464,7 +464,7 @@ class TestPyMOLJobs:
         out_file = os.path.join(tmpdir, "R-1a_opt_and_2_molecules_align.out")
 
         if os.path.exists(out_file):
-            with open(out_file, "r") as f:
+            with open(out_file, "r", encoding="utf-8") as f:
                 content = f.read()
                 assert "align frozen_coordinates_opt, R-1a_opt" in content
                 assert "align nhc_neutral_singlet, R-1a_opt" in content
@@ -711,7 +711,7 @@ class TestPyMOLJobs:
         pymol_mo_jobrunner._write_molecular_orbital_pml(job)
 
         pml_path = os.path.join(tmpdir, "benzene_HOMO.pml")
-        with open(pml_path) as f:
+        with open(pml_path, encoding="utf-8") as f:
             pml = f.read()
 
         assert "set_color mo_pos_phase, [1,0,0]" in pml
@@ -1030,7 +1030,9 @@ class TestPyMOLFileProcessingUsesSourceFilename:
         )
         job.set_folder(tmpdir)
 
-        with open(os.path.join(tmpdir, "benzene_opt.chk"), "w"):
+        with open(
+            os.path.join(tmpdir, "benzene_opt.chk"), "w", encoding="utf-8"
+        ):
             pass
 
         commands = []
@@ -1097,9 +1099,9 @@ class TestPyMOLFileProcessingUsesSourceFilename:
 
         dens_file = os.path.join(tmpdir, "benzene_opt-dens.cube")
         grad_file = os.path.join(tmpdir, "benzene_opt-grad.cube")
-        with open(dens_file, "w"):
+        with open(dens_file, "w", encoding="utf-8"):
             pass
-        with open(grad_file, "w"):
+        with open(grad_file, "w", encoding="utf-8"):
             pass
 
         command = runner._load_cube_files(job, "cmd")
@@ -1239,7 +1241,7 @@ class TestPyMOLJobRunnerBaseHelpers:
         runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
         job = SimpleNamespace(folder=str(tmp_path), label="testjob")
         dest = tmp_path / "zhang_group_pymol_style.py"
-        dest.write_text("# existing stub\n")
+        dest.write_text("# existing stub\n", encoding="utf-8")
 
         result = runner._generate_visualization_style_script(job)
 
@@ -1249,7 +1251,7 @@ class TestPyMOLJobRunnerBaseHelpers:
         assert job.isosurface_value is None
         assert job.color_range is None
         # content was overwritten (no longer the stub)
-        assert dest.read_text() != "# existing stub\n"
+        assert dest.read_text(encoding="utf-8") != "# existing stub\n"
 
     def test_generate_visualization_style_script_modifies_when_isosurface_set(
         self, tmp_path
@@ -1262,7 +1264,7 @@ class TestPyMOLJobRunnerBaseHelpers:
             color_range=None,
         )
         result = runner._generate_visualization_style_script(job)
-        assert "isosurface=0.8" in open(result).read()
+        assert "isosurface=0.8" in open(result, encoding="utf-8").read()
 
     def test_modify_job_pymol_script_raises_when_missing(self, tmp_path):
         runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
@@ -1289,7 +1291,7 @@ class TestPyMOLJobRunnerBaseHelpers:
             color_range=2.0,
         )
         result = runner._modify_job_pymol_script(job, str(dest))
-        content = open(result).read()
+        content = open(result, encoding="utf-8").read()
         assert "isosurface=0.8" in content
         assert "range=2.0" in content
 
@@ -1336,7 +1338,7 @@ class TestPyMOLJobRunnerBaseHelpers:
         self, tmp_path, mocker
     ):
         runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
-        (tmp_path / "mol.fchk").write_text("stub")
+        (tmp_path / "mol.fchk").write_text("stub", encoding="utf-8")
         job = SimpleNamespace(folder=str(tmp_path), source_basename="mol")
         mocker.patch.object(
             PyMOLJobRunner,
@@ -1351,14 +1353,14 @@ class TestPyMOLJobRunnerBaseHelpers:
 
     def test_write_input_skips_when_inputfile_already_exists(self, tmp_path):
         inputfile = tmp_path / "mol.xyz"
-        inputfile.write_text("existing content\n")
+        inputfile.write_text("existing content\n", encoding="utf-8")
         runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
         job = SimpleNamespace(
             inputfile=str(inputfile), molecule="unused-since-skipped"
         )
         runner._write_input(job)
         # Untouched -- existing content preserved, no write attempted.
-        assert inputfile.read_text() == "existing content\n"
+        assert inputfile.read_text(encoding="utf-8") == "existing content\n"
 
     def test_write_input_list_with_non_molecule_raises(self, tmp_path):
         runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
@@ -1401,7 +1403,10 @@ class TestPyMOLJobRunnerBaseHelpers:
         )
         runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
         command = runner._get_visualization_command(job)
-        assert command == "/usr/bin/pymol /tmp/mol.xyz"
+        assert (
+            command
+            == f"{quote_path('/usr/bin/pymol')} {quote_path('/tmp/mol.xyz')}"
+        )
 
     def test_get_visualization_command_uses_existing_user_script(self, mocker):
         mocker.patch.object(
@@ -1419,7 +1424,7 @@ class TestPyMOLJobRunnerBaseHelpers:
         )
         runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
         command = runner._get_visualization_command(job)
-        assert " -r chemsmart/jobs/mol/runner.py" in command
+        assert f" -r {quote_path('chemsmart/jobs/mol/runner.py')}" in command
         assert " -q" in command
         assert " -c" in command
 
@@ -1447,7 +1452,9 @@ class TestPyMOLJobRunnerBaseHelpers:
         self, tmp_path, monkeypatch
     ):
         monkeypatch.chdir(tmp_path)
-        (tmp_path / "zhang_group_pymol_style.py").write_text("# stub\n")
+        (tmp_path / "zhang_group_pymol_style.py").write_text(
+            "# stub\n", encoding="utf-8"
+        )
         runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
         job = SimpleNamespace(style=None, label="mol")
         command = runner._setup_style(job, "cmd")
@@ -1567,11 +1574,11 @@ class TestPyMOLJobRunnerBaseHelpers:
         if mode == "surface":
             script = tmp_path / "mol_surface_hybrid_visualization.pml"
             assert command == f"load mol.xyz; ray 2400,1800; @{script}"
-            assert "ts_core" not in script.read_text()
+            assert "ts_core" not in script.read_text(encoding="utf-8")
         else:
             script = tmp_path / "mol_transparent_hybrid_visualization.pml"
             assert command == f"load mol.xyz; @{script}; ray 2400,1800"
-            assert "show surface" not in script.read_text()
+            assert "show surface" not in script.read_text(encoding="utf-8")
 
     def test_transparent_hybrid_pml(self, tmp_path):
         runner = PyMOLHybridVisualizationJobRunner.__new__(
@@ -1584,7 +1591,7 @@ class TestPyMOLJobRunnerBaseHelpers:
             hybrid_mode="transparent",
         )
         job.set_folder(tmp_path)
-        with open(runner._write_hybrid_pml(job)) as script:
+        with open(runner._write_hybrid_pml(job), encoding="utf-8") as script:
             commands = script.read()
         assert "select ts_core, group1 or group2" in commands
         assert "select ts_bg, not ts_core" in commands
@@ -1605,7 +1612,7 @@ class TestPyMOLJobRunnerBaseHelpers:
         job = SimpleNamespace(
             folder=str(tmp_path), label="mol", hybrid_mode="surface"
         )
-        (tmp_path / "mol.pml").write_text("# existing\n")
+        (tmp_path / "mol.pml").write_text("# existing\n", encoding="utf-8")
 
         mocker.patch.object(
             PyMOLHybridVisualizationJobRunner, "_write_default_pymol_style"
@@ -1702,12 +1709,12 @@ class TestPyMOLScientificStyleVisualizationJobRunnerHelpers:
         )
         job = SimpleNamespace(style="comic", folder=str(tmp_path))
         dest = tmp_path / "zhang_group_scientific_styles.py"
-        dest.write_text("# stub\n")
+        dest.write_text("# stub\n", encoding="utf-8")
 
         result = runner._generate_visualization_style_script(job)
 
         assert result == str(dest)
-        assert dest.read_text() != "# stub\n"
+        assert dest.read_text(encoding="utf-8") != "# stub\n"
 
 
 class TestPyMOLMovieJobRunnerHelpers:
@@ -1717,7 +1724,9 @@ class TestPyMOLMovieJobRunnerHelpers:
         from chemsmart.jobs.mol.runner import PyMOLMovieJobRunner
 
         monkeypatch.chdir(tmp_path)
-        (tmp_path / "zhang_group_pymol_style.py").write_text("# stub\n")
+        (tmp_path / "zhang_group_pymol_style.py").write_text(
+            "# stub\n", encoding="utf-8"
+        )
         runner = PyMOLMovieJobRunner.__new__(PyMOLMovieJobRunner)
         job = SimpleNamespace(job_basename="mol")
         assert runner._setup_style(job, "cmd") == 'cmd -d "movie_style mol'
@@ -1738,7 +1747,7 @@ class TestPyMOLMovieJobRunnerHelpers:
         from chemsmart.jobs.mol.runner import PyMOLMovieJobRunner
 
         runner = PyMOLMovieJobRunner.__new__(PyMOLMovieJobRunner)
-        (tmp_path / "mol.mp4").write_text("stub")
+        (tmp_path / "mol.mp4").write_text("stub", encoding="utf-8")
         job = SimpleNamespace(
             folder=str(tmp_path),
             job_basename="mol",
@@ -1766,8 +1775,8 @@ class TestPyMOLMovieJobRunnerHelpers:
         from chemsmart.jobs.mol.runner import PyMOLMovieJobRunner
 
         runner = PyMOLMovieJobRunner.__new__(PyMOLMovieJobRunner)
-        (tmp_path / "mol.mp4").write_text("stub")
-        (tmp_path / "mol_frame_0001.png").write_text("stub")
+        (tmp_path / "mol.mp4").write_text("stub", encoding="utf-8")
+        (tmp_path / "mol_frame_0001.png").write_text("stub", encoding="utf-8")
         job = SimpleNamespace(
             folder=str(tmp_path),
             job_basename="mol",
@@ -1787,7 +1796,7 @@ class TestPyMOLMovieJobRunnerHelpers:
         from chemsmart.jobs.mol.runner import PyMOLMovieJobRunner
 
         runner = PyMOLMovieJobRunner.__new__(PyMOLMovieJobRunner)
-        (tmp_path / "mol_frame_0001.png").write_text("stub")
+        (tmp_path / "mol_frame_0001.png").write_text("stub", encoding="utf-8")
         job = SimpleNamespace(
             folder=str(tmp_path),
             job_basename="mol",
@@ -1808,7 +1817,7 @@ class TestPyMOLMovieJobRunnerHelpers:
         from chemsmart.jobs.mol.runner import PyMOLMovieJobRunner
 
         runner = PyMOLMovieJobRunner.__new__(PyMOLMovieJobRunner)
-        (tmp_path / "mol_frame_0001.png").write_text("stub")
+        (tmp_path / "mol_frame_0001.png").write_text("stub", encoding="utf-8")
         job = SimpleNamespace(
             folder=str(tmp_path),
             job_basename="mol",
@@ -1948,7 +1957,7 @@ class TestPyMOLMOJobRunnerHelpers:
 
         runner = PyMOLMOJobRunner.__new__(PyMOLMOJobRunner)
         monkeypatch.chdir(tmp_path)
-        (tmp_path / "mol.cube").write_text("stub")
+        (tmp_path / "mol.cube").write_text("stub", encoding="utf-8")
         mocker.patch.object(
             PyMOLMOJobRunner,
             "_get_gaussian_executable",
@@ -2045,7 +2054,7 @@ class TestPyMOLMOJobRunnerHelpers:
 
         runner._write_molecular_orbital_pml(job)
 
-        assert "load mol_LUMO.cube" in pml_path.read_text()
+        assert "load mol_LUMO.cube" in pml_path.read_text(encoding="utf-8")
 
     def test_write_molecular_orbital_pml_overwrites_existing(self, tmp_path):
         from chemsmart.jobs.mol.runner import PyMOLMOJobRunner
@@ -2063,11 +2072,11 @@ class TestPyMOLMOJobRunnerHelpers:
             swap=False,
         )
         pml_path = tmp_path / "mol_HOMO.pml"
-        pml_path.write_text("# existing\n")
+        pml_path.write_text("# existing\n", encoding="utf-8")
 
         runner._write_molecular_orbital_pml(job)
 
-        content = pml_path.read_text()
+        content = pml_path.read_text(encoding="utf-8")
         assert "load mol_HOMO.cube" in content
         assert "isosurface pos_iso, mol_HOMO, 0.05" in content
         assert "isosurface neg_iso, mol_HOMO, -0.05" in content
@@ -2084,7 +2093,9 @@ class TestPyMOLMOJobRunnerHelpers:
         runner = PyMOLMOJobRunner.__new__(PyMOLMOJobRunner)
         job = SimpleNamespace(folder="/tmp/testjob", mo_basename="mol_HOMO")
         command = runner._call_pml(job, "cmd")
-        assert command == "cmd; load /tmp/testjob/mol_HOMO.pml"
+        assert (
+            command == f"cmd; load {quote_path('/tmp/testjob/mol_HOMO.pml')}"
+        )
 
     def test_job_specific_commands_chains_hide_pml_and_ray(self):
         from chemsmart.jobs.mol.runner import PyMOLMOJobRunner
@@ -2095,7 +2106,7 @@ class TestPyMOLMOJobRunnerHelpers:
         )
         command = runner._job_specific_commands(job, "cmd")
         assert "hide labels" in command
-        assert "load /tmp/testjob/mol_HOMO.pml" in command
+        assert f"load {quote_path('/tmp/testjob/mol_HOMO.pml')}" in command
         assert "ray 2400,1800" in command
 
 
@@ -2156,7 +2167,7 @@ class TestPyMOLSpinJobRunnerHelpers:
 
         runner._write_spin_density_pml(job)
 
-        assert "load mol_spin2.cube" in pml_path.read_text()
+        assert "load mol_spin2.cube" in pml_path.read_text(encoding="utf-8")
 
     def test_write_spin_density_pml_overwrites_existing(self, tmp_path):
         from chemsmart.jobs.mol.runner import PyMOLSpinJobRunner
@@ -2172,11 +2183,11 @@ class TestPyMOLSpinJobRunnerHelpers:
             ray_trace_mode=1,
         )
         pml_path = tmp_path / "mol_spin.pml"
-        pml_path.write_text("# existing\n")
+        pml_path.write_text("# existing\n", encoding="utf-8")
 
         runner._write_spin_density_pml(job)
 
-        content = pml_path.read_text()
+        content = pml_path.read_text(encoding="utf-8")
         assert "load mol_spin.cube" in content
         assert "isosurface pos_iso_spin, mol_spin, 0.004" in content
         assert "isosurface neg_iso_spin, mol_spin, -0.004" in content
@@ -2216,7 +2227,7 @@ class TestPyMOLSpinJobRunnerHelpers:
         )
         command = runner._job_specific_commands(job, "cmd")
         assert "hide labels" in command
-        assert "load /tmp/testjob/mol_spin.pml" in command
+        assert f"load {quote_path('/tmp/testjob/mol_spin.pml')}" in command
         assert "ray 2400,1800" in command
 
     def test_offset_labels_is_noop(self):
@@ -2231,7 +2242,9 @@ class TestPyMOLSpinJobRunnerHelpers:
         runner = PyMOLSpinJobRunner.__new__(PyMOLSpinJobRunner)
         job = SimpleNamespace(folder="/tmp/testjob", spin_basename="mol_spin")
         command = runner._call_pml(job, "cmd")
-        assert command == "cmd; load /tmp/testjob/mol_spin.pml"
+        assert (
+            command == f"cmd; load {quote_path('/tmp/testjob/mol_spin.pml')}"
+        )
 
 
 class TestPyMOLAlignJobRunnerWriteInputAndRun:
@@ -2258,7 +2271,7 @@ class TestPyMOLAlignJobRunnerWriteInputAndRun:
 
     def test_write_input_skips_writing_when_xyz_already_exists(self, tmp_path):
         runner = PyMOLAlignJobRunner.__new__(PyMOLAlignJobRunner)
-        (tmp_path / "mol1.xyz").write_text("existing stub\n")
+        (tmp_path / "mol1.xyz").write_text("existing stub\n", encoding="utf-8")
         job = SimpleNamespace(
             folder=str(tmp_path), molecule=[self._make_molecule("mol1")]
         )
@@ -2266,7 +2279,9 @@ class TestPyMOLAlignJobRunnerWriteInputAndRun:
         runner._write_input(job)
 
         # file content is untouched (not overwritten by mol.write)
-        assert (tmp_path / "mol1.xyz").read_text() == "existing stub\n"
+        assert (tmp_path / "mol1.xyz").read_text(
+            encoding="utf-8"
+        ) == "existing stub\n"
 
     def test_write_input_non_molecule_raises(self, tmp_path):
         runner = PyMOLAlignJobRunner.__new__(PyMOLAlignJobRunner)
@@ -2446,7 +2461,9 @@ class TestPyMOLAlignJobRunnerBatchProcessing:
         runner._execute_batch(job, 0, job.xyz_absolute_paths, job.mol_names)
 
         command = mock_create.call_args.args[1]
-        assert command.startswith("/usr/bin/pymol /tmp/m0.xyz /tmp/m1.xyz")
+        assert command.startswith(
+            f"{quote_path('/usr/bin/pymol')} {quote_path('/tmp/m0.xyz')} {quote_path('/tmp/m1.xyz')}"
+        )
         assert "pymol_style mol0" in command
         assert "pymol_style mol1" in command
         assert "align mol1, mol0" in command
@@ -2475,9 +2492,11 @@ class TestPyMOLAlignJobRunnerBatchProcessing:
         )
 
         command = mock_create.call_args.args[1]
-        assert command.startswith("/usr/bin/pymol /tmp/testjob/testalign.pse")
-        assert "load /tmp/m1.xyz" in command
-        assert "load /tmp/m2.xyz" in command
+        assert command.startswith(
+            f"{quote_path('/usr/bin/pymol')} {quote_path('/tmp/testjob/testalign.pse')}"
+        )
+        assert f"load {quote_path('/tmp/m1.xyz')}" in command
+        assert f"load {quote_path('/tmp/m2.xyz')}" in command
         # subsequent batches align every molecule to the global first
         # molecule, without excluding it by name (unlike batch 0)
         assert "align mol1, mol0" in command
@@ -2653,22 +2672,22 @@ class TestPyMOLAlignJobRunnerNonBatchCommandHelpers:
     def test_add_style_script_uses_existing_folder_style_file(self, tmp_path):
         runner = PyMOLAlignJobRunner.__new__(PyMOLAlignJobRunner)
         style_file = tmp_path / "zhang_group_pymol_style.py"
-        style_file.write_text("# stub\n")
+        style_file.write_text("# stub\n", encoding="utf-8")
         job = SimpleNamespace(pymol_script=None, folder=str(tmp_path))
 
         command = runner._add_style_script(job, "cmd")
 
-        assert command == f"cmd -r {style_file}"
+        assert command == f"cmd -r {quote_path(str(style_file))}"
 
     def test_add_style_script_uses_existing_user_script(self, tmp_path):
         runner = PyMOLAlignJobRunner.__new__(PyMOLAlignJobRunner)
         script = tmp_path / "custom_style.py"
-        script.write_text("# stub\n")
+        script.write_text("# stub\n", encoding="utf-8")
         job = SimpleNamespace(pymol_script=str(script))
 
         command = runner._add_style_script(job, "cmd")
 
-        assert command == f"cmd -r {script}"
+        assert command == f"cmd -r {quote_path(str(script))}"
 
     def test_add_style_script_missing_user_script_raises(self):
         runner = PyMOLAlignJobRunner.__new__(PyMOLAlignJobRunner)
@@ -2727,7 +2746,10 @@ class TestPyMOLAlignJobRunnerNonBatchCommandHelpers:
 
         command = runner._get_visualization_command(job)
 
-        assert command == "/usr/bin/pymol /tmp/m0.xyz -q -c"
+        assert (
+            command
+            == f"{quote_path('/usr/bin/pymol')} {quote_path('/tmp/m0.xyz')} -q -c"
+        )
 
     def test_get_visualization_command_no_flags(self, mocker):
         runner = PyMOLAlignJobRunner.__new__(PyMOLAlignJobRunner)
@@ -2750,7 +2772,10 @@ class TestPyMOLAlignJobRunnerNonBatchCommandHelpers:
 
         command = runner._get_visualization_command(job)
 
-        assert command == "/usr/bin/pymol /tmp/m0.xyz"
+        assert (
+            command
+            == f"{quote_path('/usr/bin/pymol')} {quote_path('/tmp/m0.xyz')}"
+        )
 
     def test_setup_style_cylview(self):
         runner = PyMOLAlignJobRunner.__new__(PyMOLAlignJobRunner)
@@ -3464,7 +3489,9 @@ class TestPyMOLScientificStyleRenderDirect:
         from pymol import cmd
 
         xyz_path = tmp_path / "lone_metal.xyz"
-        xyz_path.write_text("1\nlone metal\nMn 0.0 0.0 0.0\n")
+        xyz_path.write_text(
+            "1\nlone metal\nMn 0.0 0.0 0.0\n", encoding="utf-8"
+        )
         cmd.reinitialize()
         cmd.load(str(xyz_path), "lone_metal")
         try:
@@ -3483,7 +3510,8 @@ class TestPyMOLScientificStyleRenderDirect:
 
         xyz_path = tmp_path / "metal_phosphine.xyz"
         xyz_path.write_text(
-            "2\nmetal + P donor\nMn 0.0 0.0 0.0\nP 0.0 0.0 2.2\n"
+            "2\nmetal + P donor\nMn 0.0 0.0 0.0\nP 0.0 0.0 2.2\n",
+            encoding="utf-8",
         )
         cmd.reinitialize()
         cmd.load(str(xyz_path), "metal_p")
@@ -3731,7 +3759,7 @@ class TestPyMOLJobOutputAndCompletion:
     ):
         job = PyMOLJob(molecule=ethanol_molecule, label="test")
         job.folder = str(tmp_path)
-        (tmp_path / "test.pse").write_text("dummy session")
+        (tmp_path / "test.pse").write_text("dummy session", encoding="utf-8")
         assert job._output() == os.path.abspath(job.outputfile)
         assert job._job_is_complete() is True
 
@@ -3751,8 +3779,8 @@ class TestPyMOLJobBackupFiles:
     ):
         job = PyMOLJob(molecule=ethanol_molecule, label="test")
         job.folder = str(tmp_path)
-        (tmp_path / "test.xyz").write_text("3\n\nO 0 0 0\n")
-        (tmp_path / "test.pse").write_text("dummy session")
+        (tmp_path / "test.xyz").write_text("3\n\nO 0 0 0\n", encoding="utf-8")
+        (tmp_path / "test.pse").write_text("dummy session", encoding="utf-8")
 
         job._backup_files()
 
