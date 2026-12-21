@@ -103,3 +103,29 @@ continues assembling other valid calculations.
 .. code:: bash
 
    chemsmart run database assemble -d results/ -i -1 -o final_geoms.db
+
+Submitting large assemblies
+===========================
+
+For large datasets, submit the assembly to the configured scheduler:
+
+.. code::
+
+   chemsmart sub -t 24 database assemble -d . -p xtb -o xtb.db
+
+The input directory and output database must be accessible from the compute node. Activate a Python environment
+containing CHEMSMART before submission and ensure the scheduler makes that environment available to the job. Use
+``--test`` before ``database`` to generate scripts without submitting. Records are written in batches of 100 and
+progress is logged every 100 sources. Gaussian, ORCA, and xTB calculations are scanned and assembled incrementally;
+discovery logs every 100 directories. The total number of sources is unknown until scanning completes. If a single
+filesystem operation blocks, progress messages pause until it returns. If a job is interrupted, rerunning scans the
+inputs again and replaces records with matching IDs.
+
+The ``export``, ``query``, and ``inspect`` commands also support ``sub``. For example:
+
+.. code::
+
+   chemsmart sub database export -f xtb.db -k smiles,total_energy -o xtb.csv
+
+Query and inspection output is written to the scheduler's job log. Input and output paths must be accessible on the
+compute node, and the CHEMSMART Python environment must be available there.

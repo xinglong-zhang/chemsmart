@@ -9,13 +9,31 @@ from chemsmart.database.assemble import (
     SingleFolderAssembler,
 )
 from chemsmart.database.database import Database
-from chemsmart.io.folder import BaseFolder
 from chemsmart.io.xtb.folder import XTBFolder
+from chemsmart.jobs.job import Job
 from chemsmart.utils.cli import MyCommand
+from chemsmart.utils.io import get_program_type_from_file
 
 from .database import database
 
 logger = logging.getLogger(__name__)
+
+
+class DatabaseAssemblyJob(Job):
+    """Submission metadata for a database assembly command."""
+
+    PROGRAM = "database"
+
+    def __init__(self, output, jobrunner):
+        super().__init__(
+            molecule=None,
+            label=os.path.splitext(os.path.basename(output))[0],
+            jobrunner=jobrunner,
+            skip_completed=False,
+        )
+
+    def is_complete(self):
+        return False
 
 
 @database.command(cls=MyCommand)
@@ -73,6 +91,15 @@ def assemble(
     if not os.path.isdir(directory):
         raise FileNotFoundError(f"Directory does not exist: {directory}")
 
+    # A queued invocation must not discover or parse files on the submit host.
+    if ctx.find_root().invoked_subcommand == "sub":
+        output = os.path.abspath(output)
+        for command in ctx.obj["subcommand"]:
+            if command["name"] == "assemble":
+                command["kwargs"]["directory"]["value"] = directory
+                command["kwargs"]["output"]["value"] = output
+        return DatabaseAssemblyJob(output, ctx.obj["jobrunner"])
+
     supported_programs = {"gaussian", "orca", "pyscf", "xtb"}
     if program is None:
         programs = supported_programs
@@ -84,103 +111,95 @@ def assemble(
             "Use 'gaussian', 'orca', 'pyscf', or 'xtb'."
         )
 
-    files = []
-    file_programs = programs & {"gaussian", "orca", "pyscf"}
-    if file_programs:
-        base_folder = BaseFolder(folder=directory)
-        for prog in sorted(file_programs):
-            files.extend(
-                base_folder.get_all_output_files_in_current_folder_and_subfolders_by_program(
-                    program=prog
+    def iter_targets():
+        """Discover and assemble supported calculations during one tree walk."""
+        visited = 0
+        detected = 0
+        logger.info("Scanning calculation outputs in %s", directory)
+
+        def report_error(error):
+            logger.error("Cannot scan directory: %s", error)
+
+        for folder, _dirs, filenames in os.walk(
+            directory, onerror=report_error
+        ):
+            visited += 1
+            if visited % 100 == 0:
+                logger.info(
+                    "Scanning: %d directories visited, %d sources found",
+                    visited,
+                    detected,
                 )
-            )
-        files = sorted(set(files))
-
-    folders = []
-    folder_programs = programs & {"xtb"}
-    if folder_programs:
-        base_folder = BaseFolder(folder=directory)
-        for prog in sorted(folder_programs):
-            output_files = base_folder.get_all_output_files_in_current_folder_and_subfolders_by_program(
-                program=prog
-            )
-            candidate_folders = {
-                os.path.dirname(os.path.abspath(output_file))
-                for output_file in output_files
-            }
-            if prog == "xtb":
-                for folder in sorted(candidate_folders):
-                    try:
-                        is_calculation_directory = XTBFolder(
-                            folder=folder
-                        ).is_xtb_calculation_directory
-                    except ValueError as e:
-                        logger.error(
-                            f"Skipping invalid xTB calculation directory "
-                            f"'{folder}': {e}"
-                        )
-                        continue
-                    if is_calculation_directory:
-                        folders.append(folder)
-        folders = sorted(set(folders))
-
-    if not files and not folders:
-        program_label = program or "gaussian, orca, pyscf, or xtb"
-        logger.error(
-            f"No {program_label} output found in directory: {directory}"
-        )
-        return None
-
-    if program is None:
+            xtb_candidate = False
+            for name in sorted(filenames):
+                if name.endswith(".out"):
+                    xtb_candidate = True
+                if not (
+                    programs & {"gaussian", "orca", "pyscf"}
+                ) or not name.endswith((".log", ".out")):
+                    continue
+                path = os.path.join(folder, name)
+                if get_program_type_from_file(path) in programs & {
+                    "gaussian",
+                    "orca",
+                    "pyscf",
+                }:
+                    detected += 1
+                    yield path, SingleFileAssembler, "filename"
+            if "xtb" in programs and xtb_candidate:
+                try:
+                    valid = XTBFolder(
+                        folder=folder
+                    ).is_xtb_calculation_directory
+                except ValueError as exc:
+                    logger.error(
+                        "Skipping invalid xTB directory '%s': %s", folder, exc
+                    )
+                    continue
+                if valid:
+                    detected += 1
+                    yield folder, SingleFolderAssembler, "folder"
         logger.info(
-            f"Found {len(files)} output file(s) and "
-            f"{len(folders)} xTB folder(s), assembling..."
-        )
-    elif program == "xtb":
-        logger.info(f"Found {len(folders)} xTB folder(s), assembling...")
-    else:
-        logger.info(
-            f"Found {len(files)} {program} output files, assembling..."
+            "Finished scanning: %d directories visited, %d sources found",
+            visited,
+            detected,
         )
 
-    # Parse all collected files or folders
-    rows = []
-    for file in files:
+    targets = iter_targets()
+
+    # Commit bounded batches so long jobs make progress and retain completed work.
+    db = None
+    batch = []
+    inserted = 0
+    processed = 0
+    for target, assembler_class, keyword in targets:
         try:
-            assembler = SingleFileAssembler(
-                filename=file, index=index, include_failed=include_failed
+            assembler = assembler_class(
+                **{keyword: target}, index=index, include_failed=include_failed
             )
             data = assembler.assemble_data
             if data:
-                rows.append(data)
-        except Exception as e:
-            logger.error(f"Failed to parse {file}: {e}")
-
-    for folder in folders:
-        try:
-            assembler = SingleFolderAssembler(
-                folder=folder, index=index, include_failed=include_failed
+                if db is None:
+                    db = Database(db_file=output)
+                    db.create()
+                batch.append(data)
+        except Exception:
+            logger.exception("Failed to parse %s", target)
+        processed += 1
+        if len(batch) >= 100:
+            inserted += db.insert_records(batch)
+            batch.clear()
+        if processed % 100 == 0:
+            logger.info(
+                "Processed %d sources; wrote %d records", processed, inserted
             )
-            data = assembler.assemble_data
-            if data:
-                rows.append(data)
-        except Exception as e:
-            logger.error(f"Failed to parse {folder}: {e}")
 
-    if not rows:
-        logger.error("No valid data parsed. Aborting.")
+    if batch:
+        inserted += db.insert_records(batch)
+    if not processed:
+        logger.error("No supported calculation outputs found in %s", directory)
+    if not inserted:
+        logger.error("No valid data inserted.")
         return None
-
-    # Write to chemsmart database
-    db = Database(db_file=output)
-    db.create()
-    attempted = db.insert_records(rows)
-    actual = db.count_records()
-    if attempted != actual:
-        logger.warning(
-            f"Processed {attempted} source(s), but only {actual} unique "
-            f"record(s) were stored ({attempted - actual} duplicates were "
-            f"replaced)."
-        )
-    logger.info(f"Assembled {actual} record(s) into database: {output}")
+    logger.info("Inserted %d records into database: %s", inserted, output)
     return None
