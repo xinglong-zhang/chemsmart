@@ -218,16 +218,25 @@ def test_deferred_validation_and_scheduler_rejection(
 def test_xyz_selection_and_frame_errors(tmp_path):
     path = tmp_path / "frames.xyz"
     path.write_text(
-        "1\none\nHe 0 0 0\n1\ntwo\nHe bad 0 0\n1\nthree\nH 2 0 0\n"
+        "1\none energy=-1.25\nHe 0 0 0\n"
+        "1\ntwo\nHe bad 0 0\n"
+        "1\nthree\nH 2 0 0\n\n"
     )
     source = XYZFile(str(path))
-    assert [i for i, _, _ in source.iter_molecule_results("1,3")] == [1, 3]
+    selected = list(source.iter_molecule_results("1,3"))
+    assert [i for i, _, _ in selected] == [1, 3]
+    assert selected[0][1].energy == pytest.approx(-1.25)
+    assert selected[1][1].energy is None
     assert sorted(i for i, _, _ in source.iter_molecule_results("::-1")) == [
         1,
         2,
         3,
     ]
+    assert [i for i, _, _ in source.iter_molecule_results("-2:")] == [2, 3]
+    assert [i for i, _, _ in source.iter_molecule_results("::2")] == [1, 3]
     assert list(source.iter_molecule_results("2"))[0][2] is not None
+    with pytest.raises(IndexError, match="out of range"):
+        list(source.iter_molecule_results("1,99"))
 
 
 def test_large_gpu_batch_recovers_journal_and_dispatches_next_chunk(
@@ -385,3 +394,206 @@ def test_batch_without_engine_uses_sanitized_label():
         batch_label="two tasks",
     )
     assert writer.batch_prefix == "two_tasks"
+
+
+@pytest.mark.parametrize(
+    "bad_flags,expected",
+    [
+        (["-N", "0"], "at least 1"),
+        (["-N", "abc"], "Invalid -N/--num-nodes"),
+        (["-N", "1", "-n", "0"], "at least 1"),
+        (["-N", "1", "-n", "9"], "more cores than one node"),
+        (["-N", "1", "-m", "0"], "at least 1"),
+        (["-N", "1", "-m", "32"], "more memory than one node"),
+        (["-N", "1", "-g", "-1"], "at least 0"),
+        (["-N", "1", "-g", "2"], "more GPUs than one node"),
+        (["-N", "1", "-t", "0"], "must be positive"),
+        (["-N", "1", "-t", "bad"], "Invalid -t/--time-hours"),
+    ],
+)
+def test_deferred_npz_validates_resource_options_at_submit_time(
+    tmp_path, monkeypatch, mocker, bad_flags, expected
+):
+    xyz = tmp_path / "sample.xyz"
+    xyz.write_text("1\na\nH 0 0 0\n")
+    server = Server(
+        "test", SCHEDULER="SLURM", NUM_CORES=8, MEM_GB=16, NUM_GPUS=1
+    )
+    monkeypatch.chdir(tmp_path)
+    mocker.patch(
+        "chemsmart.settings.server.Server.current", return_value=server
+    )
+    with pytest.raises(click.UsageError, match=expected):
+        maybe_submit_deferred_npz(
+            ["sub", *bad_flags, "--test", "xtb", "-f", str(xyz), "sp"]
+        )
+
+
+def test_deferred_npz_formats_float_hours_gpu_zero_and_named_server(
+    tmp_path, monkeypatch, mocker
+):
+    from tests.helpers import fake_executable_configuration
+
+    xyz = tmp_path / "sample.xyz"
+    xyz.write_text("1\na\nH 0 0 0\n")
+    server = Server(
+        "mycluster", SCHEDULER="SLURM", NUM_CORES=8, MEM_GB=16, NUM_GPUS=2
+    )
+    monkeypatch.chdir(tmp_path)
+    from_name = mocker.patch(
+        "chemsmart.settings.server.Server.from_servername",
+        return_value=server,
+    )
+    mocker.patch(
+        "chemsmart.settings.executable.XTBExecutable.from_servername",
+        return_value=fake_executable_configuration(),
+    )
+    assert maybe_submit_deferred_npz(
+        [
+            "sub",
+            "-s",
+            "mycluster",
+            "-N",
+            "2",
+            "-n",
+            "2",
+            "-m",
+            "4",
+            "-g",
+            "0",
+            "-t",
+            "48.0",
+            "--test",
+            "xtb",
+            "-f",
+            str(xyz),
+            "sp",
+        ]
+    )
+    from_name.assert_called_once_with("mycluster")
+    manifest = json.loads(
+        (tmp_path / "sample_sp_deferred_npz.json").read_text()
+    )
+    assert manifest["task_cores"] == 2
+    assert manifest["task_memory_gb"] == 4
+    assert manifest["task_gpus"] == 0
+    script = (tmp_path / "sample_sp_deferred_npz.sh").read_text()
+    assert "#SBATCH --time=48:00:00" in script
+
+
+@pytest.mark.parametrize("program", ["xtb", "gaussian", "orca"])
+def test_deferred_manifest_task_arguments_replay_through_run(
+    tmp_path, monkeypatch, mocker, program, multi_structure_project
+):
+    from click.testing import CliRunner
+
+    from chemsmart.cli.run import run
+    from tests.helpers import fake_executable_configuration
+
+    xyz = tmp_path / "pair.xyz"
+    xyz.write_text("1\na\nHe 0 0 0\n1\nb\nHe 1 0 0\n")
+    server = Server(
+        "test", SCHEDULER="SLURM", NUM_CORES=8, MEM_GB=16, NUM_GPUS=0
+    )
+    monkeypatch.chdir(tmp_path)
+    mocker.patch(
+        "chemsmart.settings.server.Server.current", return_value=server
+    )
+    mocker.patch(
+        "chemsmart.settings.executable."
+        + {
+            "xtb": "XTBExecutable",
+            "gaussian": "GaussianExecutable",
+            "orca": "ORCAExecutable",
+        }[program]
+        + ".from_servername",
+        return_value=fake_executable_configuration(),
+    )
+    assert maybe_submit_deferred_npz(
+        [
+            "sub",
+            "-N",
+            "1",
+            "-n",
+            "1",
+            "-t",
+            "12",
+            "-q",
+            "compute",
+            "-v",
+            "--print-command",
+            "--test",
+            program,
+            "-p",
+            multi_structure_project,
+            "-f",
+            str(xyz),
+            "-c",
+            "0",
+            "-m",
+            "1",
+            "sp",
+        ]
+    )
+    manifest = json.loads((tmp_path / "pair_sp_deferred_npz.json").read_text())
+    single_xyz = tmp_path / "frame1.xyz"
+    single_xyz.write_text("1\na\nHe 0 0 0\n")
+    replay_args = [
+        "--batch-source",
+        str(xyz),
+        "--batch-index",
+        "1",
+        *_replace_task_structure(
+            manifest["task_arguments"], str(single_xyz), "pair_idx1_sp"
+        ),
+    ]
+    executed = []
+    mocker.patch(
+        "chemsmart.cli.run._run_single_job",
+        side_effect=lambda job, *args, **kw: executed.append(job),
+    )
+    mocker.patch("chemsmart.jobs.job.Job.is_complete", return_value=True)
+    result = CliRunner().invoke(run, replay_args)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert len(executed) == 1
+    assert executed[0].label.startswith("pair_idx1_sp")
+
+
+def test_directory_streaming_empty_mixed_npz_and_ignores_subdirs(tmp_path):
+    import numpy as np
+
+    from chemsmart.jobs.batch import iter_batch_structures
+
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    with pytest.raises(ValueError, match="No XYZ or NPZ files"):
+        list(
+            iter_batch_structures(
+                {
+                    "filename": str(empty_dir),
+                    "format": "directory",
+                    "index": ":",
+                }
+            )
+        )
+
+    mixed = tmp_path / "mixed"
+    mixed.mkdir()
+    (mixed / "01.xyz").write_text("1\na\nH 0 0 0\n")
+    np.savez(
+        mixed / "02.npz",
+        coords=np.array([[[0.0, 0.0, 2.0]]]),
+        charges=np.array([[1]]),
+    )
+    nested = mixed / "nested"
+    nested.mkdir()
+    (nested / "ignored.xyz").write_text("1\nb\nH 0 0 9\n")
+
+    results = list(
+        iter_batch_structures(
+            {"filename": str(mixed), "format": "directory", "index": ":"}
+        )
+    )
+    assert [idx for idx, _, _ in results] == [1, 2]
+    assert all(err is None for _, _, err in results)
+    assert [float(mol.positions[0, 2]) for _, mol, _ in results] == [0.0, 2.0]

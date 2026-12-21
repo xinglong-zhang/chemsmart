@@ -171,7 +171,63 @@ def maybe_submit_deferred_npz(arguments):
         _option_value(global_arguments, "-q", "--queue") or server.queue_name
     )
     hours = _option_value(global_arguments, "-t", "--time-hours")
-    hours = hours or server.num_hours
+    if hours is not None:
+        try:
+            hours_value = float(hours)
+        except ValueError as error:
+            raise click.UsageError(
+                f"Invalid -t/--time-hours value: {hours!r}."
+            ) from error
+        if hours_value <= 0:
+            raise click.UsageError("-t/--time-hours must be positive.")
+        hours = int(hours_value) if hours_value.is_integer() else hours_value
+    else:
+        hours = server.num_hours
+
+    def _parse_int_option(raw_value, default, flag_name, *, minimum):
+        if raw_value is None:
+            return default
+        try:
+            value = int(raw_value)
+        except ValueError as error:
+            raise click.UsageError(
+                f"Invalid {flag_name} value: {raw_value!r}."
+            ) from error
+        if value < minimum:
+            raise click.UsageError(f"{flag_name} must be at least {minimum}.")
+        return value
+
+    num_nodes = _parse_int_option(nodes, None, "-N/--num-nodes", minimum=1)
+    task_cores = _parse_int_option(
+        _option_value(global_arguments, "-n", "--num-cores"),
+        server.num_cores,
+        "-n/--num-cores",
+        minimum=1,
+    )
+    task_memory_gb = _parse_int_option(
+        _option_value(global_arguments, "-m", "--mem-gb"),
+        server.mem_gb,
+        "-m/--mem-gb",
+        minimum=1,
+    )
+    task_gpus = _parse_int_option(
+        _option_value(global_arguments, "-g", "--num-gpus"),
+        server.num_gpus,
+        "-g/--num-gpus",
+        minimum=0,
+    )
+    if task_cores > server.num_cores:
+        raise click.UsageError(
+            "A subtask cannot request more cores than one node."
+        )
+    if task_memory_gb > server.mem_gb:
+        raise click.UsageError(
+            "A subtask cannot request more memory than one node."
+        )
+    if task_gpus > server.num_gpus:
+        raise click.UsageError(
+            "A subtask cannot request more GPUs than one node."
+        )
     label = program_params.get("label")
     append_label = program_params.get("append_label")
     if label is not None and append_label is not None:
@@ -244,22 +300,13 @@ def maybe_submit_deferred_npz(arguments):
                 "base_label": label,
                 "job_label": vars(job_label),
                 "queue_capacity": 100,
-                "num_nodes": int(nodes),
+                "num_nodes": num_nodes,
                 "cores_per_node": server.num_cores,
                 "memory_per_node_gb": server.mem_gb,
                 "gpus_per_node": server.num_gpus,
-                "task_cores": int(
-                    _option_value(global_arguments, "-n", "--num-cores")
-                    or server.num_cores
-                ),
-                "task_memory_gb": int(
-                    _option_value(global_arguments, "-m", "--mem-gb")
-                    or server.mem_gb
-                ),
-                "task_gpus": int(
-                    _option_value(global_arguments, "-g", "--num-gpus")
-                    or server.num_gpus
-                ),
+                "task_cores": task_cores,
+                "task_memory_gb": task_memory_gb,
+                "task_gpus": task_gpus,
                 "task_arguments": task_arguments,
             },
             indent=2,
@@ -277,7 +324,7 @@ def maybe_submit_deferred_npz(arguments):
         server.submit_streaming_npz_batch(
             script_path=script,
             label=label,
-            num_nodes=int(nodes),
+            num_nodes=num_nodes,
             program=program,
             command=command,
             queue=queue,

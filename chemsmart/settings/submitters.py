@@ -599,8 +599,7 @@ class Submitter(RegistryMixin):
         f.write('  echo "===== BEGIN array task ${TASK_ID} ====="\n')
         f.write('  cat "$TMP_OUT"\n')
         f.write(
-            '  echo "===== END array task ${TASK_ID} '
-            '(exit=${status}) ====="\n'
+            '  echo "===== END array task ${TASK_ID} (exit=${status}) ====="\n'
         )
         f.write(f') 9>>"{lock}"\n\n')
         f.write("(\n")
@@ -1267,8 +1266,10 @@ class SLURMSubmitter(Submitter):
         tasks = []
         for index, job in enumerate(jobs, start=1):
             task_args = cli_args
-            if isinstance(cli_args, (list, tuple)) and len(cli_args) == len(
-                jobs
+            if (
+                isinstance(cli_args, (list, tuple))
+                and len(cli_args) == len(jobs)
+                and all(isinstance(item, (list, tuple)) for item in cli_args)
             ):
                 task_args = cli_args[index - 1]
             runscript = f"{self.batch_prefix}_run_{index:05d}.py"
@@ -1490,7 +1491,7 @@ class FUGAKUSubmitter(Submitter):
             f: File handle for writing PJM directives.
         """
         if user_settings is not None:
-            f.write(f'#PJM -L rscgrp={user_settings.data["RSCGRP"]}\n')
+            f.write(f"#PJM -L rscgrp={user_settings.data['RSCGRP']}\n")
         f.write("#PJM -L node=1\n")  # using one node here
         f.write(f"#PJM -L elapse={self.server.num_hours}\n")
         f.write(f"#PJM --mpi proc={self.server.num_cores}\n")

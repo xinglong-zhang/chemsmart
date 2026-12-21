@@ -6,7 +6,7 @@ import tempfile
 
 import click
 
-from chemsmart.jobs.batch import prepare_batch_jobs
+from chemsmart.jobs.batch import get_job_batch_entry, prepare_batch_jobs
 from chemsmart.utils.labels import JobLabel
 from chemsmart.utils.utils import (
     convert_list_to_gaussian_frozen_list,
@@ -137,11 +137,21 @@ def prepare_structure_inputs(jobs, source, commands, prepare_single=False):
     The files must remain accessible until the submitted jobs have finished.
     Paths are None when the input is not suitable for preparation.
     """
+
+    def _is_geometry_only_entry(job):
+        entry = get_job_batch_entry(job)
+        if not entry:
+            return True
+        if set(entry) - {"molecule_index", "filepath", "label"}:
+            return False
+        entry_path = entry.get("filepath")
+        return entry_path is None or str(entry_path) == str(source)
+
     eligible = (
         (len(jobs) > 1 or prepare_single)
         and source
         and any(c.get("name") in {"xtb", "gaussian", "orca"} for c in commands)
-        and all(not getattr(job, "_batch_entry", None) for job in jobs)
+        and all(_is_geometry_only_entry(job) for job in jobs)
     )
     if eligible and not str(source).lower().endswith((".npz", ".xyz")):
         raise click.UsageError(

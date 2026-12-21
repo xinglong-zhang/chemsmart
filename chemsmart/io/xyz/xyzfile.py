@@ -101,11 +101,18 @@ class XYZFile(FileMixin):
             wanted = None
 
         matched = False
+        total_frames = 0
+        resolved_slice = (
+            range(*selected.indices(count))
+            if wanted is None and count is not None
+            else None
+        )
         for offset, comment, block in self._iter_frame_blocks():
+            total_frames = offset + 1
             if wanted is not None:
                 include = offset in wanted
-            elif selected.step is not None and selected.step < 0:
-                include = offset in range(*selected.indices(count))
+            elif resolved_slice is not None:
+                include = offset in resolved_slice
             else:
                 start = selected.start or 0
                 stop = selected.stop
@@ -128,6 +135,13 @@ class XYZFile(FileMixin):
                 yield offset + 1, molecule, None
             except (ValueError, TypeError, IndexError) as error:
                 yield offset + 1, None, error
+        if wanted is not None and any(
+            pos < 0 or pos >= total_frames for pos in wanted
+        ):
+            raise IndexError(
+                f"Index {index} is out of range for {self.filename} "
+                f"with {total_frames} structures."
+            )
         if not matched:
             raise IndexError(
                 f"Index {index} selects no structures in {self.filename}."
@@ -138,6 +152,8 @@ class XYZFile(FileMixin):
         with open(self.filename) as stream:
             offset = 0
             while header := stream.readline():
+                if not header.strip():
+                    continue
                 atoms = int(header.strip())
                 if atoms <= 0:
                     raise ValueError(
