@@ -306,6 +306,16 @@ class Server(RegistryMixin):
         """
         return self.kwargs.get("NUM_GPUS", 0)
 
+    @property
+    def node_launcher(self):
+        """Command that starts a node batch task on a host, or ``None``.
+
+        ``NODE_LAUNCHER`` in the server yaml, e.g. ``"ssh {host}"``;
+        replaces the scheduler's default launchers for PBS and LSF node
+        batches (SLURM always uses ``srun --exact``).
+        """
+        return self.kwargs.get("NODE_LAUNCHER")
+
     @cached_property
     def num_threads(self):
         """

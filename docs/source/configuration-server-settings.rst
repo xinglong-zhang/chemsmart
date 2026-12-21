@@ -336,6 +336,23 @@ set environment variables, or activate conda environments. Use the pipe (``|``) 
        source ~/miniconda3/etc/profile.d/conda.sh
        conda activate chemsmart
 
+NODE_LAUNCHER
+-------------
+
+**Type:** String (optional)
+
+**Description:** Command that starts one job on a named host inside a ``chemsmart sub -N`` node batch on PBS/Torque or
+LSF; ``{host}`` is replaced by the host name. Without it, chemsmart uses the first available of ``pbs_tmrsh``, ``pbsdsh
+-h`` and ``ssh`` (PBS) or ``blaunch`` and ``ssh`` (LSF). SLURM always uses ``srun --exact`` and ignores this setting.
+The setting changes only how a job is started; the hosts still come from the allocation (``PBS_NODEFILE`` or
+``LSB_DJOB_HOSTFILE``). See :ref:`cli-node-batch-submission` for the limits of node batches outside SLURM.
+
+**Examples:**
+
+.. code:: yaml
+
+   NODE_LAUNCHER: ssh -o BatchMode=yes {host}
+
 Program-Specific Sections
 =========================
 

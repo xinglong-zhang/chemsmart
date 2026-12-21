@@ -16,6 +16,8 @@ of engine-specific jobs, plus submit-time helpers for scheduler arrays:
 import json
 import logging
 import os
+import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -832,7 +834,8 @@ def resolve_array_cli_args(
 
 
 # Node-limited batches: one allocation of N nodes runs every task, packing as
-# many tasks onto each node as its cores, memory and GPUs allow.
+# many tasks onto each node as its cores, memory and GPUs allow. SLURM places
+# tasks with ``srun --exact``; PBS and LSF start them on named hosts.
 NODE_BATCH_TASK_ID_ENV_VAR = "CHEMSMART_TASK_ID"
 
 
@@ -885,52 +888,135 @@ def node_batch_step_command(task: Mapping[str, int]) -> list[str]:
     return command
 
 
+def node_batch_hosts(host_file: str) -> list[str]:
+    """Return the distinct hosts listed in a scheduler host file, in order.
+
+    PBS (``PBS_NODEFILE``) and LSF (``LSB_DJOB_HOSTFILE``) list a host once
+    per core or slot; each host is returned once.
+    """
+    hosts = []
+    for line in Path(host_file).read_text().splitlines():
+        host = line.split()[0] if line.strip() else ""
+        if host and host not in hosts:
+            hosts.append(host)
+    if not hosts:
+        raise ValueError(f"No hosts listed in {host_file}.")
+    return hosts
+
+
+def select_node_launcher(launchers: Sequence[Sequence[str]]) -> list[str]:
+    """Return the first launcher whose program is available on ``PATH``.
+
+    Each launcher is a command prefix with a ``{host}`` placeholder, e.g.
+    ``["pbsdsh", "-h", "{host}", "--"]``.
+    """
+    for launcher in launchers:
+        if shutil.which(launcher[0]):
+            return list(launcher)
+    names = ", ".join(launcher[0] for launcher in launchers)
+    raise RuntimeError(
+        f"None of the node launchers ({names}) is available; set "
+        "NODE_LAUNCHER in the server yaml, e.g. 'ssh {host}'."
+    )
+
+
+def _node_batch_prefixes(manifest: Mapping[str, Any]) -> list[list[str]]:
+    """Return one launch prefix per node of the allocation.
+
+    SLURM places each task itself (``srun --exact``); other schedulers
+    start it on a named host from the allocation's host file.
+    """
+    placement = manifest["placement"]
+    if placement["kind"] == "slurm":
+        prefix = node_batch_step_command(manifest["task"])
+        return [prefix] * manifest["num_nodes"]
+    variable = placement["host_file_env"]
+    host_file = os.environ.get(variable)
+    if not host_file:
+        raise RuntimeError(
+            f"{variable} is not set; run the node batch inside its "
+            "scheduler allocation."
+        )
+    launcher = select_node_launcher(placement["launchers"])
+    return [
+        [part.replace("{host}", host) for part in launcher]
+        for host in node_batch_hosts(host_file)
+    ]
+
+
 def run_node_batch(manifest_path: str) -> int:
     """Run every task of a node batch, keeping all task slots busy.
 
-    Runs inside the Slurm allocation. At most ``num_nodes`` x tasks-per-node
-    tasks run at once; whenever one finishes the next starts. Each task's
-    output is written to the batch log as one headed block, as array tasks
-    do. Returns 1 if any task failed, else 0.
+    Runs inside the scheduler allocation. Each node offers tasks-per-node
+    slots; a task takes a free slot and the next task starts on it as
+    soon as it finishes. Every task runs the batch's task script, which
+    sets up the job environment and writes the task's output and exit
+    status next to the manifest; those are then written to the batch log
+    as one headed block per task, as array tasks do. Returns 1 if any
+    task failed, else 0.
     """
-    manifest = json.loads(Path(manifest_path).read_text())
-    task = manifest["task"]
+    manifest_path = Path(manifest_path).resolve()
+    manifest = json.loads(manifest_path.read_text())
     labels = manifest["labels"]
-    slots = manifest["num_nodes"] * node_batch_tasks_per_node(
-        manifest["node"], task
-    )
-    command = [
-        *node_batch_step_command(task),
-        sys.executable,
-        manifest["run_script"],
-    ]
+    per_node = node_batch_tasks_per_node(manifest["node"], manifest["task"])
+    task_script = str(manifest_path.parent / manifest["task_script"])
+    output_dir = manifest_path.with_suffix(".tasks")
+    output_dir.mkdir(exist_ok=True)
+
+    # Spread slots round-robin so early tasks use every node.
+    slots: queue.SimpleQueue = queue.SimpleQueue()
+    prefixes = _node_batch_prefixes(manifest)
+    for _ in range(per_node):
+        for prefix in prefixes:
+            slots.put(prefix)
+    num_slots = per_node * len(prefixes)
     lock = threading.Lock()
 
     def run_task(task_id):
-        env = {**os.environ, NODE_BATCH_TASK_ID_ENV_VAR: str(task_id)}
-        result = subprocess.run(
-            command, env=env, capture_output=True, text=True, check=False
+        output = output_dir / f"task{task_id}"
+        prefix = slots.get()
+        try:
+            result = subprocess.run(
+                [*prefix, "bash", task_script, str(task_id), str(output)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        finally:
+            slots.put(prefix)
+        status = Path(f"{output}.status")
+        # A missing status means the task script never reached the job.
+        code = (
+            int(status.read_text())
+            if status.exists()
+            else (result.returncode or 1)
         )
         name = f"task {task_id} ({labels[task_id - 1]})"
         with lock:
-            for stream, text in (
-                (sys.stdout, result.stdout),
-                (sys.stderr, result.stderr),
+            for stream, suffix, launcher_text in (
+                (sys.stdout, ".out", result.stdout),
+                (sys.stderr, ".err", result.stderr),
             ):
+                path = Path(f"{output}{suffix}")
+                text = path.read_text() if path.exists() else ""
+                text += launcher_text
                 stream.write(f"===== BEGIN {name} =====\n{text}")
                 if text and not text.endswith("\n"):
                     stream.write("\n")
-                stream.write(
-                    f"===== END {name} (exit={result.returncode}) =====\n"
-                )
+                stream.write(f"===== END {name} (exit={code}) =====\n")
                 stream.flush()
-        return result.returncode
+                path.unlink(missing_ok=True)
+        status.unlink(missing_ok=True)
+        return code
 
-    logger.info("Running %s task(s), at most %s at once", len(labels), slots)
+    logger.info(
+        "Running %s task(s), at most %s at once", len(labels), num_slots
+    )
     with ThreadPoolExecutor(
-        max_workers=max(1, min(slots, len(labels)))
+        max_workers=max(1, min(num_slots, len(labels)))
     ) as pool:
         codes = list(pool.map(run_task, range(1, len(labels) + 1)))
+    shutil.rmtree(output_dir, ignore_errors=True)
     failed = [label for label, code in zip(labels, codes, strict=True) if code]
     print(
         f"Node batch finished: {len(labels) - len(failed)} succeeded, "
