@@ -661,6 +661,7 @@ class TestDatabaseSchemaAndInsertion:
             "molecules",
             "structures",
             "record_structures",
+            "dataset_properties",
         }
         assert required_tables <= tables
         assert "idx_record_id" in indexes
@@ -4085,3 +4086,263 @@ class TestFormatRelatedRecordsTable:
         )
         text = "\n".join(lines)
         assert "rid1" in text
+
+
+class TestNPZDatabaseCoverage:
+    def test_insert_records_savepoint_rolls_back_only_failing_record(
+        self, tmp_path, monkeypatch
+    ):
+        from chemsmart.database.assemble import NPZAssembler
+
+        npz_path = tmp_path / "three.npz"
+        np.savez(
+            npz_path,
+            coords=np.array(
+                [
+                    [[0.0, 0.0, 0.0]],
+                    [[1.0, 0.0, 0.0]],
+                    [[2.0, 0.0, 0.0]],
+                ]
+            ),
+            charges=np.array([[1], [2], [3]]),
+        )
+        db = Database(str(tmp_path / "batch_rb.db"))
+        db.create()
+        records = list(NPZAssembler(str(npz_path)).assemble())
+        assert len(records) == 3
+
+        orig_related = db._insert_related_rows
+
+        def fail_second(conn, record):
+            if record["record_id"] == records[1].record_id:
+                raise RuntimeError("boom on second")
+            return orig_related(conn, record)
+
+        monkeypatch.setattr(db, "_insert_related_rows", fail_second)
+        inserted = db.insert_records(records)
+        assert inserted == 2
+        assert db.count_records() == 2
+        assert db.get_record(record_id=records[0].record_id) is not None
+        assert db.get_record(record_id=records[1].record_id) is None
+        assert db.get_record(record_id=records[2].record_id) is not None
+
+    def test_reimport_preserves_record_index_among_multiple_records(
+        self, tmp_path
+    ):
+        from chemsmart.database.assemble import NPZAssembler
+
+        npz_path = tmp_path / "multi.npz"
+        np.savez(
+            npz_path,
+            coords=np.array(
+                [
+                    [[0.0, 0.0, 0.0]],
+                    [[1.0, 0.0, 0.0]],
+                    [[2.0, 0.0, 0.0]],
+                ]
+            ),
+            charges=np.array([[1], [2], [3]]),
+            homo=np.array([-0.2, -0.3, -0.4]),
+        )
+        db = Database(str(tmp_path / "preserve_idx.db"))
+        db.create()
+        initial = list(NPZAssembler(str(npz_path)).assemble())
+        assert db.insert_records(initial) == 3
+        first_id = initial[0].record_id
+        second_id = initial[1].record_id
+        third_id = initial[2].record_id
+
+        # Reimport first record with declared dataset
+        declared = list(
+            NPZAssembler(str(npz_path), dataset="revqm9", index="1").assemble()
+        )
+        assert db.insert_record(declared[0]) is True
+        assert db.count_records() == 3
+        r1 = db.get_record(record_id=first_id)
+        r2 = db.get_record(record_id=second_id)
+        r3 = db.get_record(record_id=third_id)
+        assert r1["record_index"] == 1
+        assert r2["record_index"] == 2
+        assert r3["record_index"] == 3
+        assert (
+            r1["molecules"][0]["dataset_properties"]["homo"]["unit"]
+            == "Hartree"
+        )
+
+    def test_undeclared_over_declared_npz_skips_and_preserves_units(
+        self, tmp_path, caplog
+    ):
+        import logging
+
+        from chemsmart.database.assemble import NPZAssembler
+
+        npz_path = tmp_path / "guard.npz"
+        np.savez(
+            npz_path,
+            coords=np.array([[[0.0, 0.0, 0.0]], [[1.0, 0.0, 0.0]]]),
+            charges=np.array([[1], [2]]),
+            homo=np.array([-0.25, -0.35]),
+        )
+        db = Database(str(tmp_path / "guard.db"))
+        db.create()
+        declared_first = list(
+            NPZAssembler(str(npz_path), dataset="revqm9", index="1").assemble()
+        )[0]
+        assert db.insert_record(declared_first) is True
+
+        undeclared_all = list(NPZAssembler(str(npz_path)).assemble())
+        with caplog.at_level(logging.WARNING):
+            assert db.insert_record(undeclared_all[0]) is False
+        assert "existing record has a declared dataset" in caplog.text
+
+        # Mixed batch: record 1 skipped, record 2 inserted -> returns 1
+        assert db.insert_records(undeclared_all) == 1
+        rec1 = db.get_record(record_id=declared_first.record_id)
+        assert (
+            rec1["molecules"][0]["dataset_properties"]["homo"]["unit"]
+            == "Hartree"
+        )
+
+    def test_rotational_constants_preserved_without_zero_point_energy(
+        self, tmp_path
+    ):
+        from chemsmart.database.assemble import NPZAssembler
+
+        npz_path = tmp_path / "rot_only.npz"
+        np.savez(
+            npz_path,
+            R=np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]]),
+            Z=np.array([1, 1]),
+            N=np.array([2]),
+            A=np.array([1.5]),
+            B=np.array([2.5]),
+            C=np.array([3.5]),
+        )
+        db = Database(str(tmp_path / "rot.db"))
+        db.create()
+        records = list(NPZAssembler(str(npz_path), dataset="qm9").assemble())
+        assert db.insert_records(records) == 1
+        stored = db.get_record(record_index=1)
+        assert stored["results"].get("zero_point_energy") is None
+        assert stored["results"][
+            "rotational_constants_in_Hz"
+        ] == pytest.approx([1.5e9, 2.5e9, 3.5e9])
+
+    def test_method_basis_without_dataset_and_partial_override(self, tmp_path):
+        from click.testing import CliRunner
+
+        from chemsmart.cli.database.assemble import assemble
+
+        npz_path = tmp_path / "meta.npz"
+        np.savez(
+            npz_path,
+            coords=np.array([[[0.0, 0.0, 0.0]]]),
+            charges=np.array([[2]]),
+        )
+        db1 = tmp_path / "custom.db"
+        res1 = CliRunner().invoke(
+            assemble,
+            [
+                "-f",
+                str(npz_path),
+                "-o",
+                str(db1),
+                "--method",
+                "PBE0",
+                "--basis",
+                "def2-SVP",
+            ],
+        )
+        assert res1.exit_code == 0, (res1.output, res1.exception)
+        rec1 = Database(str(db1)).get_record(record_index=1)
+        assert rec1["meta"]["method"] == "PBE0"
+        assert rec1["meta"]["basis"] == "def2-SVP"
+        assert rec1["provenance"]["program"] is None
+
+        db2 = tmp_path / "partial.db"
+        res2 = CliRunner().invoke(
+            assemble,
+            [
+                "-f",
+                str(npz_path),
+                "-o",
+                str(db2),
+                "--dataset",
+                "revqm9",
+                "--method",
+                "PBE0",
+            ],
+        )
+        assert res2.exit_code == 0, (res2.output, res2.exception)
+        rec2 = Database(str(db2)).get_record(record_index=1)
+        assert rec2["meta"]["method"] == "PBE0"
+        assert rec2["meta"]["basis"] == "cc-pVTZ"
+
+    def test_cli_assemble_npz_failure_modes(self, tmp_path, io_test_directory):
+        from pathlib import Path
+
+        from click.testing import CliRunner
+
+        from chemsmart.cli.database.assemble import assemble
+
+        revqm9 = str(Path(io_test_directory) / "revQM9_subset.npz")
+        res_mismatch = CliRunner().invoke(
+            assemble,
+            [
+                "-f",
+                revqm9,
+                "-o",
+                str(tmp_path / "bad_ds.db"),
+                "--dataset",
+                "qm9",
+            ],
+        )
+        assert res_mismatch.exit_code != 0
+
+        res_oob = CliRunner().invoke(
+            assemble,
+            [
+                "-f",
+                revqm9,
+                "-o",
+                str(tmp_path / "bad_idx.db"),
+                "-i",
+                "999",
+            ],
+        )
+        assert res_oob.exit_code != 0
+
+    def test_exporter_inspector_and_none_dataset_properties_on_npz_db(
+        self, tmp_path, io_test_directory
+    ):
+        from pathlib import Path
+
+        from chemsmart.database.assemble import NPZAssembler
+        from chemsmart.database.export import DatabaseExporter
+        from chemsmart.io.database import DatabaseFile
+
+        qm9_path = str(Path(io_test_directory) / "qm9_eV_subset.npz")
+        db_path = str(tmp_path / "qm9_inspect.db")
+        db = Database(db_path)
+        db.create()
+        db.insert_records(list(NPZAssembler(qm9_path, index="1").assemble()))
+
+        # Inspector handles undeclared QM9 record (program=None, total_energy=None)
+        inspector = DatabaseInspector(db_path, index=1)
+        assert "1" in inspector.format_overview()
+        assert inspector.format_record_detail()
+
+        # Exporter exports NPZ database to CSV without failing
+        csv_out = tmp_path / "export.csv"
+        DatabaseExporter(db_path, str(csv_out)).export()
+        assert csv_out.is_file() and csv_out.read_text().strip()
+
+        # DatabaseFile handles explicit dataset_properties=None safely
+        mol = DatabaseFile(db_path).build_molecule_from_database(
+            {
+                "chemical_symbols": ["H"],
+                "positions": [[0.0, 0.0, 0.0]],
+                "dataset_properties": None,
+            }
+        )
+        assert mol.chemical_symbols == ["H"]

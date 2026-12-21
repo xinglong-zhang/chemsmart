@@ -5,7 +5,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence, Union
 
 from chemsmart.io.yaml import YAMLFile
 from chemsmart.settings.submitters import Submitter
@@ -58,6 +58,44 @@ class SchedulerArrayPolicy:
         if self.max_concurrent is not None and self.max_concurrent > 0:
             return min(num_jobs, int(self.max_concurrent))
         return num_jobs
+
+
+@dataclass(frozen=True)
+class NodeBatchPolicy:
+    """Run a ``BatchJob`` as tasks packed onto ``num_nodes`` whole nodes.
+
+    Used for ``chemsmart sub -N``. One allocation of ``num_nodes`` nodes
+    runs every task; each task uses ``task_cores``/``task_mem_gb``/
+    ``task_gpus`` (``-n``/``-m``/``-g``), so a node runs as many tasks at
+    once as its cores, memory and GPUs allow, and the next task starts
+    whenever one finishes. Independent of the array throttle ``-M``.
+    """
+
+    num_nodes: int
+    task_cores: int
+    task_mem_gb: int
+    task_gpus: int = 0
+
+    @classmethod
+    def from_jobrunner(
+        cls, jobrunner: Any, num_nodes: int
+    ) -> "NodeBatchPolicy":
+        """Build a policy from a ``JobRunner`` (per-task resources)."""
+        return cls(
+            num_nodes=num_nodes,
+            task_cores=jobrunner.num_cores,
+            task_mem_gb=jobrunner.mem_gb,
+            task_gpus=jobrunner.num_gpus or 0,
+        )
+
+    @property
+    def task(self) -> dict:
+        """Per-task resources as ``cores``/``mem_gb``/``gpus``."""
+        return {
+            "cores": self.task_cores,
+            "mem_gb": self.task_mem_gb,
+            "gpus": self.task_gpus,
+        }
 
 
 class Server(RegistryMixin):
@@ -774,11 +812,53 @@ class Server(RegistryMixin):
         if not test:
             self._submit_array_job(first_job, submitter)
 
+    def submit_node_batch(
+        self,
+        jobs,
+        policy,
+        test=False,
+        cli_args=None,
+        batch_label=None,
+        **kwargs,
+    ):
+        """Submit *jobs* as tasks packed onto ``policy.num_nodes`` nodes.
+
+        Writes the shared task run script, a manifest and one allocation
+        script, then optionally queues it.
+
+        Args:
+            jobs: Child ``Job`` instances in task order.
+            policy: ``NodeBatchPolicy`` with node count and task resources.
+            test: If True, write scripts only (do not submit).
+            cli_args: Shared or per-job CLI arguments for the run script.
+            batch_label: Label for script naming (``BatchJob.label``).
+            **kwargs: Extra submitter construction parameters.
+        """
+        if not jobs:
+            logger.warning("No jobs to submit as node batch")
+            return
+
+        from chemsmart.jobs.batch import BatchJob
+
+        self.check_running_jobs(
+            BatchJob(jobs=jobs, label=batch_label or jobs[0].label)
+        )
+        submitter = self.get_submitter(jobs[0], **kwargs)
+        submitter.write_node_batch_job(
+            jobs=jobs,
+            num_nodes=policy.num_nodes,
+            task=policy.task,
+            cli_args=cli_args,
+            batch_label=batch_label,
+        )
+        if not test:
+            self._queue_script(submitter.node_batch_submit_script)
+
     def submit_batch(
         self,
         batch_job,
         *,
-        policy: Optional[SchedulerArrayPolicy] = None,
+        policy: Optional[Union[SchedulerArrayPolicy, NodeBatchPolicy]] = None,
         test: bool = False,
         cli_args: Optional[Sequence[str]] = None,
         rewrite_cli: Optional[
@@ -789,16 +869,18 @@ class Server(RegistryMixin):
         ] = None,
         **kwargs,
     ):
-        """Submit a top-level ``BatchJob`` as a scheduler array.
+        """Submit a top-level ``BatchJob`` as a scheduler array or node batch.
 
         Resolves per-task CLI args from *rewrite_cli* or
-        ``batch_job.rewrite_cli`` when children carry ``batch_entry``, applies
-        *policy* array concurrency throttle, then delegates to
-        ``submit_array_job``.
+        ``batch_job.rewrite_cli`` when children carry ``batch_entry``. A
+        ``NodeBatchPolicy`` sends the tasks to ``submit_node_batch``;
+        otherwise the *policy* array concurrency throttle applies and
+        ``submit_array_job`` submits them.
 
         Args:
             batch_job: Top-level ``BatchJob`` whose children become array tasks.
-            policy: Array concurrency policy; defaults to an empty policy
+            policy: ``NodeBatchPolicy`` for ``sub -N``, or an array
+                concurrency policy; defaults to an empty array policy
                 (throttle equals number of children).
             test: If True, write scripts only (do not queue).
             cli_args: Shared reconstructed ``chemsmart run`` CLI tokens.
@@ -844,6 +926,23 @@ class Server(RegistryMixin):
             rewrite_cli=active_rewrite,
         )
 
+        if isinstance(policy, NodeBatchPolicy):
+            logger.info(
+                "Submitting BatchJob %r as node batch with %s task(s) on %s "
+                "node(s)",
+                batch_job.label,
+                len(batch_job.jobs),
+                policy.num_nodes,
+            )
+            return self.submit_node_batch(
+                jobs=batch_job.jobs,
+                policy=policy,
+                test=test,
+                cli_args=array_cli_args,
+                batch_label=batch_job.label,
+                **kwargs,
+            )
+
         throttle = policy.array_throttle(len(batch_job.jobs))
         logger.info(
             "Submitting BatchJob %r as array with %s task(s), "
@@ -863,14 +962,18 @@ class Server(RegistryMixin):
 
     def _submit_array_job(self, job, submitter):
         """Queue the array submit script for *job*'s folder."""
+        return self._queue_script(submitter.array_submit_script)
+
+    def _queue_script(self, script):
+        """Queue *script* with the server's submit command."""
         command = self.submit_command
         if command is None:
             raise ValueError(
                 f"Cannot submit job on {self} "
                 f"since no submit command is defined."
             )
-        command += f" {submitter.array_submit_script}"
-        logger.info(f"Submitting array job with command: {command}")
+        command += f" {script}"
+        logger.info(f"Submitting with command: {command}")
         if "<" in command or ">" in command or "|" in command:
             p = subprocess.Popen(command, shell=True)
         else:

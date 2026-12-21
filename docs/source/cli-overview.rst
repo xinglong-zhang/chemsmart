@@ -262,6 +262,11 @@ These options are only available with ``chemsmart sub``:
       -  string
       -  HPC queue name
 
+   -  -  ``-N, --num-nodes``
+      -  int
+      -  Run all jobs in one SLURM allocation of this many nodes, packing as many jobs onto each node as
+         ``-n``/``-m``/``-g`` allow (see :ref:`cli-node-batch-submission`)
+
    -  -  ``-v, --verbose/--no-verbose``
       -  bool
       -  Enable verbose output and debug logging (default: disabled)
@@ -322,6 +327,36 @@ one explicitly, such as ``chemsmart sub -s SLURM --test ...``, to preview the sc
 
 Batch array submission requires **SLURM**, **PBS/Torque**, or **LSF**. See :doc:`configuration-server-settings` for
 ``SCHEDULER`` and related server options.
+
+.. _cli-node-batch-submission:
+
+*******************************
+ Node-limited batches (``-N``)
+*******************************
+
+``-N`` / ``--num-nodes`` runs all jobs of a submission in **one** SLURM allocation of that many whole nodes, instead of
+an array. ``-n``, ``-m`` and ``-g`` then describe **each job**, while the server settings describe one node. Each node
+runs as many jobs at once as its cores, memory and GPUs allow, and whenever a job finishes the next one starts on the
+freed cores.
+
+For example, on nodes with 128 cores and 256 GB:
+
+.. code:: bash
+
+   # 999 jobs (structures 1-999), 2 cores each: 128 / 2 = 64 jobs per node, so 5 x 64 = 320 run at once
+   chemsmart sub -s SLURM -N 5 -n 2 gaussian -p my_project -f input.log -i 1:1000 opt
+
+-  ``-m`` defaults to the job's share of node memory in proportion to its cores (here 256 GB x 2 / 128 = 4 GB). When
+   ``-m`` is given, the scarcer of cores and memory sets the jobs per node.
+-  Jobs always run in parallel, also with ``-N 1``; nestable jobs (QRC, DIAS, CREST, traj) are expanded into one task
+   per child as with ``--run-in-parallel``.
+-  ``-M`` throttles scheduler arrays only and is ignored with ``-N``.
+-  Tasks are built like array tasks: each replays the command for its own structure (``-f input.log -i <N>``), so any
+   input format that ``-i`` can select from works, and labels follow the usual ``<file>_idx<N>_<job>`` convention.
+
+Inside the allocation every job runs as an ``srun --exact`` step that requests only its own cores and memory (Slurm
+21.08 or later). Each job's output is written to ``<label>_nodes.slurmout`` / ``.slurmerr`` as one headed block, and the
+allocation fails if any job fails, listing the failed jobs at the end.
 
 ********************
  Available Commands
