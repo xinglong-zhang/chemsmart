@@ -178,13 +178,15 @@ def maybe_submit_deferred_npz(arguments):
         raise click.UsageError(
             "--label and --append-label cannot be used together."
         )
-    if append_label is not None:
-        label = f"{Path(filename).stem}_{append_label}"
-    elif label is None:
-        label = f"{Path(filename).stem}_{invoked_subcommand}"
-    from chemsmart.utils.io import clean_label
+    from chemsmart.utils.labels import JobLabel
 
-    label = clean_label(label)[:100]
+    job_label = JobLabel.from_cli(
+        label=label,
+        append_label=append_label,
+        source=JobLabel.source_name(Path(filename)),
+        subcommand=invoked_subcommand,
+    )
+    label = str(job_label)[:100]
     test = _has_option(global_arguments, "--test")
     script = Path(f"{label}_deferred_npz.sh")
 
@@ -240,6 +242,7 @@ def maybe_submit_deferred_npz(arguments):
                     or ":"
                 ),
                 "base_label": label,
+                "job_label": vars(job_label),
                 "queue_capacity": 100,
                 "num_nodes": int(nodes),
                 "cores_per_node": server.num_cores,

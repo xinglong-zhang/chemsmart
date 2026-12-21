@@ -44,11 +44,15 @@ else:
     default=None,
     hidden=True,
 )
+@click.option("--batch-source", hidden=True)
+@click.option("--batch-index", type=int, hidden=True)
 @click_jobrunner_options(entry_point="run")
 @logger_options
 def run(
     ctx,
     batch_label,
+    batch_source,
+    batch_index,
     server,
     num_cores,
     num_gpus,
@@ -93,6 +97,8 @@ def run(
     ctx.ensure_object(dict)  # Ensure ctx.obj is initialized as a dict
     ctx.obj["jobrunner"] = jobrunner
     ctx.obj["batch_label"] = batch_label
+    ctx.obj["batch_source"] = batch_source
+    ctx.obj["batch_index"] = batch_index
 
 
 def _prepare_runner(single_job, jobrunner):
@@ -137,6 +143,9 @@ def process_pipeline(ctx, *args, **kwargs):
     job = args[0]
     logger.debug(f"Job to be run: {job}")
     batch_label = ctx.obj.get("batch_label")
+    is_batch_task = (
+        batch_label is not None or ctx.obj.get("batch_index") is not None
+    )
     if batch_label is not None:
         if isinstance(job, list):
             if len(job) != 1:
@@ -174,7 +183,7 @@ def process_pipeline(ctx, *args, **kwargs):
             logger.info(f"Running job: {label}")
             try:
                 _run_single_job(single_job, jobrunner)
-                if batch_label is not None and not single_job.is_complete():
+                if is_batch_task and not single_job.is_complete():
                     raise RuntimeError(
                         f"Batch task {single_job.label} did not complete."
                     )
@@ -212,7 +221,7 @@ def process_pipeline(ctx, *args, **kwargs):
             _run_single_job(job, jobrunner)
         except JobFailedError as e:
             raise click.ClickException(str(e)) from e
-        if batch_label is not None and not job.is_complete():
+        if is_batch_task and not job.is_complete():
             raise RuntimeError(f"Batch task {job.label} did not complete.")
     else:
         raise ValueError(f"Invalid job type: {type(job)}.")

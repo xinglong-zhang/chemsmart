@@ -554,13 +554,15 @@ def prepare_batch_jobs(
     *,
     job_token: str,
     filepath: Optional[str] = None,
-    labels: Optional[Sequence[str]] = None,
 ) -> Optional[RewriteCliFn]:
     """Attach per-task entries that narrow shared multi-molecule CLI args.
 
     Used by homogeneous fan-out (opt/sp/ts/…). Each entry keeps the shared
     ``filepath``, a single ``molecule_index`` for ``-i`` narrowing, and the
-    ``--label`` value to replay in the per-task array run script.
+    job's label to replay as ``--label`` in the per-task array run script.
+    Commands that derive a label from settings (e.g. single-point solvent
+    suffixes) must leave an already-derived label unchanged, so the
+    replayed task reproduces the job's label.
 
     Args:
         jobs: Child jobs of the batch, one per molecule index.
@@ -568,11 +570,6 @@ def prepare_batch_jobs(
         job_token: Engine job-group token of the invoked command (e.g.
             ``opt``/``sp``), used to place the rewritten options.
         filepath: Shared input file replayed as ``-f``/``--filename``.
-        labels: ``--label`` value to replay per task. Required when the
-            command derives the child label from settings (e.g. single-point
-            solvent suffixes); it must be the label *before* that derivation
-            so replaying the task CLI reproduces the child label exactly.
-            Defaults to ``job.label``.
 
     Returns:
         The bound per-task CLI rewriter when entries were attached, else
@@ -585,19 +582,13 @@ def prepare_batch_jobs(
             f"Cannot prepare batch jobs: {len(jobs)} job(s) vs "
             f"{len(molecule_indices)} molecule index(es)."
         )
-    if labels is not None and len(jobs) != len(labels):
-        raise ValueError(
-            f"Cannot prepare batch jobs: {len(jobs)} job(s) vs "
-            f"{len(labels)} label(s)."
-        )
-    replay_labels = [job.label for job in jobs] if labels is None else labels
     paired_jobs: list[Any] = []
     entries: list[dict[str, Any]] = []
-    for job, index, replay_label in zip(jobs, molecule_indices, replay_labels):
+    for job, index in zip(jobs, molecule_indices):
         entry: dict[str, Any] = {"molecule_index": int(index)}
         if filepath is not None:
             entry["filepath"] = str(filepath)
-        entry["label"] = str(replay_label)
+        entry["label"] = str(job.label)
         paired_jobs.append(job)
         entries.append(entry)
     attach_batch_entries(paired_jobs, entries)
@@ -815,7 +806,17 @@ def resolve_array_cli_args(
     return [rewrite_cli(shared_cli_args, entry) for entry in entries]
 
 
-def _replace_task_structure(arguments, filename, label):
+def _streaming_label(manifest, index):
+    from chemsmart.utils.labels import JobLabel
+
+    if "job_label" not in manifest:
+        return f"{manifest['base_label']}_idx{index}"
+    return str(JobLabel(**manifest["job_label"]).indexed(index))
+
+
+def _replace_task_structure(
+    arguments, filename, label, *, source=None, index=None
+):
     """Point one replayed CLI invocation at a prepared XYZ structure."""
     arguments = list(arguments)
     for option in ("-f", "--filename"):
@@ -837,6 +838,14 @@ def _replace_task_structure(arguments, filename, label):
             if option.startswith("--") and argument.startswith(equals_prefix):
                 del arguments[position]
                 break
+    if source is not None:
+        return [
+            "--batch-source",
+            source,
+            "--batch-index",
+            str(index),
+            *arguments,
+        ]
     return ["--batch-label", label, *arguments]
 
 
@@ -961,7 +970,7 @@ def run_streaming_npz_batch(manifest_path):
     with ThreadPoolExecutor(max_workers=active_nodes) as executor:
         for index, molecule, error in iter_batch_structures(manifest):
             total += 1
-            label = f"{manifest['base_label']}_idx{index}"
+            label = _streaming_label(manifest, index)
             if index in previous_successes:
                 successful += 1
                 continue
@@ -1050,11 +1059,15 @@ def run_streaming_chunk(manifest_path, entries_json, result_path):
 
     def run_one(entry):
         index, filename = entry
-        label = f"{manifest['base_label']}_idx{index}"
+        label = _streaming_label(manifest, index)
         stdout_path = Path(f"{prefix}_{index:06d}.out")
         stderr_path = Path(f"{prefix}_{index:06d}.err")
         args = _replace_task_structure(
-            manifest["task_arguments"], filename, label
+            manifest["task_arguments"],
+            filename,
+            label,
+            source=manifest["filename"] if "job_label" in manifest else None,
+            index=index,
         )
         environment = os.environ.copy()
         environment["OMP_NUM_THREADS"] = str(manifest["task_cores"])

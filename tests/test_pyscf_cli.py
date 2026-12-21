@@ -480,8 +480,9 @@ class TestPySCFCliRealRuns:
             "1,2",
             "sp",
         )
-        assert len(glob.glob("*_idx1_*.h5")) == 1
-        assert len(glob.glob("*_idx2_*.h5")) == 1
+        # the structure index follows the base, before the job type
+        assert len(glob.glob("*_idx1_sp*.h5")) == 1
+        assert len(glob.glob("*_idx2_sp*.h5")) == 1
 
     def test_single_selected_index_runs_one_job(
         self, multiple_molecules_xyz_file, temporary_working_dir
@@ -644,8 +645,8 @@ class TestFailedJobsThroughTheCli:
             )
         assert result.exit_code == 1
         assert "2 of 2 jobs failed" in result.output
-        assert len(glob.glob("*_idx1_*.py")) == 1
-        assert len(glob.glob("*_idx2_*.py")) == 1
+        assert len(glob.glob("*_idx1_sp*.py")) == 1
+        assert len(glob.glob("*_idx2_sp*.py")) == 1
 
     def test_passing_preview_still_exits_zero(
         self, pyscf_water_xyz, temporary_working_dir

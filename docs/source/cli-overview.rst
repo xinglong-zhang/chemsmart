@@ -51,6 +51,47 @@ paths in configuration files.
    spaces and other special characters replaced by ``_``, so ``my molecule.xyz`` gives ``my_molecule_opt.com`` and
    ``my_molecule_opt.log``. Use ``-l`` / ``--label`` to choose a different name.
 
+-  **How job labels are assembled.** Every program builds its labels in the same order:
+
+   .. code:: text
+
+      <name>_idx<N>_<job type>_<qualifiers>
+
+   ``<name>`` is the input file name, the ``-l`` label, or the file name with the ``-a`` text appended (which then
+   replaces the job type). ``<qualifiers>`` are added by the job itself, e.g. the solvent of a single point
+   (``smd_water``) or ``qmmm``. ``_idx<N>`` is present only when ``-i`` selects several structures, and follows
+   ``<name>``, e.g. ``my_molecule_idx2_sp_smd_water``. Everything a job adds comes after it, so every file for one
+   structure starts with the same ``<name>_idx<N>``: structure 1 of ``acids`` writes ``acids_idx1_pka_HA_opt`` and
+   ``acids_idx1_pka_A_opt``. ``<name>`` is kept exactly as given, even when it ends in ``_idx<N>`` itself: ``-l mol_idx2
+   -i 2,3 opt`` gives ``mol_idx2_idx2_opt`` and ``mol_idx2_idx3_opt``, so it never shares a name with structure 2 of
+   ``-l mol``. The job type is added to a ``-l`` label that doesn't already contain it, before a trailing ``_qmmm``:
+   ``-l run1 sp`` gives ``run1_sp``, and ``-l run1_qmmm opt qmmm`` gives ``run1_opt_qmmm``.
+
+   Analysis commands find a calculation's outputs by these names (see :ref:`pka-file-naming-caution`), so outputs that
+   were renamed, or written by an older CHEMSMART version, may have to be passed to them explicitly.
+
+   .. admonition:: Changed in version 3.6.5
+
+      Job labels changed in these ways. Outputs from earlier versions keep their old names; CHEMSMART does not rename
+      them, and analysis commands do not look for the old names.
+
+      -  ``-l`` labels of ``gaussian``, ``orca``, ``xtb``, ``pyscf`` and ``crest`` jobs get the job type appended (``-l
+         run1 sp`` gave ``run1``, now ``run1_sp``).
+
+      -  The structure index moved to follow the name, before the job type: ``mols_sp_idx2_smd_water`` and
+         ``mols_opt_idx2`` are now ``mols_idx2_sp_smd_water`` and ``mols_idx2_opt``. A pKa output is
+         ``acid_idx2_pka_HA_opt``.
+
+      -  ``xtb`` jobs, and ``orca td`` jobs, on several structures are submitted by ``chemsmart sub`` as one scheduler
+         array job, as other ``gaussian`` and ``orca`` jobs already were. The array is named like its jobs, without the
+         index: ``<name>_<job type>_<qualifiers>_batch``.
+
+      -  ``gaussian pka`` jobs from a table end in ``_pka`` like other pKa jobs (``acid1_pka_HA_opt``), and an ORCA
+         reference single point is ``<reference>_sp``.
+
+      -  Without an input file (e.g. ``-P`` / ``--pubchem``) and without ``-l``, labels start with ``output``
+         (``crest_output`` for CREST), also when ``-a`` is given.
+
 -  **Folders with spaces** work for both ``chemsmart run`` and ``chemsmart sub``. CHEMSMART quotes the folder and the
    program paths in every command and submission script it writes.
 
@@ -322,7 +363,9 @@ For specific job types, see the detailed tutorials:
 ************************************
 
 For SLURM, use ``sub -N`` to submit a single allocation before reading and expanding XYZ/NPZ structures. Preparation
-runs inside the allocation:
+runs inside the allocation. Set ``-n`` and ``-m`` per calculation. For example, ``-N 1 -n 1 -m 2`` requests a single
+node and budgets one core and 2 GB per calculation. The concurrency option ``-M`` applies to array submissions. Deferred
+tasks use the original input name and structure index, e.g. ``conformers_idx2_opt``.
 
 .. code::
 

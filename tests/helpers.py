@@ -398,25 +398,33 @@ def make_cli_ctx_obj(jobrunner, **extra):
     return {"jobrunner": jobrunner, **extra}
 
 
-def make_cli_ctx(molecules, molecule_indices, label, jobrunner=None):
+def make_cli_ctx(
+    molecules, molecule_indices, label, jobrunner=None, info_name=None
+):
     """Factory for a lightweight stand-in for a Click context.
 
-    Returns an object exposing only ``.obj``, which is sufficient for
-    helpers such as ``chemsmart.cli.utils.build_jobs`` that read state
-    from ``ctx.obj``. A ``MagicMock`` jobrunner is used when none is given.
+    Returns an object exposing ``.obj`` and ``.info_name`` (the invoked
+    command's name), which is sufficient for helpers such as
+    ``chemsmart.cli.utils.build_jobs`` that read state from ``ctx.obj``.
+    A ``MagicMock`` jobrunner is used when none is given. *label* may be a
+    :class:`~chemsmart.utils.labels.JobLabel`, which is stored with its
+    text as the group commands do, so an index goes after its base.
     """
     from types import SimpleNamespace
 
+    from chemsmart.utils.labels import JobLabel
+
     if jobrunner is None:
         jobrunner = MagicMock(name="jobrunner")
-    return SimpleNamespace(
-        obj=make_cli_ctx_obj(
-            jobrunner,
-            molecules=molecules,
-            molecule_indices=molecule_indices,
-            label=label,
-        )
+    obj = make_cli_ctx_obj(
+        jobrunner,
+        molecules=molecules,
+        molecule_indices=molecule_indices,
+        label=str(label) if isinstance(label, JobLabel) else label,
     )
+    if isinstance(label, JobLabel):
+        obj["job_label"] = label
+    return SimpleNamespace(obj=obj, info_name=info_name)
 
 
 def invoke_config_server(args=None):
@@ -679,6 +687,40 @@ def invoke_engine_multi_index_batch(
             catch_exceptions=False,
         )
     return result, job_cls, batch_cls
+
+
+def assert_batch_rewriter_bound_to(rewrite_cli, job_token):
+    """Assert a ``BatchJob.rewrite_cli`` is the shared batch rewriter bound
+    to the engine job-group token ``job_token`` (e.g. ``opt``/``sp``)."""
+    from chemsmart.jobs.batch import rewrite_batch_cli_args
+
+    assert rewrite_cli.func is rewrite_batch_cli_args
+    assert rewrite_cli.keywords == {"job_token": job_token}
+
+
+def replay_array_task_cli(task_cli, server, job_cls):
+    """Replay one array task's CLI under ``chemsmart run`` on ``server``.
+
+    ``job_cls.run`` is replaced so nothing executes; returns the labels of
+    the jobs it was called on, which a correct task narrows to one.
+    """
+    from chemsmart.cli.run import run
+
+    run_labels = []
+
+    def _fake_run(self, **kwargs):
+        run_labels.append(self.label)
+
+    with (
+        patch("chemsmart.cli.run.Server.from_servername", return_value=server),
+        patch.object(job_cls, "run", _fake_run),
+    ):
+        result = CliRunner().invoke(
+            run, ["--no-scratch", "--fake"] + list(task_cli)
+        )
+    assert result.exit_code == 0, result.output
+    assert run_labels, f"expected {job_cls.__name__}.run to be invoked"
+    return run_labels
 
 
 def run_pyscf_and_capture_settings(cli_args, jobtype="sp", num_gpus=0):
@@ -1531,6 +1573,55 @@ def submitted_jobs(captured):
         else:
             jobs.append(entry[0])
     return jobs
+
+
+def assert_pka_analysis_finds_job_outputs(directory, outputs, program):
+    """Check that ``pka analyze`` discovers the outputs a pKa job writes.
+
+    ``outputs`` maps each discovery role to the label a real pKa job gave
+    that output: ``ha_gas``, ``a``, ``ha_solv``, ``a_solv`` and, with a
+    reference, ``href_gas``, ``ref``, ``href_solv``, ``ref_solv``. An
+    empty file is written for each, then auto-discovery starts from the
+    ``ha_gas`` (and ``href_gas``) file as ``-ha`` (``-hr``) would. The jobs
+    and the analysis name these files in different modules, so this is
+    what catches a naming change on one side only.
+    """
+    from chemsmart.utils.datasets import (
+        discover_pka_reference_companion_outputs,
+    )
+    from chemsmart.utils.io import (
+        discover_pka_target_companion_outputs,
+        get_program_output_extensions,
+    )
+
+    extension = get_program_output_extensions(program)[0]
+    paths = {
+        role: os.path.join(directory, f"{label}{extension}")
+        for role, label in outputs.items()
+    }
+    for path in paths.values():
+        open(path, "w").close()
+
+    found = discover_pka_target_companion_outputs(
+        paths["ha_gas"], program=program
+    )
+    if "href_gas" in paths:
+        found.update(
+            discover_pka_reference_companion_outputs(
+                paths["href_gas"], program=program
+            )
+        )
+    expected = {
+        role: path
+        for role, path in paths.items()
+        if role not in ("ha_gas", "href_gas")
+    }
+    missed = {
+        role: (os.path.basename(found[role]), os.path.basename(path))
+        for role, path in expected.items()
+        if found.get(role) != path
+    }
+    assert not missed, f"analysis looked for (found, written): {missed}"
 
 
 def submitted_pka_child_jobs(captured):

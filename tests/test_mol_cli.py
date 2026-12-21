@@ -172,19 +172,18 @@ class TestMolCLIGroupValidation:
                 ],
             )
 
-    def test_pubchem_only_without_label_crashes(self):
-        """Regression test: -P/--pubchem given without -l/--label
-        crashes, since the default-label derivation unconditionally
-        does os.path.basename(filenames) even though filenames stays
-        None for a pubchem-only invocation. Mirrors the same
-        pubchem-only-without-label bug already documented for the
-        gaussian/orca CLIs (BUGS_FOUND.md #25)."""
+    def test_pubchem_only_without_label_falls_back_to_output(self):
+        """-P/--pubchem without -l/--label has no file name to build the
+        label from, so it falls back to "output" (it used to crash)."""
         with patch(
             "chemsmart.io.molecules.structure.Molecule.from_pubchem",
             return_value=[MagicMock()],
         ):
-            with pytest.raises(TypeError):
-                run_mol_and_capture_kwargs(NCI_JOB, ["-P", "water", "nci"])
+            result, kwargs = run_mol_and_capture_kwargs(
+                NCI_JOB, ["-P", "water", "nci"]
+            )
+        assert result.exit_code == 0, result.output
+        assert kwargs["label"] == "output"
 
     def test_append_label_non_chemsmart_db_file(
         self, single_molecule_xyz_file

@@ -8,7 +8,7 @@ from chemsmart.cli.gaussian.gaussian import (
 )
 from chemsmart.cli.gaussian.qmmm import create_qmmm_subcommand
 from chemsmart.cli.job import click_job_options
-from chemsmart.jobs.batch import prepare_batch_jobs
+from chemsmart.cli.utils import build_jobs
 from chemsmart.utils.cli import MyGroup
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -30,9 +30,6 @@ def sp(
 ):
     """CLI subcommand for running Gaussian single point calculation."""
 
-    # get jobrunner for single point
-    jobrunner = ctx.obj["jobrunner"]
-
     # get settings from project
     project_settings = ctx.obj["project_settings"]
     sp_settings = project_settings.sp_settings()
@@ -46,12 +43,6 @@ def sp(
     # merge project settings with job settings from cli keywords from
     # cli.gaussian.py subcommands
     sp_settings = sp_settings.merge(job_settings, keywords=keywords)
-
-    # get molecules
-    molecules = ctx.obj["molecules"]
-
-    # get label for the job
-    label = ctx.obj["label"]
 
     # cli-supplied solvent model and solvent id
     sp_settings.modify_solvent(
@@ -67,20 +58,6 @@ def sp(
         f"Single point job settings from project: {sp_settings.__dict__}"
     )
 
-    from chemsmart.jobs.gaussian.batch import GaussianBatchJob
-    from chemsmart.jobs.gaussian.singlepoint import GaussianSinglePointJob
-    from chemsmart.utils.cli import create_sp_label
-
-    # Get the original molecule indices from context
-    molecule_indices = ctx.obj["molecule_indices"]
-    job_targets = (
-        list(zip(molecules, molecule_indices))
-        if molecule_indices is not None
-        else [(molecules[-1], None)]
-    )
-    batch_requested = len(job_targets) > 1
-
-    # Handle multiple molecules: create one job per molecule
     # Store parent context for potential qmmm subcommand
     ctx.obj["parent_skip_completed"] = skip_completed
     ctx.obj["parent_freeze_atoms"] = None  # sp doesn't have freeze_atoms
@@ -92,55 +69,21 @@ def sp(
     if ctx.invoked_subcommand is None:
         check_charge_and_multiplicity(sp_settings)
 
-        if batch_requested:
-            logger.info(f"Creating {len(job_targets)} single point jobs")
-            jobs = []
-            # labels before the solvent suffix; array tasks replay these and
-            # re-derive the same final label
-            replay_labels = []
-            for molecule, idx in job_targets:
-                molecule_label = f"{label}_idx{idx}"
-                replay_labels.append(molecule_label)
-                final_label = create_sp_label(molecule_label, sp_settings)
-                logger.info(
-                    f"Running single point for molecule {idx}: {molecule} with label {final_label}"
-                )
+        from chemsmart.jobs.gaussian.batch import GaussianBatchJob
+        from chemsmart.jobs.gaussian.singlepoint import GaussianSinglePointJob
+        from chemsmart.utils.cli import sp_label_qualifier
 
-                job = GaussianSinglePointJob(
-                    molecule=molecule,
-                    settings=sp_settings,
-                    label=final_label,
-                    jobrunner=jobrunner,
-                    **kwargs,
-                )
-                jobs.append(job)
-            rewrite_cli = prepare_batch_jobs(
-                jobs,
-                molecule_indices,
-                job_token=ctx.info_name,
-                filepath=ctx.obj.get("filename"),
-                labels=replay_labels,
-            )
-            return GaussianBatchJob(
-                jobs=jobs,
-                label=f"{label}_batch",
-                rewrite_cli=rewrite_cli,
-            )
-        else:
-            # Single molecule case
-            molecule = molecules[-1]
-            label = create_sp_label(label, sp_settings)
-            logger.info(
-                f"Running single point calculation on molecule: {molecule} with label: {label}"
-            )
-
-            return GaussianSinglePointJob(
-                molecule=molecule,
-                settings=sp_settings,
-                label=label,
-                jobrunner=jobrunner,
-                **kwargs,
-            )
+        return build_jobs(
+            ctx,
+            GaussianSinglePointJob,
+            sp_settings,
+            skip_completed,
+            kwargs,
+            batch_cls=GaussianBatchJob,
+            finalize_label=lambda label: label.qualified(
+                sp_label_qualifier(sp_settings)
+            ),
+        )
 
 
 # Register qmmm subcommand

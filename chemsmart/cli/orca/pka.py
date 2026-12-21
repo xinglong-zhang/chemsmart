@@ -36,11 +36,13 @@ from chemsmart.cli.pka import (
     rewrite_pka_batch_cli_args,
     validate_reference_options,
 )
+from chemsmart.cli.utils import job_label_from_context
 from chemsmart.io.file import PKaCDXFile
 from chemsmart.jobs.batch import set_job_batch_entry
 from chemsmart.jobs.orca.batch import ORCABatchJob
 from chemsmart.jobs.orca.settings import ORCApKaJobSettings
 from chemsmart.utils.cli import MyCommand, MyGroup
+from chemsmart.utils.labels import JobLabel
 
 logger = logging.getLogger(__name__)
 
@@ -214,8 +216,10 @@ def submit(ctx, skip_completed, proton_index, color_code, **kwargs):
     logger.info(f"Proton index to remove: {proton_index}")
     logger.info(f"Thermodynamic cycle: {shared['scheme']}")
     molecule_indices = ctx.obj.get("molecule_indices")
-    label = ctx.obj["label"]
-    base_label = label if label.endswith("_pka") else f"{label}_pka"
+    job_label = job_label_from_context(ctx)
+    if not str(job_label).endswith("_pka"):
+        job_label = job_label.with_parts("pka")
+    base_label = str(job_label)
 
     if len(molecules) > 1 and molecule_indices:
         logger.info(f"Creating {len(molecules)} ORCA pKa jobs")
@@ -223,7 +227,7 @@ def submit(ctx, skip_completed, proton_index, color_code, **kwargs):
             ORCApKaJob(
                 molecule=mol,
                 settings=pka_settings,
-                label=f"{base_label}_idx{idx}",
+                label=str(job_label.indexed(idx)),
                 jobrunner=jobrunner,
                 skip_completed=skip_completed,
                 **kwargs,
@@ -440,7 +444,7 @@ def _create_orca_pka_jobs_from_molecules(
 
     jobs = []
     for idx, pka_mol in enumerate(pka_molecules, start=1):
-        mol_label = f"{base_name}_frag{idx}_pka"
+        mol_label = str(JobLabel(base=base_name, subcommand="pka", index=idx))
         row_opt_settings = apply_pka_molecule_charge_multiplicity(
             opt_settings, pka_mol
         )

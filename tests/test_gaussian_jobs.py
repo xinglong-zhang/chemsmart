@@ -41,7 +41,10 @@ from chemsmart.jobs.gaussian.wbi import GaussianWBIJob
 from chemsmart.jobs.gaussian.writer import GaussianInputWriter
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.gaussian import GaussianProjectSettings
-from tests.helpers import make_uvvis_job
+from tests.helpers import (
+    assert_pka_analysis_finds_job_outputs,
+    make_uvvis_job,
+)
 
 
 class TestGaussianJobs:
@@ -4103,3 +4106,40 @@ class TestNestableChildEdgeCases:
             pytest.raises(RuntimeError, match="boom"),
         ):
             GaussianQRCJob._run_both_jobs(job)
+
+
+@pytest.mark.usefixtures("_clear_shared_reference_cache")
+@pytest.mark.parametrize(
+    "label",
+    # one structure, and one of several selected with -i
+    ["acid_pka", "acid_idx2_pka"],
+)
+def test_pka_analysis_discovers_the_outputs_the_job_writes(
+    label,
+    tmp_path,
+    ethanol_molecule,
+    pka_settings_with_reference,
+    patched_sub_jobs,
+):
+    job = GaussianpKaJob(
+        molecule=ethanol_molecule,
+        settings=pka_settings_with_reference,
+        label=label,
+    )
+    job._create_sp_jobs()
+    job._create_ref_sp_jobs()
+
+    assert_pka_analysis_finds_job_outputs(
+        tmp_path,
+        {
+            "ha_gas": job.protonated_job.label,
+            "a": job.conjugate_base_job.label,
+            "ha_solv": job.protonated_sp_job.label,
+            "a_solv": job.conjugate_base_sp_job.label,
+            "href_gas": job.ref_acid_job.label,
+            "ref": job.ref_conjugate_base_job.label,
+            "href_solv": job.ref_acid_sp_job.label,
+            "ref_solv": job.ref_conjugate_base_sp_job.label,
+        },
+        "gaussian",
+    )

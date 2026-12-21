@@ -77,15 +77,26 @@ is ``acid1_pka`` and typical outputs are:
 
    acid1_pka_HA_opt.out
    acid1_pka_A_opt.out
-   acid1_pka_HA_sp.out
-   acid1_pka_A_sp.out
-   acid1_pka_HRef_opt.out    # proton exchange
-   acid1_pka_Ref_opt.out
-   acid1_pka_HRef_sp.out
-   acid1_pka_Ref_sp.out
+   acid1_pka_HA_sp_smd_water.out
+   acid1_pka_A_sp_smd_water.out
 
-These names align with the ``batch-analyze`` autodiscovery convention ``<basename>_pka_*`` when ``basename`` is
-``acid1``.
+For proton exchange, the reference outputs are named from the reference file, e.g. for ``-r ref_acid.xyz``:
+
+.. code:: text
+
+   ref_acid_opt.out               # HRef gas-phase
+   ref_acid_cb_opt.out            # Ref- gas-phase
+   ref_acid_sp_smd_water.out      # HRef solvent SP (SMD water)
+   ref_acid_cb_sp_smd_water.out   # Ref- solvent SP (SMD water)
+
+With several structures selected by ``-i``, the structure index comes before ``_pka``: ``acid1_idx2_pka_HA_opt.out``.
+``pka analyze`` takes the basename ``acid1_idx2_pka`` and looks for ``acid1_idx2_pka_A_opt.out`` and the other species
+suffixes.
+
+.. warning::
+
+   ``pka analyze`` finds the companion outputs by these names. Renaming or moving the files breaks auto-discovery; see
+   :ref:`pka-file-naming-caution`.
 
 ************************************
  Batch Processing with Input Tables
@@ -130,8 +141,8 @@ ChemDraw CDXML / CDX batch input
 ================================
 
 Pass a multi-molecule CDXML file directly as ``-f`` with ``pka batch``. Each ChemDraw fragment becomes one pKa job with
-per-fragment coloured-proton detection. Labels are ``<basename>_frag<N>_pka`` (outputs such as
-``acids_frag1_pka_HA_opt.out``).
+per-fragment coloured-proton detection. Labels are ``<basename>_idx<N>_pka`` (outputs such as
+``acids_idx1_pka_HA_opt.out``), the same index as ``-i``.
 
 .. code:: bash
 
@@ -151,7 +162,7 @@ For cluster submission of multi-fragment CDXML, see :ref:`cli-batch-array-submis
 
    chemsmart run pka analyze \
        -ha acid1_pka_HA_opt.out \
-       -hr ref_acid_pka_HRef_opt.out \
+       -hr ref_acid_opt.out \
        -rp 6.75 \
        -T 298.15
 
@@ -296,7 +307,7 @@ Example 4: Analyze Completed ORCA Outputs
 
    chemsmart run pka analyze \
        -ha phenol_pka_HA_opt.out \
-       -hr ref_acid_pka_HRef_opt.out \
+       -hr ref_acid_opt.out \
        -rp 6.75 \
        -T 298.15 -c 1.0 -csg 100 -ch 100
 

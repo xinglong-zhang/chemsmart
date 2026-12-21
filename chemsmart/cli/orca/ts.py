@@ -19,7 +19,7 @@ from chemsmart.cli.orca.orca import (
     orca,
 )
 from chemsmart.cli.orca.qmmm import create_orca_qmmm_subcommand
-from chemsmart.jobs.batch import prepare_batch_jobs
+from chemsmart.cli.utils import build_jobs
 from chemsmart.utils.cli import MyGroup, check_scan_coordinates_orca
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -154,12 +154,6 @@ def ts(
     if solventfilename is not None:
         ts_settings.solventfilename = solventfilename
 
-    # get label for the job output files
-    label = ctx.obj["label"]
-    # label before the TS-search-type rename below; array tasks replay this
-    # one and re-derive the same child label
-    base_label = label
-
     # update ts_settings if any attribute is specified in cli options
     # note: only update value if user explicitly specifies a value for
     # the attribute to preserve project defaults
@@ -199,8 +193,11 @@ def ts(
 
     is_scants = ts_settings.tssearch_type.lower() == "scants"
 
+    # the job label names the TS search type: a "ts" part of the label
+    # becomes "scants" or "optts". Renaming whole parts only leaves a
+    # renamed label, e.g. one an array task replays, unchanged.
     if is_scants:
-        label = label.replace("ts", "scants")
+        ts_label = "scants"
 
         if coordinates is not None:
             missing = [
@@ -238,28 +235,12 @@ def ts(
                 "Using ScanTS coordinate settings inherited from the project configuration."
             )
     else:
-        label = label.replace("ts", "optts")
+        ts_label = "optts"
         logger.debug("Using OptTS approach")
 
     if full_scan is True:
         ts_settings.full_scan = full_scan
         logger.debug("Enabled full coordinate scan")
-
-    logger.debug(f"Final job label: {label}")
-
-    # normalize to list for batch-friendly handling while preserving
-    # single-molecule backwards compatibility.
-    molecules = ctx.obj["molecules"]
-    if not isinstance(molecules, list):
-        molecules = [molecules]
-
-    molecule_indices = ctx.obj.get("molecule_indices")
-    job_targets = (
-        list(zip(molecules, molecule_indices))
-        if molecule_indices is not None
-        else [(molecules[-1], None)]
-    )
-    batch_requested = len(job_targets) > 1
 
     logger.info(f"Final TS job settings: {ts_settings.__dict__}")
 
@@ -277,47 +258,14 @@ def ts(
     from chemsmart.jobs.orca.batch import ORCABatchJob
     from chemsmart.jobs.orca.ts import ORCATSJob
 
-    if batch_requested:
-        logger.info(f"Creating {len(job_targets)} ORCA TS jobs")
-        jobs = []
-        replay_labels = []
-        for molecule, idx in job_targets:
-            molecule_label = f"{label}_idx{idx}"
-            replay_labels.append(f"{base_label}_idx{idx}")
-            logger.info(
-                f"Running TS search for molecule {idx}: {molecule} with label {molecule_label}"
-            )
-            jobs.append(
-                ORCATSJob(
-                    molecule=molecule,
-                    settings=ts_settings,
-                    label=molecule_label,
-                    skip_completed=skip_completed,
-                    **kwargs,
-                )
-            )
-
-        rewrite_cli = prepare_batch_jobs(
-            jobs,
-            molecule_indices,
-            job_token=ctx.info_name,
-            filepath=ctx.obj.get("filename"),
-            labels=replay_labels,
-        )
-        return ORCABatchJob(
-            jobs=jobs,
-            label=f"{label}_batch",
-            rewrite_cli=rewrite_cli,
-        )
-
-    molecule = molecules[-1]
-    logger.info(f"Running TS search on molecule: {molecule}")
-    return ORCATSJob(
-        molecule=molecule,
-        settings=ts_settings,
-        label=label,
-        skip_completed=skip_completed,
-        **kwargs,
+    return build_jobs(
+        ctx,
+        ORCATSJob,
+        ts_settings,
+        skip_completed,
+        kwargs,
+        batch_cls=ORCABatchJob,
+        finalize_label=lambda label: label.replace_part("ts", ts_label),
     )
 
 

@@ -172,7 +172,7 @@ def test_equals_filename_is_replaced_for_worker():
     ("label_arguments", "expected_label"),
     [
         (["--append-label", "trial"], "large_trial"),
-        (["--label", "custom"], "custom"),
+        (["--label", "custom"], "custom_sp"),
     ],
 )
 def test_streaming_batch_preserves_program_label_rules(
@@ -452,6 +452,45 @@ def test_npz_batch_prepares_selected_structures(tmp_path, monkeypatch):
         np.testing.assert_allclose(
             prepared.positions, molecule.positions, atol=1e-5
         )
+
+
+def test_streaming_replay_uses_original_source_and_sp_qualifier(
+    tmp_path, monkeypatch
+):
+    from chemsmart.cli.run import run
+
+    monkeypatch.chdir(tmp_path)
+    prepared = tmp_path / "structure_00001.xyz"
+    prepared.write_text("1\nhelium\nHe 0 0 0\n")
+    args = _replace_task_structure(
+        [
+            "xtb",
+            "-p",
+            "test",
+            "-f",
+            "sample.xyz",
+            "-i",
+            "2,4",
+            "-c",
+            "0",
+            "-m",
+            "1",
+            "sp",
+        ],
+        str(prepared),
+        "sample_idx4_sp",
+        source="sample.xyz",
+        index=4,
+    )
+    with (
+        patch("chemsmart.cli.run._run_single_job") as execute,
+        patch("chemsmart.jobs.xtb.job.XTBJob.is_complete", return_value=True),
+    ):
+        result = CliRunner().invoke(run, args)
+    assert result.exit_code == 0, result.output
+    job = execute.call_args.args[0]
+    assert job.label == "sample_idx4_sp_gas_phase"
+    assert Path(job.folder) == tmp_path / job.label
 
 
 def test_batch_replay_uses_original_folder_without_temporary_directories(

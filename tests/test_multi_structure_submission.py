@@ -97,11 +97,13 @@ def test_unsupported_multistructure_input_is_not_submitted(
     monkeypatch.chdir(tmp_path)
     with (
         patch("chemsmart.cli.sub.Server.current", return_value=server),
-        patch.object(server, "submit") as submit,
+        patch.object(server, "submit_batch_job") as submit,
     ):
         result = CliRunner().invoke(
             sub,
             [
+                "-N",
+                "1",
                 "--test",
                 "xtb",
                 "-p",
