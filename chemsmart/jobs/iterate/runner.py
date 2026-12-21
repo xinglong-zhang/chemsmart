@@ -1,17 +1,42 @@
 import logging
 import multiprocessing
 import os
-import queue
+import sys
 import time
+import uuid
 from collections import deque
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
+from datetime import datetime
+from itertools import product
+from multiprocessing.connection import Connection, wait
 from typing import TYPE_CHECKING, Optional
 
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.jobs.iterate.iterate import (
-    IterateAnalyzer,
     SkeletonPreprocessor,
     SubstituentPreprocessor,
+)
+from chemsmart.jobs.iterate.output import IterateOutputWriter
+from chemsmart.jobs.iterate.report import (
+    ERROR_CODE_INTERNAL,
+    ERROR_CODE_INTERRUPTED,
+    STAGE_ALGORITHM,
+    STAGE_PREPROCESSING,
+    STAGE_WRITE,
+    STATUS_FAILED,
+    STATUS_SUCCESS,
+    STATUS_TIMED_OUT,
+    STATUS_WRITE_FAILED,
+    CombinationResult,
+    IterateReport,
+    summarize_results,
+    write_report_atomically,
+)
+from chemsmart.jobs.iterate.settings import (
+    IterateAlgorithmConfig,
+    get_algorithm_spec,
+    resolve_algorithm_config,
 )
 from chemsmart.jobs.runner import JobRunner
 
@@ -22,6 +47,99 @@ logger = logging.getLogger(__name__)
 
 # Default timeout for each combination worker (in seconds)
 DEFAULT_WORKER_TIMEOUT = 120  # 2 minutes
+
+# Periodic recycling limits the lifetime of native RDKit/SciPy state without
+# paying process-startup cost for every combination.
+DEFAULT_TASKS_PER_WORKER = 100
+
+
+def _silence_rdkit_warnings() -> None:
+    """Suppress RDKit's benign C++ warnings in the calling (worker) process.
+
+    ETKDG embedding and force-field typing emit noisy ``rdApp.warning``
+    messages (e.g. "explicit Hs", "UFFTYPER ...") that do not affect the run
+    outcome. Only warnings are disabled -- errors and Python exceptions are
+    untouched and no computation parameters change.
+    """
+    try:
+        from rdkit import RDLogger
+
+        RDLogger.DisableLog("rdApp.warning")
+    except Exception:
+        pass
+
+
+@contextmanager
+def _silence_iterate_worker_logging():
+    """Keep Iterate worker logs out of the parent process terminal.
+
+    Worker outcomes are returned as :class:`CombinationResult` objects and
+    rendered in the run report, so worker processes do not need to write
+    directly to the CLI terminal.  Installing a temporary ``NullHandler`` on
+    the package logger also catches messages emitted by preprocessors and
+    analyzers in ``chemsmart.jobs.iterate.iterate``.  The original logger
+    state is restored for direct in-process calls made by tests or API users.
+    """
+    namespace_logger = logging.getLogger("chemsmart.jobs.iterate")
+    original_handlers = list(namespace_logger.handlers)
+    original_propagate = namespace_logger.propagate
+
+    namespace_logger.handlers = [logging.NullHandler()]
+    namespace_logger.propagate = False
+    try:
+        yield
+    finally:
+        namespace_logger.handlers = original_handlers
+        namespace_logger.propagate = original_propagate
+
+
+@dataclass
+class IterateRunSummary:
+    """Outcome of an iterate run.
+
+    Attributes
+    ----------
+    total : int
+        Number of combinations processed.
+    succeeded : int
+        Number of combinations that generated a structure (whether or not it
+        was subsequently written).
+    failed : int
+        Number of combinations that failed (excluding timeouts).
+    timed_out : int
+        Number of combinations killed by the worker timeout.
+    write_failed : int
+        Number of generated structures that could not be written.
+    structures_written : int
+        Number of structures actually written to disk.
+    input_error_count : int
+        Number of declared input files that failed to load.
+    error_codes : list[str]
+        Gaussian-style error codes that apply to the run (empty on a normal
+        termination). Several may be present at once.
+    output_paths : list[str]
+        Paths of the files actually written.
+    summary_path : str or None
+        Path of the run report, or ``None`` if it could not be written.
+    summary_write_error : str or None
+        Error message if the report failed to write.
+    exit_code : int
+        0 for a completely clean run, 1 for any error, 130 for a user
+        interrupt.
+    """
+
+    total: int = 0
+    succeeded: int = 0
+    failed: int = 0
+    timed_out: int = 0
+    write_failed: int = 0
+    structures_written: int = 0
+    input_error_count: int = 0
+    error_codes: list = field(default_factory=list)
+    output_paths: list = field(default_factory=list)
+    summary_path: Optional[str] = None
+    summary_write_error: Optional[str] = None
+    exit_code: int = 0
 
 
 @dataclass
@@ -38,148 +156,381 @@ class IterateMoleculePool:
         Pool of unique skeleton molecules.
     substituents : list[Molecule]
         Pool of unique substituent molecules.
+    substituent_cleanup : dict[int, dict]
+        Cleanup options keyed by substituent pool index, shared with workers.
     """
 
     skeletons: list[Molecule] = field(default_factory=list)
     substituents: list[Molecule] = field(default_factory=list)
+    substituent_cleanup: dict[int, dict] = field(default_factory=dict)
+
+
+@dataclass
+class IterateAssignment:
+    """One substituent assignment at one skeleton position.
+
+    Substituents are referenced by index into IterateMoleculePool.substituents.
+    Actual Molecule copies are created only at worker dispatch time.
+
+    Attributes
+    ----------
+    substituent_idx : int
+        Index into IterateMoleculePool.substituents.
+    substituent_label : str
+        Human-readable label for the substituent (e.g. "methyl").
+    substituent_link_index : int
+        1-based atom index on the substituent that bonds to the skeleton.
+    skeleton_link_index : int
+        1-based atom index on the **original** skeleton where this
+        substituent will be attached.
+    """
+
+    substituent_idx: int
+    substituent_label: str
+    substituent_link_index: int  # 1-based
+    skeleton_link_index: int  # 1-based, on original skeleton
 
 
 @dataclass
 class IterateCombination:
-    """
-    Represents a single combination of skeleton, link_index, and substituent.
+    """A combination of one skeleton with one or more substituent assignments.
 
-    Molecules are stored in a shared IterateMoleculePool and referenced by
-    index. Actual Molecule copies are created only at worker dispatch time.
+    Molecules are stored in a shared IterateMoleculePool and referenced
+    by index. Actual Molecule copies are created only at worker dispatch
+    time.
+
+    Each combination has one or more assignments — attaching a substituent
+    at a link position. Multi-assignment combinations can come from one
+    slot/group with several positions, or from global-mode expansion across
+    multiple explicit slots.
+
+    Attributes
+    ----------
+    skeleton_idx : int
+        Index into IterateMoleculePool.skeletons.
+    skeleton_label : str
+        Human-readable label for the skeleton.
+    skeleton_indices : list[int] or None
+        1-based atom indices defining the skeleton core. None means all
+        atoms are skeleton atoms.
+    assignments : list[IterateAssignment]
+        One or more assignments for the skeleton sites occupied by this
+        combination.
+    algorithm_config : IterateAlgorithmConfig
+        Resolved algorithm configuration (name + options) used to build the
+        per-combination analyzer (Joint Lagrange or ETKDG).
     """
 
     skeleton_idx: int
     skeleton_label: str
-    skeleton_link_index: int  # 1-based
     skeleton_indices: Optional[list[int]]  # 1-based, or None
-    substituent_idx: int
-    substituent_label: str
-    substituent_link_index: int  # 1-based
-    method: str = "lagrange_multipliers"
-    sphere_direction_samples_num: int = 96
-    axial_rotations_sample_num: int = 6
+    assignments: list[IterateAssignment] = field(default_factory=list)
+    algorithm_config: IterateAlgorithmConfig = field(
+        default_factory=resolve_algorithm_config
+    )
 
     @property
     def label(self) -> str:
-        """
-        Generate a unique label for this combination.
+        """Generate a unique label for this combination.
 
-        Format: {skeleton_label}_{skeleton_link_index}
-        _{substituent_label}_{substituent_link_index}
-        Example: benzene_5_methyl_1
+        Format: {skeleton}_{link1}{sub1}_{link2}{sub2}_...
+        Examples:
+            Single:  benzene_5methyl
+            Multi:   benzene_5methyl_8ethyl
         """
-        return f"{self.skeleton_label}_{self.skeleton_link_index}_{self.substituent_label}_{self.substituent_link_index}"
+        parts = [self.skeleton_label]
+        for a in sorted(self.assignments, key=lambda x: x.skeleton_link_index):
+            parts.append(f"{a.skeleton_link_index}{a.substituent_label}")
+        return "_".join(parts)
+
+
+def build_analyzer(
+    algorithm_config: IterateAlgorithmConfig,
+    skeleton: Molecule,
+    substituents: list,
+):
+    """Build the analyzer for a combination's algorithm via the registry.
+
+    Dispatch is driven by the algorithm registry (:mod:`settings`): the
+    resolved :class:`AlgorithmSpec` supplies the builder, so this function
+    stays algorithm-agnostic. Every registered algorithm accepts one or more
+    substituent assignments and joins the skeleton and all substituents into
+    one molecule, producing the combined structure in a single ``run()``.
+
+    Parameters
+    ----------
+    algorithm_config : IterateAlgorithmConfig
+        Resolved algorithm configuration (canonical name + validated options).
+    skeleton : Molecule
+        Batch-preprocessed skeleton shared by every attachment.
+    substituents : list of tuple
+        One ``(substituent, skeleton_link_index, substituent_link_index)``
+        tuple per attachment (1-based link indices).
+
+    Returns
+    -------
+    object
+        An analyzer exposing a ``run() -> Molecule | None`` method.
+    """
+    spec = get_algorithm_spec(algorithm_config.name)
+    return spec.analyzer_builder(
+        algorithm_config.options,
+        skeleton,
+        substituents,
+    )
 
 
 def _run_combination_task(
     combination: IterateCombination,
     pool: IterateMoleculePool,
-) -> tuple[str, Optional[Molecule]]:
-    """
-    Core logic to run a single combination.
+    number: int,
+) -> CombinationResult:
+    """Execute a combination and return a structured :class:`CombinationResult`.
+
+    The skeleton and all assigned substituents are joined into one molecule
+    and optimized together (e.g. ETKDG embeds the whole assembly once), so
+    explicit connection bonds are preserved and no intermediate ``Molecule``
+    round-trip fragments the topology. The failure stage
+    (``PREPROCESSING`` / ``ALGORITHM``) and a concise error reason are
+    recorded; full tracebacks go to the debug log only.
 
     Parameters
     ----------
     combination : IterateCombination
-        The combination to process (lightweight, references pool by index)
+        The combination to process (lightweight, references pool by index).
     pool : IterateMoleculePool
-        Shared molecule pool; molecules are copied here at execution time
+        Shared molecule pool; molecules are copied here at execution time.
+    number : int
+        Stable 1-based combination number for the report.
 
     Returns
     -------
-    tuple[str, Molecule | None]
-        (label, result_molecule) or (label, None) if failed
+    CombinationResult
+        Structured result carrying status, timing and failure details.
     """
     label = combination.label
+    start = time.perf_counter()
+    stage = STAGE_PREPROCESSING
 
     try:
-        # Copy molecules from pool at execution time
+        # Copy skeleton from pool.
         skeleton = pool.skeletons[combination.skeleton_idx].copy()
-        substituent = pool.substituents[combination.substituent_idx].copy()
 
-        # Preprocess skeleton if needed
+        # Batch preprocess: remove old groups at every link position in one
+        # pass so the atom indices remap only once.
+        all_link_indices = [
+            a.skeleton_link_index for a in combination.assignments
+        ]
         skeleton_preprocessor = SkeletonPreprocessor(
             molecule=skeleton,
-            link_index=combination.skeleton_link_index,
+            link_indices=all_link_indices,
             skeleton_indices=combination.skeleton_indices,
         )
-        processed_skeleton = skeleton_preprocessor.run()
-        new_skeleton_link_index = skeleton_preprocessor.get_new_link_index()
+        processed_skeleton, index_map = skeleton_preprocessor.run()
 
-        # Preprocess substituent if needed
-        substituent_preprocessor = SubstituentPreprocessor(
-            molecule=substituent,
-            link_index=combination.substituent_link_index,
-        )
-        processed_substituent = substituent_preprocessor.run()
-        new_substituent_link_index = (
-            substituent_preprocessor.get_new_link_index()
-        )
+        # Preprocess every substituent, mapping each link index onto the
+        # preprocessed skeleton. Descending link_index keeps the attachment
+        # order deterministic.
+        substituents = []
+        for assignment in sorted(
+            combination.assignments,
+            key=lambda a: a.skeleton_link_index,
+            reverse=True,
+        ):
+            substituent = pool.substituents[assignment.substituent_idx].copy()
+            sub_prep = SubstituentPreprocessor(
+                molecule=substituent,
+                link_index=assignment.substituent_link_index,
+                label=assignment.substituent_label,
+                **pool.substituent_cleanup.get(assignment.substituent_idx, {}),
+            )
+            processed_sub, sub_index_map = sub_prep.run()
+            substituents.append(
+                (
+                    processed_sub,
+                    index_map[assignment.skeleton_link_index],
+                    sub_index_map[assignment.substituent_link_index],
+                )
+            )
 
-        # Run analysis to generate combined molecule
-        analyzer = IterateAnalyzer(
-            skeleton=processed_skeleton,
-            substituent=processed_substituent,
-            skeleton_link_index=new_skeleton_link_index,
-            substituent_link_index=new_substituent_link_index,
-            method=combination.method,
-            sphere_direction_samples_num=combination.sphere_direction_samples_num,
-            axial_rotations_sample_num=combination.axial_rotations_sample_num,
+        # Build the combined structure in a single run.
+        stage = STAGE_ALGORITHM
+        analyzer = build_analyzer(
+            combination.algorithm_config, processed_skeleton, substituents
         )
-
         result = analyzer.run()
+        duration = time.perf_counter() - start
 
-        if result is not None:
-            logger.info(f"Generated molecule for {label}")
-        else:
-            logger.warning(f"Failed to generate molecule for {label}")
+        if result is None:
+            logger.debug(f"Failed to generate molecule for {label}")
+            return CombinationResult(
+                combination_number=number,
+                label=label,
+                execution_status=STATUS_FAILED,
+                duration_seconds=duration,
+                failure_stage=STAGE_ALGORITHM,
+                error_type="NoSolution",
+                error_message="Algorithm produced no structure.",
+            )
 
-        return (label, result)
+        logger.debug(f"Generated molecule for {label}")
+        return CombinationResult(
+            combination_number=number,
+            label=label,
+            execution_status=STATUS_SUCCESS,
+            molecule=result,
+            duration_seconds=duration,
+            **getattr(analyzer, "quality_details", {}),
+        )
 
     except Exception as e:
-        logger.error(f"Error in task for {label}: {e}")
-        return (label, None)
+        duration = time.perf_counter() - start
+        logger.debug(f"Error in task for {label} during {stage}: {e}")
+        logger.debug("Traceback for %s", label, exc_info=True)
+        return CombinationResult(
+            combination_number=number,
+            label=label,
+            execution_status=STATUS_FAILED,
+            duration_seconds=duration,
+            failure_stage=stage,
+            error_type=type(e).__name__,
+            error_message=str(e),
+        )
 
 
-def _run_combination_worker(
-    combination: IterateCombination,
+def _run_combination_worker_loop(
     pool: IterateMoleculePool,
-    result_queue: "multiprocessing.Queue",
+    connection: Connection,
+    generation: int,
+    show_worker_logs: bool = False,
+    max_tasks: int = DEFAULT_TASKS_PER_WORKER,
 ) -> None:
-    """
-    Worker function for multiprocessing.Process.
+    """Receive and execute several combinations on one worker connection.
 
     Parameters
     ----------
-    combination : IterateCombination
-        The combination to process
     pool : IterateMoleculePool
-        Shared molecule pool
-    result_queue : multiprocessing.Queue
-        Queue to put the result tuple
+        Molecule pool copied into this worker once at process startup.
+    connection : multiprocessing.connection.Connection
+        This worker's private duplex connection to the parent.
+    generation : int
+        Monotonically increasing worker-slot generation.
+    show_worker_logs : bool
+        Keep worker and RDKit diagnostic output visible in debug mode.
+    max_tasks : int
+        Number of completed tasks after which the worker exits normally.
     """
+    if show_worker_logs:
+        logging_context = nullcontext()
+    else:
+        _silence_rdkit_warnings()
+        logging_context = _silence_iterate_worker_logging()
+
+    with logging_context:
+        try:
+            completed = 0
+            while completed < max_tasks:
+                message = connection.recv()
+                command = message[0]
+                if command == "stop":
+                    break
+                if command != "task":
+                    raise ValueError(f"Unknown worker command: {command!r}")
+
+                _, message_generation, task_id, number, combination = message
+                if message_generation != generation:
+                    continue
+
+                result = _run_combination_task(combination, pool, number)
+                connection.send(("result", generation, task_id, result))
+                completed += 1
+        except (EOFError, BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:
+            logger.debug("Iterate worker loop crashed", exc_info=True)
+        finally:
+            connection.close()
+
+
+@dataclass
+class _WorkerSlot:
+    """Parent-side state for one persistent worker slot."""
+
+    slot_id: int
+    generation: int
+    process: multiprocessing.Process
+    connection: Connection
+    completed_tasks: int = 0
+    current_task_id: Optional[int] = None
+    current_combination: Optional[IterateCombination] = None
+    started_at: Optional[float] = None
+
+
+def _start_worker_slot(
+    slot_id: int,
+    generation: int,
+    pool: IterateMoleculePool,
+    show_worker_logs: bool,
+    max_tasks: int,
+) -> _WorkerSlot:
+    """Start one persistent worker with an independent duplex pipe."""
+    parent_connection, worker_connection = multiprocessing.Pipe(duplex=True)
+    process = multiprocessing.Process(
+        target=_run_combination_worker_loop,
+        args=(
+            pool,
+            worker_connection,
+            generation,
+            show_worker_logs,
+            max_tasks,
+        ),
+        daemon=True,
+    )
     try:
-        result_pair = _run_combination_task(combination, pool)
-        result_queue.put(result_pair)
-    except Exception as e:
-        logger.error(f"Worker process panic for {combination.label}: {e}")
-        result_queue.put((combination.label, None))
+        process.start()
+    except Exception:
+        parent_connection.close()
+        worker_connection.close()
+        raise
+    worker_connection.close()
+    return _WorkerSlot(
+        slot_id=slot_id,
+        generation=generation,
+        process=process,
+        connection=parent_connection,
+    )
+
+
+def _close_worker_slot(slot: _WorkerSlot, graceful: bool = False) -> None:
+    """Close a worker, escalating from graceful stop to terminate/kill."""
+    process = slot.process
+    if graceful and process.is_alive():
+        try:
+            slot.connection.send(("stop", slot.generation))
+        except (BrokenPipeError, EOFError, OSError):
+            pass
+        process.join(timeout=0.5)
+
+    if process.is_alive():
+        process.terminate()
+        process.join(timeout=0.5)
+    if process.is_alive():
+        process.kill()
+        process.join(timeout=1.0)
+    else:
+        process.join(timeout=0)
+    slot.connection.close()
 
 
 class IterateJobRunner(JobRunner):
-    """
-    Job runner for Iterate jobs.
+    """Job runner for Iterate jobs.
 
-    Iterate jobs are special in that they don't call external programs.
-    They run purely in Python to generate molecular structures.
+    Iterate jobs run purely in Python to generate molecular structures
+    by attaching substituents to skeletons. Supports single and
+    multi-position substitution via a unified slot-based pipeline.
 
-    This runner handles the execution of IterateCombination tasks,
-    including multiprocessing support via run_combinations().
+    All combinations share a single IterateMoleculePool; molecules are
+    copied only at worker dispatch time.
     """
 
     JOBTYPES = ["iterate"]
@@ -188,19 +539,17 @@ class IterateJobRunner(JobRunner):
     SCRATCH = False
 
     def __init__(
-        self, server=None, scratch=None, fake=False, scratch_dir=None, **kwargs
+        self,
+        server=None,
+        scratch=None,
+        fake=False,
+        scratch_dir=None,
+        show_worker_logs: bool = False,
+        max_tasks_per_worker: int = DEFAULT_TASKS_PER_WORKER,
+        **kwargs,
     ):
-        """Initialize the iterate job runner.
-
-        Args:
-            server: Server configuration for job execution.
-            scratch (bool or None): ``True``/``False`` force on/off;
-                ``None`` uses class ``SCRATCH`` (``False``). CLI jobs should
-                use ``JobRunner.from_job``.
-            fake (bool): Whether to run in fake mode for testing.
-            scratch_dir (str, optional): Path to scratch directory.
-            **kwargs: Additional keyword arguments for the parent class.
-        """
+        self.show_worker_logs = show_worker_logs
+        self.max_tasks_per_worker = max(1, int(max_tasks_per_worker))
         if scratch is None:
             scratch = self.SCRATCH
         super().__init__(
@@ -224,257 +573,410 @@ class IterateJobRunner(JobRunner):
         """Iterate jobs don't need a command - they run in Python."""
         return None
 
-    def run_single(
-        self, combination: IterateCombination, pool: IterateMoleculePool
-    ) -> tuple[str, Optional[Molecule]]:
-        """
-        Run a single combination to generate a combined molecule.
-
-        Parameters
-        ----------
-        combination : IterateCombination
-            The combination to process
-        pool : IterateMoleculePool
-            Shared molecule pool
-
-        Returns
-        -------
-        tuple[str, Molecule | None]
-            (label, result_molecule) or (label, None) if failed
-        """
-        if self.fake:
-            logger.info(
-                f"Fake mode enabled, not actually running {combination.label}."
-            )
-            return (combination.label, None)
-
-        return _run_combination_task(combination, pool)
-
     def run_combinations(
         self,
         pool: IterateMoleculePool,
         combinations: list[IterateCombination],
         nprocs: int = 1,
         timeout: float = DEFAULT_WORKER_TIMEOUT,
-    ) -> list[tuple[str, Optional[Molecule]]]:
-        """
-        Run multiple combinations using multiprocessing.Process with watchdog.
+        progress_callback=None,
+        result_callback=None,
+    ) -> list[CombinationResult]:
+        """Run combinations on fixed worker slots with per-task watchdogs.
 
-        This implementation manually manages processes to ensure they can be
-        forcefully killed (terminate/kill) if they exceed the timeout.
-        ProcessPoolExecutor does not support killing individual tasks/processes
-        mid-execution easily.
+        Each worker owns an independent pipe, processes several combinations,
+        and is recycled periodically. A timeout or crash terminates only the
+        affected slot; other workers and their communication channels remain
+        intact.
 
         Parameters
         ----------
         pool : IterateMoleculePool
-            Shared molecule pool; workers copy molecules at execution time
+            Shared molecule pool; workers copy molecules at execution time.
         combinations : list[IterateCombination]
-            List of combinations to process
+            List of combinations to process.
         nprocs : int
             Number of processes for parallel execution. Default 1.
         timeout : float
             Timeout in seconds for each worker. Default 120 (2 minutes).
+        progress_callback : callable, optional
+            ``callback(completed, total)`` invoked once when execution starts
+            (``completed == 0``) and once each time a combination is finalized
+            (SUCCESS / FAILED / TIMED OUT / crash).
+        result_callback : callable, optional
+            ``callback(result)`` invoked once when each combination is
+            finalized and before its progress update. The job runner uses it
+            to serialize successful molecules without retaining them all in
+            memory; direct callers may omit it. An unexpected callback error
+            converts a successful result to ``WRITE FAILED`` without stopping
+            unrelated combinations.
 
         Returns
         -------
-        list[tuple[str, Molecule | None]]
-            List of (label, result_molecule) tuples
+        list[CombinationResult]
+            Structured result for every combination, in original order.
         """
-        if self.fake:
-            logger.info(
-                "Fake mode enabled, not actually running combinations."
-            )
-            return [(c.label, None) for c in combinations]
-
         if not combinations:
-            logger.warning("No combinations to process.")
+            logger.debug("No combinations to process.")
             return []
 
-        logger.info(
-            f"Running {len(combinations)} combination(s) with {nprocs} process(es) (manual management), timeout={timeout}s"
+        total = len(combinations)
+        logger.debug(
+            f"Running {total} combination(s) with {nprocs} "
+            f"process(es), timeout={timeout}s"
         )
 
-        results_dict: dict[str, Optional[Molecule]] = {}
-        failed_labels: list[str] = []
-        timed_out_labels: list[str] = []
+        results: list[Optional[CombinationResult]] = [None] * total
+        finalized: set[int] = set()
+        active_progress_callback = progress_callback
 
-        max_workers = 1 if nprocs == 1 else nprocs
+        def _notify_progress(completed: int) -> None:
+            nonlocal active_progress_callback
+            if active_progress_callback is None:
+                return
+            try:
+                active_progress_callback(completed, total)
+            except Exception:
+                # Progress is presentation-only. A broken terminal callback
+                # must not terminate molecular generation.
+                logger.debug(
+                    "Disabling Iterate progress callback after an error.",
+                    exc_info=True,
+                )
+                active_progress_callback = None
 
-        # Use Manager Queue for IPC
-        manager = multiprocessing.Manager()
-        result_queue = manager.Queue()
+        def _finalize(task_id: int, result: CombinationResult) -> None:
+            if task_id in finalized:
+                return
+            if result_callback is not None:
+                try:
+                    result_callback(result)
+                except Exception as error:
+                    logger.debug(
+                        "Iterate result callback failed for combination %s.",
+                        result.label,
+                        exc_info=True,
+                    )
+                    if result.execution_status == STATUS_SUCCESS:
+                        result.execution_status = STATUS_WRITE_FAILED
+                        result.failure_stage = STAGE_WRITE
+                        result.error_type = type(error).__name__
+                        result.error_message = str(error)
+                    result.molecule = None
+            results[task_id] = result
+            finalized.add(task_id)
+            _notify_progress(len(finalized))
+
+        _notify_progress(0)
+
+        max_workers = min(max(1, int(nprocs)), total)
+        pending = deque(enumerate(combinations))
+        slots: dict[int, _WorkerSlot] = {}
+
+        def _spawn(slot_id: int, generation: int) -> None:
+            slots[slot_id] = _start_worker_slot(
+                slot_id,
+                generation,
+                pool,
+                self.show_worker_logs,
+                self.max_tasks_per_worker,
+            )
+
+        def _replace(slot_id: int, graceful: bool = False) -> None:
+            old_slot = slots.pop(slot_id)
+            next_generation = old_slot.generation + 1
+            _close_worker_slot(old_slot, graceful=graceful)
+            if pending:
+                _spawn(slot_id, next_generation)
+
+        def _drain_ready_results(
+            retire_ids: set[int], disconnected_ids: set[int]
+        ) -> bool:
+            """Consume one ready result per slot.
+
+            Returns whether a result-shaped message was consumed, including a
+            stale one, so the caller keeps scanning until every pipe is
+            drained. A slot whose pipe reports EOF or a connection-level
+            ``OSError`` is recorded in ``disconnected_ids`` so the crash check
+            can retire it without waiting for the process to be reported dead.
+            """
+            consumed_result_message = False
+            for slot_id in list(slots):
+                if slot_id in retire_ids:
+                    continue
+                slot = slots[slot_id]
+                if not slot.connection.poll():
+                    continue
+                try:
+                    message = slot.connection.recv()
+                except (EOFError, OSError):
+                    # The worker closed its end of the pipe. Record the slot
+                    # so the crash check retires it even if the process is
+                    # briefly still reported alive, avoiding repeated
+                    # EOF-ready defer in the timeout check below.
+                    disconnected_ids.add(slot_id)
+                    continue
+                if not message or message[0] != "result":
+                    continue
+                consumed_result_message = True
+                _, generation, task_id, result = message
+                if (
+                    generation != slot.generation
+                    or task_id != slot.current_task_id
+                ):
+                    logger.debug(
+                        "Ignoring stale worker result from slot %s "
+                        "generation %s for task %s.",
+                        slot_id,
+                        generation,
+                        task_id,
+                    )
+                    continue
+
+                slot.current_task_id = None
+                slot.current_combination = None
+                slot.started_at = None
+                slot.completed_tasks += 1
+                _finalize(task_id, result)
+                if slot.completed_tasks >= self.max_tasks_per_worker:
+                    retire_ids.add(slot_id)
+            return consumed_result_message
 
         try:
-            # State tracking
-            pending_combinations = deque(combinations)
-            # process_id -> (process, combination, start_time)
-            # Use id(p) instead of p.pid as key
-            # to avoid potential None pid issues
-            active_processes: dict[
-                int, tuple[multiprocessing.Process, IterateCombination, float]
-            ] = {}
+            for slot_id in range(max_workers):
+                _spawn(slot_id, 0)
 
-            while pending_combinations or active_processes:
-                # 1. Fill up empty slots
-                while (
-                    pending_combinations
-                    and len(active_processes) < max_workers
-                ):
-                    comb = pending_combinations.popleft()
-                    p = multiprocessing.Process(
-                        target=_run_combination_worker,
-                        args=(comb, pool, result_queue),
-                        daemon=True,
-                    )
-                    p.start()
-                    active_processes[id(p)] = (p, comb, time.time())
-
-                # 2. Check for results in queue
-                while True:
-                    try:
-                        # Grab all available data
-                        lbl, mol = result_queue.get_nowait()
-                        results_dict[lbl] = mol
-                    except queue.Empty:
-                        break
-                    except Exception:
-                        break
-
-                # 3. Monitor running processes
-                current_time = time.time()
-                pids_to_remove = []
-
-                for proc_id, (p, comb, start_time) in active_processes.items():
-                    if not p.is_alive():
-                        # Process finished naturally (or crashed).
-                        # Result should be in queue (handled
-                        # above or next loop before exit)
-                        p.join()
-                        pids_to_remove.append(proc_id)
-                    else:
-                        # Check timeout
-                        if (current_time - start_time) > timeout:
-                            logger.warning(
-                                f"Timeout ({timeout}s) for {comb.label} (pid {p.pid}). Terminating..."
-                            )
-                            p.terminate()
-                            # Give it a tiny bit to terminate gracefully-ish
-                            p.join(timeout=0.5)
-                            if p.is_alive():
-                                logger.warning(
-                                    f"Process {p.pid} stuck, killing..."
-                                )
-                                p.kill()  # SIGKILL
-                                # Must join after kill to reap zombie process
-                                p.join(timeout=1.0)
-
-                            timed_out_labels.append(comb.label)
-                            results_dict[comb.label] = (
-                                None  # Explicitly mark as failed/timeout
-                            )
-                            pids_to_remove.append(proc_id)
-
-                # 4. Cleanup removed processes
-                for proc_id in pids_to_remove:
-                    del active_processes[proc_id]
-
-                # 5. Sleep briefly to yield CPU
-                if active_processes:
-                    time.sleep(0.1)
-
-            # Double check queue one last time just in case
-            while True:
-                try:
-                    lbl, mol = result_queue.get_nowait()
-                    results_dict[lbl] = mol
-                except queue.Empty:
-                    break
-                except Exception:
-                    break
-
-        finally:
-            # Properly shutdown the Manager to avoid resource leaks
-            manager.shutdown()
-
-        # Check for missing results (crashes that didn't write to queue)
-        for comb in combinations:
-            if comb.label not in results_dict:
-                logger.error(
-                    f"No result found for {comb.label} - assuming worker crash."
-                )
-                failed_labels.append(comb.label)
-                results_dict[comb.label] = None
-            elif (
-                results_dict[comb.label] is None
-                and comb.label not in timed_out_labels
+            while pending or any(
+                slot.current_task_id is not None for slot in slots.values()
             ):
-                # It might have returned None explicitly (handled in worker)
-                if comb.label not in failed_labels:
-                    failed_labels.append(comb.label)
+                # Assign at most one combination to each idle worker.
+                for slot_id in list(slots):
+                    if not pending:
+                        break
+                    slot = slots[slot_id]
+                    if slot.current_task_id is not None:
+                        continue
+                    task_id, combination = pending.popleft()
+                    try:
+                        slot.connection.send(
+                            (
+                                "task",
+                                slot.generation,
+                                task_id,
+                                task_id + 1,
+                                combination,
+                            )
+                        )
+                    except (BrokenPipeError, EOFError, OSError) as error:
+                        _finalize(
+                            task_id,
+                            CombinationResult(
+                                combination_number=task_id + 1,
+                                label=combination.label,
+                                execution_status=STATUS_FAILED,
+                                failure_stage=STAGE_ALGORITHM,
+                                error_type="WorkerCrash",
+                                error_message=(
+                                    "Could not dispatch combination to "
+                                    f"worker: {error}"
+                                ),
+                            ),
+                        )
+                        _replace(slot_id)
+                        continue
+                    slot.current_task_id = task_id
+                    slot.current_combination = combination
+                    slot.started_at = time.monotonic()
 
-        # Build results list in original order
-        results = [
-            (comb.label, results_dict.get(comb.label)) for comb in combinations
-        ]
+                active_slots = [
+                    slot
+                    for slot in slots.values()
+                    if slot.current_task_id is not None
+                ]
+                if not active_slots:
+                    continue
 
-        # Log results summary
-        successful_labels = [
-            label for label, mol in results if mol is not None
-        ]
-        logger.info(
-            f"Completed: {len(successful_labels)}/{len(results)} molecules generated successfully"
-        )
-
-        # Print summary of results
-        if successful_labels or timed_out_labels or failed_labels:
-            logger.info("=" * 40)
-            logger.info("       SUMMARY OF RESULTS")
-            logger.info("=" * 40)
-
-            if successful_labels:
-                logger.info(f"Successful ({len(successful_labels)}):")
-                for label in successful_labels:
-                    logger.info(f"  - {label}")
-
-            if timed_out_labels:
-                logger.warning(f"Timed out ({len(timed_out_labels)}):")
-                for label in timed_out_labels:
-                    logger.warning(f"  - {label}")
-
-            if failed_labels:
-                logger.warning(
-                    f"Failed to find solution ({len(failed_labels)}):"
+                now = time.monotonic()
+                nearest_deadline = min(
+                    slot.started_at + timeout for slot in active_slots
                 )
-                for label in failed_labels:
-                    logger.warning(f"  - {label}")
+                wait_timeout = max(0.0, nearest_deadline - now)
+                waitables = [slot.connection for slot in slots.values()]
+                waitables.extend(
+                    slot.process.sentinel for slot in slots.values()
+                )
+                wait(waitables, timeout=wait_timeout)
 
-            logger.info("=" * 40)
+                # Drain until no connection is ready. A callback may take long
+                # enough for another worker to finish after its slot was first
+                # polled; repeating the scan prevents that completed result
+                # from being misclassified as a crash or timeout.
+                retire_ids: set[int] = set()
+                disconnected_ids: set[int] = set()
+                while _drain_ready_results(retire_ids, disconnected_ids):
+                    pass
 
-        return results
+                # A worker that has died or closed its pipe can no longer
+                # deliver a result. An active task on such a slot is a
+                # combination failure; an idle one is simply replaced when
+                # work remains. Treating a disconnected pipe as terminal here
+                # avoids waiting on the process-exit report and prevents the
+                # timeout check below from repeatedly deferring on EOF-ready.
+                for slot_id in list(slots):
+                    if slot_id in retire_ids:
+                        continue
+                    slot = slots[slot_id]
+                    disconnected = slot_id in disconnected_ids
+                    if slot.process.is_alive() and not disconnected:
+                        continue
+                    if slot.current_task_id is not None:
+                        task_id = slot.current_task_id
+                        combination = slot.current_combination
+                        duration = (
+                            time.monotonic() - slot.started_at
+                            if slot.started_at is not None
+                            else None
+                        )
+                        if disconnected:
+                            error_message = (
+                                "Worker connection closed "
+                                "without returning a result."
+                            )
+                        else:
+                            error_message = (
+                                "Worker process exited "
+                                "without returning a result."
+                            )
+                        _finalize(
+                            task_id,
+                            CombinationResult(
+                                combination_number=task_id + 1,
+                                label=combination.label,
+                                execution_status=STATUS_FAILED,
+                                duration_seconds=duration,
+                                failure_stage=STAGE_ALGORITHM,
+                                error_type="WorkerCrash",
+                                error_message=error_message,
+                            ),
+                        )
+                    _replace(slot_id)
+
+                # Enforce timeout independently for each active slot.
+                now = time.monotonic()
+                for slot_id in list(slots):
+                    if slot_id in retire_ids:
+                        continue
+                    slot = slots[slot_id]
+                    if (
+                        slot.current_task_id is None
+                        or slot.started_at is None
+                        or now - slot.started_at <= timeout
+                    ):
+                        continue
+                    # The result may have arrived in the narrow interval after
+                    # the last drain pass. Defer termination so the next loop
+                    # can receive it normally.
+                    if slot.connection.poll():
+                        continue
+                    task_id = slot.current_task_id
+                    combination = slot.current_combination
+                    duration = now - slot.started_at
+                    logger.debug(
+                        "Timeout (%ss) for %s in worker slot %s "
+                        "generation %s (pid %s).",
+                        timeout,
+                        combination.label,
+                        slot_id,
+                        slot.generation,
+                        slot.process.pid,
+                    )
+                    _finalize(
+                        task_id,
+                        CombinationResult(
+                            combination_number=task_id + 1,
+                            label=combination.label,
+                            execution_status=STATUS_TIMED_OUT,
+                            duration_seconds=duration,
+                            error_type="Timeout",
+                            error_message=(
+                                f"Exceeded worker timeout of {timeout} "
+                                "seconds."
+                            ),
+                        ),
+                    )
+                    _replace(slot_id)
+
+                for slot_id in sorted(retire_ids):
+                    if slot_id in slots:
+                        _replace(slot_id, graceful=True)
+        finally:
+            for slot in list(slots.values()):
+                _close_worker_slot(slot, graceful=True)
+            slots.clear()
+
+        # Defensive fallback: every task should already have been finalized.
+        for task_id, combination in enumerate(combinations):
+            if task_id not in finalized:
+                _finalize(
+                    task_id,
+                    CombinationResult(
+                        combination_number=task_id + 1,
+                        label=combination.label,
+                        execution_status=STATUS_FAILED,
+                        failure_stage=STAGE_ALGORITHM,
+                        error_type="WorkerCrash",
+                        error_message="Worker process produced no result.",
+                    ),
+                )
+
+        ordered_results = [result for result in results if result is not None]
+
+        stats = summarize_results(ordered_results)
+        logger.debug(
+            f"Completed: {stats['generated']}/{stats['total']} "
+            f"combinations generated a structure "
+            f"({stats['failed']} failed, {stats['timed_out']} timed out)."
+        )
+        return ordered_results
 
     def _load_molecule(
-        self, mol_config: dict, mol_type: str, idx: int
+        self, mol_config: dict, mol_type: str, idx: int, errors: list = None
     ) -> tuple[Optional[Molecule], str]:
-        """
-        Load a Molecule from configuration dict.
+        """Load a Molecule from configuration dict.
 
         Parameters
         ----------
         mol_config : dict
-            Configuration containing file_path
+            Configuration containing file_path.
         mol_type : str
-            "skeleton" or "substituent" for logging
+            "skeleton" or "substituent" for logging.
         idx : int
-            Index for logging
+            Index for logging.
+        errors : list, optional
+            When provided, structured input-error records are appended here
+            for the run report (never raises; failures still return None).
 
         Returns
         -------
         tuple[Molecule | None, str]
-            (Loaded molecule or None if loading fails, label)
+            (Loaded molecule or None if loading fails, label).
         """
         label = mol_config.get("label") or f"{mol_type}{idx + 1}"
         file_path = mol_config.get("file_path")
+        raw_path = mol_config.get("file_path_raw", file_path)
+
+        def _record(error_type: str, message: str) -> None:
+            if errors is not None:
+                errors.append(
+                    {
+                        "type": mol_type,
+                        "label": label,
+                        "raw_path": raw_path,
+                        "resolved_path": file_path,
+                        "error_type": error_type,
+                        "error_message": message,
+                    }
+                )
 
         try:
             if file_path:
@@ -487,6 +989,7 @@ class IterateJobRunner(JobRunner):
                     f"{mol_type.capitalize()} '{label}' has no valid source "
                     f"(file_path), skipping."
                 )
+                _record("MissingFilePath", "No file_path provided.")
                 return None, label
 
             # S2 Check: Validate indices against atom count
@@ -494,27 +997,28 @@ class IterateJobRunner(JobRunner):
 
             # Validate link_index
             link_indices = mol_config.get("link_index")
-            # Ensure it is a list if not None (normalized
-            # in CLI, but for safety in runner)
             if link_indices is not None and not isinstance(link_indices, list):
                 if isinstance(link_indices, int):
                     link_indices = [link_indices]
-                # If string or other, it should have been caught by
-                # CLI, but we assume it might be raw here if skipped CLI
 
             if link_indices:
                 invalid_links = [i for i in link_indices if i > num_atoms]
                 if invalid_links:
                     logger.error(
-                        f"{mol_type.capitalize()} '{label}': link_index {invalid_links} "
-                        f"out of bounds. Molecule has {num_atoms} atoms."
+                        f"{mol_type.capitalize()} '{label}': link_index "
+                        f"{invalid_links} out of bounds. Molecule has "
+                        f"{num_atoms} atoms."
+                    )
+                    _record(
+                        "IndexError",
+                        f"link_index {invalid_links} out of bounds "
+                        f"(molecule has {num_atoms} atoms).",
                     )
                     return None, label
 
             # Validate skeleton_indices (only for skeletons)
             if mol_type == "skeleton":
                 skel_indices = mol_config.get("skeleton_indices")
-                # Ensure list
                 if skel_indices is not None and not isinstance(
                     skel_indices, list
                 ):
@@ -525,243 +1029,726 @@ class IterateJobRunner(JobRunner):
                     invalid_skels = [i for i in skel_indices if i > num_atoms]
                     if invalid_skels:
                         logger.error(
-                            f"{mol_type.capitalize()} '{label}': skeleton_indices {invalid_skels} "
-                            f"out of bounds. Molecule has {num_atoms} atoms."
+                            f"{mol_type.capitalize()} '{label}': "
+                            f"skeleton_indices {invalid_skels} out of bounds. "
+                            f"Molecule has {num_atoms} atoms."
+                        )
+                        _record(
+                            "IndexError",
+                            f"skeleton_indices {invalid_skels} out of bounds "
+                            f"(molecule has {num_atoms} atoms).",
                         )
                         return None, label
 
             return molecule, label
         except Exception as e:
-            logger.error(f"Failed to load {mol_type} '{label}': {e}")
+            logger.error(
+                f"Failed to load {mol_type} '{label}' from '{raw_path}' "
+                f"(resolved to '{file_path}'): {e}"
+            )
+            logger.debug("Load traceback for %s", label, exc_info=True)
+            _record(type(e).__name__, str(e))
             return None, label
 
     def _generate_combinations(
         self, job: "IterateJob"
-    ) -> tuple[IterateMoleculePool, list[IterateCombination]]:
-        """
-        Generate all combinations of (skeleton,
-        skeleton_link_index, substituent).
+    ) -> tuple[IterateMoleculePool, list[IterateCombination], list, int]:
+        """Generate all combinations from job settings.
 
-        Molecules are loaded once into a shared IterateMoleculePool.
-        Combinations reference molecules by index, avoiding redundant copies.
+        Unified path for all skeletons. Skeletons without explicit slots
+        are converted to one virtual slot containing all link_index sites,
+        with one implicit group number assigned from the global contiguous
+        sequence.
+
+        combination_mode controls how multi-group slots are processed:
+        - 'independent': each group generates combinations independently,
+          results are merged (union).
+        - 'global': all groups merge position options first, then a single
+          Cartesian product is taken across all positions.
 
         Parameters
         ----------
         job : IterateJob
-            The job containing settings with skeleton_list and substituent_list
+            The job containing settings.
 
         Returns
         -------
-        tuple[IterateMoleculePool, list[IterateCombination]]
-            Shared molecule pool and list of all valid combinations
+        tuple[IterateMoleculePool, list[IterateCombination], list, int]
+            Shared molecule pool, list of all valid combinations, structured
+            input-error records, and the total attachment-site count.
         """
         pool = IterateMoleculePool()
-        combinations = []
+        combinations: list[IterateCombination] = []
+        input_errors: list = []
+        attachment_site_count = 0
 
         skeleton_list = job.settings.skeleton_list or []
         substituent_list = job.settings.substituent_list or []
-        method = job.settings.method
-        sphere_direction_samples_num = (
-            job.settings.sphere_direction_samples_num
-        )
-        axial_rotations_sample_num = job.settings.axial_rotations_sample_num
+        algorithm_config = job.settings.algorithm_config
+        combination_mode = job.settings.combination_mode
+        max_substituted_sites = job.settings.max_substituted_sites
 
-        valid_skeletons = []
-        for skel_idx, skel_config in enumerate(skeleton_list):
-            skeleton, skel_label = self._load_molecule(
-                skel_config, "skeleton", skel_idx
-            )
-            if skeleton is None:
-                continue
+        # --- Load substituents into pool ---
+        valid_substituents: list[tuple[int, str, dict]] = []
+        # group_number -> [(pool_idx, label, link_idx)]
+        sub_by_group: dict[int, list[tuple[int, str, int]]] = {}
 
-            # skel_label is returned by _load_molecule
-            skel_link_indices = skel_config.get(
-                "link_index"
-            )  # list[int], 1-based
-
-            if not skel_link_indices:
-                logger.warning(
-                    f"Skeleton '{skel_label}' has no link_index, skipping."
-                )
-                continue
-
-            pool_idx = len(pool.skeletons)
-            pool.skeletons.append(skeleton)
-            valid_skeletons.append((pool_idx, skel_label, skel_config))
-
-        valid_substituents = []
         for sub_idx, sub_config in enumerate(substituent_list):
-            substituent, sub_label = self._load_molecule(
-                sub_config, "substituent", sub_idx
+            mol, label = self._load_molecule(
+                sub_config, "substituent", sub_idx, input_errors
             )
-            if substituent is None:
+            if mol is None:
                 continue
 
-            # sub_label is returned by _load_molecule
-            sub_link_index = sub_config.get("link_index")  # list[int], 1-based
-
+            sub_link_index = sub_config.get("link_index")
             if not sub_link_index:
                 logger.warning(
-                    f"Substituent '{sub_label}' has no link_index, skipping."
+                    f"Substituent '{label}' has no link_index, skipping."
                 )
                 continue
 
             pool_idx = len(pool.substituents)
-            pool.substituents.append(substituent)
-            valid_substituents.append((pool_idx, sub_label, sub_config))
+            pool.substituents.append(mol)
+            pool.substituent_cleanup[pool_idx] = {
+                "remove_branch_start": sub_config.get("remove_branch_start"),
+                "skip_cleanup": sub_config.get("skip_cleanup", False),
+            }
+            valid_substituents.append((pool_idx, label, sub_config))
 
-        for skel_pool_idx, skel_label, skel_config in valid_skeletons:
-            skel_link_indices = skel_config.get(
-                "link_index"
-            )  # list[int], 1-based
-            skeleton_indices = skel_config.get(
-                "skeleton_indices"
-            )  # list[int] or None
+            sub_link_idx = sub_link_index[0]
 
-            for sub_pool_idx, sub_label, sub_config in valid_substituents:
-                sub_link_index = sub_config.get(
-                    "link_index"
-                )  # list[int], 1-based
+            # Index by group
+            groups = sub_config.get("groups")
+            if groups:
+                for g in groups:
+                    if g not in sub_by_group:
+                        sub_by_group[g] = []
+                    sub_by_group[g].append((pool_idx, label, sub_link_idx))
 
-                # Use the first substituent link index
-                sub_link_idx = sub_link_index[0]
-
-                # For each skeleton link position, create a combination
-                for skel_link_idx in skel_link_indices:
-                    combination = IterateCombination(
-                        skeleton_idx=skel_pool_idx,
-                        skeleton_label=skel_label,
-                        skeleton_link_index=skel_link_idx,
-                        skeleton_indices=skeleton_indices,
-                        substituent_idx=sub_pool_idx,
-                        substituent_label=sub_label,
-                        sphere_direction_samples_num=sphere_direction_samples_num,
-                        axial_rotations_sample_num=axial_rotations_sample_num,
-                        substituent_link_index=sub_link_idx,
-                        method=method,
-                    )
-                    combinations.append(combination)
-                    logger.info(f"Created combination: {combination.label}")
-
-        return pool, combinations
-
-    def _write_outputs(
-        self, results: list[tuple[str, Optional[Molecule]]], job: "IterateJob"
-    ) -> None:
-        """
-        Write execution results to output file(s).
-
-        Parameters
-        ----------
-        results : list[tuple[str, Molecule | None]]
-            List of (label, molecule) tuples from run_combinations
-        job : IterateJob
-             The job instance with configuration options
-        """
-        successful_count = 0
-
-        if job.separate_outputs:
-            # Separate files mode
-            output_dir = job.output_directory
-            if output_dir:
-                os.makedirs(output_dir, exist_ok=True)
+        # --- Compute global group map for all skeletons ---
+        # Every skeleton participates: no-slots → 1 implicit group,
+        # slots → N groups.
+        implicit_group_map: dict[int, int] = {}  # skel_idx -> group
+        _next_group = 1
+        for _i, _sc in enumerate(skeleton_list):
+            if _sc.get("slots"):
+                _next_group += len(_sc["slots"])
             else:
-                # Should have been validated by CLI, but fallback
-                output_dir = "."
+                implicit_group_map[_i] = _next_group
+                _next_group += 1
+        total_groups = _next_group - 1
 
-            logger.info(
-                f"Writing separate output files to directory: {output_dir}"
+        # For substituents without 'groups' (e.g. from TOML), assign to
+        # all groups so they are available everywhere.
+        for sp_idx, sp_label, sp_config in valid_substituents:
+            if not sp_config.get("groups"):
+                sub_link_idx = sp_config.get("link_index")[0]
+                for g in range(1, total_groups + 1):
+                    if g not in sub_by_group:
+                        sub_by_group[g] = []
+                    sub_by_group[g].append((sp_idx, sp_label, sub_link_idx))
+
+        # --- Load skeletons and generate combinations ---
+        for skel_idx, skel_config in enumerate(skeleton_list):
+            skel_mol, skel_label = self._load_molecule(
+                skel_config, "skeleton", skel_idx, input_errors
             )
+            if skel_mol is None:
+                continue
 
-            for label, mol in results:
-                if mol is not None:
-                    # Construct filename: directory + label + .xyz
-                    filename = os.path.join(output_dir, f"{label}.xyz")
-                    try:
-                        with open(filename, "w", encoding="utf-8") as f:
-                            f.write(f"{mol.num_atoms}\n")
-                            f.write(f"       {label}\n")
-                            for symbol, pos in zip(
-                                mol.chemical_symbols, mol.positions
-                            ):
-                                f.write(
-                                    f"{symbol:2s}  {pos[0]:15.10f}  {pos[1]:15.10f}  {pos[2]:15.10f}\n"
-                                )
-                        successful_count += 1
-                        logger.debug(f"Wrote {filename}")
-                    except Exception as e:
-                        logger.error(f"Failed to write {filename}: {e}")
+            skel_pool_idx = len(pool.skeletons)
+            pool.skeletons.append(skel_mol)
+            skeleton_indices = skel_config.get("skeleton_indices")
 
-            logger.info(
-                f"Wrote {successful_count} separate molecule files to {output_dir}"
-            )
+            # Count attachment sites for this loaded skeleton.
+            _slots = skel_config.get("slots")
+            if _slots:
+                attachment_site_count += len(
+                    {
+                        link_idx
+                        for slot in _slots
+                        for link_idx in slot["link_indices"]
+                    }
+                )
+            else:
+                attachment_site_count += len(
+                    skel_config.get("link_index") or []
+                )
 
-        else:
-            # Single merged output file mode
-            outputfile = job.outputfile
-            # Ensure output directory exists
-            output_dir = os.path.dirname(outputfile)
-            if output_dir:
-                os.makedirs(output_dir, exist_ok=True)
+            slots = skel_config.get("slots")
 
-            with open(outputfile, "w", encoding="utf-8") as f:
-                for label, mol in results:
-                    if mol is not None:
-                        # Build xyz string manually
-                        # First line: number of atoms
-                        f.write(f"{mol.num_atoms}\n")
-                        # Second line: label as comment
-                        f.write(f"       {label}\n")
-                        # Following lines: atom symbol and coordinates
-                        for symbol, pos in zip(
-                            mol.chemical_symbols, mol.positions
-                        ):
-                            f.write(
-                                f"{symbol:2s}  {pos[0]:15.10f}  {pos[1]:15.10f}  {pos[2]:15.10f}\n"
-                            )
-                        successful_count += 1
+            if slots:
+                # --- Slots mode ---
+                if combination_mode == "global":
+                    # Merge all slots into one position_options, single product
+                    position_options = self._build_position_options(
+                        skel_label, slots, sub_by_group
+                    )
+                    self._expand_position_options(
+                        skel_pool_idx,
+                        skel_label,
+                        skeleton_indices,
+                        position_options,
+                        algorithm_config,
+                        combinations,
+                        max_substituted_sites,
+                    )
+                else:
+                    # independent: each slot group independently, union results
+                    for slot in slots:
+                        position_options = self._build_position_options(
+                            skel_label, [slot], sub_by_group
+                        )
+                        self._expand_position_options(
+                            skel_pool_idx,
+                            skel_label,
+                            skeleton_indices,
+                            position_options,
+                            algorithm_config,
+                            combinations,
+                            max_substituted_sites,
+                        )
+            else:
+                # --- No explicit slots: one virtual slot with one implicit group ---
+                skel_link_indices = skel_config.get("link_index")
+                if not skel_link_indices:
+                    logger.warning(
+                        f"Skeleton '{skel_label}' has no link_index "
+                        f"or slots, skipping."
+                    )
+                    continue
 
-            logger.info(
-                f"Wrote {successful_count} molecule(s) to {outputfile}"
-            )
+                assigned_group = implicit_group_map[skel_idx]
+                subs_for_group = sub_by_group.get(assigned_group, [])
+                if not subs_for_group:
+                    logger.warning(
+                        f"Skeleton '{skel_label}' "
+                        f"(implicit group {assigned_group}): "
+                        f"no substituents assigned to this group, "
+                        f"skipping."
+                    )
+                    continue
+                virtual_sub_by_group: dict[int, list[tuple[int, str, int]]] = {
+                    assigned_group: subs_for_group
+                }
+                virtual_slot = {
+                    "group": assigned_group,
+                    "link_indices": skel_link_indices,
+                }
+                position_options = self._build_position_options(
+                    skel_label,
+                    [virtual_slot],
+                    virtual_sub_by_group,
+                )
+                self._expand_position_options(
+                    skel_pool_idx,
+                    skel_label,
+                    skeleton_indices,
+                    position_options,
+                    algorithm_config,
+                    combinations,
+                    max_substituted_sites,
+                )
 
-    def run(self, job: "IterateJob", **kwargs) -> None:
-        """
-        Run an IterateJob.
+        combinations = self._dedupe_combinations(combinations)
 
-        This method handles all execution logic:
-        1. Load molecules from job settings
-        2. Generate all combinations
-        3. Run combinations with multiprocessing
-        4. Write results to output xyz file
+        # Guard: different combinations must not share a display label, so
+        # results are not silently overwritten and separate-output files never
+        # collide.
+        seen_labels: dict[str, tuple] = {}
+        for combo in combinations:
+            signature = self._combination_signature(combo)
+            if (
+                combo.label in seen_labels
+                and seen_labels[combo.label] != signature
+            ):
+                raise ValueError(
+                    f"Duplicate combination label '{combo.label}'. This "
+                    f"usually means duplicate skeleton/substituent labels."
+                )
+            seen_labels[combo.label] = signature
 
-        Parameters
-        ----------
-        job : IterateJob
-            The iterate job to run
-        **kwargs
-            Additional keyword arguments
-        """
-        logger.info(f"IterateJobRunner.run() called for job: {job}")
+        return pool, combinations, input_errors, attachment_site_count
 
-        if self.fake:
-            logger.info("Fake mode enabled, not actually running job.")
-            return
-
-        # Generate combinations from job settings
-        pool, combinations = self._generate_combinations(job)
-        logger.info(f"Generated {len(combinations)} combination(s)")
-
-        if not combinations:
-            logger.warning("No valid combinations to process.")
-            return
-
-        # Run combinations with multiprocessing
-        results = self.run_combinations(
-            pool, combinations, nprocs=job.nprocs, timeout=job.timeout
+    @staticmethod
+    def _combination_signature(combo: IterateCombination) -> tuple:
+        return (
+            combo.skeleton_idx,
+            combo.skeleton_label,
+            tuple(combo.skeleton_indices or ()),
+            tuple(
+                sorted(
+                    (
+                        assignment.skeleton_link_index,
+                        assignment.substituent_idx,
+                        assignment.substituent_label,
+                        assignment.substituent_link_index,
+                    )
+                    for assignment in combo.assignments
+                )
+            ),
         )
 
-        # Write output results
-        self._write_outputs(results, job)
+    @classmethod
+    def _dedupe_combinations(
+        cls, combinations: list[IterateCombination]
+    ) -> list[IterateCombination]:
+        deduped: list[IterateCombination] = []
+        seen: set[tuple] = set()
+        for combo in combinations:
+            signature = cls._combination_signature(combo)
+            if signature in seen:
+                continue
+            seen.add(signature)
+            deduped.append(combo)
+        return deduped
 
-        logger.info("IterateJobRunner completed job")
+    def _build_position_options(
+        self,
+        skel_label: str,
+        slots: list[dict],
+        sub_by_group: dict[int, list[tuple[int, str, int]]],
+    ) -> dict[int, list[IterateAssignment]]:
+        """Build per-position candidate lists from slots and groups.
+
+        Parameters
+        ----------
+        skel_label : str
+            Skeleton label (for logging).
+        slots : list[dict]
+            Slot definitions with 'group' and 'link_indices'.
+        sub_by_group : dict
+            Group number -> list of (pool_idx, label, link_idx).
+
+        Returns
+        -------
+        dict[int, list[IterateAssignment]]
+            Mapping from skeleton link_index to list of candidate
+            IterateAssignment objects.
+        """
+        position_options: dict[int, list[IterateAssignment]] = {}
+
+        for slot in slots:
+            group = slot["group"]
+            link_indices = slot["link_indices"]
+
+            subs_for_group = sub_by_group.get(group, [])
+            if not subs_for_group:
+                logger.warning(
+                    f"Skeleton '{skel_label}': no substituents "
+                    f"for group {group}, skipping slot."
+                )
+                continue
+
+            for sub_pool_idx, sub_label, sub_link_idx in subs_for_group:
+                for link_idx in link_indices:
+                    if link_idx not in position_options:
+                        position_options[link_idx] = []
+                    # Deduplicate: same substituent at same position
+                    is_dup = any(
+                        e.substituent_idx == sub_pool_idx
+                        and e.substituent_link_index == sub_link_idx
+                        for e in position_options[link_idx]
+                    )
+                    if not is_dup:
+                        position_options[link_idx].append(
+                            IterateAssignment(
+                                substituent_idx=sub_pool_idx,
+                                substituent_label=sub_label,
+                                substituent_link_index=sub_link_idx,
+                                skeleton_link_index=link_idx,
+                            )
+                        )
+
+        return position_options
+
+    def _expand_position_options(
+        self,
+        skel_pool_idx: int,
+        skel_label: str,
+        skeleton_indices: Optional[list[int]],
+        position_options: dict[int, list[IterateAssignment]],
+        algorithm_config: IterateAlgorithmConfig,
+        combinations: list[IterateCombination],
+        max_substituted_sites: Optional[int] = None,
+    ) -> None:
+        """Take the Cartesian product of position options and create combinations.
+
+        Parameters
+        ----------
+        skel_pool_idx : int
+            Index of this skeleton in the pool.
+        skel_label : str
+            Skeleton label.
+        skeleton_indices : list[int] or None
+            Skeleton core indices.
+        position_options : dict[int, list[IterateAssignment]]
+            Per-position candidate lists.
+        algorithm_config : IterateAlgorithmConfig
+            Resolved algorithm configuration for the generated combinations.
+        combinations : list[IterateCombination]
+            Output list to append to.
+        max_substituted_sites : int or None, optional
+            Maximum non-empty assignments per combination. ``None`` means
+            unlimited and preserves the historical Cartesian-product path.
+        """
+        if not position_options:
+            logger.warning(
+                f"Skeleton '{skel_label}': no valid position options."
+            )
+            return
+
+        # For each position: [None (don't fill), candidate1, candidate2, ...]
+        sorted_positions = sorted(position_options.keys())
+        per_position_choices = []
+        for pos in sorted_positions:
+            per_position_choices.append([None] + position_options[pos])
+
+        if max_substituted_sites is not None and max_substituted_sites < len(
+            sorted_positions
+        ):
+            assignment_lists = self._bounded_assignment_products(
+                per_position_choices,
+                max_substituted_sites,
+            )
+        else:
+            assignment_lists = (
+                [a for a in combo if a is not None]
+                for combo in product(*per_position_choices)
+            )
+
+        # Cartesian product across all positions
+        for assignments in assignment_lists:
+            if not assignments:
+                continue  # skip the all-empty case
+
+            combination = IterateCombination(
+                skeleton_idx=skel_pool_idx,
+                skeleton_label=skel_label,
+                skeleton_indices=skeleton_indices,
+                assignments=list(assignments),
+                algorithm_config=algorithm_config,
+            )
+            combinations.append(combination)
+            logger.debug(f"Created combination: {combination.label}")
+
+    @staticmethod
+    def _bounded_assignment_products(
+        per_position_choices: list[list[Optional[IterateAssignment]]],
+        max_substituted_sites: int,
+    ):
+        """Yield assignment lists without exploring over-limit branches."""
+        assignments: list[IterateAssignment] = []
+
+        def visit(position_index: int, occupied_count: int):
+            if position_index == len(per_position_choices):
+                if assignments:
+                    yield list(assignments)
+                return
+
+            for choice in per_position_choices[position_index]:
+                if choice is None:
+                    yield from visit(position_index + 1, occupied_count)
+                elif occupied_count < max_substituted_sites:
+                    assignments.append(choice)
+                    yield from visit(
+                        position_index + 1,
+                        occupied_count + 1,
+                    )
+                    assignments.pop()
+
+        yield from visit(0, 0)
+
+    def run(
+        self,
+        job: "IterateJob",
+        progress_callback=None,
+        **kwargs,
+    ) -> "IterateRunSummary":
+        """Run an IterateJob and emit a plain-text run report.
+
+        Generates combinations, executes them, writes the output XYZ(s), and
+        finally renders a Gaussian-log-style ``<config_stem>_iterate.out``
+        report next to the output. The report is always attempted once the
+        run phase is entered, even on full failure or timeout.
+
+        Parameters
+        ----------
+        job : IterateJob
+            The iterate job to run.
+        **kwargs
+            Additional keyword arguments.
+
+        Returns
+        -------
+        IterateRunSummary
+            Execution/delivery counts, the paths written, and the report path.
+        """
+        logger.debug(f"IterateJobRunner.run() called for job: {job}")
+
+        if self.fake:
+            logger.debug("Fake mode enabled, not actually running job.")
+            return IterateRunSummary()
+
+        run_id = uuid.uuid4().hex[:12]
+        started_at = datetime.now()
+        start_perf = time.perf_counter()
+        output_writer: Optional[IterateOutputWriter] = None
+
+        try:
+            pool, combinations, input_errors, attachment_site_count = (
+                self._generate_combinations(job)
+            )
+            logger.debug(f"Generated {len(combinations)} combination(s)")
+            output_writer = IterateOutputWriter(job)
+
+            if combinations:
+                results = self.run_combinations(
+                    pool,
+                    combinations,
+                    nprocs=job.nprocs,
+                    timeout=job.timeout,
+                    progress_callback=progress_callback,
+                    result_callback=output_writer.consume,
+                )
+                output_paths = output_writer.finalize(results)
+            else:
+                logger.debug("No valid combinations to process.")
+                results = []
+                output_paths = []
+
+            finished_at = datetime.now()
+            duration = time.perf_counter() - start_perf
+            stats = summarize_results(results, len(input_errors))
+
+            report = self._build_report(
+                job=job,
+                run_id=run_id,
+                started_at=started_at,
+                finished_at=finished_at,
+                duration=duration,
+                pool=pool,
+                combinations=combinations,
+                input_errors=input_errors,
+                attachment_site_count=attachment_site_count,
+                results=results,
+            )
+            summary_path, summary_error = self._write_report(job, report)
+
+            # A summary-write failure is itself an error termination.
+            exit_code = stats["exit_code"] if summary_error is None else 1
+
+            logger.debug(
+                f"IterateJobRunner completed job: {stats['generated']}/"
+                f"{stats['total']} generated, "
+                f"{stats['write_succeeded']} written, "
+                f"{stats['failed']} failed, {stats['timed_out']} timed out "
+                f"(error codes {stats['error_codes'] or 'none'}, "
+                f"exit {exit_code})."
+            )
+            return IterateRunSummary(
+                total=stats["total"],
+                succeeded=stats["generated"],
+                failed=stats["failed"],
+                timed_out=stats["timed_out"],
+                write_failed=stats["write_failed"],
+                structures_written=stats["write_succeeded"],
+                input_error_count=len(input_errors),
+                error_codes=stats["error_codes"],
+                output_paths=output_paths,
+                summary_path=summary_path,
+                summary_write_error=summary_error,
+                exit_code=exit_code,
+            )
+        except KeyboardInterrupt:
+            # Best-effort interrupt (SIGINT) summary; keep any structures
+            # already written and re-raise so the CLI exits with 130.
+            if output_writer is not None:
+                output_writer.abort()
+            logger.debug("Iterate interrupted by user (SIGINT).")
+            finished_at = datetime.now()
+            duration = time.perf_counter() - start_perf
+            try:
+                report = self._build_error_report(
+                    job,
+                    run_id,
+                    started_at,
+                    finished_at,
+                    duration,
+                    "Interrupted by user (SIGINT).",
+                    error_codes=[ERROR_CODE_INTERRUPTED],
+                    exit_code=130,
+                )
+                self._write_report(job, report)
+            except Exception as report_error:
+                logger.error(
+                    f"Failed to write interrupt report: {report_error}"
+                )
+            raise
+        except Exception as error:
+            # Unexpected runtime failure: best-effort INTERNAL ERROR report.
+            if output_writer is not None:
+                output_writer.abort()
+            logger.debug(f"Unexpected error during iterate run: {error}")
+            logger.debug("Iterate run traceback", exc_info=True)
+            finished_at = datetime.now()
+            duration = time.perf_counter() - start_perf
+            summary_path, summary_error = None, None
+            try:
+                report = self._build_error_report(
+                    job, run_id, started_at, finished_at, duration, str(error)
+                )
+                summary_path, summary_error = self._write_report(job, report)
+            except Exception as report_error:
+                summary_error = str(report_error)
+                logger.error(
+                    f"Failed to write internal-error report: {report_error}"
+                )
+            return IterateRunSummary(
+                error_codes=[ERROR_CODE_INTERNAL],
+                summary_path=summary_path,
+                summary_write_error=summary_error,
+                exit_code=1,
+            )
+
+    def _build_report(
+        self,
+        job: "IterateJob",
+        run_id: str,
+        started_at: datetime,
+        finished_at: datetime,
+        duration: float,
+        pool: IterateMoleculePool,
+        combinations: list,
+        input_errors: list,
+        attachment_site_count: int,
+        results: list,
+    ) -> IterateReport:
+        """Assemble the :class:`IterateReport` from the run state."""
+        settings = job.settings
+        config_file = settings.config_file
+
+        # Per-skeleton combination counts, preserving first-appearance order.
+        per_counts: dict = {}
+        for combo in combinations:
+            per_counts[combo.skeleton_label] = (
+                per_counts.get(combo.skeleton_label, 0) + 1
+            )
+
+        if job.separate_outputs:
+            output_mode = "separate"
+            output_location = os.path.abspath(
+                job.output_directory or os.getcwd()
+            )
+        else:
+            output_mode = "merged"
+            output_location = os.path.abspath(job.outputfile)
+
+        command_line = getattr(job, "command_line", None) or " ".join(sys.argv)
+
+        import rdkit
+
+        from chemsmart import __version__ as chemsmart_version
+
+        return IterateReport(
+            run_id=run_id,
+            chemsmart_version=chemsmart_version,
+            rdkit_version=getattr(rdkit, "__version__", "unknown"),
+            started_at=started_at,
+            finished_at=finished_at,
+            duration_seconds=duration,
+            working_directory=os.getcwd(),
+            command_line=command_line,
+            config_file=config_file,
+            skeleton_entries=list(settings.skeleton_list or []),
+            substituent_entries=list(settings.substituent_list or []),
+            input_errors=input_errors,
+            algorithm_name=settings.algorithm_config.name,
+            algorithm_options=dict(settings.algorithm_config.options),
+            combination_mode=settings.combination_mode,
+            max_substituted_sites=settings.max_substituted_sites,
+            nprocs=job.nprocs,
+            timeout_seconds=job.timeout,
+            output_mode=output_mode,
+            loaded_skeletons=len(pool.skeletons),
+            loaded_substituents=len(pool.substituents),
+            attachment_site_count=attachment_site_count,
+            total_combinations=len(combinations),
+            per_skeleton_counts=list(per_counts.items()),
+            results=results,
+            output_location=output_location,
+        )
+
+    def _build_error_report(
+        self,
+        job: "IterateJob",
+        run_id: str,
+        started_at: datetime,
+        finished_at: datetime,
+        duration: float,
+        error_message: str,
+        error_codes: Optional[list] = None,
+        exit_code: int = 1,
+    ) -> IterateReport:
+        """Assemble a minimal report for an abnormal termination.
+
+        Used for both an unexpected runtime failure (INTERNAL ERROR) and a
+        user interrupt (INTERRUPTED). Uses whatever job/settings context is
+        available; the results section is empty because the run did not
+        complete normally.
+        """
+        import rdkit
+
+        from chemsmart import __version__ as chemsmart_version
+
+        settings = job.settings
+        config_file = settings.config_file
+        command_line = getattr(job, "command_line", None) or " ".join(sys.argv)
+        return IterateReport(
+            run_id=run_id,
+            chemsmart_version=chemsmart_version,
+            rdkit_version=getattr(rdkit, "__version__", "unknown"),
+            started_at=started_at,
+            finished_at=finished_at,
+            duration_seconds=duration,
+            working_directory=os.getcwd(),
+            command_line=command_line,
+            config_file=config_file,
+            skeleton_entries=list(settings.skeleton_list or []),
+            substituent_entries=list(settings.substituent_list or []),
+            algorithm_name=settings.algorithm_config.name,
+            algorithm_options=dict(settings.algorithm_config.options),
+            combination_mode=settings.combination_mode,
+            max_substituted_sites=settings.max_substituted_sites,
+            nprocs=job.nprocs,
+            timeout_seconds=job.timeout,
+            output_mode="separate" if job.separate_outputs else "merged",
+            extra_error_codes=(
+                error_codes
+                if error_codes is not None
+                else [ERROR_CODE_INTERNAL]
+            ),
+            exit_code_override=exit_code,
+            error_message=error_message,
+        )
+
+    def _write_report(
+        self, job: "IterateJob", report: IterateReport
+    ) -> tuple[Optional[str], Optional[str]]:
+        """Render and atomically write the run report.
+
+        The filename is ``<job.label>.out`` and is placed next to the output
+        (merged file's directory, the separate-outputs directory, or the
+        current working directory). Returns ``(summary_path, error_message)``;
+        on failure the path is ``None`` and a clear error is logged.
+        """
+        summary_path = job.reportfile
+
+        try:
+            write_report_atomically(summary_path, report.render())
+            logger.debug(f"Wrote run report to {summary_path}")
+            return summary_path, None
+        except Exception as e:
+            message = f"could not write report to {summary_path}: {e}"
+            logger.debug(f"Failed to write run report: {message}")
+            return None, message
