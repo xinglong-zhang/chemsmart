@@ -247,7 +247,7 @@ class Submitter(RegistryMixin):
         self.kwargs = kwargs
         self.jobs = None
         self.array_concurrency = None
-        self.batch_label = None
+        self.batch_job = None
 
     def __str__(self):
         """
@@ -348,9 +348,13 @@ class Submitter(RegistryMixin):
 
     @property
     def array_label(self):
-        """Return label used for array submit script naming."""
-        if self.batch_label is not None:
-            return self.batch_label
+        """Return label used for array and node batch script naming.
+
+        The ``BatchJob`` label once a batch is written, otherwise the
+        template job's name.
+        """
+        if self.batch_job is not None:
+            return self.batch_job.label
         if self.job is not None and self.job.label is not None:
             return self.job.execution_name
         return None
@@ -360,8 +364,8 @@ class Submitter(RegistryMixin):
         """
         Get the array job submission script filename.
 
-        Uses ``batch_label`` when set (e.g. ``BatchJob.label``), otherwise
-        the template job label.
+        Uses the ``BatchJob`` label when set, otherwise the template job
+        label.
         """
         if self.array_label is not None:
             return f"chemsmart_sub_array_{self.array_label}.sh"
@@ -483,9 +487,9 @@ class Submitter(RegistryMixin):
         self._write_submitscript()
 
     def write_array_job(
-        self, jobs, array_concurrency=None, cli_args=None, batch_label=None
+        self, batch_job, array_concurrency=None, cli_args=None
     ):
-        """Write scripts for a scheduler array job over *jobs*.
+        """Write scripts for a scheduler array job over *batch_job*'s children.
 
         Creates one shared run script
         (``chemsmart_run_array_<array_log_stem>.py``) with a 1-based
@@ -500,16 +504,15 @@ class Submitter(RegistryMixin):
         so concurrent tasks do not interleave.
 
         Args:
-            jobs: Child jobs in array order (task id 1 → ``jobs[0]``).
+            batch_job: ``BatchJob`` whose children are the array tasks, in
+                order (task id 1 → first child); its label names the scripts.
             array_concurrency: Optional concurrency throttle for scheduler
                 array directives (SLURM ``--array=1-N%M``, PBS ``-J 1-N%M``,
                 LSF ``-J "name[1-N%M]"``). When ``None``, no throttle is applied.
             cli_args: Shared CLI args for every task, or a sequence of
-                per-job CLI arg lists with the same length as *jobs*.
-            batch_label: Optional label for array script naming
-                (typically ``BatchJob.label``).
+                per-job CLI arg lists, one per child.
         """
-        if not jobs:
+        if not batch_job.jobs:
             logger.warning("No jobs provided for array job")
             return
 
@@ -521,10 +524,9 @@ class Submitter(RegistryMixin):
                 f"child jobs individually."
             )
 
-        self.jobs = list(jobs)
+        self.batch_job = batch_job
+        self.jobs = list(batch_job.jobs)
         self.array_concurrency = array_concurrency
-        if batch_label is not None:
-            self.batch_label = batch_label
 
         self._write_array_runscripts(self.jobs, cli_args)
         self._write_array_submitscript(array_concurrency)
@@ -542,10 +544,8 @@ class Submitter(RegistryMixin):
         shared = list(cli_args) if cli_args is not None else []
         return {task_id: list(shared) for task_id in range(1, num_jobs + 1)}
 
-    def write_node_batch_job(
-        self, jobs, num_nodes, task, cli_args=None, batch_label=None
-    ):
-        """Write scripts that run *jobs* as tasks packed onto *num_nodes*.
+    def write_node_batch_job(self, batch_job, num_nodes, task, cli_args=None):
+        """Write scripts that run *batch_job*'s children on *num_nodes*.
 
         One allocation of *num_nodes* whole nodes runs every task; each task
         uses *task* resources (``cores``, ``mem_gb``, ``gpus``), so a node
@@ -553,12 +553,11 @@ class Submitter(RegistryMixin):
         array run script (``TASK_CLI`` map).
 
         Args:
-            jobs: Jobs in task order (task id 1 is ``jobs[0]``).
+            batch_job: ``BatchJob`` whose children are the tasks, in order
+                (task id 1 is the first child); its label names the scripts.
             num_nodes: Nodes in the allocation.
             task: Resources of one task.
-            cli_args: Shared CLI args, or one CLI list per job.
-            batch_label: Label for script naming (typically
-                ``BatchJob.label``).
+            cli_args: Shared CLI args, or one CLI list per child.
         """
         from chemsmart.jobs.batch import node_batch_tasks_per_node
 
@@ -567,12 +566,11 @@ class Submitter(RegistryMixin):
                 f"Node-limited batch submission (-N) is not supported for "
                 f"scheduler {self.NAME or self.name!r}; use SLURM."
             )
-        if not jobs:
+        if not batch_job.jobs:
             logger.warning("No jobs provided for node batch")
             return
-        self.jobs = list(jobs)
-        if batch_label is not None:
-            self.batch_label = batch_label
+        self.batch_job = batch_job
+        self.jobs = list(batch_job.jobs)
         node = {
             "cores": self.server.num_cores,
             "mem_gb": self.server.mem_gb,

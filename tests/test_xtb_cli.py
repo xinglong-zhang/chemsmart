@@ -748,7 +748,7 @@ class TestXTBMultiStructureBatch:
         assert result.exit_code == 0, result.output
         submit.assert_not_called()
         submit_array.assert_called_once()
-        children = submit_array.call_args.kwargs["jobs"]
+        children = submit_array.call_args.kwargs["batch_job"].jobs
         tasks = submit_array.call_args.kwargs["cli_args"]
         stem = Path(multiple_molecules_xyz_file).stem
         assert [child.label for child in children] == [
@@ -795,7 +795,7 @@ class TestXTBMultiStructureBatch:
                 catch_exceptions=False,
             )
         assert result.exit_code == 0, result.output
-        children = submit_array.call_args.kwargs["jobs"]
+        children = submit_array.call_args.kwargs["batch_job"].jobs
         tasks = submit_array.call_args.kwargs["cli_args"]
         stem = Path(multiple_molecules_xyz_file).stem
         assert [child.label for child in children] == [

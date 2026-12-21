@@ -1512,14 +1512,14 @@ def build_pka_batch_table(tmp_path):
 
 
 def _record_array_submission(
-    captured, jobs, test, cli_args, batch_label, array_concurrency
+    captured, jobs, test, cli_args, batch_job, array_concurrency
 ):
     captured["submissions"].append(
         {
             "jobs": list(jobs),
             "test": test,
             "cli_args": cli_args,
-            "batch_label": batch_label,
+            "batch_job": batch_job,
             "array_concurrency": array_concurrency,
         }
     )
@@ -1529,7 +1529,7 @@ def attach_fake_array_server(monkeypatch, tmp_path, captured=None):
     """Patch ``Server.from_servername`` with a fake ``dummy`` server whose
     ``submit_array_job`` and ``submit`` record a dict per call in
     ``captured["submissions"]`` (``jobs``, ``test``, ``cli_args``,
-    ``batch_label``, ``array_concurrency``). Changes into ``tmp_path``.
+    ``batch_job``, ``array_concurrency``). Changes into ``tmp_path``.
     Returns ``(fake_server, captured)``."""
     from chemsmart.settings.server import Server
 
@@ -1540,15 +1540,19 @@ def attach_fake_array_server(monkeypatch, tmp_path, captured=None):
     fake_server = Server(name="dummy")
 
     def _fake_submit_array(
-        jobs,
+        batch_job,
         array_concurrency=None,
         test=False,
         cli_args=None,
-        batch_label=None,
         **kw,
     ):
         _record_array_submission(
-            captured, jobs, test, cli_args, batch_label, array_concurrency
+            captured,
+            batch_job.jobs,
+            test,
+            cli_args,
+            batch_job,
+            array_concurrency,
         )
 
     def _fake_submit(job, test=False, cli_args=None, **kw):

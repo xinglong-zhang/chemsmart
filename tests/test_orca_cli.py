@@ -911,7 +911,7 @@ class TestORCARunSubNoParallelIntegration:
         assert mock_submit_array.call_args.kwargs["test"] is True
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 1
         assert (
-            mock_submit_array.call_args.kwargs["batch_label"]
+            mock_submit_array.call_args.kwargs["batch_job"].label
             == batch_job.label
         )
         cli_args = mock_submit_array.call_args.kwargs["cli_args"]
@@ -3585,7 +3585,7 @@ class TestORCACLIMultiIndexBatch:
         )
 
     @pytest.mark.parametrize(
-        ("subcommand", "job_class_path", "sub_args", "batch_label"),
+        ("subcommand", "job_class_path", "sub_args", "expected_label"),
         [
             # Single points with different solvents get different scripts.
             (
@@ -3626,7 +3626,7 @@ class TestORCACLIMultiIndexBatch:
         subcommand,
         job_class_path,
         sub_args,
-        batch_label,
+        expected_label,
         multiple_molecules_xyz_file,
     ):
         result, job_cls, batch_cls = invoke_engine_multi_index_batch(
@@ -3653,7 +3653,7 @@ class TestORCACLIMultiIndexBatch:
         )
 
         assert result.exit_code == 0, result.output
-        assert batch_cls.call_args.kwargs["label"] == batch_label
+        assert batch_cls.call_args.kwargs["label"] == expected_label
 
     @pytest.mark.parametrize(
         ("label", "expected"),
