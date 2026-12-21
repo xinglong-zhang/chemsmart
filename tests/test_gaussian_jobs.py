@@ -4112,7 +4112,7 @@ class TestNestableChildEdgeCases:
 @pytest.mark.parametrize(
     "label",
     # one structure, and one of several selected with -i
-    ["acid_pka", "acid_pka_idx2"],
+    ["acid_pka", "acid_idx2_pka"],
 )
 def test_pka_analysis_discovers_the_outputs_the_job_writes(
     label,

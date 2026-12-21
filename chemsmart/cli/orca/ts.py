@@ -21,7 +21,6 @@ from chemsmart.cli.orca.orca import (
 from chemsmart.cli.orca.qmmm import create_orca_qmmm_subcommand
 from chemsmart.cli.utils import build_jobs
 from chemsmart.utils.cli import MyGroup, check_scan_coordinates_orca
-from chemsmart.utils.labels import JobLabel
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
 logger = logging.getLogger(__name__)
@@ -266,9 +265,7 @@ def ts(
         skip_completed,
         kwargs,
         batch_cls=ORCABatchJob,
-        finalize_label=lambda label: str(
-            JobLabel.parse(label).replace_part("ts", ts_label)
-        ),
+        finalize_label=lambda label: label.replace_part("ts", ts_label),
     )
 
 

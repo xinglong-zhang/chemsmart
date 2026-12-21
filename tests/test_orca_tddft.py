@@ -1038,8 +1038,8 @@ class TestORCATDCLI:
         assert result.exit_code == 0, result.output
         assert mock_job.call_count == 2
         labels = [c.kwargs["label"] for c in mock_job.call_args_list]
-        assert labels[0].endswith("_idx1")
-        assert labels[1].endswith("_idx2")
+        assert labels[0].endswith("_idx1_td")
+        assert labels[1].endswith("_idx2_td")
         settings = {id(c.kwargs["settings"]) for c in mock_job.call_args_list}
         assert len(settings) == 1
 

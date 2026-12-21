@@ -10,7 +10,11 @@ from chemsmart.cli.gaussian.gaussian import (
     gaussian,
 )
 from chemsmart.cli.job import click_job_options
-from chemsmart.cli.utils import parse_fragment_ids, parse_fragment_option
+from chemsmart.cli.utils import (
+    job_label_from_context,
+    parse_fragment_ids,
+    parse_fragment_option,
+)
 from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
 from chemsmart.jobs.gaussian.settings import GaussianFragmentJobSettings
@@ -19,7 +23,6 @@ from chemsmart.utils.cli import (
     get_setting_from_jobtype_for_gaussian,
     update_irc_label,
 )
-from chemsmart.utils.labels import JobLabel
 
 
 @gaussian.command("fragment", cls=MyCommand)
@@ -164,19 +167,23 @@ def fragment(
                 stable=stable,
                 **settings_kwargs,
             )
-            label = ctx.obj["label"]
-            if jobtype == "irc":
-                label = update_irc_label(
-                    label=f"{label}_irc",
+            job_type_part = (
+                update_irc_label(
+                    label="irc",
                     direction=fragment_settings.direction,
                     flat_irc=fragment_settings.flat_irc
                     and fragment_settings.direction is not None,
                 )
-                label += "_fragment"
-            else:
-                label = f"{label}_{jobtype}_fragment"
-            # the structure index, if any, comes last
-            label = str(JobLabel(base=label).indexed(index))
+                if jobtype == "irc"
+                else jobtype
+            )
+            # the structure index, if any, follows the base:
+            # mol_idx2_opt_fragment
+            label = str(
+                job_label_from_context(ctx)
+                .with_parts(job_type_part, "fragment")
+                .indexed(index)
+            )
             jobs.append(
                 GaussianFragmentJob(
                     molecule=molecule,

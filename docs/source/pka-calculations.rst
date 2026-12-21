@@ -212,8 +212,8 @@ Pass the file with ``pka batch`` (use ``pka submit`` for a single-fragment file)
 
    chemsmart run orca -p my_project -f acids.cdxml -c 0 -m 1 pka -s direct batch
 
-Job labels are derived from the filename. Gaussian and ORCA both use ``acids_pka_idx1``, the same index as ``-i``, so
-the outputs are ``acids_pka_idx1_HA_opt`` and ``acids_pka_idx1_A_opt``.
+Job labels are derived from the filename. Gaussian and ORCA both use ``acids_idx1_pka``, the same index as ``-i``, so
+the outputs are ``acids_idx1_pka_HA_opt`` and ``acids_idx1_pka_A_opt``.
 
 **Charge and multiplicity**
 
@@ -313,9 +313,9 @@ Each pKa job creates gas-phase opt+freq and solvent single-point sub-jobs. Outpu
 The job label ends in ``_pka``: for ``acid1.xyz`` it is ``acid1_pka``, so the optimizations are ``acid1_pka_HA_opt.log``
 (Gaussian) or ``acid1_pka_HA_opt.out`` (ORCA). A solvent single point uses the same suffix as a normal single point: SMD
 water is ``acid1_pka_HA_sp_smd_water.log`` and ``acid1_pka_A_sp_smd_water.log``. A ``-l`` / ``--label`` without ``pka``
-gets ``_pka`` appended, as do batch-table rows. When ``-i`` selects several structures, the structure index comes after
-``_pka`` and before the species suffix: ``acid1_pka_idx2_HA_opt.log`` and ``acid1_pka_idx2_HA_sp_smd_water.log``.
-Reference outputs are named from the target label in Gaussian (``acid1_pka_HRef_opt.log``,
+gets ``_pka`` appended, as do batch-table rows. When ``-i`` selects several structures, the structure index comes before
+``_pka``: ``acid1_idx2_pka_HA_opt.log`` and ``acid1_idx2_pka_HA_sp_smd_water.log``, so the table basename is
+``acid1_idx2``. Reference outputs are named from the target label in Gaussian (``acid1_pka_HRef_opt.log``,
 ``acid1_pka_HRef_sp_smd_water.log``) and from the reference file in ORCA (``ref_acid_opt.out``, ``ref_acid_cb_opt.out``,
 ``ref_acid_sp_smd_water.out``, ``ref_acid_cb_sp_smd_water.out``).
 
@@ -335,9 +335,9 @@ Reference outputs are named from the target label in Gaussian (``acid1_pka_HRef_
 
    .. admonition:: Changed in version 3.6.5
 
-      For several structures, the structure index comes after ``_pka`` and before the species suffix
-      (``acid_pka_idx2_HA_opt``). ``gaussian pka`` jobs from a table end in ``_pka``. Outputs written by earlier
-      versions that do not follow these names are not found by auto-discovery: pass them with the explicit file options.
+      For several structures, the structure index comes before ``_pka`` (``acid_idx2_pka_HA_opt``). ``gaussian pka``
+      jobs from a table end in ``_pka``. Outputs written by earlier versions that do not follow these names are not
+      found by auto-discovery: pass them with the explicit file options.
 
    In those cases, pass every file explicitly (``-a``, ``-has``, ``-as``, ``-r``, ``-hrs``, ``-rs``), or list all paths
    in the ``batch-analyze`` table, and check the files CHEMSMART reports using before trusting the pKa.
@@ -443,8 +443,8 @@ File autodetection (``analyze``)
 ================================
 
 When companion paths are omitted, CHEMSMART takes the basename of the HA or HRef gas-phase file by removing its species
-suffix, then looks for that same basename with each companion suffix. ``acid1_pka_idx2_HA_opt.log`` has basename
-``acid1_pka_idx2``.
+suffix, then looks for that same basename with each companion suffix. ``acid1_idx2_pka_HA_opt.log`` has basename
+``acid1_idx2_pka``.
 
 **From the HA gas-phase file (``-ha``)**
 
@@ -460,7 +460,7 @@ suffix, then looks for that same basename with each companion suffix. ``acid1_pk
 
 ORCA's reference names (``ref_acid_opt.out``, ``ref_acid_cb_opt.out``, ``ref_acid_sp.out``, ``ref_acid_cb_sp.out``) are
 also recognised, including one solvent suffix such as ``ref_acid_sp_smd_water.out``. An older optimization without
-``_opt`` (``ref_acid.out``) is still found. ``acid1_pka_idx2_HA_opt.log`` is matched with ``acid1_pka_idx2_A_opt.log``,
+``_opt`` (``ref_acid.out``) is still found. ``acid1_idx2_pka_HA_opt.log`` is matched with ``acid1_idx2_pka_A_opt.log``,
 not with a file that uses a different basename.
 
 Alternative suffixes (``_HRef_opt``, ``_pka_cb``, etc.) are also recognised. The file extension (``.log`` or ``.out``)
@@ -843,7 +843,7 @@ to ``-O`` when provided.
    ==============================================================================
 
 **Multi-fragment CDXML workflow** — after ``chemsmart sub ... -f pka_scale.cdxml pka batch`` and ``chemsmart run pka
-batch-analyze``, basenames match the job labels (``<stem>_pka_idx<N>``, for example ``pka_scale_pka_idx1``). Example
+batch-analyze``, basenames match the job labels (``<stem>_idx<N>_pka``, for example ``pka_scale_idx1_pka``). Example
 (values from a test reference acid; not physically meaningful):
 
 .. code:: text
@@ -855,10 +855,10 @@ batch-analyze``, basenames match the job labels (``<stem>_pka_idx<N>``, for exam
    Pressure: 1.0 atm
    basename                              pKa   ΔG_soln (kcal/mol)
    ------------------------------------------------------------------------------
-   pka_scale_pka_idx1                   -8.17            -23.8913
-   pka_scale_pka_idx4                   -1.24            -15.0654
-   pka_scale_pka_idx3                    9.22             -1.7521
-   pka_scale_pka_idx5                   -2.68            -16.8958
+   pka_scale_idx1_pka                   -8.17            -23.8913
+   pka_scale_idx4_pka                   -1.24            -15.0654
+   pka_scale_idx3_pka                    9.22             -1.7521
+   pka_scale_idx5_pka                   -2.68            -16.8958
    ==============================================================================
 
 For direct dissociation, the header reads ``Batch pKa Results (Direct Dissociation)`` and the column is labeled

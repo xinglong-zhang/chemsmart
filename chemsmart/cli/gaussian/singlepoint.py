@@ -71,7 +71,7 @@ def sp(
 
         from chemsmart.jobs.gaussian.batch import GaussianBatchJob
         from chemsmart.jobs.gaussian.singlepoint import GaussianSinglePointJob
-        from chemsmart.utils.cli import create_sp_label
+        from chemsmart.utils.cli import sp_label_qualifier
 
         return build_jobs(
             ctx,
@@ -80,7 +80,9 @@ def sp(
             skip_completed,
             kwargs,
             batch_cls=GaussianBatchJob,
-            finalize_label=lambda label: create_sp_label(label, sp_settings),
+            finalize_label=lambda label: label.qualified(
+                sp_label_qualifier(sp_settings)
+            ),
         )
 
 

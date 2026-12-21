@@ -34,6 +34,7 @@ from chemsmart.cli.pka import (
     rewrite_pka_batch_cli_args,
     validate_reference_options,
 )
+from chemsmart.cli.utils import job_label_from_context
 from chemsmart.io.file import PKaCDXFile
 from chemsmart.jobs.batch import set_job_batch_entry
 from chemsmart.jobs.gaussian.batch import GaussianBatchJob
@@ -198,7 +199,8 @@ def submit(ctx, skip_completed, proton_index, color_code, **kwargs):
 
     # ── create job(s) ──
     molecule_indices = ctx.obj.get("molecule_indices")
-    label = ctx.obj["label"]
+    job_label = job_label_from_context(ctx)
+    label = str(job_label)
     jobrunner = ctx.obj["jobrunner"]
 
     if len(molecules) > 1 and molecule_indices:
@@ -207,7 +209,7 @@ def submit(ctx, skip_completed, proton_index, color_code, **kwargs):
             GaussianpKaJob(
                 molecule=mol,
                 settings=pka_settings,
-                label=str(JobLabel.parse(label).indexed(idx)),
+                label=str(job_label.indexed(idx)),
                 jobrunner=jobrunner,
                 skip_completed=skip_completed,
                 **kwargs,
@@ -413,7 +415,7 @@ def _create_pka_jobs_from_molecules(
 
     jobs = []
     for idx, pka_mol in enumerate(pka_molecules, start=1):
-        label = str(JobLabel.parse(f"{basename}_pka").indexed(idx))
+        label = str(JobLabel(base=basename, subcommand="pka", index=idx))
         row_opt_settings = apply_pka_molecule_charge_multiplicity(
             opt_settings, pka_mol
         )

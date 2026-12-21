@@ -3656,7 +3656,7 @@ def test_fragment_submission_replays_one_structure_per_script(
         assert job.settings.fragment_ids == [1, 2, 2] + [1] * 7
         assert job.settings.fragment_charges == [-1, 1]
         assert job.settings.fragment_multiplicities == [2, -2]
-        assert job.label == f"fragments_opt_fragment_idx{index}"
+        assert job.label == f"fragments_idx{index}_opt_fragment"
         assert script.stem == f"chemsmart_run_{job.execution_name}"
 
 
@@ -5128,8 +5128,9 @@ class TestGaussianCLIMultiIndexBatch:
 
         assert result.exit_code == 0, result.output
         labels = [c.kwargs["label"] for c in job_cls.call_args_list]
-        # -l mols does not name the subcommand, so it is appended.
-        assert labels == [f"mols_{subcommand}_idx1", f"mols_{subcommand}_idx3"]
+        # -l mols does not name the subcommand, so it is appended after
+        # the structure index.
+        assert labels == [f"mols_idx1_{subcommand}", f"mols_idx3_{subcommand}"]
         batch_kwargs = batch_cls.call_args.kwargs
         assert batch_kwargs["label"] == f"mols_{subcommand}_batch"
         assert [j.label for j in batch_kwargs["jobs"]] == labels
@@ -5236,6 +5237,6 @@ def test_sp_batch_is_named_with_its_solvent(
     batch_kwargs = batch_cls.call_args.kwargs
     assert batch_kwargs["label"] == f"mols_sp{suffix}_batch"
     assert [j.label for j in batch_kwargs["jobs"]] == [
-        f"mols_sp{suffix}_idx1",
-        f"mols_sp{suffix}_idx3",
+        f"mols_idx1_sp{suffix}",
+        f"mols_idx3_sp{suffix}",
     ]

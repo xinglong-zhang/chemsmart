@@ -15,6 +15,21 @@ from chemsmart.utils.utils import (
 logger = logging.getLogger(__name__)
 
 
+def job_label_from_context(ctx):
+    """The command's :class:`JobLabel`, with its parts.
+
+    Group commands store it as ``ctx.obj["job_label"]`` next to its text
+    ``ctx.obj["label"]``. When there is none, or a subcommand has since
+    changed the text, the text is taken whole as the base, so an index is
+    added after it: a label is never parsed.
+    """
+    label = ctx.obj["label"]
+    job_label = ctx.obj.get("job_label")
+    if job_label is not None and str(job_label) == label:
+        return job_label
+    return JobLabel(base=label)
+
+
 def build_jobs(
     ctx,
     job_cls,
@@ -33,12 +48,14 @@ def build_jobs(
             selected structures, so ``chemsmart sub`` submits them as one
             scheduler array whose tasks each replay a single ``--index``.
             When None, several structures are returned as a plain list.
-        finalize_label: Function deriving the job label from the command
-            label, e.g. adding a single-point solvent suffix. Labels are
-            ``finalize_label(label) + "_idx<N>"`` and the batch label is
-            ``finalize_label(label) + "_batch"``. An array task replays its
-            final label and applies the function again, so the function
-            must leave an already-finalized label unchanged.
+        finalize_label: Function taking and returning a
+            :class:`~chemsmart.utils.labels.JobLabel`, e.g. adding a
+            single-point solvent qualifier. Labels are
+            ``finalize_label(label).indexed(N)``, so the index follows the
+            base (``mol_idx2_sp_smd_water``), and the batch label is
+            ``finalize_label(label)`` plus ``_batch``. An array task
+            replays its final label and applies the function again, so the
+            function must leave an already-finalized label unchanged.
         prepare_molecule: Function returning the molecule a job runs on,
             given a selected structure, e.g. a copy with frozen atoms set.
             It must not modify its argument, which other jobs may share.
@@ -47,7 +64,7 @@ def build_jobs(
     jobrunner = ctx.obj.get("jobrunner")
     molecules = ctx.obj["molecules"]
     molecule_indices = ctx.obj["molecule_indices"]
-    label = ctx.obj["label"]
+    label = job_label_from_context(ctx)
     if finalize_label is None:
 
         def finalize_label(job_label):
@@ -62,9 +79,7 @@ def build_jobs(
         jobs = []
         for molecule, idx in zip(molecules, molecule_indices):
             # Preserve one output directory per selected structure.
-            molecule_label = str(
-                JobLabel.parse(finalize_label(label)).indexed(idx)
-            )
+            molecule_label = str(finalize_label(label).indexed(idx))
             logger.info(f"Creating job {molecule_label}")
             jobs.append(
                 job_cls(
@@ -95,7 +110,7 @@ def build_jobs(
         )
 
     molecule = molecules[-1]
-    label = finalize_label(label)
+    label = str(finalize_label(label))
     logger.info(f"Creating job {label}")
     return job_cls(
         molecule=prepare_molecule(molecule),

@@ -97,9 +97,9 @@ Sub-job labels determine output filenames. For a job with label ``acid1_pka`` (t
    acid1_pka_HRef_sp_smd_water.log  # HRef solvent SP (proton exchange)
    acid1_pka_Ref_sp_smd_water.log   # Ref- solvent SP (proton exchange)
 
-With several structures selected by ``-i``, the structure index comes after ``_pka`` and before the species suffix:
-``acid1_pka_idx2_HA_opt.log``. ``pka analyze`` takes the basename ``acid1_pka_idx2`` and looks for
-``acid1_pka_idx2_A_opt.log`` and the other species suffixes.
+With several structures selected by ``-i``, the structure index comes before ``_pka``: ``acid1_idx2_pka_HA_opt.log``.
+``pka analyze`` takes the basename ``acid1_idx2_pka`` and looks for ``acid1_idx2_pka_A_opt.log`` and the other species
+suffixes.
 
 .. warning::
 
@@ -174,8 +174,8 @@ ChemDraw CDXML / CDX batch input
 
 When ``-f`` is a ``.cdxml`` or ``.cdx`` file (not a CSV table), ``pka batch`` requires a **multi-molecule** drawing. It
 reads every ChemDraw fragment, auto-detects the coloured proton in each fragment independently, and submits one pKa job
-per molecule. Single-fragment CDXML files must use ``pka submit``. Labels follow ``<basename>_pka_idx<N>`` (e.g.
-``acids_pka_idx1_HA_opt.log``), the same index as ``-i``.
+per molecule. Single-fragment CDXML files must use ``pka submit``. Labels follow ``<basename>_idx<N>_pka`` (e.g.
+``acids_idx1_pka_HA_opt.log``), the same index as ``-i``.
 
 .. code:: bash
 

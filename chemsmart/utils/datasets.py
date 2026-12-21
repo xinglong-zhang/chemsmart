@@ -8,8 +8,6 @@ import re
 
 import numpy as np
 
-from chemsmart.utils.labels import JobLabel
-
 logger = logging.getLogger(__name__)
 
 
@@ -692,10 +690,13 @@ class PKaOutputTableEntry:
         paths = []
         for suffixes in suffix_candidates.values():
             for suffix in suffixes:
-                for name in pka_output_name_candidates(self.basename, suffix):
-                    found = find_pka_output_file(".", name, (".log", ".out"))
-                    if found is not None:
-                        paths.append(found)
+                found = find_pka_output_file(
+                    ".",
+                    pka_output_name(self.basename, suffix),
+                    (".log", ".out"),
+                )
+                if found is not None:
+                    paths.append(found)
         return paths
 
     def _detect_output_program(self, suffix_candidates):
@@ -746,10 +747,9 @@ class PKaOutputTableEntry:
 
             found = None
             for suffix in suffixes:
-                for name in pka_output_name_candidates(self.basename, suffix):
-                    found = find_pka_output_file(".", name, extensions)
-                    if found is not None:
-                        break
+                found = find_pka_output_file(
+                    ".", pka_output_name(self.basename, suffix), extensions
+                )
                 if found is not None:
                     break
             self._set_field(
@@ -1265,63 +1265,40 @@ class PKaOutputTable:
 def regular_output_suffix(subcommand, settings=None):
     """Suffix a regular job uses after the molecule name.
 
-    An optimization is ``opt``. A single point in a solvent uses the same
-    qualifier as :func:`chemsmart.utils.cli.create_sp_label`, for example
-    ``sp_smd_water``. A single point with no solvent is ``sp``.
+    An optimization is ``opt``. A single point in a solvent adds the
+    qualifier of :func:`chemsmart.utils.cli.sp_label_qualifier`, for
+    example ``sp_smd_water``. A single point with no solvent is ``sp``.
     """
     if subcommand != "sp" or settings is None or isinstance(settings, str):
         return subcommand
-    from chemsmart.utils.cli import create_sp_label
+    from chemsmart.utils.cli import sp_label_qualifier
 
-    qualified = create_sp_label(f"mol_{subcommand}", settings)
-    prefix = f"mol_{subcommand}_"
-    if not qualified.startswith(prefix):
+    qualifier = sp_label_qualifier(settings)
+    if qualifier is None or qualifier == "gas_phase":
         return subcommand
-    extra = qualified[len(prefix) :]
-    if not extra or extra == "gas_phase":
-        return subcommand
-    return f"{subcommand}_{extra}"
+    return f"{subcommand}_{qualifier}"
 
 
 def pka_output_name(name, suffix):
-    """Name a pKa output, with a structure index between ``_pka`` and *suffix*.
+    """Name a pKa output: *name* followed by *suffix*.
 
     The single naming rule shared by the pKa jobs, which write their
     outputs as ``pka_output_name(job_label, "_HA_opt")``, and by the
     analysis, which finds them as ``pka_output_name(basename,
-    "_pka_HA_opt")``. Job ``acids_pka_idx1`` writes
-    ``acids_pka_idx1_HA_opt``, and basename ``acids_idx1`` finds it.
+    "_pka_HA_opt")``. A structure index is already part of the name
+    (``acids_idx1_pka``), so job ``acids_idx1_pka`` writes
+    ``acids_idx1_pka_HA_opt`` and basename ``acids_idx1`` finds it.
     """
-    suffix = suffix if str(suffix).startswith("_") else f"_{suffix}"
-    parsed = JobLabel.parse(str(name))
-    if parsed.index is not None and (
-        parsed.stem.endswith("_pka") or suffix.startswith("_pka")
-    ):
-        species = (
-            suffix[len("_pka") :] if suffix.startswith("_pka") else suffix
-        )
-        head = parsed.stem
-        if head.endswith("_pka"):
-            head = head[: -len("_pka")]
-        return f"{head}_pka_idx{parsed.index}{species}"
-    return f"{parsed}{suffix}"
-
-
-def pka_output_name_candidates(basename, suffix):
-    """Output names to try for a table *basename* and a ``_pka_*`` suffix."""
-    name = pka_output_name(basename, suffix)
-    literal = f"{basename}{suffix}"
-    if literal == name:
-        return [name]
-    return [name, literal]
+    suffix = str(suffix)
+    return f"{name}{suffix if suffix.startswith('_') else f'_{suffix}'}"
 
 
 def pka_species_suffixes(role):
-    """Species suffixes that follow a basename such as ``acids_pka_idx1``.
+    """Species suffixes that follow a basename such as ``acids_idx1_pka``.
 
     ``_pka_A_opt`` is stored with the ``_pka`` that a table basename does
-    not already contain. A file basename already ends in ``_pka`` or
-    ``_pka_idx<N>``, so the companion is ``acids_pka_idx1_A_opt``.
+    not already contain. A file basename already ends in ``_pka``, so the
+    companion is ``acids_idx1_pka_A_opt``.
     """
     species = []
     for suffix in PKaOutputTableEntry._OUTPUT_SUFFIX_CANDIDATES[role]:
@@ -1335,9 +1312,9 @@ def pka_species_suffixes(role):
 def pka_output_basename_from_path(filepath, role):
     """Strip the species suffix to recover the pKa output basename.
 
-    ``acids_pka_idx1_HA_opt.log`` gives ``acids_pka_idx1``. A solvent
+    ``acids_idx1_pka_HA_opt.log`` gives ``acids_idx1_pka``. A solvent
     single point keeps that basename too:
-    ``acids_pka_idx1_HA_sp_smd_water.log``.
+    ``acids_idx1_pka_HA_sp_smd_water.log``.
     """
     stem = os.path.splitext(os.path.basename(str(filepath)))[0]
     suffixes = sorted(pka_species_suffixes(role), key=len, reverse=True)
@@ -1354,8 +1331,8 @@ def pka_output_basename_from_path(filepath, role):
 def find_pka_output_file(directory, name, extensions):
     """Return the output named *name*, or that name plus one solvent suffix.
 
-    ``acids_pka_idx1_HA_sp.log`` and ``acids_pka_idx1_HA_sp_smd_water.log``
-    both match ``acids_pka_idx1_HA_sp``. Two different solvent suffixes
+    ``acids_idx1_pka_HA_sp.log`` and ``acids_idx1_pka_HA_sp_smd_water.log``
+    both match ``acids_idx1_pka_HA_sp``. Two different solvent suffixes
     are left unmatched.
     """
     directory = directory or "."

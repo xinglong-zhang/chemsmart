@@ -72,52 +72,97 @@ class TestFromCli:
 
 
 class TestDerivedLabels:
-    def test_parts_are_ordered_with_the_index_last(self):
+    def test_the_index_follows_the_base(self):
         label = JobLabel(base="acid", subcommand="sp").qualified("smd_water")
 
-        assert str(label.indexed(2)) == "acid_sp_smd_water_idx2"
+        assert str(label.indexed(2)) == "acid_idx2_sp_smd_water"
 
-    def test_parse_reads_back_the_index(self):
-        label = JobLabel.parse("acid_pka_HA_opt_idx12")
+    @pytest.mark.parametrize(
+        ("index", "expected"),
+        [
+            # the user's base is kept whole, even when it ends in _idx<N>
+            (2, "mol_idx2_idx2_opt"),
+            (3, "mol_idx2_idx3_opt"),
+        ],
+    )
+    def test_a_base_that_looks_indexed_is_kept(self, index, expected):
+        label = JobLabel(base="mol_idx2", subcommand="opt").indexed(index)
 
-        assert (label.base, label.index) == ("acid_pka_HA_opt", 12)
-        assert str(label) == "acid_pka_HA_opt_idx12"
+        assert str(label) == expected
 
-    def test_parse_keeps_idx_without_a_number_in_the_name(self):
-        assert JobLabel.parse("acid_idx").index is None
+    def test_different_jobs_get_different_names(self):
+        """Structure 2 of ``mol`` and a job the user labelled ``mol_idx2``
+        are different jobs, so they must not share outputs."""
+        selected = JobLabel(base="mol", subcommand="opt", index=2)
+        user_labelled = JobLabel(base="mol_idx2", subcommand="opt")
+
+        assert str(selected) == "mol_idx2_opt"
+        assert str(user_labelled) == "mol_idx2_opt"
+        assert str(user_labelled.indexed(2)) != str(selected)
 
     def test_qualified_is_idempotent(self):
-        """An array task replays its final label and the command
+        """An array task replays its final label as text and the command
         qualifies it again: that must give the same label."""
-        once = JobLabel.parse("mols_sp_idx1").qualified("gas_phase")
-        twice = JobLabel.parse(str(once)).qualified("gas_phase")
+        once = JobLabel(base="mols", subcommand="sp", index=1).qualified(
+            "gas_phase"
+        )
+        twice = JobLabel(base=str(once)).qualified("gas_phase")
 
-        assert str(once) == str(twice) == "mols_sp_gas_phase_idx1"
+        assert str(once) == str(twice) == "mols_idx1_sp_gas_phase"
 
     def test_qualified_matches_whole_parts(self):
-        label = JobLabel.parse("mol_gas_phases").qualified("gas_phase")
+        label = JobLabel(base="mol_gas_phases").qualified("gas_phase")
 
         assert str(label) == "mol_gas_phases_gas_phase"
 
     def test_with_parts_always_adds(self):
-        assert str(JobLabel.parse("a_pka_idx3").with_parts("pka")) == (
-            "a_pka_pka_idx3"
-        )
+        label = JobLabel(base="a", subcommand="pka", index=3)
+
+        assert str(label.with_parts("pka")) == "a_idx3_pka_pka"
 
     @pytest.mark.parametrize(
-        ("name", "expected"),
+        ("label", "expected"),
         [
-            ("acid_ts", "acid_optts"),
+            (JobLabel(base="acid", subcommand="ts"), "acid_optts"),
             # only whole parts are renamed
-            ("tests_ts", "tests_optts"),
+            (JobLabel(base="tests", subcommand="ts"), "tests_optts"),
+            # a -l label that names the job type
+            (JobLabel(base="acid_ts"), "acid_optts"),
+            # the index stays after the base
+            (
+                JobLabel(base="acid", subcommand="ts", index=1),
+                "acid_idx1_optts",
+            ),
+            (
+                JobLabel(base="acid", subcommand="ts", qualifiers=("ts",)),
+                "acid_optts_optts",
+            ),
             # already renamed: unchanged, as for a replayed array task
-            ("acid_optts_idx1", "acid_optts_idx1"),
+            (JobLabel(base="acid_idx1_optts"), "acid_idx1_optts"),
         ],
     )
-    def test_replace_part(self, name, expected):
-        assert str(JobLabel.parse(name).replace_part("ts", "optts")) == (
-            expected
-        )
+    def test_replace_part(self, label, expected):
+        assert str(label.replace_part("ts", "optts")) == expected
+
+    @pytest.mark.parametrize(
+        ("label", "text", "expected"),
+        [
+            (
+                JobLabel(base="water", subcommand="irc", index=2),
+                "f",
+                "water_idx2_ircf",
+            ),
+            (
+                JobLabel(base="w", subcommand="sp", qualifiers=("smd",)),
+                "_x",
+                "w_sp_smd_x",
+            ),
+            (JobLabel(base="water_irc"), "r", "water_ircr"),
+            (JobLabel(base="water", subcommand="irc"), "", "water_irc"),
+        ],
+    )
+    def test_extended_appends_to_the_last_part(self, label, text, expected):
+        assert str(label.extended(text)) == expected
 
     def test_indexed_none_removes_the_index(self):
-        assert str(JobLabel.parse("acid_idx2").indexed(None)) == "acid"
+        assert str(JobLabel(base="acid", index=2).indexed(None)) == "acid"

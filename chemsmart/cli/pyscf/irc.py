@@ -7,6 +7,7 @@ import click
 from chemsmart.cli.job import click_job_options
 from chemsmart.cli.pyscf.common import build_pyscf_jobs
 from chemsmart.cli.pyscf.pyscf import pyscf
+from chemsmart.cli.utils import job_label_from_context
 from chemsmart.jobs.pyscf.settings import PYSCF_IRC_DIRECTIONS
 from chemsmart.utils.cli import MyCommand, update_irc_label
 
@@ -47,9 +48,15 @@ def irc(ctx, skip_completed, direction, **kwargs):
     if settings.irc_direction != "both":
         # One branch per label, so the other branch is not skipped as
         # already complete: water_irc -> water_ircf / water_ircr.
-        ctx.obj["label"] = update_irc_label(
-            ctx.obj["label"], settings.irc_direction, flat_irc=False
+        # update_irc_label only appends; add that text to the label's last
+        # part, so a structure index stays after the base: water_idx2_ircf.
+        job_label = job_label_from_context(ctx)
+        label = update_irc_label(
+            str(job_label), settings.irc_direction, flat_irc=False
         )
+        job_label = job_label.extended(label[len(str(job_label)) :])
+        ctx.obj["label"] = str(job_label)
+        ctx.obj["job_label"] = job_label
     logger.info(f"Final PySCF irc settings: {settings.__dict__}")
 
     return build_pyscf_jobs(ctx, PySCFIRCJob, settings, skip_completed, kwargs)

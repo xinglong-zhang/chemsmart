@@ -55,15 +55,17 @@ paths in configuration files.
 
    .. code:: text
 
-      <name>_<job type>_<qualifiers>_idx<N>
+      <name>_idx<N>_<job type>_<qualifiers>
 
    ``<name>`` is the input file name, the ``-l`` label, or the file name with the ``-a`` text appended (which then
    replaces the job type). ``<qualifiers>`` are added by the job itself, e.g. the solvent of a single point
-   (``smd_water``) or ``qmmm``. ``_idx<N>`` is present only when ``-i`` selects several structures, and comes last, e.g.
-   ``my_molecule_sp_smd_water_idx2``. A pKa output keeps that index at the end of the basename and puts the species
-   after it, so every file for one structure shares the basename. Structure 1 of ``acids`` is ``acids_pka_idx1_HA_opt``
-   and ``acids_pka_idx1_A_opt``. The job type is added to a ``-l`` label that doesn't already contain it, before a
-   trailing ``_qmmm``: ``-l run1 sp`` gives ``run1_sp``, and ``-l run1_qmmm opt qmmm`` gives ``run1_opt_qmmm``.
+   (``smd_water``) or ``qmmm``. ``_idx<N>`` is present only when ``-i`` selects several structures, and follows
+   ``<name>``, e.g. ``my_molecule_idx2_sp_smd_water``. Everything a job adds comes after it, so every file for one
+   structure starts with the same ``<name>_idx<N>``: structure 1 of ``acids`` writes ``acids_idx1_pka_HA_opt`` and
+   ``acids_idx1_pka_A_opt``. ``<name>`` is kept exactly as given, even when it ends in ``_idx<N>`` itself: ``-l mol_idx2
+   -i 2,3 opt`` gives ``mol_idx2_idx2_opt`` and ``mol_idx2_idx3_opt``, so it never shares a name with structure 2 of
+   ``-l mol``. The job type is added to a ``-l`` label that doesn't already contain it, before a trailing ``_qmmm``:
+   ``-l run1 sp`` gives ``run1_sp``, and ``-l run1_qmmm opt qmmm`` gives ``run1_opt_qmmm``.
 
    Analysis commands find a calculation's outputs by these names (see :ref:`pka-file-naming-caution`), so outputs that
    were renamed, or written by an older CHEMSMART version, may have to be passed to them explicitly.
@@ -76,9 +78,9 @@ paths in configuration files.
       -  ``-l`` labels of ``gaussian``, ``orca``, ``xtb``, ``pyscf`` and ``crest`` jobs get the job type appended (``-l
          run1 sp`` gave ``run1``, now ``run1_sp``).
 
-      -  The structure index moved to the end, after the solvent and other qualifiers: ``mols_sp_idx2_smd_water`` is now
-         ``mols_sp_smd_water_idx2``. A pKa structure index stays after ``_pka`` and before the species suffix:
-         ``acid_pka_idx2_HA_opt``.
+      -  The structure index moved to follow the name, before the job type: ``mols_sp_idx2_smd_water`` and
+         ``mols_opt_idx2`` are now ``mols_idx2_sp_smd_water`` and ``mols_idx2_opt``. A pKa output is
+         ``acid_idx2_pka_HA_opt``.
 
       -  ``xtb`` jobs, and ``orca td`` jobs, on several structures are submitted by ``chemsmart sub`` as one scheduler
          array job, as other ``gaussian`` and ``orca`` jobs already were. The array is named like its jobs, without the
