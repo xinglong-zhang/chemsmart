@@ -1911,7 +1911,7 @@ class TestPKa:
         assert "proton-index is required" not in result.output
         labels = [job.label for job in submitted_pka_child_jobs(captured)]
         assert len(labels) == 2
-        assert all("_frag" in label for label in labels)
+        assert all("_idx" in label for label in labels)
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_cdxml_batch_uses_molecule_charge_without_parent_flags(
@@ -2042,7 +2042,7 @@ class TestPKa:
             assert run_result.exit_code == 0, run_result.output
             assert "proton-index is required" not in run_result.output
         assert len(run_labels) == 2
-        assert all("_frag" in label for label in run_labels)
+        assert all("_idx" in label for label in run_labels)
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_cdxml_batch_ignores_sibling_csv(
@@ -2097,7 +2097,7 @@ class TestPKa:
         assert result.exit_code == 0, result.output
         labels = [job.label for job in submitted_pka_child_jobs(captured)]
         assert len(labels) == 2
-        assert all("_frag" in label for label in labels)
+        assert all("_idx" in label for label in labels)
 
     def test_pka_resolve_proton_index_accepts_explicit_index(self):
         from chemsmart.cli.pka import resolve_proton_index
@@ -2919,7 +2919,7 @@ class TestPkaCliDirectBranchCoverage:
         assert len(captured["submissions"]) == 1
         labels = [job.label for job in submitted_jobs(captured)]
         assert len(labels) == 2
-        assert all("_frag" in label for label in labels)
+        assert all("_idx" in label for label in labels)
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_submit_multi_index_creates_one_job_per_index(
@@ -3235,7 +3235,7 @@ class TestPkaCliDirectBranchCoverage:
         ).jobs
 
         assert len(jobs) == 1
-        assert jobs[0].label == "frag_pka_frag1"
+        assert jobs[0].label == "frag_pka_idx1"
         assert jobs[0].settings.charge == 0
         assert jobs[0].settings.multiplicity == 1
 

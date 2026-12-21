@@ -413,7 +413,7 @@ def _create_pka_jobs_from_molecules(
 
     jobs = []
     for idx, pka_mol in enumerate(pka_molecules, start=1):
-        label = f"{basename}_pka_frag{idx}"
+        label = str(JobLabel.parse(f"{basename}_pka").indexed(idx))
         row_opt_settings = apply_pka_molecule_charge_multiplicity(
             opt_settings, pka_mol
         )
