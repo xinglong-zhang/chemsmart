@@ -3165,6 +3165,87 @@ class TestPKaTableParsing:
             == "random_name"
         )
 
+    def test_pka_output_basename_from_path_strips_a_solvent_qualified_sp(
+        self,
+    ):
+        """The species suffix sits before the solvent qualifier, so it is
+        found in the middle of the stem rather than at its end."""
+        from chemsmart.utils.datasets import pka_output_basename_from_path
+
+        assert (
+            pka_output_basename_from_path(
+                "acids_pka_idx1_HA_sp_smd_water.log", "ha_sp"
+            )
+            == "acids_pka_idx1"
+        )
+
+    @pytest.mark.parametrize(
+        ("basename", "expected"),
+        [
+            # no index: the index-aware name and the literal name coincide
+            ("acids", ["acids_pka_HA_opt"]),
+            # looks indexed: try structure 1 of "acids" first, then a
+            # single-structure job the user labelled "acids_idx1"
+            (
+                "acids_idx1",
+                ["acids_pka_idx1_HA_opt", "acids_idx1_pka_HA_opt"],
+            ),
+        ],
+    )
+    def test_pka_output_name_candidates_adds_the_literal_name_when_it_differs(
+        self, basename, expected
+    ):
+        from chemsmart.utils.datasets import pka_output_name_candidates
+
+        assert pka_output_name_candidates(basename, "_pka_HA_opt") == expected
+
+    def test_regular_output_suffix_keeps_sp_for_a_partial_solvent(self):
+        """A solvent model without a solvent id adds no qualifier."""
+        from types import SimpleNamespace
+
+        from chemsmart.utils.datasets import regular_output_suffix
+
+        model_only = SimpleNamespace(
+            solvent_model="smd", solvent_id=None, custom_solvent=None
+        )
+
+        assert regular_output_suffix("sp", model_only) == "sp"
+
+    def test_find_pka_output_file_returns_none_for_a_missing_directory(
+        self, tmp_path
+    ):
+        from chemsmart.utils.datasets import find_pka_output_file
+
+        assert (
+            find_pka_output_file(
+                str(tmp_path / "missing"), "acids_pka_HA_sp", (".log",)
+            )
+            is None
+        )
+
+    def test_find_pka_output_file_tries_each_extension_for_a_solvent_match(
+        self, tmp_path
+    ):
+        from chemsmart.utils.datasets import find_pka_output_file
+
+        (tmp_path / "acids_pka_HA_sp_smd_water.out").touch()
+
+        assert find_pka_output_file(
+            str(tmp_path), "acids_pka_HA_sp", (".log", ".out")
+        ) == str(tmp_path / "acids_pka_HA_sp_smd_water.out")
+
+    def test_find_pka_output_file_ignores_a_directory_with_an_output_name(
+        self, tmp_path
+    ):
+        from chemsmart.utils.datasets import find_pka_output_file
+
+        (tmp_path / "acids_pka_HA_sp_smd_water.log").mkdir()
+
+        assert (
+            find_pka_output_file(str(tmp_path), "acids_pka_HA_sp", (".log",))
+            is None
+        )
+
     def test_discover_pka_output_path_uses_filepath_hint_for_detection(
         self, tmp_path, write_tmp_file
     ):
