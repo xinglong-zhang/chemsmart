@@ -137,3 +137,16 @@ def make_ccdc_folder(tmp_path):
         return root
 
     return make
+
+
+@pytest.fixture
+def multi_structure_project(
+    program,
+    gaussian_yaml_settings_gas_solv_project_name,
+    orca_yaml_settings_gas_solv_project_name,
+):
+    return {
+        "gaussian": gaussian_yaml_settings_gas_solv_project_name,
+        "orca": orca_yaml_settings_gas_solv_project_name,
+        "xtb": "test",
+    }[program]

@@ -38,7 +38,7 @@ class TestXTBHelp:
         assert options["num_nodes"].type.min == 1
         assert options["num_cores"].type.min == 1
 
-    def test_xtb_help_lists_jobs(self):
+    def test_xtb_help_lists_jobs(self, current_server_is_local):
         result = CliRunner().invoke(run, ["xtb", "--help"])
         assert result.exit_code == 0, result.output
         assert "opt" in result.output

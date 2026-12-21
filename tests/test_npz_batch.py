@@ -59,6 +59,7 @@ def test_npz_node_batch_is_submitted_before_archive_is_read(
     tmp_path, monkeypatch
 ):
     monkeypatch.chdir(tmp_path)
+    source = tmp_path / "input data" / "large.npz"
     server = Server(
         "test", SCHEDULER="SLURM", NUM_CORES=8, MEM_GB=24, NUM_GPUS=0
     )
@@ -70,7 +71,7 @@ def test_npz_node_batch_is_submitted_before_archive_is_read(
         "1",
         "xtb",
         "-f",
-        "/data/large.npz",
+        str(source),
         "-i",
         ":",
         "sp",
@@ -99,10 +100,10 @@ def test_npz_node_batch_is_submitted_before_archive_is_read(
     assert "run_streaming_npz_batch" in script
     assert "python -c" in script
     assert sys.executable not in script
-    manifest = Path("large_sp_deferred_npz.json").read_text()
-    assert '"queue_capacity": 100' in manifest
-    assert '"filename": "/data/large.npz"' in manifest
-    assert '"base_label": "large_sp"' in manifest
+    manifest = json.loads(Path("large_sp_deferred_npz.json").read_text())
+    assert manifest["queue_capacity"] == 100
+    assert Path(manifest["filename"]) == source.resolve()
+    assert manifest["base_label"] == "large_sp"
 
 
 def test_deferred_npz_test_mode_writes_without_submitting(
@@ -464,7 +465,7 @@ def test_npz_batch_prepares_selected_structures(tmp_path, monkeypatch):
 
 
 def test_streaming_replay_uses_original_source_and_sp_qualifier(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, current_server_is_local
 ):
     from chemsmart.cli.run import run
 

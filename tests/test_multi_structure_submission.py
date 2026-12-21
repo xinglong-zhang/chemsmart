@@ -14,7 +14,7 @@ from chemsmart.settings.server import Server
 @pytest.mark.parametrize("kind", ["npz", "xyz"])
 @pytest.mark.parametrize("program", ["xtb", "gaussian", "orca"])
 def test_multi_structure_submission_replays_one_structure(
-    tmp_path, monkeypatch, kind, program
+    tmp_path, monkeypatch, kind, program, multi_structure_project
 ):
     source = tmp_path / ("molecules." + kind)
     if kind == "npz":
@@ -41,7 +41,7 @@ def test_multi_structure_submission_replays_one_structure(
                 "1",
                 program,
                 "-p",
-                "test",
+                multi_structure_project,
                 "-f",
                 str(source),
                 "-i",
@@ -190,7 +190,9 @@ def test_prepared_structure_arguments_require_input_filename():
 
 
 @pytest.mark.parametrize("program", ["xtb", "gaussian", "orca"])
-def test_node_batch_prepares_multiframe_xyz(tmp_path, monkeypatch, program):
+def test_node_batch_prepares_multiframe_xyz(
+    tmp_path, monkeypatch, program, multi_structure_project
+):
     source = tmp_path / "structures.xyz"
     source.write_text("1\nfirst\nHe 0 0 0\n1\nsecond\nHe 1 0 0\n")
     server = Server(
@@ -209,7 +211,7 @@ def test_node_batch_prepares_multiframe_xyz(tmp_path, monkeypatch, program):
                 "--test",
                 program,
                 "-p",
-                "test",
+                multi_structure_project,
                 "-f",
                 str(source),
                 "-i",

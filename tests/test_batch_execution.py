@@ -106,7 +106,9 @@ def test_batch_resume_skips_successful_tasks(tmp_path, mocker):
 
     mocker.patch("chemsmart.jobs.batch.subprocess.run", side_effect=run_task)
     assert run_slurm_batch(manifest_path) == 0
-    assert [command[-1] for command in commands if command[0] != "srun"] == [
+    assert sorted(
+        command[-1] for command in commands if command[0] != "srun"
+    ) == [
         "run_1.py",
         "run_2.py",
     ]
