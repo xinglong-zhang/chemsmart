@@ -141,8 +141,8 @@ ChemDraw CDXML / CDX batch input
 ================================
 
 Pass a multi-molecule CDXML file directly as ``-f`` with ``pka batch``. Each ChemDraw fragment becomes one pKa job with
-per-fragment coloured-proton detection. Labels are ``<basename>_frag<N>_pka`` (outputs such as
-``acids_frag1_pka_HA_opt.out``).
+per-fragment coloured-proton detection. Labels are ``<basename>_pka_frag<N>`` (outputs such as
+``acids_pka_frag1_HA_opt.out``).
 
 .. code:: bash
 

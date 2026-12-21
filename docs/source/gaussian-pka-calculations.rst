@@ -174,8 +174,8 @@ ChemDraw CDXML / CDX batch input
 
 When ``-f`` is a ``.cdxml`` or ``.cdx`` file (not a CSV table), ``pka batch`` requires a **multi-molecule** drawing. It
 reads every ChemDraw fragment, auto-detects the coloured proton in each fragment independently, and submits one pKa job
-per molecule. Single-fragment CDXML files must use ``pka submit``. Labels follow ``<basename>_frag<N>_pka`` (e.g.
-``acids_frag1_pka_HA_opt.log``).
+per molecule. Single-fragment CDXML files must use ``pka submit``. Labels follow ``<basename>_pka_frag<N>`` (e.g.
+``acids_pka_frag1_HA_opt.log``).
 
 .. code:: bash
 
