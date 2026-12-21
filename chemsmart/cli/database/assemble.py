@@ -10,30 +10,15 @@ from chemsmart.database.assemble import (
 )
 from chemsmart.database.database import Database
 from chemsmart.io.xtb.folder import XTBFolder
-from chemsmart.jobs.job import Job
 from chemsmart.utils.cli import MyCommand
-from chemsmart.utils.io import get_program_type_from_file
+from chemsmart.utils.io import (
+    get_program_output_extensions,
+    get_program_type_from_file,
+)
 
-from .database import database
+from .database import database, prepare_database_submission
 
 logger = logging.getLogger(__name__)
-
-
-class DatabaseAssemblyJob(Job):
-    """Submission metadata for a database assembly command."""
-
-    PROGRAM = "database"
-
-    def __init__(self, output, jobrunner):
-        super().__init__(
-            molecule=None,
-            label=os.path.splitext(os.path.basename(output))[0],
-            jobrunner=jobrunner,
-            skip_completed=False,
-        )
-
-    def is_complete(self):
-        return False
 
 
 @database.command(cls=MyCommand)
@@ -91,15 +76,6 @@ def assemble(
     if not os.path.isdir(directory):
         raise FileNotFoundError(f"Directory does not exist: {directory}")
 
-    # A queued invocation must not discover or parse files on the submit host.
-    if ctx.find_root().invoked_subcommand == "sub":
-        output = os.path.abspath(output)
-        for command in ctx.obj["subcommand"]:
-            if command["name"] == "assemble":
-                command["kwargs"]["directory"]["value"] = directory
-                command["kwargs"]["output"]["value"] = output
-        return DatabaseAssemblyJob(output, ctx.obj["jobrunner"])
-
     supported_programs = {"gaussian", "orca", "pyscf", "xtb"}
     if program is None:
         programs = supported_programs
@@ -111,6 +87,25 @@ def assemble(
             "Use 'gaussian', 'orca', 'pyscf', or 'xtb'."
         )
 
+    # A queued invocation must not discover or parse files on the submit host.
+    job = prepare_database_submission(
+        ctx, "assemble", {"directory": directory, "output": output}
+    )
+    if job is not None:
+        return job
+
+    file_programs = programs & {"gaussian", "orca", "pyscf"}
+    file_suffixes = tuple(
+        sorted(
+            {
+                suffix
+                for prog in file_programs
+                for suffix in get_program_output_extensions(prog)
+            }
+        )
+    )
+    xtb_suffixes = get_program_output_extensions("xtb")
+
     def iter_targets():
         """Discover and assemble supported calculations during one tree walk."""
         visited = 0
@@ -120,9 +115,10 @@ def assemble(
         def report_error(error):
             logger.error("Cannot scan directory: %s", error)
 
-        for folder, _dirs, filenames in os.walk(
+        for folder, dirs, filenames in os.walk(
             directory, onerror=report_error
         ):
+            dirs.sort()
             visited += 1
             if visited % 100 == 0:
                 logger.info(
@@ -132,18 +128,12 @@ def assemble(
                 )
             xtb_candidate = False
             for name in sorted(filenames):
-                if name.endswith(".out"):
+                if name.endswith(xtb_suffixes):
                     xtb_candidate = True
-                if not (
-                    programs & {"gaussian", "orca", "pyscf"}
-                ) or not name.endswith((".log", ".out")):
+                if not file_programs or not name.endswith(file_suffixes):
                     continue
                 path = os.path.join(folder, name)
-                if get_program_type_from_file(path) in programs & {
-                    "gaussian",
-                    "orca",
-                    "pyscf",
-                }:
+                if get_program_type_from_file(path) in file_programs:
                     detected += 1
                     yield path, SingleFileAssembler, "filename"
             if "xtb" in programs and xtb_candidate:
@@ -169,6 +159,7 @@ def assemble(
 
     # Commit bounded batches so long jobs make progress and retain completed work.
     db = None
+    initial_count = 0
     batch = []
     inserted = 0
     processed = 0
@@ -182,6 +173,7 @@ def assemble(
                 if db is None:
                     db = Database(db_file=output)
                     db.create()
+                    initial_count = db.count_records()
                 batch.append(data)
         except Exception:
             logger.exception("Failed to parse %s", target)
@@ -198,8 +190,21 @@ def assemble(
         inserted += db.insert_records(batch)
     if not processed:
         logger.error("No supported calculation outputs found in %s", directory)
+        return None
     if not inserted:
         logger.error("No valid data inserted.")
         return None
-    logger.info("Inserted %d records into database: %s", inserted, output)
+    actual = db.count_records()
+    added = actual - initial_count
+    replaced = inserted - added
+    if replaced > 0:
+        logger.warning(
+            "Processed %d source(s): added %d new record(s) and replaced "
+            "%d duplicate(s) (%d total in database).",
+            inserted,
+            added,
+            replaced,
+            actual,
+        )
+    logger.info("Assembled %d record(s) into database: %s", actual, output)
     return None

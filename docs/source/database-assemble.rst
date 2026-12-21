@@ -116,10 +116,10 @@ For large datasets, submit the assembly to the configured scheduler:
 The input directory and output database must be accessible from the compute node. Activate a Python environment
 containing CHEMSMART before submission and ensure the scheduler makes that environment available to the job. Use
 ``--test`` before ``database`` to generate scripts without submitting. Records are written in batches of 100 and
-progress is logged every 100 sources. Gaussian, ORCA, and xTB calculations are scanned and assembled incrementally;
-discovery logs every 100 directories. The total number of sources is unknown until scanning completes. If a single
-filesystem operation blocks, progress messages pause until it returns. If a job is interrupted, rerunning scans the
-inputs again and replaces records with matching IDs.
+progress is logged every 100 sources. Gaussian, ORCA, PySCF, and xTB calculations are scanned and assembled
+incrementally; discovery logs every 100 directories. The total number of sources is unknown until scanning completes. If
+a single filesystem operation blocks, progress messages pause until it returns. If a job is interrupted, rerunning scans
+the inputs again and replaces records with matching IDs.
 
 The ``export``, ``query``, and ``inspect`` commands also support ``sub``. For example:
 

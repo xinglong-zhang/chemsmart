@@ -5,16 +5,11 @@ import pytest
 from click.testing import CliRunner
 
 from chemsmart.cli.main import entry_point
+from chemsmart.jobs.database import DatabaseJob
 from chemsmart.settings.server import Server
 from chemsmart.settings.submitters import SLURMSubmitter
 
-
-@pytest.fixture(autouse=True)
-def isolated_server(tmp_path, monkeypatch):
-    monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(tmp_path / "config"))
-    monkeypatch.setattr(
-        Server, "current", classmethod(lambda cls: Server(name="dummy"))
-    )
+pytestmark = pytest.mark.usefixtures("isolated_database_server")
 
 
 def test_database_assembly_submission_defers_work(tmp_path, monkeypatch):
@@ -53,13 +48,40 @@ def test_database_assembly_submission_defers_work(tmp_path, monkeypatch):
     assert not (tmp_path / "xtb.db").exists()
 
 
+def test_database_assembly_submission_rejects_unsupported_program(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    server = Server(name="dummy")
+    with (
+        patch.object(Server, "from_servername", return_value=server),
+        patch.object(server, "submit") as submit,
+    ):
+        result = CliRunner().invoke(
+            entry_point,
+            [
+                "sub",
+                "-s",
+                "dummy",
+                "--test",
+                "database",
+                "assemble",
+                "-d",
+                ".",
+                "-p",
+                "bogus",
+            ],
+        )
+    assert result.exit_code != 0
+    assert isinstance(result.exception, ValueError)
+    submit.assert_not_called()
+
+
 def test_database_submission_writes_scripts_without_executable_config(
     tmp_path, monkeypatch, slurm_test_server
 ):
-    from chemsmart.cli.database.assemble import DatabaseAssemblyJob
-
     monkeypatch.chdir(tmp_path)
-    job = DatabaseAssemblyJob("xtb.db", None)
+    job = DatabaseJob("assemble_xtb", None)
     submitter = SLURMSubmitter(job=job, server=slurm_test_server)
     submitter.write(["database", "assemble", "-d", str(tmp_path), "-p", "xtb"])
     assert (tmp_path / submitter.run_script).exists()
@@ -84,6 +106,7 @@ def test_assembly_writes_bounded_batches(tmp_path):
     database.insert_records.side_effect = lambda records: (
         batches.append(len(records)) or len(records)
     )
+    database.count_records.side_effect = [0, 205]
     with (
         patch.object(module.os, "walk", side_effect=walk),
         patch.object(
@@ -126,6 +149,7 @@ def test_xtb_assembles_before_scan_completes(tmp_path):
     assembler.assemble_data = {"record": "example"}
     database = MagicMock()
     database.insert_records.side_effect = lambda records: len(records)
+    database.count_records.side_effect = [0, 101]
 
     def walk(_directory, onerror=None):
         for i in range(100):

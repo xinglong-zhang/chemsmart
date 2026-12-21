@@ -30,16 +30,52 @@ def invoke_allow_exceptions(args):
 
 
 class TestAssembleCommand:
+    def test_appends_db_extension_when_missing(self, mocker, tmp_path):
+        (tmp_path / "a.log").write_text("Entering Gaussian System\n")
+        mock_assembler_cls = mocker.patch.object(
+            assemble_module, "SingleFileAssembler"
+        )
+        mock_assembler_cls.return_value.assemble_data = {"foo": "bar"}
+        mock_db_cls = mocker.patch.object(assemble_module, "Database")
+        mock_db = mock_db_cls.return_value
+        mock_db.insert_records.return_value = 1
+        mock_db.count_records.side_effect = [0, 1]
+
+        result = invoke(
+            [
+                "assemble",
+                "-d",
+                str(tmp_path),
+                "-p",
+                "gaussian",
+                "-o",
+                "mydb",
+            ]
+        )
+        assert result.exit_code == 0, result.output
+        mock_db_cls.assert_called_once_with(db_file="mydb.db")
+
+    def test_directory_defaults_to_cwd(self, mocker, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        walk = mocker.patch.object(
+            assemble_module.os, "walk", return_value=iter([])
+        )
+        result = invoke(["assemble"])
+        assert result.exit_code == 0, result.output
+        assert walk.call_args.args[0] == str(tmp_path)
+
     def test_nonexistent_directory_raises(self, tmp_path):
         result = invoke_allow_exceptions(
             ["assemble", "-d", str(tmp_path / "missing")]
         )
+        assert result.exit_code != 0
         assert isinstance(result.exception, FileNotFoundError)
 
     def test_unsupported_program_raises(self, tmp_path):
         result = invoke_allow_exceptions(
             ["assemble", "-d", str(tmp_path), "-p", "bogus"]
         )
+        assert result.exit_code != 0
         assert isinstance(result.exception, ValueError)
 
     def test_no_valid_results_does_not_create_database(self, tmp_path):
@@ -105,6 +141,7 @@ class TestAssembleCommand:
             assemble_module, "Database"
         ).return_value
         database.insert_records.side_effect = lambda records: len(records)
+        database.count_records.side_effect = [0, 101]
         assembler = mocker.patch.object(assemble_module, "SingleFileAssembler")
         assembler.return_value.assemble_data = {"record": "test"}
         mocker.patch.object(
@@ -121,6 +158,55 @@ class TestAssembleCommand:
         result = invoke(["assemble", "-d", str(tmp_path), "-p", program])
         assert result.exit_code == 0
         assert database.insert_records.call_count == 2
+
+    def test_duplicate_records_logs_warning(self, mocker, tmp_path, caplog):
+        (tmp_path / "a.log").write_text("Entering Gaussian System\n")
+        (tmp_path / "b.log").write_text("Entering Gaussian System\n")
+        mock_assembler_cls = mocker.patch.object(
+            assemble_module, "SingleFileAssembler"
+        )
+        mock_assembler_cls.return_value.assemble_data = {"foo": "bar"}
+        mock_db_cls = mocker.patch.object(assemble_module, "Database")
+        mock_db = mock_db_cls.return_value
+        mock_db.insert_records.return_value = 2
+        mock_db.count_records.side_effect = [0, 1]
+
+        result = invoke(["assemble", "-d", str(tmp_path), "-p", "gaussian"])
+        assert result.exit_code == 0, result.output
+        assert "replaced 1 duplicate(s)" in caplog.text
+
+    def test_appending_to_existing_database_does_not_report_negative_duplicates(
+        self, mocker, tmp_path, caplog
+    ):
+        (tmp_path / "a.log").write_text("Entering Gaussian System\n")
+        mock_assembler_cls = mocker.patch.object(
+            assemble_module, "SingleFileAssembler"
+        )
+        mock_assembler_cls.return_value.assemble_data = {"foo": "bar"}
+        mock_db_cls = mocker.patch.object(assemble_module, "Database")
+        mock_db = mock_db_cls.return_value
+        mock_db.insert_records.return_value = 1
+        mock_db.count_records.side_effect = [50, 51]
+
+        result = invoke(["assemble", "-d", str(tmp_path), "-p", "gaussian"])
+        assert result.exit_code == 0, result.output
+        assert "duplicate(s)" not in caplog.text
+
+    def test_xtb_invalid_calculation_directory_is_skipped(
+        self, mocker, tmp_path
+    ):
+        xtb_dir = tmp_path / "xtbdir"
+        xtb_dir.mkdir()
+        (xtb_dir / "xtb.out").write_text("x T B\n")
+        mock_xtb_cls = mocker.patch.object(assemble_module, "XTBFolder")
+        type(mock_xtb_cls.return_value).is_xtb_calculation_directory = (
+            mocker.PropertyMock(side_effect=ValueError("bad xtb dir"))
+        )
+        mock_db_cls = mocker.patch.object(assemble_module, "Database")
+
+        result = invoke(["assemble", "-d", str(tmp_path), "-p", "xtb"])
+        assert result.exit_code == 0, result.output
+        mock_db_cls.assert_not_called()
 
 
 class TestExportCommandValidation:

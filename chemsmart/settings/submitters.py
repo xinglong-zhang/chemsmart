@@ -1295,7 +1295,7 @@ class FUGAKUSubmitter(Submitter):
             f: File handle for writing PJM directives.
         """
         if user_settings is not None:
-            f.write(f"#PJM -L rscgrp={user_settings.data['RSCGRP']}\n")
+            f.write(f'#PJM -L rscgrp={user_settings.data["RSCGRP"]}\n')
         f.write("#PJM -L node=1\n")  # using one node here
         f.write(f"#PJM -L elapse={self.server.num_hours}\n")
         f.write(f"#PJM --mpi proc={self.server.num_cores}\n")

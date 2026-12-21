@@ -857,7 +857,7 @@ class TestDatabaseSchemaAndInsertion:
         conn.close()
         assert version == SCHEMA_VERSION
 
-    def test_version_one_upgrades_on_query_check(
+    def test_version_one_allowed_read_only_and_upgraded_on_create(
         self, tmp_path, database_chemsmart_file
     ):
         db_path = tmp_path / "old.db"
@@ -866,7 +866,18 @@ class TestDatabaseSchemaAndInsertion:
             conn.execute("PRAGMA user_version = 1")
         db = Database(str(db_path))
         previous = db.get_all_records()
-        check_schema_version(str(db_path))
+
+        # Read-only v1 database must pass check_schema_version without writing.
+        db_path.chmod(0o444)
+        try:
+            check_schema_version(str(db_path))
+            with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+                assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        finally:
+            db_path.chmod(0o644)
+
+        # Explicit create() upgrades to v2 and preserves existing records.
+        db.create()
         assert db.get_all_records() == previous
         assert db.count_records() == len(previous)
         with sqlite3.connect(db_path) as conn:
@@ -888,6 +899,51 @@ class TestDatabaseSchemaAndInsertion:
             ]
             == 2.0
         )
+
+    def test_molecule_data_json_does_not_overwrite_canonical_smiles(
+        self, tmp_path
+    ):
+        db = Database(str(tmp_path / "canonical.db"))
+        db.create()
+        record_without_smiles = AssembledRecord(
+            record_id="rec-1",
+            meta={"method": "test"},
+            results={"total_energy": -1.0},
+            molecules=[
+                {
+                    "index": 1,
+                    "molecule_id": "shared-mol",
+                    "structure_id": "shared-struct",
+                    "chemical_symbols": ["H", "H"],
+                    "positions": [[0.0, 0.0, 0.0], [0.74, 0.0, 0.0]],
+                    "smiles": None,
+                    "custom_prop": 42,
+                }
+            ],
+            provenance={"program": "test"},
+        )
+        record_with_smiles = AssembledRecord(
+            record_id="rec-2",
+            meta={"method": "test2"},
+            results={"total_energy": -1.1},
+            molecules=[
+                {
+                    "index": 1,
+                    "molecule_id": "shared-mol",
+                    "structure_id": "shared-struct",
+                    "chemical_symbols": ["H", "H"],
+                    "positions": [[0.0, 0.0, 0.0], [0.74, 0.0, 0.0]],
+                    "smiles": "[H][H]",
+                }
+            ],
+            provenance={"program": "test"},
+        )
+        db.insert_record(record_without_smiles)
+        db.insert_record(record_with_smiles)
+
+        restored = db.get_record(record_id="rec-1")
+        assert restored["molecules"][0]["smiles"] == "[H][H]"
+        assert restored["molecules"][0]["custom_prop"] == 42
 
     def test_create_rejects_future_schema(self, tmp_path):
         db = Database(str(tmp_path / "future.db"))
@@ -2468,25 +2524,12 @@ class TestMoleculeQuantumPropertyAssembly:
 
 class TestOutputPropertyAssembly:
     def test_collects_properties_and_reports_parser_failures(self, caplog):
-        class FakeOutput:
-            @property
-            def excitation_energies_eV(self):
-                return np.array([2.0, 3.0])
+        from tests.helpers import FakeDatabaseOutput
 
-            @property
-            def unsupported_value(self):
-                raise AssertionError(
-                    "Unlisted properties must not be evaluated"
-                )
-
-            @property
-            def transition_dipoles(self):
-                raise ValueError("bad output")
-
-        assembler = _make_base_assembler(FakeOutput())
-        assert assembler.get_output_properties() == {
-            "excitation_energies_eV": [2.0, 3.0]
-        }
+        assembler = _make_base_assembler(FakeDatabaseOutput())
+        assert assembler.get_output_properties(
+            ("excitation_energies_eV", "transition_dipoles")
+        ) == {"excitation_energies_eV": [2.0, 3.0]}
         assert (
             "Failed to parse output property transition_dipoles" in caplog.text
         )
@@ -4241,7 +4284,33 @@ def test_complete_record_payload_round_trip(tmp_path, request, fixture_name):
     assert restored["results"] == json.loads(
         to_json(convert_numpy(record.results))
     )
+    canonical_smiles = {}
+    canonical_structures = {}
+    for expected in record.molecules:
+        mid = expected.get("molecule_id")
+        if mid not in canonical_smiles and expected.get("smiles") is not None:
+            canonical_smiles[mid] = expected["smiles"]
+        sid = expected.get("structure_id")
+        if sid not in canonical_structures:
+            canonical_structures[sid] = json.loads(
+                to_json(convert_numpy(expected))
+            )
+    structure_level_keys = {
+        "positions",
+        "center_of_mass",
+        "moments_of_inertia",
+    }
     for expected, actual in zip(record.molecules, restored["molecules"]):
         for key, value in json.loads(to_json(convert_numpy(expected))).items():
-            assert actual[key] == value
+            if key == "smiles":
+                assert actual[key] == canonical_smiles.get(
+                    expected.get("molecule_id")
+                )
+            elif key in structure_level_keys:
+                assert (
+                    actual[key]
+                    == canonical_structures[expected.get("structure_id")][key]
+                )
+            else:
+                assert actual[key] == value
     assert len(restored["molecules"]) == len(record.molecules)

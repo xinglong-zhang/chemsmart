@@ -1714,10 +1714,8 @@ def invoke_sub_process_pipeline_directly(
     if captured is None:
         captured = {}
     captured.setdefault("cli_args", None)
-    fake_server.submit = (
-        lambda job, test=False, cli_args=None, **kw: captured.update(
-            cli_args=cli_args
-        )
+    fake_server.submit = lambda job, test=False, cli_args=None, **kw: (
+        captured.update(cli_args=cli_args)
     )
     fake_server.submit_batch = (
         lambda batch_job, policy=None, test=False, cli_args=None: (
@@ -2559,3 +2557,19 @@ def make_orca_mecp_settings(**kwargs):
     }
     values.update(kwargs)
     return ORCAMECPJobSettings(**values)
+
+
+class FakeDatabaseOutput:
+    """Stub output object for testing BaseAssembler.get_output_properties."""
+
+    @property
+    def excitation_energies_eV(self):
+        return np.array([2.0, 3.0])
+
+    @property
+    def unsupported_value(self):
+        raise AssertionError("Unlisted properties must not be evaluated")
+
+    @property
+    def transition_dipoles(self):
+        raise ValueError("bad output")

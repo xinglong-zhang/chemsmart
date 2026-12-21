@@ -5,10 +5,11 @@
 The ``query`` subcommand searches a CHEMSMART database using a compact expression language. The query target can be
 switched between records, molecules, or structures.
 
-Version 1 databases are upgraded to version 2 when opened by the query, inspect, or export commands. This updates the
-database file in place and requires write access. Python callers can upgrade explicitly with ``Database(path).create()``
-before writing new records. Upgrading preserves existing data but cannot recover properties omitted during earlier
-assembly; reassemble the original outputs to populate those properties.
+Version 1 databases can be opened directly by the ``query``, ``inspect``, and ``export`` commands without modifying the
+database file in place (so read-only shared databases remain usable). Calling ``Database(path).create()`` or assembling
+into an existing version 1 database upgrades it in place to version 2, which requires write access. Upgrading preserves
+existing data but cannot recover properties omitted during earlier assembly; reassemble the original outputs to populate
+those properties.
 
 *******
  Usage

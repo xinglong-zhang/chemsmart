@@ -4,7 +4,7 @@ import os
 
 import click
 
-from chemsmart.jobs.job import Job
+from chemsmart.jobs.database import DatabaseJob
 from chemsmart.utils.cli import MyGroup
 
 logger = logging.getLogger(__name__)
@@ -17,26 +17,9 @@ def database(ctx):
     pass
 
 
-class DatabaseJob(Job):
-    """Metadata for a database command submitted to a scheduler."""
-
-    PROGRAM = "database"
-
-    def __init__(self, label, jobrunner):
-        super().__init__(
-            molecule=None,
-            label=label,
-            jobrunner=jobrunner,
-            skip_completed=False,
-        )
-
-    def is_complete(self):
-        return False
-
-
 def prepare_database_submission(ctx, operation, paths):
     """Return a job for sub; normalize paths before reconstructing the command."""
-    if ctx.find_root().invoked_subcommand != "sub":
+    if not (ctx.obj or {}).get("submitting"):
         return None
     command = next(
         item for item in ctx.obj["subcommand"] if item["name"] == operation

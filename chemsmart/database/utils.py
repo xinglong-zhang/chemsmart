@@ -37,23 +37,25 @@ def open_connection(db_file):
 
 
 def check_schema_version(db_file):
-    """Raise RuntimeError if the database schema version does not match SCHEMA_VERSION."""
+    """Raise RuntimeError if the database schema version is unsupported.
+
+    Version 1 CHEMSMART databases are accepted for read-only compatibility
+    without modifying the file in place; callers that write to the database
+    can upgrade via ``Database(db_file).create()``.
+    """
     conn = open_connection(db_file)
     try:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
     finally:
         conn.close()
-    if version == 1 and is_chemsmart_database(db_file):
-        # Import here to avoid a module-level dependency cycle.
-        from chemsmart.database.database import Database
-
-        Database(db_file).create()
+    if version == SCHEMA_VERSION:
         return
-    if version != SCHEMA_VERSION:
-        raise RuntimeError(
-            f"Database schema version mismatch: expected {SCHEMA_VERSION}, got {version}. "
-            f"Re-assemble the database with the current version of chemsmart."
-        )
+    if version == 1 and is_chemsmart_database(db_file):
+        return
+    raise RuntimeError(
+        f"Database schema version mismatch: expected {SCHEMA_VERSION}, got {version}. "
+        f"Re-assemble the database with the current version of chemsmart."
+    )
 
 
 def is_chemsmart_database(filepath):

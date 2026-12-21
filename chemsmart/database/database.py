@@ -514,7 +514,7 @@ class Database:
                     mol.get("num_vibrational_modes"),
                     to_json(mol.get("vibrational_frequencies")),
                     to_json(mol.get("vibrational_modes")),
-                    to_json(mol),
+                    to_json(self._extra_molecule_payload(mol)),
                 ),
             )
 
@@ -632,17 +632,73 @@ class Database:
         }
 
     @staticmethod
+    def _extra_molecule_payload(mol):
+        """Return molecule fields not already stored in dedicated columns."""
+        mapped_keys = {
+            "index",
+            "molecule_id",
+            "molecule_label",
+            "structure_id",
+            "structure_index_in_file",
+            "is_optimized_structure",
+            "charge",
+            "multiplicity",
+            "structure_label",
+            "chemical_symbols",
+            "positions",
+            "empirical_formula",
+            "chemical_formula",
+            "number_of_atoms",
+            "mass",
+            "elements",
+            "element_counts",
+            "center_of_mass",
+            "is_chiral",
+            "is_ring",
+            "is_aromatic",
+            "is_monoatomic",
+            "is_diatomic",
+            "is_linear",
+            "is_multicomponent",
+            "num_components",
+            "smiles",
+            "inchi",
+            "chiral_centers",
+            "moments_of_inertia",
+            "frozen_atoms",
+            "energy",
+            "forces",
+            "mulliken_atomic_charges",
+            "mulliken_spin_densities",
+            "rotational_symmetry_number",
+            "rotational_constants",
+            "point_group",
+            "dipole_moment",
+            "dipole_moment_magnitude",
+            "num_vibrational_modes",
+        }
+        if mol.get("num_vibrational_modes") is not None:
+            mapped_keys.update(
+                {"vibrational_frequencies", "vibrational_modes"}
+            )
+        extra = {k: v for k, v in mol.items() if k not in mapped_keys}
+        return extra or None
+
+    @staticmethod
     def _extract_meta(row):
         """Extract meta fields from record row."""
-        meta = {
-            "method": row.get("method"),
-            "basis": row.get("basis"),
-            "num_basis_functions": row.get("num_basis_functions"),
-            "spin": row.get("spin"),
-            "jobtype": row.get("jobtype"),
-            "solvent_on": bool(row.get("solvent_on")),
-            "route_string": row.get("route_string"),
-        }
+        meta = from_json(row.get("meta_json")) or {}
+        meta.update(
+            {
+                "method": row.get("method"),
+                "basis": row.get("basis"),
+                "num_basis_functions": row.get("num_basis_functions"),
+                "spin": row.get("spin"),
+                "jobtype": row.get("jobtype"),
+                "solvent_on": bool(row.get("solvent_on")),
+                "route_string": row.get("route_string"),
+            }
+        )
         if meta["solvent_on"]:
             meta["solvent_model"] = row.get("solvent_model")
             meta["solvent_id"] = row.get("solvent_id")
@@ -654,30 +710,32 @@ class Database:
         if row.get("temperature_in_K") is not None:
             meta["temperature_in_K"] = row.get("temperature_in_K")
             meta["pressure_in_atm"] = row.get("pressure_in_atm")
-        meta.update(from_json(row.get("meta_json")) or {})
         return meta
 
     @staticmethod
     def _extract_results(row):
         """Extract results fields from record row."""
-        results = {
-            "total_energy": row.get("total_energy"),
-            "num_unpaired_electrons": row.get("num_unpaired_electrons"),
-            "homo_energy": row.get("homo_energy"),
-            "lumo_energy": row.get("lumo_energy"),
-            "alpha_homo_energy": row.get("alpha_homo_energy"),
-            "beta_homo_energy": row.get("beta_homo_energy"),
-            "alpha_lumo_energy": row.get("alpha_lumo_energy"),
-            "beta_lumo_energy": row.get("beta_lumo_energy"),
-            "somo_energies": from_json(row.get("somo_energies_json")),
-            "lowest_somo_energy": row.get("lowest_somo_energy"),
-            "highest_somo_energy": row.get("highest_somo_energy"),
-            "fmo_gap": row.get("fmo_gap"),
-            "alpha_fmo_gap": row.get("alpha_fmo_gap"),
-            "beta_fmo_gap": row.get("beta_fmo_gap"),
-            "total_core_hours": row.get("total_core_hours"),
-            "total_elapsed_walltime": row.get("total_elapsed_walltime"),
-        }
+        results = from_json(row.get("results_json")) or {}
+        results.update(
+            {
+                "total_energy": row.get("total_energy"),
+                "num_unpaired_electrons": row.get("num_unpaired_electrons"),
+                "homo_energy": row.get("homo_energy"),
+                "lumo_energy": row.get("lumo_energy"),
+                "alpha_homo_energy": row.get("alpha_homo_energy"),
+                "beta_homo_energy": row.get("beta_homo_energy"),
+                "alpha_lumo_energy": row.get("alpha_lumo_energy"),
+                "beta_lumo_energy": row.get("beta_lumo_energy"),
+                "somo_energies": from_json(row.get("somo_energies_json")),
+                "lowest_somo_energy": row.get("lowest_somo_energy"),
+                "highest_somo_energy": row.get("highest_somo_energy"),
+                "fmo_gap": row.get("fmo_gap"),
+                "alpha_fmo_gap": row.get("alpha_fmo_gap"),
+                "beta_fmo_gap": row.get("beta_fmo_gap"),
+                "total_core_hours": row.get("total_core_hours"),
+                "total_elapsed_walltime": row.get("total_elapsed_walltime"),
+            }
+        )
         # Add thermochemistry if present
         if row.get("zero_point_energy") is not None:
             results.update(
@@ -720,7 +778,6 @@ class Database:
                     "gibbs_free_energy": row.get("gibbs_free_energy"),
                 }
             )
-        results.update(from_json(row.get("results_json")) or {})
         return results
 
     @staticmethod
@@ -750,43 +807,50 @@ class Database:
         combining per-calculation data (from record_structures), geometry data
         (from structures), and species identity (from molecules).
         """
-        mol = {
-            "index": row.get("index_in_record"),
-            "molecule_id": row.get("molecule_id"),
-            "molecule_label": row.get("molecule_label"),
-            "structure_id": row.get("structure_id"),
-            "structure_index_in_file": row.get("structure_index_in_file"),
-            "is_optimized_structure": bool(row.get("is_optimized_structure")),
-            "charge": row.get("charge"),
-            "multiplicity": row.get("multiplicity"),
-            "structure_label": row.get("structure_label"),
-            "chemical_symbols": from_json(row.get("chemical_symbols_json")),
-            "positions": from_json(row.get("positions_json")),
-            "empirical_formula": row.get("empirical_formula"),
-            "chemical_formula": row.get("chemical_formula"),
-            "number_of_atoms": row.get("number_of_atoms"),
-            "mass": row.get("mass"),
-            "elements": from_json(row.get("elements_json")),
-            "element_counts": from_json(row.get("element_counts_json")),
-            "center_of_mass": from_json(row.get("center_of_mass_json")),
-            "is_chiral": bool(row.get("is_chiral")),
-            "is_ring": bool(row.get("is_ring")),
-            "is_aromatic": bool(row.get("is_aromatic")),
-            "is_monoatomic": bool(row.get("is_monoatomic")),
-            "is_diatomic": bool(row.get("is_diatomic")),
-            "is_linear": bool(row.get("is_linear")),
-            "is_multicomponent": bool(row.get("is_multicomponent")),
-            "num_components": row.get("num_components"),
-            "smiles": row.get("smiles"),
-            "inchi": row.get("inchi"),
-            "chiral_centers": from_json(row.get("chiral_centers_json")),
-            "moments_of_inertia": from_json(
-                row.get("moments_of_inertia_json")
-            ),
-            "frozen_atoms": from_json(row.get("frozen_atoms_json")),
-            "energy": row.get("energy"),
-            "forces": from_json(row.get("forces_json")),
-        }
+        mol = from_json(row.get("molecule_data_json")) or {}
+        mol.update(
+            {
+                "index": row.get("index_in_record"),
+                "molecule_id": row.get("molecule_id"),
+                "molecule_label": row.get("molecule_label"),
+                "structure_id": row.get("structure_id"),
+                "structure_index_in_file": row.get("structure_index_in_file"),
+                "is_optimized_structure": bool(
+                    row.get("is_optimized_structure")
+                ),
+                "charge": row.get("charge"),
+                "multiplicity": row.get("multiplicity"),
+                "structure_label": row.get("structure_label"),
+                "chemical_symbols": from_json(
+                    row.get("chemical_symbols_json")
+                ),
+                "positions": from_json(row.get("positions_json")),
+                "empirical_formula": row.get("empirical_formula"),
+                "chemical_formula": row.get("chemical_formula"),
+                "number_of_atoms": row.get("number_of_atoms"),
+                "mass": row.get("mass"),
+                "elements": from_json(row.get("elements_json")),
+                "element_counts": from_json(row.get("element_counts_json")),
+                "center_of_mass": from_json(row.get("center_of_mass_json")),
+                "is_chiral": bool(row.get("is_chiral")),
+                "is_ring": bool(row.get("is_ring")),
+                "is_aromatic": bool(row.get("is_aromatic")),
+                "is_monoatomic": bool(row.get("is_monoatomic")),
+                "is_diatomic": bool(row.get("is_diatomic")),
+                "is_linear": bool(row.get("is_linear")),
+                "is_multicomponent": bool(row.get("is_multicomponent")),
+                "num_components": row.get("num_components"),
+                "smiles": row.get("smiles"),
+                "inchi": row.get("inchi"),
+                "chiral_centers": from_json(row.get("chiral_centers_json")),
+                "moments_of_inertia": from_json(
+                    row.get("moments_of_inertia_json")
+                ),
+                "frozen_atoms": from_json(row.get("frozen_atoms_json")),
+                "energy": row.get("energy"),
+                "forces": from_json(row.get("forces_json")),
+            }
+        )
         # Optional fields
         mulliken = from_json(row.get("mulliken_atomic_charges_json"))
         if mulliken is not None:
@@ -817,7 +881,6 @@ class Database:
             mol["vibrational_modes"] = from_json(
                 row.get("vibrational_modes_json")
             )
-        mol.update(from_json(row.get("molecule_data_json")) or {})
         return mol
 
     def get_record_by_partial_id(self, partial_id):

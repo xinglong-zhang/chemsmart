@@ -29,3 +29,13 @@ def database_ase_file(database_test_directory):
 @pytest.fixture()
 def database_empty_file(database_test_directory):
     return os.path.join(database_test_directory, "empty.db")
+
+
+@pytest.fixture()
+def isolated_database_server(tmp_path, monkeypatch):
+    from chemsmart.settings.server import Server
+
+    monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(
+        Server, "current", classmethod(lambda cls: Server(name="dummy"))
+    )

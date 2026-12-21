@@ -305,9 +305,6 @@ class BaseAssembler:
             "total_core_hours": self.output.total_core_hours,
             "total_elapsed_walltime": self.output.total_elapsed_walltime,
         }
-        calculation_results.update(
-            self.get_output_properties(calculation_results)
-        )
         if self.output.freq:
             calculation_results.update(
                 {
@@ -333,26 +330,15 @@ class BaseAssembler:
             )
         return calculation_results
 
-    def get_output_properties(self, existing_results=None):
-        """Collect serializable public parser properties without replacing results."""
+    def get_output_properties(self, property_names, existing_results=None):
+        """Collect serializable output properties without replacing existing results."""
         existing_results = existing_results or {}
         properties = {}
-        # Explicit scientific fields avoid evaluating unrelated parser properties,
-        # including expensive basis identification and filesystem discovery.
-        names = (
-            "excitation_energies_eV",
-            "absorptions_in_nm",
-            "oscillatory_strengths",
-            "transition_dipoles",
-            "quadrupole",
-            "integrated_absorption_coefficients",
-            "transition_dipole_deriv_norm",
-        )
-        for name in names:
+        for name in property_names:
             if name in existing_results:
                 continue
             try:
-                value = convert_numpy(getattr(self.output, name, None))
+                value = convert_numpy(getattr(self.output, name))
                 json.dumps(value)
             except Exception:
                 logger.warning(
@@ -394,15 +380,22 @@ class GaussianAssembler(BaseAssembler):
         calculation_results = super().get_calculation_results()
         calculation_results.update(
             {
-                "excitation_energies_eV": self.output.excitation_energies_eV,
-                "absorptions_in_nm": self.output.absorptions_in_nm,
-                "oscillatory_strengths": self.output.oscillatory_strengths,
                 "optimized_steps": self.output.optimized_steps,
                 "reduced_masses": self.output.reduced_masses,
                 "force_constants": self.output.force_constants,
                 "ir_intensities": self.output.ir_intensities,
                 "vibrational_mode_symmetries": self.output.vibrational_mode_symmetries,
             }
+        )
+        calculation_results.update(
+            self.get_output_properties(
+                (
+                    "excitation_energies_eV",
+                    "absorptions_in_nm",
+                    "oscillatory_strengths",
+                ),
+                existing_results=calculation_results,
+            )
         )
         return calculation_results
 
@@ -425,15 +418,18 @@ class ORCAAssembler(BaseAssembler):
         calculation_results.update(
             {
                 "molar_absorption_coefficients": self.output.molar_absorption_coefficients,
-                "integrated_absorption_coefficients": (
-                    self.output.integrated_absorption_coefficients
-                ),
-                "transition_dipole_deriv_norm": (
-                    self.output.transition_dipole_deriv_norm
-                ),
-                "transition_dipoles": self.output.transition_dipoles,
-                "quadrupole": self.output.quadrupole,
             }
+        )
+        calculation_results.update(
+            self.get_output_properties(
+                (
+                    "integrated_absorption_coefficients",
+                    "transition_dipole_deriv_norm",
+                    "transition_dipoles",
+                    "quadrupole",
+                ),
+                existing_results=calculation_results,
+            )
         )
         return calculation_results
 
