@@ -286,18 +286,9 @@ def nciplot(
         source = None
         promolecular = True
     elif filenames is None:
+        # -f gives a tuple; an empty one was turned into None above.
         raise ValueError(
             "Must provide at least one input file using -f option."
-        )
-    elif not isinstance(filenames, (list, tuple)):
-        raise TypeError(
-            f"Expected filenames to be a list or tuple, got "
-            f"{type(filenames).__name__}"
-        )
-    elif len(filenames) == 0:
-        raise ValueError(
-            "No filenames provided for NCIPLOT job. Please provide "
-            "at least one file."
         )
     else:
         source = "_and_".join(JobLabel.source_name(f) for f in filenames)

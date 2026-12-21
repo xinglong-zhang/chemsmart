@@ -126,6 +126,41 @@ class TestGaussianCLIPubChemOptCommand:
         assert result.exit_code == 0, result.output
         assert mock.call_args.kwargs["label"] == expected
 
+    @pytest.mark.parametrize(
+        "index, expected",
+        [
+            ("2", ["output_idx2_opt"]),
+            ("1,2", ["output_idx1_opt", "output_idx2_opt"]),
+        ],
+    )
+    def test_index_selects_from_pubchem_structures(
+        self, gaussian_jobrunner_no_scratch, index, expected
+    ):
+        """Without a file, -i selects from the fetched structures and its
+        index follows the name, as for a file."""
+        pubchem_molecules = [MagicMock(name="first"), MagicMock(name="second")]
+        job_cls = MagicMock(name="job_cls")
+        with patch(
+            "chemsmart.io.molecules.structure.Molecule.from_pubchem",
+            return_value=pubchem_molecules,
+        ):
+            result, _ = run_gaussian_and_capture_settings(
+                "chemsmart.jobs.gaussian.opt.GaussianOptJob",
+                ["-p", "gas_solv", "--pubchem", "222", "-i", index]
+                + ["-c", "0", "-m", "1", "opt"],
+                make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+                job_cls=job_cls,
+            )
+
+        assert result.exit_code == 0, result.output
+        calls = job_cls.call_args_list
+        assert [call.kwargs["label"] for call in calls] == expected
+        selected = [int(n) - 1 for n in index.split(",")]
+        # Each job runs on a copy of its selected structure.
+        assert [call.kwargs["molecule"] for call in calls] == [
+            pubchem_molecules[n].copy.return_value for n in selected
+        ]
+
     def test_database_sid_preserved_in_default_label(
         self,
         database_chemsmart_file,
