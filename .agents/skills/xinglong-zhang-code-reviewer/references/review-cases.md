@@ -430,3 +430,88 @@ class ORCAJobRunner(JobRunner):
 
 Each overrides the abstract hook; ask for a parent default only if more runners repeat it, and keep it out of an unrelated PR.
 
+
+## A command with its own label and index handling
+
+Source: [User feedback: shared framework across programs](review-evidence.md#user-feedback-shared-framework-across-programs).
+
+### Situation
+
+A PR adds a command that declares its own `-i` and `-l` and assembles its label by hand:
+
+```python
+@click.option("-i", "--index", type=str, default="-1")
+@click.option("-l", "--label", type=str, default=None)
+def sterimol(filename, axis, ..., index, label, output):
+    ...
+    stem = os.path.splitext(os.path.basename(filename))[0]
+    label = label or clean_label(f"{stem}_{atom1}_{atom2}_i{index}")
+```
+
+### Expected behaviour
+
+Report a consistency finding. The command offers no `-a`, `-i` accepts only one structure, and its labels end in `_i3` where every other program writes `_idx3` after the name. Ask for the shared pieces:
+
+```python
+@click_file_label_and_index_options          # -l, -a, -i
+...
+job_label = JobLabel.from_cli(
+    label=label,
+    append_label=append_label,
+    source=JobLabel.source_name(filename),
+    index=JobLabel.selected_index(indices),
+).qualified(f"{atom1}_{atom2}")              # chain_idx3_2_4
+```
+
+and, for several `-i` structures, one job each grouped by `prepare_batch_jobs` and a `BatchJob` subclass, so `chemsmart sub` submits one array. Name the other programs that already do this.
+
+### Counterexample: this should not be flagged
+
+A program that cannot honour a shared option and says so, or that builds jobs itself because each structure needs different arguments, while reusing the shared pieces that fit:
+
+```python
+if filenames[0].endswith((".wfn", ".wfx")):
+    raise click.UsageError(
+        "-i/--index cannot select from a .wfn/.wfx wavefunction file, "
+        "which holds one structure."
+    )
+```
+
+```python
+jobs = [SterimolJob(molecule=m, substituent_atoms=atoms_for(m), ...) for m in molecules]
+rewrite_cli = prepare_batch_jobs(jobs, indices, job_token=ctx.info_name, options_follow_token=True)
+```
+
+Sterimol's atom selection depends on each structure, so `build_jobs` (one set of arguments for all jobs) does not fit; reusing `prepare_batch_jobs` and the label builder is enough.
+
+## A parallel mechanism beside the framework
+
+Source: [User feedback: shared framework across programs](review-evidence.md#user-feedback-shared-framework-across-programs).
+
+### Situation
+
+To replay each array task's label, a PR adds a hidden option that bypasses the label builder:
+
+```python
+@click.option("--exact-label", hidden=True, default=None)
+...
+if exact_label is not None:
+    return cls(base=exact_label)        # inside JobLabel.from_cli
+```
+
+and the array rewriter drops the user's `-l`/`-a` and writes `--exact-label <finished label>` into every task. PR #711 did the same with `--batch-label`.
+
+### Expected behaviour
+
+Ask whether the existing options can reproduce the value: "can we just use `job.label` / the user's `-l` and `-a`?" Here they can. A task keeps the user's `-l`/`-a` and selects `-i <N>`, and `JobLabel.from_cli` gives `<name>_idx<N>_...` exactly as the parent did. Recommend deleting the hidden option and the label rewriting; every program then gets correct task labels from one builder, and a new label option needs no replay rule.
+
+### Counterexample: this should not be flagged
+
+A value that the command-line options cannot reproduce, carried explicitly:
+
+```python
+# pKa batch from a table: each row's label comes from the table, not from -l/-a.
+entry = {"molecule_index": 2, "label": "acid2"}
+```
+
+Replaying `--label acid2` for such entries is the existing, documented path; ask only that it not be applied to labels the builder can derive.
