@@ -89,8 +89,9 @@ For proton exchange, the reference outputs are named from the reference file, e.
    ref_acid_sp.out           # HRef solvent SP
    ref_acid_cb_sp.out        # Ref- solvent SP
 
-With several structures selected by ``-i``, the structure index comes last: ``acid1_pka_HA_opt_idx2.out``. These names
-follow the ``batch-analyze`` autodiscovery convention ``<basename>_pka_*`` with ``basename`` ``acid1``.
+With several structures selected by ``-i``, the structure index comes after ``_pka`` and before the species suffix:
+``acid1_pka_idx2_HA_opt.out``. ``pka analyze`` takes the basename ``acid1_pka_idx2`` and looks for
+``acid1_pka_idx2_A_opt.out`` and the other species suffixes.
 
 .. warning::
 

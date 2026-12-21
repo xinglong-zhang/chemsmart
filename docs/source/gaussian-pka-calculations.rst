@@ -97,8 +97,9 @@ Sub-job labels determine output filenames. For a job with label ``acid1_pka`` (t
    acid1_pka_HRef_sp.log     # HRef solvent SP (proton exchange)
    acid1_pka_Ref_sp.log      # Ref- solvent SP (proton exchange)
 
-With several structures selected by ``-i``, the structure index comes last: ``acid1_pka_HA_opt_idx2.log``. These names
-follow the ``batch-analyze`` autodiscovery convention ``<basename>_pka_*`` with ``basename`` ``acid1``.
+With several structures selected by ``-i``, the structure index comes after ``_pka`` and before the species suffix:
+``acid1_pka_idx2_HA_opt.log``. ``pka analyze`` takes the basename ``acid1_pka_idx2`` and looks for
+``acid1_pka_idx2_A_opt.log`` and the other species suffixes.
 
 .. warning::
 
