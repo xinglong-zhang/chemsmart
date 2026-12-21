@@ -542,13 +542,15 @@ def prepare_batch_jobs(
     *,
     job_token: str,
     filepath: Optional[str] = None,
-    labels: Optional[Sequence[str]] = None,
 ) -> Optional[RewriteCliFn]:
     """Attach per-task entries that narrow shared multi-molecule CLI args.
 
     Used by homogeneous fan-out (opt/sp/ts/…). Each entry keeps the shared
     ``filepath``, a single ``molecule_index`` for ``-i`` narrowing, and the
-    ``--label`` value to replay in the per-task array run script.
+    job's label to replay as ``--label`` in the per-task array run script.
+    Commands that derive a label from settings (e.g. single-point solvent
+    suffixes) must leave an already-derived label unchanged, so the
+    replayed task reproduces the job's label.
 
     Args:
         jobs: Child jobs of the batch, one per molecule index.
@@ -556,11 +558,6 @@ def prepare_batch_jobs(
         job_token: Engine job-group token of the invoked command (e.g.
             ``opt``/``sp``), used to place the rewritten options.
         filepath: Shared input file replayed as ``-f``/``--filename``.
-        labels: ``--label`` value to replay per task. Required when the
-            command derives the child label from settings (e.g. single-point
-            solvent suffixes); it must be the label *before* that derivation
-            so replaying the task CLI reproduces the child label exactly.
-            Defaults to ``job.label``.
 
     Returns:
         The bound per-task CLI rewriter when entries were attached, else
@@ -573,19 +570,13 @@ def prepare_batch_jobs(
             f"Cannot prepare batch jobs: {len(jobs)} job(s) vs "
             f"{len(molecule_indices)} molecule index(es)."
         )
-    if labels is not None and len(jobs) != len(labels):
-        raise ValueError(
-            f"Cannot prepare batch jobs: {len(jobs)} job(s) vs "
-            f"{len(labels)} label(s)."
-        )
-    replay_labels = [job.label for job in jobs] if labels is None else labels
     paired_jobs: list[Any] = []
     entries: list[dict[str, Any]] = []
-    for job, index, replay_label in zip(jobs, molecule_indices, replay_labels):
+    for job, index in zip(jobs, molecule_indices):
         entry: dict[str, Any] = {"molecule_index": int(index)}
         if filepath is not None:
             entry["filepath"] = str(filepath)
-        entry["label"] = str(replay_label)
+        entry["label"] = str(job.label)
         paired_jobs.append(job)
         entries.append(entry)
     attach_batch_entries(paired_jobs, entries)

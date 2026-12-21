@@ -74,7 +74,7 @@ class TestMultiStructureSubmission:
                 ],
             )
         assert result.exit_code == 0, (result.output, result.exception)
-        if program in {"xtb", "crest"}:
+        if program == "crest":
             array.assert_not_called()
             tasks = [call.kwargs["cli_args"] for call in submit.call_args_list]
             jobs = [call.kwargs["job"] for call in submit.call_args_list]
@@ -86,7 +86,7 @@ class TestMultiStructureSubmission:
         assert len(tasks) == len(jobs) == 2
         for index, (args, job) in enumerate(zip(tasks, jobs)):
             assert str(args) in result.output.splitlines()
-            if program in {"xtb", "crest"}:
+            if program == "crest":
                 prepared = Path(args[args.index("--filename") + 1])
                 assert prepared != source and prepared.is_file()
                 assert "--index" not in args
@@ -121,7 +121,7 @@ class TestMultiStructureSubmission:
                 sub,
                 [
                     "--test",
-                    "xtb",
+                    "crest",
                     "-p",
                     "test",
                     "-f",
@@ -132,7 +132,7 @@ class TestMultiStructureSubmission:
                     "0",
                     "-m",
                     "1",
-                    "sp",
+                    "conformers",
                 ],
             )
         assert result.exit_code != 0

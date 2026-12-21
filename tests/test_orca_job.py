@@ -19,6 +19,7 @@ from chemsmart.jobs.orca.job import (
 from chemsmart.jobs.orca.pka import ORCApKaJob
 from chemsmart.jobs.orca.qrc import ORCAQRCJob
 from chemsmart.jobs.orca.settings import ORCAJobSettings, ORCApKaJobSettings
+from tests.helpers import assert_pka_analysis_finds_job_outputs
 
 
 class _FakePKaSettings(ORCApKaJobSettings):
@@ -642,8 +643,8 @@ class TestLazyJobProperties:
         assert job.has_reference_jobs is True
         ref_opt_jobs = job.ref_opt_jobs
         assert job.ref_opt_jobs is ref_opt_jobs
-        assert job.ref_acid_job.label == "href"
-        assert job.ref_conjugate_base_job.label == "href_cb"
+        assert job.ref_acid_job.label == "href_opt"
+        assert job.ref_conjugate_base_job.label == "href_cb_opt"
 
     def test_ref_sp_jobs_created_lazily_with_reference(
         self,
@@ -735,8 +736,8 @@ class TestLazyJobProperties:
             job, "_get_cached_reference_pair", return_value=None
         ):
             ref_acid_job, ref_cb_job = job._prepare_ref_opt_jobs()
-        assert ref_acid_job.label == "href"
-        assert ref_cb_job.label == "href_cb"
+        assert ref_acid_job.label == "href_opt"
+        assert ref_cb_job.label == "href_cb_opt"
 
 
 @pytest.mark.usefixtures("_clear_shared_reference_cache")
@@ -1499,8 +1500,8 @@ class TestPkaOutputFiles:
             _stub_is_complete(ref_job)
             ref_job.is_complete.return_value = True
         _, _, href_file, ref_file = job._pka_output_files()
-        assert href_file == "href.out"
-        assert ref_file == "href_cb.out"
+        assert href_file == "href_opt.out"
+        assert ref_file == "href_cb_opt.out"
 
 
 @pytest.mark.usefixtures("_clear_shared_reference_cache")
@@ -1774,3 +1775,38 @@ class TestORCAQRCChildEdgeCases:
     def test_rejects_unknown_direction(self):
         with pytest.raises(ValueError, match="Invalid QRC direction 'x'"):
             ORCAQRCJob._prepare_qrc_job(self._qrc("opt"), "x")
+
+
+@pytest.mark.usefixtures("_clear_shared_reference_cache")
+@pytest.mark.parametrize(
+    "label",
+    # one structure, and one of several selected with -i
+    ["acid_pka", "acid_idx2_pka"],
+)
+def test_pka_analysis_discovers_the_outputs_the_job_writes(
+    label,
+    tmp_path,
+    ethanol_molecule,
+    pka_settings_with_reference,
+    patched_sub_jobs,
+):
+    job = ORCApKaJob(
+        molecule=ethanol_molecule,
+        settings=pka_settings_with_reference,
+        label=label,
+    )
+
+    assert_pka_analysis_finds_job_outputs(
+        tmp_path,
+        {
+            "ha_gas": job.protonated_job.label,
+            "a": job.conjugate_base_job.label,
+            "ha_solv": job.protonated_sp_job.label,
+            "a_solv": job.conjugate_base_sp_job.label,
+            "href_gas": job.ref_acid_job.label,
+            "ref": job.ref_conjugate_base_job.label,
+            "href_solv": job.ref_acid_sp_job.label,
+            "ref_solv": job.ref_conjugate_base_sp_job.label,
+        },
+        "orca",
+    )

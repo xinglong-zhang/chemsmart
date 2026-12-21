@@ -100,7 +100,8 @@ Project and File Options
 
    -  -  ``-l, --label``
       -  string
-      -  Custom output filename (without extension)
+      -  Custom output filename (without extension). The job type, e.g. ``opt``, is appended if the label doesn't
+         contain it.
 
    -  -  ``-a, --append-label``
       -  string

@@ -83,22 +83,28 @@ See :ref:`pka-calculations` for multi-molecule CDXML batch submission and the ``
  Job Output File Naming
 ************************
 
-Sub-job labels determine output filenames. For a job with label ``acid1`` (the default when submitting ``acid1.xyz``):
+Sub-job labels determine output filenames. For a job with label ``acid1_pka`` (the default when submitting
+``acid1.xyz``):
 
 .. code:: text
 
-   acid1_HA_opt.log      # HA gas-phase opt+freq
-   acid1_A_opt.log       # A- gas-phase opt+freq
-   acid1_HA_sp.log       # HA solvent single-point
-   acid1_A_sp.log        # A- solvent single-point
-   acid1_HRef_opt.log    # HRef gas-phase (proton exchange)
-   acid1_Ref_opt.log     # Ref- gas-phase (proton exchange)
-   acid1_HRef_sp.log     # HRef solvent SP (proton exchange)
-   acid1_Ref_sp.log      # Ref- solvent SP (proton exchange)
+   acid1_pka_HA_opt.log             # HA gas-phase opt+freq
+   acid1_pka_A_opt.log              # A- gas-phase opt+freq
+   acid1_pka_HA_sp_smd_water.log    # HA solvent single-point (SMD water)
+   acid1_pka_A_sp_smd_water.log     # A- solvent single-point (SMD water)
+   acid1_pka_HRef_opt.log           # HRef gas-phase (proton exchange)
+   acid1_pka_Ref_opt.log            # Ref- gas-phase (proton exchange)
+   acid1_pka_HRef_sp_smd_water.log  # HRef solvent SP (proton exchange)
+   acid1_pka_Ref_sp_smd_water.log   # Ref- solvent SP (proton exchange)
 
-When building a ``batch-analyze`` output table, either list these paths explicitly or use a ``basename`` and suffix
-convention documented in :ref:`pka-calculations` (the ``_pka_*`` autodiscovery pattern matches ORCA-labelled outputs;
-Gaussian-labelled outputs are typically given as explicit paths).
+With several structures selected by ``-i``, the structure index comes before ``_pka``: ``acid1_idx2_pka_HA_opt.log``.
+``pka analyze`` takes the basename ``acid1_idx2_pka`` and looks for ``acid1_idx2_pka_A_opt.log`` and the other species
+suffixes.
+
+.. warning::
+
+   ``pka analyze`` finds the companion outputs by these names. Renaming or moving the files breaks auto-discovery; see
+   :ref:`pka-file-naming-caution`.
 
 ************************************
  Batch Processing with Input Tables
@@ -168,8 +174,8 @@ ChemDraw CDXML / CDX batch input
 
 When ``-f`` is a ``.cdxml`` or ``.cdx`` file (not a CSV table), ``pka batch`` requires a **multi-molecule** drawing. It
 reads every ChemDraw fragment, auto-detects the coloured proton in each fragment independently, and submits one pKa job
-per molecule. Single-fragment CDXML files must use ``pka submit``. Labels follow ``<basename>_frag<N>_pka`` (e.g.
-``acids_frag1_pka_HA_opt.log``).
+per molecule. Single-fragment CDXML files must use ``pka submit``. Labels follow ``<basename>_idx<N>_pka`` (e.g.
+``acids_idx1_pka_HA_opt.log``), the same index as ``-i``.
 
 .. code:: bash
 
@@ -199,8 +205,8 @@ Use the backend-independent analysis command (not ``gaussian pka``):
 .. code:: bash
 
    chemsmart run pka analyze \
-       -ha acid1_HA_opt.log \
-       -hr ref_acid_HRef_opt.log \
+       -ha acid1_pka_HA_opt.log \
+       -hr acid1_pka_HRef_opt.log \
        -rp 6.75 \
        -T 298.15 -c 1.0 -csg 100 -ch 100
 
@@ -390,8 +396,8 @@ Example 4: Analyze Completed Gaussian Outputs
 .. code:: bash
 
    chemsmart run pka analyze \
-       -ha phenol_HA_opt.log \
-       -hr ref_acid_HRef_opt.log \
+       -ha phenol_pka_HA_opt.log \
+       -hr phenol_pka_HRef_opt.log \
        -rp 6.75 \
        -T 298.15 -c 1.0 -csg 100 -ch 100
 
@@ -401,7 +407,7 @@ Example 5: Direct-Cycle Analysis
 .. code:: bash
 
    chemsmart run pka -s direct -dG -265.9 analyze \
-       -ha phenol_HA_opt.log \
+       -ha phenol_pka_HA_opt.log \
        -T 298.15 -csg 100 -ch 100
 
 **********

@@ -29,6 +29,7 @@ from chemsmart.jobs.gaussian.opt import GaussianOptJob
 from chemsmart.jobs.gaussian.settings import GaussianpKaJobSettings
 from chemsmart.jobs.gaussian.singlepoint import GaussianSinglePointJob
 from chemsmart.jobs.runner import decide_phase_transition, run_phase_jobs
+from chemsmart.utils.datasets import pka_output_name, regular_output_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -146,14 +147,14 @@ class GaussianpKaJob(GaussianJob):
         self.protonated_job = GaussianOptJob(
             molecule=prot_mol,
             settings=prot_opt_settings,
-            label=f"{self.label}_HA_opt",
+            label=pka_output_name(self.label, "_HA_opt"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         self.conjugate_base_job = GaussianOptJob(
             molecule=conj_mol,
             settings=conj_opt_settings,
-            label=f"{self.label}_A_opt",
+            label=pka_output_name(self.label, "_A_opt"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
@@ -180,14 +181,14 @@ class GaussianpKaJob(GaussianJob):
         ref_acid_job = GaussianOptJob(
             molecule=ref_acid_mol,
             settings=ref_acid_settings,
-            label=f"{self.label}_HRef_opt",
+            label=pka_output_name(self.label, "_HRef_opt"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         ref_conjugate_base_job = GaussianOptJob(
             molecule=ref_conjugate_base_mol,
             settings=ref_conjugate_base_settings,
-            label=f"{self.label}_Ref_opt",
+            label=pka_output_name(self.label, "_Ref_opt"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
@@ -286,14 +287,20 @@ class GaussianpKaJob(GaussianJob):
         self.protonated_sp_job = GaussianSinglePointJob(
             molecule=prot_opt_mol,
             settings=prot_sp_settings,
-            label=f"{self.label}_HA_sp",
+            label=pka_output_name(
+                self.label,
+                f"_HA_{regular_output_suffix('sp', prot_sp_settings)}",
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         self.conjugate_base_sp_job = GaussianSinglePointJob(
             molecule=conj_opt_mol,
             settings=conj_sp_settings,
-            label=f"{self.label}_A_sp",
+            label=pka_output_name(
+                self.label,
+                f"_A_{regular_output_suffix('sp', conj_sp_settings)}",
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
@@ -323,14 +330,20 @@ class GaussianpKaJob(GaussianJob):
         self.ref_acid_sp_job = GaussianSinglePointJob(
             molecule=ref_acid_opt_mol,
             settings=ref_acid_sp_settings,
-            label=f"{self.label}_HRef_sp",
+            label=pka_output_name(
+                self.label,
+                f"_HRef_{regular_output_suffix('sp', ref_acid_sp_settings)}",
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         self.ref_conjugate_base_sp_job = GaussianSinglePointJob(
             molecule=ref_conjugate_base_opt_mol,
             settings=ref_conjugate_base_sp_settings,
-            label=f"{self.label}_Ref_sp",
+            label=pka_output_name(
+                self.label,
+                f"_Ref_{regular_output_suffix('sp', ref_conjugate_base_sp_settings)}",
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
