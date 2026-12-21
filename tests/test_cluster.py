@@ -65,6 +65,26 @@ class TestClusterHelperSlurm:
         job_ids = helper._get_running_job_ids_on_slurm()
         assert job_ids == [12345, 67890]
 
+    def test_get_running_job_ids_on_slurm_parses_array_ids(self, mocker):
+        """Array IDs use the numeric parent before the underscore."""
+        mocker.patch("os.getlogin", return_value="alice")
+        squeue_output = (
+            b"  JOBID PARTITION     NAME     USER\n"
+            b"  1001       main   water_sp alice\n"
+            b"  123_[1-4]  main   mols_opt_batch_array alice\n"
+            b"  456_1      main   mols_sp_batch_array alice\n"
+        )
+        mocker.patch(
+            "chemsmart.utils.cluster.subprocess.Popen",
+            side_effect=[
+                FakeCompletedProcess(b""),
+                FakeCompletedProcess(squeue_output),
+            ],
+        )
+        helper = ClusterHelper()
+        job_ids = helper._get_running_job_ids_on_slurm()
+        assert job_ids == [1001, 123, 456]
+
     def test_get_running_job_ids_on_slurm_no_matches(self, mocker):
         mocker.patch("os.getlogin", return_value="alice")
         mocker.patch(
@@ -103,6 +123,56 @@ class TestClusterHelperSlurm:
         helper = ClusterHelper()
         names = helper._get_running_job_names_on_slurm()
         assert names == [job_name]
+
+    # Running array tasks are listed one per line (123_1, 123_2); queued
+    # ones share a single line (123_[4-6]). sacct uses the same IDs.
+    ARRAY_SQUEUE = (
+        b"  123_1      main   mols_opt_batch_array alice\n"
+        b"  123_2      main   mols_opt_batch_array alice\n"
+        b"  123_[4-6]  main   mols_opt_batch_array alice\n"
+    )
+    ARRAY_SACCT = (
+        b"User       JobID       JobName\n"
+        b"alice      123_1       mols_opt_batch_array\n"
+        b"alice      123_2       mols_opt_batch_array\n"
+        b"alice      123_[4-6]   mols_opt_batch_array\n"
+        b"alice      99999       completed_job\n"
+    )
+
+    def test_get_running_job_names_on_slurm_parses_array_ids(self, mocker):
+        """int("123_1") is 1231, so array names never matched squeue."""
+        mocker.patch("os.getlogin", return_value="alice")
+        mocker.patch(
+            "chemsmart.utils.cluster.subprocess.Popen",
+            side_effect=[
+                FakeCompletedProcess(b""),
+                FakeCompletedProcess(self.ARRAY_SQUEUE),
+                FakeCompletedProcess(self.ARRAY_SACCT),
+            ],
+        )
+        helper = ClusterHelper()
+        names = helper._get_running_job_names_on_slurm()
+        assert names == ["mols_opt_batch_array"] * 3
+
+    def test_slurm_array_jobs_are_not_looked_up_on_torque(self, mocker):
+        """A queued 123_[4-6] row used to send the lookup to PBS."""
+        mocker.patch("os.getlogin", return_value="alice")
+        mocker.patch(
+            "chemsmart.utils.cluster.subprocess.Popen",
+            side_effect=[
+                FakeCompletedProcess(b""),
+                FakeCompletedProcess(self.ARRAY_SQUEUE),
+                FakeCompletedProcess(b""),
+                FakeCompletedProcess(self.ARRAY_SQUEUE),
+                FakeCompletedProcess(self.ARRAY_SACCT),
+            ],
+        )
+        helper = ClusterHelper()
+        torque = mocker.patch.object(helper, "_get_running_jobs_on_torque")
+        job_ids, job_names = helper.get_running_jobs()
+        torque.assert_not_called()
+        assert set(job_ids) == {123}
+        assert set(job_names) == {"mols_opt_batch_array"}
 
     def test_get_running_jobs_slurm_success(self, mocker):
         mocker.patch("os.getlogin", return_value="alice")
@@ -219,6 +289,31 @@ class TestClusterHelperTorque:
         helper = ClusterHelper()
         job_ids, _ = helper._get_running_jobs_on_torque()
         assert job_ids == [555]
+
+    def test_get_running_jobs_on_torque_parses_array_ids(self, mocker):
+        """Array IDs use the numeric parent before the brackets."""
+        mocker.patch("os.getlogin", return_value="alice")
+        qstat_output = (
+            b"Job Id: 1001.server\n"
+            b"    Job_Name = water_sp\n"
+            b"Job Id: 123[].server\n"
+            b"    Job_Name = mols_opt_batch_array\n"
+            b"Job Id: 456[1].server.example.org\n"
+            b"    Job_Name = mols_sp_batch_array\n"
+            b"Job Id: 456[2].server.example.org\n"
+            b"    Job_Name = mols_sp_batch_array\n"
+        )
+        mocker.patch(
+            "chemsmart.utils.cluster.subprocess.Popen",
+            side_effect=[
+                FakeCompletedProcess(b""),
+                FakeCompletedProcess(qstat_output),
+            ],
+        )
+        helper = ClusterHelper()
+        job_ids, job_names = helper._get_running_jobs_on_torque()
+        assert job_ids == [1001, 123, 456]
+        assert "mols_opt_batch_array" in job_names
 
 
 class TestPubchemNetworkAvailability:

@@ -1,5 +1,6 @@
 import inspect
 import os.path
+import sys
 from shutil import copy, copyfile, copytree, rmtree
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -55,7 +56,7 @@ class TestConverter:
         ozone_xyz = os.path.join(tmp_log_folder, "ozone.xyz")
 
         assert os.path.exists(ozone_xyz)
-        with open(ozone_xyz, "r") as f:
+        with open(ozone_xyz, "r", encoding="utf-8") as f:
             lines = f.readlines()
             assert len(lines) == 5  # 5 lines in the log file
             assert lines[0] == "3\n"  # first line is number of atoms
@@ -90,7 +91,7 @@ class TestConverter:
 
         ozone_com = os.path.join(tmp_log_folder, "ozone.com")
         assert os.path.exists(ozone_com)
-        with open(ozone_com, "r") as f:
+        with open(ozone_com, "r", encoding="utf-8") as f:
             lines = f.readlines()
             assert len(lines) == 12
             assert lines[5].startswith("Generated from")
@@ -115,7 +116,7 @@ class TestConverter:
 
         hf_xyz = os.path.join(tmp_com_folder, "hf.xyz")
         assert os.path.exists(hf_xyz)
-        with open(hf_xyz, "r") as f:
+        with open(hf_xyz, "r", encoding="utf-8") as f:
             lines = f.readlines()
             assert len(lines) == 16
             assert lines[0] == "14\n"
@@ -123,7 +124,7 @@ class TestConverter:
         # files in subfolders
         genecp_xyz = os.path.join(tmp_com_folder, "genecp", "opt_genecp.xyz")
         assert os.path.exists(genecp_xyz)
-        with open(genecp_xyz, "r") as f:
+        with open(genecp_xyz, "r", encoding="utf-8") as f:
             lines = f.readlines()
             assert len(lines) == 17
             assert lines[0] == "15\n"
@@ -132,7 +133,7 @@ class TestConverter:
             tmp_com_folder, "additional", "model_sp_input.xyz"
         )
         assert os.path.exists(additional_xyz)
-        with open(additional_xyz, "r") as f:
+        with open(additional_xyz, "r", encoding="utf-8") as f:
             lines = f.readlines()
             assert len(lines) == 16
             assert lines[0] == "14\n"
@@ -330,7 +331,9 @@ class TestConverter:
         assert mol.num_atoms == 14
         assert mol.chemical_formula == "C7H5ClO"
 
-        with open(tmp_path.replace(".com", ".xyz"), "r") as f:
+        with open(
+            tmp_path.replace(".com", ".xyz"), "r", encoding="utf-8"
+        ) as f:
             lines = f.readlines()
             assert len(lines) == 16
             assert lines[0] == "14\n"
@@ -670,7 +673,7 @@ class TestPDBFile:
         output_path = os.path.join(str(tmpdir), "records.pdb")
         PDBFile.write(mol, output_path)
 
-        with open(output_path, "r") as f:
+        with open(output_path, "r", encoding="utf-8") as f:
             content = f.read()
         assert "HETATM" in content or "ATOM" in content
         assert "END" in content
@@ -888,6 +891,12 @@ class TestPDBFile:
         assert mol.num_atoms == 12
         assert mol.chemical_formula == "C6H6"
 
+    @pytest.mark.xfail(
+        sys.platform == "win32",
+        reason="conda-forge Open Babel on Windows reads some CDX element "
+        "labels as unknown atoms",
+        strict=True,
+    )
     def test_convert_single_cdx_to_xyz(
         self, tmpdir, single_molecule_cdx_file_imidazole
     ):
@@ -1302,6 +1311,7 @@ class TestResolveOutputPath:
         )
 
 
+@pytest.mark.usefixtures("current_server_is_local")
 class TestConvertCLI:
     """Tests for ``chemsmart run convert``."""
 
@@ -1666,18 +1676,25 @@ class TestOpenBabelWriteFallback:
         assert ob_mol is not None
         assert len(ob_mol.atoms) == mol.num_atoms
 
-    def test_write_cml_via_openbabel(self, single_model_pdb_file, tmpdir):
-        """Second non-native format: proves no OB format hardcoding."""
+    @pytest.mark.parametrize("fmt", ["mmcif", "cml"])
+    def test_write_other_formats_via_openbabel(
+        self, single_model_pdb_file, tmpdir, fmt
+    ):
+        """More non-native formats: proves no OB format hardcoding."""
         pytest.importorskip("openbabel")
         from openbabel import pybel
 
+        if fmt not in pybel.outformats:
+            # The conda-forge Open Babel builds for Linux and Windows cannot
+            # write CML (an XML format); the macOS build can.
+            pytest.skip(f"this Open Babel build cannot write {fmt}")
         mol = Molecule.from_filepath(single_model_pdb_file)
-        output_path = os.path.join(str(tmpdir), "water.cml")
-        mol.write(output_path, format="cml")
+        output_path = os.path.join(str(tmpdir), f"water.{fmt}")
+        mol.write(output_path, format=fmt)
 
         assert os.path.exists(output_path)
         assert os.path.getsize(output_path) > 0
-        ob_mol = next(pybel.readfile("cml", output_path), None)
+        ob_mol = next(pybel.readfile(fmt, output_path), None)
         assert ob_mol is not None
         assert len(ob_mol.atoms) == mol.num_atoms
 
@@ -1694,6 +1711,7 @@ class TestOpenBabelWriteFallback:
         assert ob_mol is not None
         assert len(ob_mol.atoms) == 3
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_cli_convert_to_mol2(self, single_model_pdb_file, tmpdir):
         pytest.importorskip("openbabel")
 
@@ -1967,7 +1985,7 @@ class TestOpenBabelWriteFallback:
             mock_ob.assert_not_called()
 
         assert os.path.exists(output_path)
-        with open(output_path, "r") as f:
+        with open(output_path, "r", encoding="utf-8") as f:
             lines = f.read().strip().splitlines()
         assert lines[0] == "3"
         assert lines[1] == "0 1"
@@ -2023,7 +2041,7 @@ class TestConverterCoverageGaps:
 
     def test_convert_unsupported_single_type_raises(self, tmpdir):
         path = os.path.join(str(tmpdir), "x.xyzzy")
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write("dummy\n")
         fc = FileConverter(filename=path, output_filetype="xyz")
         # After the unified convert_file path, unsupported extensions fall
@@ -2052,7 +2070,7 @@ class TestConverterCoverageGaps:
     def test_batch_sdf_to_xyz(self, tmpdir):
         # Minimal one-molecule SDF
         sdf_path = os.path.join(str(tmpdir), "methane.sdf")
-        with open(sdf_path, "w") as f:
+        with open(sdf_path, "w", encoding="utf-8") as f:
             f.write(
                 "methane\n"
                 "  CHEMSMART\n"
@@ -2144,7 +2162,7 @@ class TestConverterCoverageGaps:
 
     def test_single_sdf_to_xyz(self, tmpdir):
         path = os.path.join(str(tmpdir), "c.sdf")
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(
                 "c\n\n\n"
                 "  1  0  0  0  0  0  0  0  0  0999 V2000\n"
@@ -2170,7 +2188,7 @@ class TestConverterCoverageGaps:
 
     def test_single_unknown_program_out_raises(self, tmpdir):
         path = os.path.join(str(tmpdir), "mystery.out")
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write("not a real quantum chemistry output\n")
         fc = FileConverter(filename=path, output_filetype="xyz")
         with pytest.raises(
@@ -2260,6 +2278,7 @@ class TestOpenBabelReadFallback:
         assert mol.num_atoms == 3
         assert mol.chemical_formula == "H2O"
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_cli_convert_mol2_to_xyz(self, tmpdir):
         pytest.importorskip("openbabel")
         mol2_path = os.path.join(str(tmpdir), "water.mol2")
@@ -2285,7 +2304,7 @@ class TestOpenBabelReadFallback:
     def test_read_smi_via_openbabel_generates_3d(self, tmpdir):
         pytest.importorskip("openbabel")
         smi_path = os.path.join(str(tmpdir), "benzene.smi")
-        with open(smi_path, "w") as f:
+        with open(smi_path, "w", encoding="utf-8") as f:
             f.write("c1ccccc1 benzene\n")
 
         mol = Molecule.from_filepath(smi_path)
@@ -2311,7 +2330,9 @@ class TestOpenBabelReadFallback:
 
         assert isinstance(mol, Molecule)
         assert mol.num_atoms == 2
-        assert mol.pbc_conditions is not None
+        # CIF files are parsed directly into the asymmetric unit (#733),
+        # without the cell, so no periodic boundary conditions are set.
+        assert mol.pbc_conditions is None
 
     def test_ase_only_traj_skips_openbabel(self, tmpdir):
         from ase import Atoms
@@ -2430,7 +2451,7 @@ class TestOpenBabelReadFallback:
         )
         m1.write("mol2", mol2_path, overwrite=True)
         # Open Babel refuses overwrite=False on an existing path; append text.
-        with open(mol2_path, "a") as f:
+        with open(mol2_path, "a", encoding="utf-8") as f:
             f.write(m2.write("mol2"))
 
         all_mols = Molecule.from_filepath(
@@ -2457,7 +2478,7 @@ class TestOpenBabelReadFallback:
     def test_read_charged_smiles_propagates_charge(self, tmpdir):
         pytest.importorskip("openbabel")
         smi_path = os.path.join(str(tmpdir), "acetate.smi")
-        with open(smi_path, "w") as f:
+        with open(smi_path, "w", encoding="utf-8") as f:
             f.write("CC(=O)[O-] acetate\n")
 
         mol = Molecule.from_filepath(smi_path)
@@ -2481,7 +2502,7 @@ class TestOpenBabelReadFallback:
         write(cif_path, bulk("NaCl", "rocksalt", a=5.64))
 
         mol_cif = Molecule.from_filepath(cif_path)
-        assert mol_cif.pbc_conditions is not None
+        assert mol_cif.num_atoms == 2
 
         FileConverter.convert_file(cif_path, xyz_path)
         mol_xyz = Molecule.from_filepath(xyz_path)
@@ -2499,7 +2520,7 @@ class TestOpenBabelReadFallback:
         tmp_path = os.path.join(str(tmpdir), "ensemble.pdb")
         copy(multi_model_pdb_file, tmp_path)
         preexisting = os.path.join(str(tmpdir), "ensemble_1.xyz")
-        with open(preexisting, "w") as f:
+        with open(preexisting, "w", encoding="utf-8") as f:
             f.write("1\nold\nHe 0 0 0\n")
 
         with caplog.at_level(logging.WARNING):
@@ -2522,14 +2543,14 @@ class TestOpenBabelReadFallback:
 
         xyz_path = os.path.join(str(tmpdir), "water.xyz")
         extxyz_path = os.path.join(str(tmpdir), "crystal.extxyz")
-        with open(xyz_path, "w") as f:
+        with open(xyz_path, "w", encoding="utf-8") as f:
             f.write(
                 "3\nwater\n"
                 "O  0.000  0.000  0.000\n"
                 "H  0.960  0.000  0.000\n"
                 "H -0.240  0.930  0.000\n"
             )
-        with open(extxyz_path, "w") as f:
+        with open(extxyz_path, "w", encoding="utf-8") as f:
             f.write(
                 '3\nLattice="1 0 0 0 1 0 0 0 1" Properties=species:S:1:pos:R:3\n'
                 "O  0.000  0.000  0.000\n"
@@ -2564,7 +2585,7 @@ class TestOpenBabelReadFallback:
         from openbabel import pybel
 
         smi_path = os.path.join(str(tmpdir), "benzene.smi")
-        with open(smi_path, "w") as f:
+        with open(smi_path, "w", encoding="utf-8") as f:
             f.write("c1ccccc1 benzene\n")
 
         with patch.object(
@@ -2800,13 +2821,14 @@ class TestXYZToPdb:
         pdb_path = tmp_path / "water.pdb"
         FileConverter.xyz_to_pdb(water, str(pdb_path))
         assert pdb_path.is_file()
-        content = pdb_path.read_text()
+        content = pdb_path.read_text(encoding="utf-8")
         assert "ATOM" in content or "HETATM" in content
 
     def test_uses_existing_xyz_file_without_cleanup(self, tmp_path):
         xyz_path = tmp_path / "water.xyz"
         xyz_path.write_text(
-            "3\nwater\nO 0.0 0.0 0.0\nH 0.0 0.76 0.59\nH 0.0 -0.76 0.59\n"
+            "3\nwater\nO 0.0 0.0 0.0\nH 0.0 0.76 0.59\nH 0.0 -0.76 0.59\n",
+            encoding="utf-8",
         )
         pdb_path = tmp_path / "water.pdb"
         water = Molecule(

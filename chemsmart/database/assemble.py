@@ -19,6 +19,7 @@ from functools import cached_property
 from chemsmart import __version__ as chemsmart_version
 from chemsmart.database.records import AssembledRecord
 from chemsmart.database.utils import (
+    canonical_custom_basis_hash,
     canonical_json_hash,
     canonicalize_route_string,
     compute_trajectory_id,
@@ -37,6 +38,7 @@ from chemsmart.io.gaussian.output import Gaussian16Output
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.io.npz import NPZFile
 from chemsmart.io.orca.output import ORCAOutput
+from chemsmart.io.pyscf.output import PySCFOutput
 from chemsmart.io.xtb.output import XTBOutput
 from chemsmart.utils.io import get_program_type_from_file
 
@@ -199,7 +201,9 @@ class BaseAssembler(MoleculeInfoAssemblerMixin):
             [m.structure_id for m in self.molecules_list]
         )
         meta = {**meta, "trajectory_id": trajectory_id}
-        custom_basis_hash = canonical_json_hash(meta.get("custom_basis"))
+        custom_basis_hash = canonical_custom_basis_hash(
+            meta.get("custom_basis")
+        )
         custom_solvent_hash = canonical_json_hash(meta.get("custom_solvent"))
         route_tokens = canonicalize_route_string(
             self.output.route_string,
@@ -333,7 +337,9 @@ class GaussianAssembler(BaseAssembler):
             meta_data["custom_basis"] = {
                 "heavy_elements": self.output.heavy_elements,
                 "heavy_elements_basis": self.output.heavy_elements_basis,
-                "heavy_elements_ecp": self.output.heavy_elements_ecp,
+                "heavy_elements_basis_by_element": self.output.heavy_elements_basis_by_element,
+                "heavy_elements_basis_functions": self.output.heavy_elements_basis_functions,
+                "heavy_elements_ecp_functions": self.output.heavy_elements_ecp_functions,
                 "light_elements": self.output.light_elements,
                 "light_elements_basis": self.output.light_elements_basis,
             }
@@ -374,6 +380,27 @@ class ORCAAssembler(BaseAssembler):
             }
         )
         return calculation_results
+
+
+class PySCFAssembler(BaseAssembler):
+    """Assemble a database record from a PySCF calculation.
+
+    Short because ``BaseAssembler`` already does the work and ``PySCFOutput``
+    exposes the same property surface as the log-parsing readers -- the
+    difference is that its numbers come from a structured results file rather
+    than from regex over printed text.
+    """
+
+    OUTPUT_CLASS = PySCFOutput
+    PROGRAM = "PySCF"
+
+    def build_provenance(self):
+        """Identify the record by the results file that holds its numbers."""
+        provenance = super().build_provenance()
+        resultsfile = self.output.resultsfile
+        provenance["source_file_hash"] = sha256_file(resultsfile)
+        provenance["source_size"] = file_size(resultsfile)
+        return provenance
 
 
 class XTBAssembler(BaseAssembler):
@@ -585,9 +612,15 @@ class SingleFileAssembler:
                 index=self.index,
                 include_failed=self.include_failed,
             )
+        if program == "pyscf":
+            return PySCFAssembler(
+                filename=path,
+                index=self.index,
+                include_failed=self.include_failed,
+            )
         raise ValueError(
             f"Unsupported file '{path}'. "
-            "Only 'gaussian' and 'orca' output files are supported."
+            "Only 'gaussian', 'orca' and 'pyscf' output files are supported."
         )
 
 

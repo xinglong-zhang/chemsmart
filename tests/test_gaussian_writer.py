@@ -357,10 +357,10 @@ class TestGaussianInputWriter:
         g16_writer.write(target_directory=tmpdir)
         g16_file = os.path.join(tmpdir, "gaussian_qmmm.com")
         assert qmmm_settings.high_level_atoms == [1, 2, 3]
-        with open(g16_file, "r") as f:
+        with open(g16_file, "r", encoding="utf-8") as f:
             g16_content = f.read()
             # check that the qmmm section is present in the written file
-        with open(gaussian_written_qmmm_file, "r") as f:
+        with open(gaussian_written_qmmm_file, "r", encoding="utf-8") as f:
             expected_content = f.read()
         assert g16_content == expected_content
         assert os.path.isfile(g16_file)
@@ -393,7 +393,7 @@ class TestGaussianInputWriter:
         g16_writer = GaussianInputWriter(job=job)
         g16_writer.write(target_directory=tmpdir)
         g16_file = os.path.join(tmpdir, "gaussian_qmmm_scale.com")
-        with open(g16_file, "r") as f:
+        with open(g16_file, "r", encoding="utf-8") as f:
             content = f.read()
         assert "H 3" in content
         assert "0.709" in content
@@ -430,7 +430,8 @@ class TestGaussianInputWriter:
         )
         GaussianInputWriter(job=job).write(target_directory=tmpdir)
         with open(
-            os.path.join(tmpdir, "gaussian_qmmm_shared_link.com")
+            os.path.join(tmpdir, "gaussian_qmmm_shared_link.com"),
+            encoding="utf-8",
         ) as handle:
             content = handle.read()
         assert content.count(" L H 3") == 2
@@ -483,7 +484,8 @@ class TestGaussianInputWriter:
         )
         GaussianInputWriter(job=job).write(target_directory=tmpdir)
         with open(
-            os.path.join(tmpdir, "gaussian_qmmm_auto_link.com")
+            os.path.join(tmpdir, "gaussian_qmmm_auto_link.com"),
+            encoding="utf-8",
         ) as handle:
             content = handle.read()
         assert "L H 1" in content
@@ -570,7 +572,8 @@ class TestGaussianInputWriter:
         )
         GaussianInputWriter(job=job).write(target_directory=tmpdir)
         with open(
-            os.path.join(tmpdir, "gaussian_qmmm_light_basis.com")
+            os.path.join(tmpdir, "gaussian_qmmm_light_basis.com"),
+            encoding="utf-8",
         ) as handle:
             content = handle.read()
         route = next(
@@ -609,7 +612,9 @@ class TestGaussianInputWriter:
             jobrunner=gaussian_jobrunner_no_scratch,
         )
         GaussianInputWriter(job=job).write(target_directory=tmpdir)
-        with open(os.path.join(tmpdir, "gaussian_qmmm_cu_high.com")) as handle:
+        with open(
+            os.path.join(tmpdir, "gaussian_qmmm_cu_high.com"), encoding="utf-8"
+        ) as handle:
             content = handle.read()
         route = next(
             line for line in content.splitlines() if line.startswith("#")
@@ -725,7 +730,7 @@ class TestGaussianInputWriter:
         )
         GaussianInputWriter(job=job).write(target_directory=tmpdir)
         out = os.path.join(tmpdir, "gaussian_qmmm_inherit.com")
-        with open(out) as handle:
+        with open(out, encoding="utf-8") as handle:
             content = handle.read()
         assert " H" in content
         assert " M" in content or " L" in content
@@ -777,7 +782,7 @@ class TestGaussianInputWriter:
         )
         GaussianInputWriter(job=job).write(target_directory=tmpdir)
         out = os.path.join(tmpdir, "gaussian_qmmm_pm6.com")
-        with open(out) as handle:
+        with open(out, encoding="utf-8") as handle:
             content = handle.read()
         assert "geom=connectivity" not in content.lower()
         assert "\n1 2 1.0" not in content
@@ -789,7 +794,7 @@ class TestGaussianInputWriter:
         gaussian_jobrunner_no_scratch,
     ):
         com_path = os.path.join(tmpdir, "prepared_oniom.com")
-        with open(com_path, "w") as handle:
+        with open(com_path, "w", encoding="utf-8") as handle:
             handle.write(
                 "%chk=prepared_oniom.chk\n"
                 "%nprocshared=2\n"
@@ -811,7 +816,7 @@ class TestGaussianInputWriter:
                 "\n"
             )
         override = os.path.join(tmpdir, "override_params.dat")
-        with open(override, "w") as handle:
+        with open(override, "w", encoding="utf-8") as handle:
             handle.write("NonBon 3 1 0 0 0.0 0.0 0.5 0.0 0.0 0.0")
 
         project_settings = GaussianProjectSettings.from_project(
@@ -832,7 +837,7 @@ class TestGaussianInputWriter:
         )
         GaussianInputWriter(job=job).write(target_directory=tmpdir)
         out = os.path.join(tmpdir, "gaussian_qmmm_params_override.com")
-        with open(out) as handle:
+        with open(out, encoding="utf-8") as handle:
             content = handle.read()
         assert "NonBon 3 1 0 0 0.0 0.0 0.5 0.0 0.0 0.0" in content
         assert "HrmBnd1 CT OH HC 50.0 109.5" not in content
@@ -844,7 +849,7 @@ class TestGaussianInputWriter:
         gaussian_jobrunner_no_scratch,
     ):
         com_path = os.path.join(tmpdir, "prepared_oniom.com")
-        with open(com_path, "w") as handle:
+        with open(com_path, "w", encoding="utf-8") as handle:
             handle.write(
                 "%chk=prepared_oniom.chk\n"
                 "%nprocshared=2\n"
@@ -886,7 +891,7 @@ class TestGaussianInputWriter:
         assert job.molecule.mm_parameters is not None
         GaussianInputWriter(job=job).write(target_directory=tmpdir)
         out = os.path.join(tmpdir, "gaussian_qmmm_from_com.com")
-        with open(out) as handle:
+        with open(out, encoding="utf-8") as handle:
             content = handle.read()
         assert "C-CT-0.03" in content
         assert "O-OH--0.65" in content
@@ -917,7 +922,7 @@ class TestGaussianInputWriter:
         GaussianInputWriter(job=job).write(target_directory=tmpdir)
         assert job.molecule.high_level_atoms == [1, 2, 3, 4]
         out = os.path.join(tmpdir, "gaussian_qmmm_from_layers.com")
-        with open(out) as handle:
+        with open(out, encoding="utf-8") as handle:
             content = handle.read()
         assert content.count(" H\n") >= 4
         assert " L" in content
@@ -931,14 +936,14 @@ class TestGaussianInputWriter:
     ):
         molecule = Molecule.from_filepath(single_molecule_xyz_file)
         mm_info = os.path.join(tmpdir, "mm_atoms.dat")
-        with open(mm_info, "w") as handle:
+        with open(mm_info, "w", encoding="utf-8") as handle:
             for i, symbol in enumerate(molecule.chemical_symbols, start=1):
                 if i == 4:
                     handle.write(f"{i} {symbol} 0.03 HC 0.09\n")
                 else:
                     handle.write(f"{i} {symbol} 0.0\n")
         params = os.path.join(tmpdir, "mm_params.dat")
-        with open(params, "w") as handle:
+        with open(params, "w", encoding="utf-8") as handle:
             handle.write("NonBon 3 1 0 0 0.0 0.0 0.5 0.0 0.0 0.0\n")
 
         project_settings = GaussianProjectSettings.from_project(
@@ -962,7 +967,7 @@ class TestGaussianInputWriter:
         )
         GaussianInputWriter(job=job).write(target_directory=tmpdir)
         g16_file = os.path.join(tmpdir, "gaussian_qmmm_amber.com")
-        with open(g16_file, "r") as handle:
+        with open(g16_file, "r", encoding="utf-8") as handle:
             content = handle.read()
         assert "AMBER=HardFirst" in content
         assert "geom=connectivity" in content.lower()
@@ -1467,12 +1472,14 @@ class TestGaussianInputWriterWriteDispatch:
             label="nodir",
             molecule=molecule,
             folder=str(tmp_path),
+            # The header always reads job.chkfile (#544), like a real job.
+            chkfile=str(tmp_path / "nodir.chk"),
         )
         writer = GaussianInputWriter(job=job)
         writer._write(target_directory=None)
         written = tmp_path / "nodir.com"
         assert written.is_file()
-        content = written.read_text()
+        content = written.read_text(encoding="utf-8")
         assert "%chk=" not in content
 
     def test_write_self_used_when_input_string_set(self, tmp_path):
@@ -1487,7 +1494,10 @@ class TestGaussianInputWriterWriteDispatch:
         writer = GaussianInputWriter(job=job)
         writer._write(target_directory=str(tmp_path))
         written = tmp_path / "rawjob.com"
-        assert written.read_text() == "raw gaussian input content\n"
+        assert (
+            written.read_text(encoding="utf-8")
+            == "raw gaussian input content\n"
+        )
 
     def test_creates_target_directory_if_missing(self, tmp_path):
         settings = GaussianJobSettings.default()
@@ -1672,3 +1682,147 @@ class TestGaussianInputWriterRouteSectionHeavyElementsBranches:
         content = buf.getvalue()
         assert "gen " in content or content.strip().endswith("gen")
         assert "genecp" not in content
+
+
+@pytest.mark.parametrize("multiplicities,total", [([2, -2], 1), ([2, 2], 3)])
+@pytest.mark.parametrize(
+    "stable,stable_route",
+    [
+        (True, "opt"),
+        (False, None),
+        ("noopt", "noopt"),
+        ("(opt,xqc)", "(opt,xqc)"),
+    ],
+)
+def test_fragment_input_steps(
+    fragment_settings, multiplicities, total, stable, stable_route
+):
+    settings = fragment_settings
+    settings.fragment_multiplicities = multiplicities
+    settings.multiplicity = total
+    settings.stable = stable
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    writer = make_gaussian_writer(settings, molecule)
+    buffer = io.StringIO()
+    writer._write_all(buffer)
+    sections = buffer.getvalue().split("--Link1--")
+    assert len(sections) == (3 if stable else 2)
+    assert (
+        f"0 {total} 0 {multiplicities[0]} 0 {multiplicities[1]}\n"
+        in sections[0]
+    )
+    assert "guess=(fragment=2,only)" in sections[0]
+    assert "Fragment=1" in sections[0] and "Fragment=2" in sections[0]
+    assert "scrf" not in sections[0] and "eps=" not in sections[0]
+    for section in sections[1:]:
+        assert "geom=check guess=read" in section
+        assert "Fragment=" not in section
+        assert "eps=7.55" in section
+        assert "%chk=testjob.chk" in section
+        assert f"\n0 {total}\n" in section
+    assert "opt freq" in sections[-1]
+    assert "stable=" not in sections[0]
+    assert "stable=" not in sections[-1]
+    if stable_route is not None:
+        assert f"stable={stable_route} geom=check guess=read" in sections[1]
+    assert "guess=mix" not in buffer.getvalue()
+    assert settings.functional == "mn15"
+    assert settings.jobtype == "opt" and settings.freq
+    assert settings.route_string in sections[0]
+    assert settings.link_route_string in sections[-1]
+
+
+def test_fragment_writer_filters_inherited_task_options(fragment_settings):
+    fragment_settings.additional_route_parameters = (
+        "OPT = (tight,maxcycle=31) freq=(noraman) irc=(forward) force "
+        "scf=(xqc,maxcycle=120)"
+    )
+    fragment_settings.additional_opt_options_in_route = "calcfc"
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    buffer = io.StringIO()
+    make_gaussian_writer(fragment_settings, molecule)._write_all(buffer)
+
+    guess, stability, target = [
+        line.lower()
+        for line in buffer.getvalue().splitlines()
+        if line.startswith("#")
+    ]
+    for route in (guess, stability, target):
+        assert "scf=(xqc,maxcycle=120)" in route
+        assert all(
+            option not in route
+            for option in ("tight", "noraman", "irc=", "force")
+        )
+    assert " opt=" not in guess
+    assert " opt=" not in stability
+    assert " freq" not in guess
+    assert " freq" not in stability
+    assert target.count("opt=(calcfc)") == 1
+    assert " freq " in target
+
+
+def test_fragment_writer_preserves_frozen_atom_flags(
+    fragment_settings, fragment_input
+):
+    from chemsmart.io.gaussian.input import Gaussian16Input
+
+    fragment_input.write_text(
+        fragment_input.read_text(encoding="utf-8").replace(
+            "H(Fragment=2) 0.0", "H(Fragment=2) -1 0.0"
+        ),
+        encoding="utf-8",
+    )
+    source = Gaussian16Input(str(fragment_input))
+    molecule = source.molecule
+    assert molecule.frozen_atoms == [0, -1]
+
+    buffer = io.StringIO()
+    make_gaussian_writer(fragment_settings, molecule)._write_all(buffer)
+    sections = buffer.getvalue().split("--Link1--")
+    coordinates = [
+        line.split()[:2]
+        for line in sections[0].splitlines()
+        if line.startswith("H(Fragment=")
+    ]
+    assert coordinates == [["H(Fragment=1)", "0"], ["H(Fragment=2)", "-1"]]
+    assert "geom=check guess=read" in sections[-1]
+
+
+@pytest.mark.parametrize("jobtype", ["scan", "modred", "ircf", "ircr"])
+def test_fragment_continuation_jobtypes(fragment_settings, jobtype):
+    fragment_settings.jobtype = jobtype
+    if jobtype == "scan":
+        fragment_settings.modred = {
+            "coords": [[1, 2]],
+            "num_steps": [3],
+            "step_size": [0.1],
+        }
+    elif jobtype == "modred":
+        fragment_settings.modred = [[1, 2]]
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    buffer = io.StringIO()
+    make_gaussian_writer(fragment_settings, molecule)._write_all(buffer)
+    sections = buffer.getvalue().split("--Link1--")
+    assert "opt=modredundant" not in sections[0]
+    assert "opt=modredundant" not in sections[1]
+    if jobtype in {"scan", "modred"}:
+        assert "opt=modredundant" in sections[-1]
+        assert "1 2" in sections[-1]
+    else:
+        assert "irc(" not in sections[0]
+        assert "irc(" not in sections[1]
+        direction = "forward" if jobtype == "ircf" else "reverse"
+        assert direction in sections[-1]
+        assert "irc(" in sections[-1]
+
+
+def test_fragment_td_preserves_excited_state_settings(fragment_settings):
+    fragment_settings.jobtype = "td"
+    fragment_settings.nstates = 7
+    fragment_settings.root = 2
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    buffer = io.StringIO()
+    make_gaussian_writer(fragment_settings, molecule)._write_all(buffer)
+    sections = buffer.getvalue().split("--Link1--")
+    assert "TD(" not in sections[0] and "TD(" not in sections[1]
+    assert "nstates=7,root=2" in sections[-1]

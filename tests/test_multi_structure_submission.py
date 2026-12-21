@@ -31,12 +31,14 @@ def test_multi_structure_submission_replays_one_structure(
     monkeypatch.chdir(tmp_path)
     with (
         patch("chemsmart.cli.sub.Server.current", return_value=server),
-        patch.object(server, "submit") as submit,
+        patch.object(server, "submit_batch_job") as submit,
     ):
         result = CliRunner().invoke(
             sub,
             [
                 "--test",
+                "-N",
+                "1",
                 program,
                 "-p",
                 "test",
@@ -52,9 +54,9 @@ def test_multi_structure_submission_replays_one_structure(
             ],
         )
     assert result.exit_code == 0, (result.output, result.exception)
-    assert submit.call_count == 2
-    for index, call in enumerate(submit.call_args_list):
-        args = call.kwargs["cli_args"]
+    submit.assert_called_once()
+    assert len(submit.call_args.kwargs["cli_args"]) == 2
+    for index, args in enumerate(submit.call_args.kwargs["cli_args"]):
         prepared = Path(args[args.index("--filename") + 1])
         assert prepared != source and prepared.is_file()
         assert "--index" not in args
@@ -73,13 +75,15 @@ def test_multi_structure_submission_replays_one_structure(
                 side_effect=capture,
             ),
         ):
-            runner.return_value = (
-                submit.call_args_list[index].kwargs["job"].jobrunner
-            )
+            runner.return_value = submit.call_args.kwargs["jobs"][
+                index
+            ].jobrunner
             replay = CliRunner().invoke(run, args)
         assert replay.exit_code == 0, (replay.output, replay.exception)
         assert len(captured) == 1
-        assert captured[0].label == call.kwargs["job"].label
+        assert (
+            captured[0].label == submit.call_args.kwargs["jobs"][index].label
+        )
 
 
 def test_unsupported_multistructure_input_is_not_submitted(
@@ -118,7 +122,7 @@ def test_unsupported_multistructure_input_is_not_submitted(
     submit.assert_not_called()
 
 
-@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize("count", [1, 2, 0])
 def test_batch_label_requires_one_replayed_job(count):
     import click
 

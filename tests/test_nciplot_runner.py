@@ -18,6 +18,7 @@ from chemsmart.jobs.nciplot.runner import (
     FakeNCIPLOT,
     NCIPLOTJobRunner,
 )
+from chemsmart.utils.utils import quote_path
 from tests.helpers import write_text_file
 
 
@@ -414,7 +415,9 @@ class TestNCIPLOTJobRunnerCommand:
         ):
             command = runner._get_command(nciplot_job_from_files)
 
-        assert command == f"/path/to/nciplot {runner.job_inputfile}"
+        assert command == (
+            f"{quote_path('/path/to/nciplot')} {quote_path(runner.job_inputfile)}"
+        )
 
 
 class TestNCIPLOTJobRunnerPostrun:
@@ -468,7 +471,7 @@ class TestFakeNCIPLOTJobRunner:
         assert returncode is None or returncode == 0
         assert job.label == original_label + "_fake"
         assert os.path.exists(runner.job_outputfile)
-        with open(runner.job_outputfile) as f:
+        with open(runner.job_outputfile, encoding="utf-8") as f:
             content = f.read()
         assert "O   R   C   A" not in content  # sanity: not ORCA's fake output
         assert "NCIPLOT" in content
@@ -502,7 +505,7 @@ class TestFakeNCIPLOT:
 
         assert returncode is None
         assert os.path.exists(fake.output_filepath)
-        with open(fake.output_filepath) as f:
+        with open(fake.output_filepath, encoding="utf-8") as f:
             content = f.read()
         assert "NCIPLOT" in content
         assert "INPUT INFORMATION" in content

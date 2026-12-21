@@ -10,10 +10,10 @@ from chemsmart.jobs.job import Job
 from chemsmart.utils.cli import MyCommand
 
 
-def _invoke_test_jobs(args):
+def _invoke_test_jobs(args, count=2):
     jobs = [
-        SimpleNamespace(label=f"structure_{index}", jobrunner=None)
-        for index in range(2)
+        Job(molecule=None, label=f"structure_{index}", jobrunner=None)
+        for index in range(count)
     ]
 
     @click.command("test-batch", cls=MyCommand)
@@ -99,3 +99,9 @@ def test_batch_run_marks_incomplete_job_as_failed():
 
     assert result.exit_code != 0
     assert "did not complete" in str(result.exception)
+
+
+def test_empty_node_batch_is_not_submitted():
+    result, server, _ = _invoke_test_jobs(["-N", "1", "test-batch"], count=0)
+    assert result.exit_code == 0
+    server.submit_batch_job.assert_not_called()

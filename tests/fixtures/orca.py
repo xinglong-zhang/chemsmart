@@ -1,8 +1,18 @@
-"""ORCA pKa settings and data-file fixtures."""
+"""ORCA pKa settings, MECP output and data-file fixtures."""
 
 import os
+from pathlib import Path
 
 import pytest
+
+#: Trimmed real ORCA MECP outputs, one ``===== <name> =====`` section each.
+MECP_CASES_FILE = (
+    Path(__file__).resolve().parents[1]
+    / "data"
+    / "ORCATests"
+    / "outputs"
+    / "orca_mecp_cases.txt"
+)
 
 
 ############ ORCA pKa Settings Fixtures ##################
@@ -82,7 +92,9 @@ def write_orca_td_input(
             jobrunner=orca_jobrunner_no_scratch,
         )
         ORCAInputWriter(job=job).write(target_directory=str(tmpdir))
-        with open(os.path.join(str(tmpdir), f"{label}.inp")) as f:
+        with open(
+            os.path.join(str(tmpdir), f"{label}.inp"), encoding="utf-8"
+        ) as f:
             return f.read()
 
     return _write
@@ -130,6 +142,22 @@ def build_orca_td_args(orca_td_project_name):
     return _build
 
 
+############ ORCA MECP Fixtures ##################
+@pytest.fixture
+def mecp_case(tmp_path):
+    """Materialize one trimmed real ORCA output from the combined fixture."""
+    contents = MECP_CASES_FILE.read_text(encoding="utf-8")
+
+    def load(name):
+        marker = f"===== {name} ====="
+        section = contents.split(marker, 1)[1].split("===== END =====", 1)[0]
+        output = tmp_path / f"{name}.out"
+        output.write_text(section.strip() + "\n", encoding="utf-8")
+        return output
+
+    return load
+
+
 ############ Orca Fixtures ##################
 # master orca test directory
 @pytest.fixture()
@@ -164,7 +192,7 @@ def water_sdf_file(structure_test_directory):
 @pytest.fixture()
 def water_sdf_file_content(water_sdf_file):
     """Returns the content of the water.sdf file as a string."""
-    with open(water_sdf_file, "r") as f:
+    with open(water_sdf_file, "r", encoding="utf-8") as f:
         content = f.read()
     return content
 

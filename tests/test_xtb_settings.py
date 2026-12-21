@@ -189,7 +189,7 @@ class TestFromDatabase:
         self, tmp_path
     ):
         db_file = tmp_path / "test.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         with patch("chemsmart.database.database.Database"):
             with pytest.raises(ValueError, match="not both"):
                 XTBJobSettings.from_database(
@@ -200,7 +200,7 @@ class TestFromDatabase:
 
     def test_structure_id_not_found_raises(self, tmp_path):
         db_file = tmp_path / "test.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         mock_db = MagicMock()
         mock_db.get_structure_by_partial_id.return_value = "full-sid"
         mock_db.get_structure.return_value = None
@@ -216,7 +216,7 @@ class TestFromDatabase:
         self, tmp_path
     ):
         db_file = tmp_path / "test.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         mock_db = MagicMock()
         mock_db.get_structure_by_partial_id.return_value = "full-sid"
         mock_db.get_structure.return_value = {"charge": 1, "multiplicity": 2}
@@ -235,7 +235,7 @@ class TestFromDatabase:
 
     def test_record_not_found_returns_none(self, tmp_path):
         db_file = tmp_path / "test.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         with (
             patch("chemsmart.database.database.Database"),
             patch(
@@ -251,7 +251,7 @@ class TestFromDatabase:
         self, tmp_path
     ):
         db_file = tmp_path / "test.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         fake_record = {
             "meta": {
                 "method": "GFNFF",
@@ -281,7 +281,7 @@ class TestFromDatabase:
         self, tmp_path
     ):
         db_file = tmp_path / "test.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         fake_record = {
             "meta": {"method": "not-an-xtb-method"},
             "molecules": [{"charge": 0, "multiplicity": 1}],
@@ -302,7 +302,7 @@ class TestFromDatabase:
         self, tmp_path
     ):
         db_file = tmp_path / "test.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         fake_record = {}
         with (
             patch("chemsmart.database.database.Database"),
@@ -319,7 +319,7 @@ class TestFromDatabase:
 
     def test_record_with_slice_structure_index_raises(self, tmp_path):
         db_file = tmp_path / "test.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         fake_record = {"meta": {}, "molecules": [{}]}
         with (
             patch("chemsmart.database.database.Database"),
@@ -337,7 +337,7 @@ class TestFromDatabase:
 
     def test_record_structure_index_out_of_range_raises(self, tmp_path):
         db_file = tmp_path / "test.db"
-        db_file.write_text("")
+        db_file.write_text("", encoding="utf-8")
         fake_record = {"meta": {}, "molecules": [{"charge": 0}]}
         with (
             patch("chemsmart.database.database.Database"),
@@ -357,7 +357,7 @@ class TestFromDatabase:
 class TestFromOutfile:
     def test_from_outfile_maps_all_fields_from_xtb_main_out(self, tmp_path):
         filepath = tmp_path / "job.out"
-        filepath.write_text("")
+        filepath.write_text("", encoding="utf-8")
         fake_output = MagicMock()
         fake_output.method = "gfn2"
         fake_output.optimization_level = "tight"
@@ -389,7 +389,7 @@ class TestFromOutfile:
 class TestFromFilepath:
     def test_com_extension_dispatches_to_gaussian_input(self, tmp_path):
         filepath = tmp_path / "mol.com"
-        filepath.write_text("")
+        filepath.write_text("", encoding="utf-8")
         fake_settings = SimpleNamespace(charge=1, multiplicity=2, title="t")
         with patch("chemsmart.io.gaussian.input.Gaussian16Input") as mock_cls:
             mock_cls.return_value.read_settings.return_value = fake_settings
@@ -401,7 +401,7 @@ class TestFromFilepath:
 
     def test_gjf_extension_also_dispatches_to_gaussian_input(self, tmp_path):
         filepath = tmp_path / "mol.gjf"
-        filepath.write_text("")
+        filepath.write_text("", encoding="utf-8")
         fake_settings = SimpleNamespace(charge=0, multiplicity=1)
         with patch("chemsmart.io.gaussian.input.Gaussian16Input") as mock_cls:
             mock_cls.return_value.read_settings.return_value = fake_settings
@@ -410,7 +410,7 @@ class TestFromFilepath:
 
     def test_log_extension_dispatches_to_gaussian_output(self, tmp_path):
         filepath = tmp_path / "mol.log"
-        filepath.write_text("")
+        filepath.write_text("", encoding="utf-8")
         fake_settings = SimpleNamespace(charge=-1, multiplicity=1)
         with patch(
             "chemsmart.io.gaussian.output.Gaussian16Output"
@@ -422,7 +422,7 @@ class TestFromFilepath:
 
     def test_inp_extension_dispatches_to_orca_input(self, tmp_path):
         filepath = tmp_path / "mol.inp"
-        filepath.write_text("")
+        filepath.write_text("", encoding="utf-8")
         fake_settings = SimpleNamespace(charge=2, multiplicity=3)
         with patch("chemsmart.io.orca.input.ORCAInput") as mock_cls:
             mock_cls.return_value.read_settings.return_value = fake_settings
@@ -435,7 +435,7 @@ class TestFromFilepath:
         self, tmp_path
     ):
         filepath = tmp_path / "mol.out"
-        filepath.write_text("")
+        filepath.write_text("", encoding="utf-8")
         fake_settings = XTBJobSettings(charge=0, multiplicity=1)
         with (
             patch(
@@ -456,7 +456,7 @@ class TestFromFilepath:
         self, tmp_path
     ):
         filepath = tmp_path / "mol.out"
-        filepath.write_text("")
+        filepath.write_text("", encoding="utf-8")
         fake_settings = SimpleNamespace(charge=0, multiplicity=1)
         with (
             patch(
@@ -474,7 +474,7 @@ class TestFromFilepath:
         self, tmp_path
     ):
         filepath = tmp_path / "mol.out"
-        filepath.write_text("")
+        filepath.write_text("", encoding="utf-8")
         fake_settings = SimpleNamespace(charge=0, multiplicity=1)
         with (
             patch(
@@ -490,7 +490,7 @@ class TestFromFilepath:
 
     def test_out_extension_unsupported_program_raises(self, tmp_path):
         filepath = tmp_path / "mol.out"
-        filepath.write_text("")
+        filepath.write_text("", encoding="utf-8")
         with patch(
             "chemsmart.utils.io.get_program_type_from_file",
             return_value="mopac",
@@ -500,7 +500,7 @@ class TestFromFilepath:
 
     def test_unrecognized_extension_returns_defaults(self, tmp_path):
         filepath = tmp_path / "mol.xyz"
-        filepath.write_text("")
+        filepath.write_text("", encoding="utf-8")
         settings = XTBJobSettings.from_filepath(str(filepath))
         assert isinstance(settings, XTBJobSettings)
         assert settings.charge is None

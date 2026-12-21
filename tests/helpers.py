@@ -31,23 +31,34 @@ from requests.exceptions import HTTPError as RequestsHTTPError
 from chemsmart.cli.gaussian.gaussian import gaussian
 from chemsmart.cli.job import click_folder_options
 from chemsmart.cli.nciplot.nciplot import nciplot
+from chemsmart.cli.pyscf import pyscf
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
 from chemsmart.cli.thermochemistry.thermochemistry import thermochemistry
+from chemsmart.io.mecp import (
+    SEAM_CURVATURE_CRITERION,
+    ProjectedFrequencyAnalysis,
+    SeamAnalysis,
+)
 from chemsmart.io.molecules.structure import Molecule
-from chemsmart.io.xtb.input import XTBInput
+from chemsmart.io.pyscf.driver import write_pyscf_h5
+from chemsmart.io.pyscf.output import PySCFH5File, PySCFOutput
 from chemsmart.jobs.crest.settings import CRESTJobSettings
+from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
 from chemsmart.jobs.gaussian.settings import (
     GaussianJobSettings,
     GaussianpKaJobSettings,
 )
 from chemsmart.jobs.grouper.base import MatrixGrouper, MoleculeGrouper
 from chemsmart.jobs.job import Job
+from chemsmart.jobs.orca.settings import ORCAMECPJobSettings
+from chemsmart.jobs.pyscf.settings import PySCFJobSettings
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.jobs.xtb.settings import XTBJobSettings
 from chemsmart.settings.gaussian import GaussianProjectSettings
 from chemsmart.settings.xtb import XTBProjectSettings
 from chemsmart.utils.mixins import RegistryMixin
+from chemsmart.utils.utils import quote_path
 
 _UNSET = object()
 mol_cli_module = importlib.import_module("chemsmart.cli.mol.mol")
@@ -151,6 +162,8 @@ class DummyJob:
         self.molecule = molecule if molecule is not None else MagicMock()
         # InputWriter.__init__ reads job.jobrunner; runners never do.
         self.jobrunner = None
+        # Job's default: scratch directories are not grouped by a parent.
+        self.scratch_parent_folder = None
 
     def _path(self, ext):
         return str(Path(self.folder) / f"{self.label}{ext}")
@@ -639,6 +652,58 @@ def run_gaussian_and_capture_settings(
     return result, captured_settings
 
 
+def invoke_engine_multi_index_batch(
+    group, job_class_path, batch_class_path, cli_args, ctx_obj=None
+):
+    """Invoke an engine CLI group (``gaussian`` / ``orca``) with several
+    ``-i`` indices, patching the job and batch classes.
+
+    Each job-class call returns a ``MagicMock`` carrying the ``label`` it
+    was given, so tests can check per-index labels. Returns
+    ``(result, job_cls, batch_cls)``.
+    """
+
+    def _job_factory(*args, **kwargs):
+        return MagicMock(label=kwargs.get("label"))
+
+    job_cls = MagicMock(name="job_cls", side_effect=_job_factory)
+    batch_cls = MagicMock(name="batch_cls")
+    with (
+        patch(job_class_path, new=job_cls),
+        patch(batch_class_path, new=batch_cls),
+    ):
+        result = CliRunner().invoke(
+            group,
+            cli_args,
+            obj={} if ctx_obj is None else ctx_obj,
+            catch_exceptions=False,
+        )
+    return result, job_cls, batch_cls
+
+
+def run_pyscf_and_capture_settings(cli_args, jobtype="sp", num_gpus=0):
+    """Run the pyscf CLI with a patched job class and capture its settings."""
+    job_class_paths = {
+        "sp": "chemsmart.jobs.pyscf.singlepoint.PySCFSinglePointJob",
+        "opt": "chemsmart.jobs.pyscf.opt.PySCFOptJob",
+        "hess": "chemsmart.jobs.pyscf.hess.PySCFHessJob",
+        "ts": "chemsmart.jobs.pyscf.ts.PySCFTSJob",
+        "irc": "chemsmart.jobs.pyscf.irc.PySCFIRCJob",
+    }
+    with patch(job_class_paths[jobtype]) as job_cls:
+        job_cls.return_value = MagicMock()
+        result = CliRunner().invoke(
+            pyscf,
+            cli_args,
+            obj={"jobrunner": MagicMock(num_gpus=num_gpus)},
+            catch_exceptions=False,
+        )
+    settings = None
+    if job_cls.call_args is not None:
+        settings = job_cls.call_args.kwargs.get("settings")
+    return result, settings
+
+
 def run_gaussian_qmmm_callback(**ctx_obj_overrides):
     """Invoke the ``opt qmmm`` callback directly and return the job mock.
 
@@ -707,8 +772,9 @@ def make_gaussian_writer(settings, molecule=None, label="testjob"):
 
     Bypasses full Job construction so private writer methods can be
     tested directly. The fake job exposes only ``settings``,
-    ``jobrunner`` (``num_cores=4``, ``mem_gb=8``), ``label`` and
-    ``molecule``.
+    ``jobrunner`` (``num_cores=4``, ``mem_gb=8``), ``label``,
+    ``molecule`` and ``chkfile`` (``<label>.chk``, as
+    ``GaussianJob.chkfile`` gives without a checkpoint filename).
     """
     from types import SimpleNamespace
 
@@ -719,6 +785,7 @@ def make_gaussian_writer(settings, molecule=None, label="testjob"):
         jobrunner=SimpleNamespace(num_cores=4, mem_gb=8),
         label=label,
         molecule=molecule,
+        chkfile=f"{label}.chk",
     )
     return GaussianInputWriter(job=job)
 
@@ -747,6 +814,23 @@ def make_orca_writer(settings, molecule=None):
     return ORCAInputWriter(job=job)
 
 
+def make_bare(cls, **attributes):
+    """Instance of ``cls`` built without ``__init__``, with ``attributes`` set.
+
+    Use it to test one method in isolation when the constructor would read
+    files, start jobs or validate more than the test needs::
+
+        job = make_bare(GaussianMECPJob, label="crossing", folder=tmp_path)
+
+    Values are assigned with :func:`setattr` in the given order, so property
+    setters run; a ``cached_property`` value is seeded directly.
+    """
+    instance = object.__new__(cls)
+    for name, value in attributes.items():
+        setattr(instance, name, value)
+    return instance
+
+
 def make_uvvis_job(settings=None):
     """Factory for a ``GaussianUVVISJob`` built without ``__init__``.
 
@@ -756,11 +840,12 @@ def make_uvvis_job(settings=None):
     """
     from chemsmart.jobs.gaussian.uvvis import GaussianUVVISJob
 
-    job = GaussianUVVISJob.__new__(GaussianUVVISJob)
-    job.folder = "/tmp/uvvis_job"
-    job.molecule = MagicMock(name="molecule")
-    job.settings = settings or GaussianJobSettings.default()
-    return job
+    return make_bare(
+        GaussianUVVISJob,
+        folder="/tmp/uvvis_job",
+        molecule=MagicMock(name="molecule"),
+        settings=settings or GaussianJobSettings.default(),
+    )
 
 
 def make_matrix_grouper(molecules, **kwargs):
@@ -935,10 +1020,7 @@ def make_mixin_instance(
     if route_string is not _UNSET:
         namespace["route_string"] = property(lambda self: route_string)
     stub_cls = type(f"_Stub{mixin_cls.__name__}", (mixin_cls,), namespace)
-    instance = object.__new__(stub_cls)
-    for name, value in attrs.items():
-        setattr(instance, name, value)
-    return instance
+    return make_bare(stub_cls, **attrs)
 
 
 def make_dummy_file(filename, **attrs):
@@ -1253,15 +1335,6 @@ def make_thermochemistry_mock(
     return mock
 
 
-def bare_xtb_input(content_groups):
-    """Factory for an XTBInput that skips file parsing and uses the
-    given content_groups directly (seeding the cached_property).
-    """
-    inp = XTBInput.__new__(XTBInput)
-    inp.__dict__["content_groups"] = content_groups
-    return inp
-
-
 # ── pKa CLI helpers ──
 def write_program_signature_file(path: Path, program: str):
     signatures = {
@@ -1269,7 +1342,7 @@ def write_program_signature_file(path: Path, program: str):
         "orca": "* O   R   C   A *\n",
         "unknown": "Some random text\n",
     }
-    path.write_text(signatures[program])
+    path.write_text(signatures[program], encoding="utf-8")
 
 
 def build_pka_outputs(tmp_path: Path, program: str):
@@ -1371,24 +1444,120 @@ def write_test_backend_project(tmp_path, backend):
         "  basis: def2-SVP\n"
         "  freq: false\n"
         "  solvent_model: smd\n"
-        "  solvent_id: water\n"
+        "  solvent_id: water\n",
+        encoding="utf-8",
     )
     return config_root
 
 
 def build_pka_batch_table(tmp_path):
     acid1 = tmp_path / "acid1.xyz"
-    acid1.write_text("2\nacid1\nC 0.0 0.0 0.0\nH 0.0 0.0 1.0\n")
+    acid1.write_text(
+        "2\nacid1\nC 0.0 0.0 0.0\nH 0.0 0.0 1.0\n", encoding="utf-8"
+    )
     acid2 = tmp_path / "acid2.xyz"
-    acid2.write_text("2\nacid2\nN 0.0 0.0 0.0\nH 0.0 0.0 1.0\n")
+    acid2.write_text(
+        "2\nacid2\nN 0.0 0.0 0.0\nH 0.0 0.0 1.0\n", encoding="utf-8"
+    )
 
     table = tmp_path / "pka_scale.csv"
     table.write_text(
         "filepath,proton_index,charge,multiplicity\n"
         f"{acid1},2,0,1\n"
-        f"{acid2},2,1,2\n"
+        f"{acid2},2,1,2\n",
+        encoding="utf-8",
     )
     return table
+
+
+def _record_array_submission(
+    captured, jobs, test, cli_args, batch_label, array_concurrency
+):
+    captured["submissions"].append(
+        {
+            "jobs": list(jobs),
+            "test": test,
+            "cli_args": cli_args,
+            "batch_label": batch_label,
+            "array_concurrency": array_concurrency,
+        }
+    )
+
+
+def attach_fake_array_server(monkeypatch, tmp_path, captured=None):
+    """Patch ``Server.from_servername`` with a fake ``dummy`` server whose
+    ``submit_array_job`` and ``submit`` record a dict per call in
+    ``captured["submissions"]`` (``jobs``, ``test``, ``cli_args``,
+    ``batch_label``, ``array_concurrency``). Changes into ``tmp_path``.
+    Returns ``(fake_server, captured)``."""
+    from chemsmart.settings.server import Server
+
+    monkeypatch.chdir(tmp_path)
+    if captured is None:
+        captured = {}
+    captured["submissions"] = []
+    fake_server = Server(name="dummy")
+
+    def _fake_submit_array(
+        jobs,
+        array_concurrency=None,
+        test=False,
+        cli_args=None,
+        batch_label=None,
+        **kw,
+    ):
+        _record_array_submission(
+            captured, jobs, test, cli_args, batch_label, array_concurrency
+        )
+
+    def _fake_submit(job, test=False, cli_args=None, **kw):
+        _record_array_submission(captured, [job], test, cli_args, None, None)
+
+    fake_server.submit_array_job = _fake_submit_array
+    fake_server.submit = _fake_submit
+    monkeypatch.setattr(
+        "chemsmart.settings.server.Server.from_servername",
+        lambda _name: fake_server,
+    )
+    return fake_server, captured
+
+
+def submitted_jobs(captured):
+    """Return job objects recorded by fake submit handlers."""
+    jobs = []
+    for entry in captured["submissions"]:
+        if isinstance(entry, dict):
+            jobs.extend(entry["jobs"])
+        else:
+            jobs.append(entry[0])
+    return jobs
+
+
+def submitted_pka_child_jobs(captured):
+    """Unwrap a submitted pKa batch container into its child jobs."""
+    from chemsmart.jobs.batch import BatchJob
+
+    if not captured["submissions"]:
+        return []
+    first = captured["submissions"][0]
+    if isinstance(first, dict):
+        return list(first["jobs"])
+    job = first[0]
+    if isinstance(job, BatchJob):
+        return list(job.jobs)
+    if isinstance(job, list):
+        return job
+    return [job]
+
+
+def submitted_cli_args(captured):
+    """Return cli_args from the first captured array/single submission."""
+    if not captured["submissions"]:
+        return None
+    first = captured["submissions"][0]
+    if isinstance(first, dict):
+        return first["cli_args"]
+    return first[2]
 
 
 def build_pka_shared(**overrides):
@@ -1424,6 +1593,9 @@ def invoke_sub_process_pipeline_directly(
     batch_entry=None,
     subcommand_list=None,
     _omit_subcommand_key=False,
+    job=None,
+    captured=None,
+    jobrunner_attrs=None,
     **result_kwargs,
 ):
     """Directly invoke ``sub``'s result callback with a stubbed
@@ -1434,6 +1606,12 @@ def invoke_sub_process_pipeline_directly(
     invocation normally populates) so that ``_replace_batch_table_tokens``
     can be driven with exact, hand-picked token lists to reach its less
     common rewrite branches.
+
+    Pass ``job`` to submit something other than a bare stand-in (a list,
+    a ``BatchJob`` or a nestable parent), ``jobrunner_attrs`` to set
+    attributes on the mock jobrunner, and a ``captured`` dict to receive
+    ``cli_args`` plus, for array submissions, ``batch_job`` and
+    ``batch_cli_args``.
     """
     from types import SimpleNamespace
     from unittest.mock import MagicMock, patch
@@ -1451,16 +1629,24 @@ def invoke_sub_process_pipeline_directly(
             return ["placeholder"] + list(cli_tokens)
 
     fake_server = Server(name="dummy")
-    captured = {"cli_args": None}
+    if captured is None:
+        captured = {}
+    captured.setdefault("cli_args", None)
     fake_server.submit = (
         lambda job, test=False, cli_args=None, **kw: captured.update(
             cli_args=cli_args
         )
     )
+    fake_server.submit_batch = (
+        lambda batch_job, policy=None, test=False, cli_args=None: (
+            captured.update(batch_job=batch_job, batch_cli_args=cli_args)
+        )
+    )
 
-    job = SimpleNamespace()
-    if batch_entry is not None:
-        job._batch_entry = batch_entry
+    if job is None:
+        job = SimpleNamespace()
+        if batch_entry is not None:
+            job._batch_entry = batch_entry
 
     if subcommand_list is None:
         subcommand_list = [{"name": "sub", "kwargs": {}}]
@@ -1478,6 +1664,8 @@ def invoke_sub_process_pipeline_directly(
         ctx = click.Context(sub_module.sub)
         mock_jobrunner = MagicMock()
         mock_jobrunner.server = fake_server
+        for name, value in (jobrunner_attrs or {}).items():
+            setattr(mock_jobrunner, name, value)
         ctx.obj = {"jobrunner": mock_jobrunner}
         if not _omit_subcommand_key:
             ctx.obj["subcommand"] = subcommand_list
@@ -1606,7 +1794,7 @@ def cxsmiles_core(cxsmiles):
 def read_stripped_text(filepath):
     """Return the contents of ``filepath`` with surrounding whitespace
     stripped (e.g. an expected-output reference file)."""
-    with open(filepath, "r") as f:
+    with open(filepath, "r", encoding="utf-8") as f:
         return f.read().strip()
 
 
@@ -1789,6 +1977,225 @@ def npz_test_stored(tmp_path, io_test_directory, filename, *options):
     return Database(str(output)).get_record(record_index=1)
 
 
+def copy_pyscf_output(source_folder, destination):
+    """Copy a committed PySCF output, returning the path of its log."""
+    os.makedirs(destination)
+    label = os.path.basename(source_folder)
+    for suffix in (".out", ".h5"):
+        shutil.copy(
+            os.path.join(source_folder, label + suffix),
+            os.path.join(destination, "calc" + suffix),
+        )
+    return os.path.join(destination, "calc.out")
+
+
+def replace_pyscf_spec_field(logfile, field, value):
+    """Change one applied setting of a copied PySCF result.
+
+    The file is read and rewritten with the driver's own HDF5 functions, so
+    the new value is stored exactly as a real run would store it.
+    """
+    resultsfile = os.path.splitext(logfile)[0] + ".h5"
+    stored = PySCFH5File(resultsfile)
+    write_pyscf_h5(
+        resultsfile,
+        spec={**stored.spec, field: value},
+        provenance=stored.provenance,
+        status=stored.status,
+        results=stored.results,
+    )
+
+
+def changed_value(value):
+    """Return a value of the same kind as ``value`` that differs from it."""
+    if value is None:
+        return 1
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, (int, float)):
+        return value + 1
+    if isinstance(value, str):
+        return value + "_changed"
+    return [changed_value(value[0]), *value[1:]]
+
+
+def read_pyscf_output_folder(folder):
+    """Return a PySCFOutput for the run stored in ``folder``."""
+    label = os.path.basename(folder)
+    logfile = os.path.join(folder, f"{label}.out")
+    assert os.path.exists(logfile)
+    assert os.path.exists(os.path.join(folder, f"{label}.h5"))
+    return PySCFOutput(logfile)
+
+
+def make_pyscf_casscf_settings(active_space, **overrides):
+    """Return CASSCF/cc-pVDZ single-point settings for an active space."""
+    settings = {
+        "ab_initio": "casscf",
+        "basis": "cc-pvdz",
+        "density_fit": False,
+        "jobtype": "sp",
+        "multiplicity": 1,
+        "active_space": active_space,
+    }
+    return PySCFJobSettings(**{**settings, **overrides})
+
+
+def make_pyscf_settings(jobtype, **overrides):
+    """Return valid B3LYP/def2-SVP singlet settings, with any overrides."""
+    settings = {
+        "functional": "b3lyp",
+        "basis": "def2-svp",
+        "charge": 0,
+        "multiplicity": 1,
+        "jobtype": jobtype,
+    }
+    return PySCFJobSettings(**{**settings, **overrides})
+
+
+def run_pyscf_ccpvdz_sp(
+    run_pyscf_driver, symbols, positions, multiplicity, **method
+):
+    """Run an exact-integral cc-pVDZ single point through the PySCF driver."""
+    from chemsmart.jobs.pyscf.singlepoint import PySCFSinglePointJob
+
+    molecule = Molecule(
+        symbols=symbols,
+        positions=np.array(positions, dtype=float),
+        charge=0,
+        multiplicity=multiplicity,
+    )
+    return run_pyscf_driver(
+        PySCFSinglePointJob,
+        molecule,
+        "sp",
+        basis="cc-pvdz",
+        density_fit=False,
+        scf_tol=1e-10,
+        multiplicity=multiplicity,
+        **method,
+    )[1]
+
+
+def run_pyscf_active_space_sp(
+    run_pyscf_driver,
+    atom,
+    active_space,
+    method="casscf",
+    multiplicity=1,
+    label=None,
+    **settings,
+):
+    """Run a cc-pVDZ CASCI or CASSCF single point for a PySCF atom string."""
+    from pyscf import gto
+
+    from chemsmart.jobs.pyscf.singlepoint import PySCFSinglePointJob
+
+    mol = gto.M(atom=atom, unit="Angstrom", spin=multiplicity - 1)
+    molecule = Molecule(
+        symbols=[mol.atom_symbol(i) for i in range(mol.natm)],
+        positions=mol.atom_coords(unit="Angstrom"),
+        charge=0,
+        multiplicity=multiplicity,
+    )
+    return run_pyscf_driver(
+        PySCFSinglePointJob,
+        molecule,
+        "sp",
+        label=label,
+        ab_initio=method,
+        basis="cc-pvdz",
+        density_fit=False,
+        scf_tol=1e-10,
+        multiplicity=multiplicity,
+        active_space=active_space,
+        **settings,
+    )[1]
+
+
+def missing_distribution(name):
+    """Stand in for ``importlib.metadata.version`` when nothing is installed."""
+    from importlib import metadata
+
+    raise metadata.PackageNotFoundError(name)
+
+
+def make_pyscf_results_payload():
+    """Return a representative B2 payload with exact numeric arrays."""
+    spec = {
+        "label": "water_hess",
+        "program": "pyscf",
+        "jobtype": "hess",
+        "engine": "cpu",
+        "xc": "b3lyp",
+        "method": "b3lyp",
+        "basis": "def2-svp",
+        "charge": 0,
+        "spin": 0,
+        "multiplicity": 1,
+        "solvent_model": "smd",
+        "solvent_id": "water",
+        "density_fit": True,
+        "aux_basis": "def2-universal-jkfit",
+        "defgrid": "defgrid3",
+        "scf_tol": 1.0e-9,
+        "opt_solver": "geometric",
+        "opt_maxsteps": 100,
+        "stages": ["scf", "hess"],
+        "symbols": ["O", "H", "H"],
+        "settings_digest": "settings-sha256",
+    }
+    provenance = {
+        "pyscf_version": "2.14.0",
+        "gpu4pyscf_version": None,
+        "libxc_version": "7.0.0",
+        "chemsmart_version": "3.1.4",
+        "numpy_version": "1.26.4",
+        "h5py_version": "3.16.0",
+        "python_version": "3.10.20",
+        "interpreter": "/opt/compute/bin/python",
+        "host": "compute-node",
+        "engine": "cpu",
+        "num_threads": 2,
+        "cuda_visible_devices": "",
+        "started_at": "2026-08-02T12:00:00+0000",
+        "ended_at": "2026-08-02T12:00:02+0000",
+        "wall_seconds": 2.0,
+        "core_seconds": 4.0,
+        "settings_digest": "settings-sha256",
+        "project_yaml_digest": "project-sha256",
+    }
+    status = {
+        "normal_termination": True,
+        "stages": {
+            "scf": {"converged": True, "iterations": 7},
+            "hess": {"converged": True},
+        },
+        "failure": None,
+    }
+    results = {
+        "energies": np.asarray([-76.3], dtype=np.float64),
+        "positions": np.asarray(
+            [[0.0, 0.0, 0.0], [0.7, 0.5, 0.0], [-0.7, 0.5, 0.0]],
+            dtype=np.float64,
+        ),
+        "forces": np.asarray(
+            [[0.0, 0.0, 0.0], [1.0e-5, 0.0, 0.0], [-1.0e-5, 0.0, 0.0]],
+            dtype=np.float64,
+        ),
+        "mo_energy": np.asarray([-0.5, 0.1], dtype=np.float64),
+        "mo_occ": np.asarray([2.0, 0.0], dtype=np.float64),
+        "vibrational_frequencies": np.asarray(
+            [1600.0, 3900.0, 4010.0], dtype=np.float64
+        ),
+        "normal_modes": np.arange(27, dtype=np.float64).reshape(3, 3, 3),
+        "mulliken_charges": np.asarray([-0.3, 0.15, 0.15], dtype=np.float64),
+        "dipole_moment": np.asarray([0.0, 1.8, 0.0], dtype=np.float64),
+        "point_group": "C2v",
+    }
+    return spec, provenance, status, results
+
+
 def submit_for_test(server_yaml_file, *args):
     """Run ``chemsmart sub --test`` with ``args``, writing scripts only."""
     return CliRunner().invoke(
@@ -1798,7 +2205,9 @@ def submit_for_test(server_yaml_file, *args):
 
 def run_generated_script_command(run_script):
     """Run the command of a generated run script, as a compute node would."""
-    match = re.search(r"run\((\[.*\])\)", Path(run_script).read_text())
+    match = re.search(
+        r"run\((\[.*\])\)", Path(run_script).read_text(encoding="utf-8")
+    )
     return CliRunner().invoke(run, ast.literal_eval(match.group(1)))
 
 
@@ -1833,8 +2242,10 @@ def rdkit_bond_orders(rdkit_mol):
 
 def assert_uses_submitting_python(submit_script):
     """The node must find the Python that has chemsmart installed."""
-    text = Path(submit_script).read_text()
-    assert f"export PATH={os.path.dirname(sys.executable)}:" in text
+    text = Path(submit_script).read_text(encoding="utf-8")
+    # The folder is quoted, as the script is run by a shell.
+    python_dir = quote_path(os.path.dirname(sys.executable))
+    assert f"export PATH={python_dir}:" in text
 
 
 def capture_grouper_thermo_parameters(directory, *cutoff_args):
@@ -1849,7 +2260,7 @@ def capture_grouper_thermo_parameters(directory, *cutoff_args):
 def read_grouper_structures(folder):
     """Return the text of each group's xyz file under ``folder``, by name."""
     return {
-        path.name: path.read_text()
+        path.name: path.read_text(encoding="utf-8")
         for path in Path(folder).rglob("*_group_*.xyz")
     }
 
@@ -1864,7 +2275,7 @@ def run_sterimol_to_json(tmp_path, *args):
     output = tmp_path / "report.json"
     result = invoke_sterimol(*args, "--output", output)
     assert result.exit_code == 0, result.output
-    return json.loads(output.read_text())
+    return json.loads(output.read_text(encoding="utf-8"))
 
 
 def assert_sterimol_matches(report, reference):
@@ -1888,7 +2299,7 @@ def write_xyz_file(path, symbols, frames):
             f"{symbol} {x:.6f} {y:.6f} {z:.6f}"
             for symbol, (x, y, z) in zip(symbols, positions)
         ]
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return str(path)
 
 
@@ -1901,3 +2312,219 @@ def rdkit_embed_and_optimize(smiles, seed=1):
     AllChem.EmbedMolecule(mol, params)
     AllChem.UFFOptimizeMolecule(mol)
     return mol
+
+
+def interatomic_distances(molecule):
+    """Return every interatomic distance of a Molecule, in atom-pair order.
+
+    Invariant to rotation and translation, so structures from different
+    programs compare without alignment.
+    """
+    rows, columns = np.triu_indices(molecule.num_atoms, k=1)
+    return molecule.distance_matrix[rows, columns]
+
+
+def path_end_deviation(path, reference_path):
+    """Return the largest distance deviation between two paths' ends.
+
+    The ends are compared as an unordered pair: which branch an IRC calls
+    forward is the sign an eigensolver gave the imaginary mode.
+    """
+    ends = [interatomic_distances(path[i]) for i in (0, -1)]
+    references = [interatomic_distances(reference_path[i]) for i in (0, -1)]
+    straight = max(
+        np.abs(ends[0] - references[0]).max(),
+        np.abs(ends[1] - references[1]).max(),
+    )
+    crossed = max(
+        np.abs(ends[0] - references[1]).max(),
+        np.abs(ends[1] - references[0]).max(),
+    )
+    return min(straight, crossed)
+
+
+def orca_structures(directory, name, index="-1"):
+    """Return the structure ORCA wrote to ``name`` (``index=":"``: all)."""
+    return Molecule.from_filepath(
+        os.path.join(directory, name),
+        index=index,
+        return_list=index == ":",
+    )
+
+
+def orca_saddle_frequencies(orca_output):
+    """Return the modes ORCA's Freq printed at its optimised HCN saddle.
+
+    An OptTS + Freq output holds two frequency blocks, the initial
+    Hessian's at the guess and the final one; ORCAOutput returns both, so
+    the last three (3N - 6 for bent HCN) are the saddle's.
+    """
+    assert orca_output.normal_termination
+    modes = orca_output.vibrational_frequencies[-3:]
+    assert modes[0] < 0 < modes[1]
+    return modes
+
+
+def pyscf_hartree_fock(atom, basis, spin=0):
+    """Return a converged RHF (closed shell) or ROHF reference.
+
+    Built with PySCF directly, outside CHEMSMART, as an independent
+    reference for the driver's results.
+    """
+    from pyscf import gto
+    from pyscf.scf import hf, rohf
+
+    mol = gto.M(atom=atom, basis=basis, spin=spin, verbose=0)
+    reference = rohf.ROHF if spin else hf.RHF
+    return reference(mol).run(conv_tol=1e-10)
+
+
+def pyscf_rhf_minimum(symbols, positions, basis):
+    """Return the energy and distances of an RHF minimum found by geomeTRIC.
+
+    Optimised with PySCF's own geomeTRIC interface, outside CHEMSMART.
+    """
+    from pyscf import gto
+    from pyscf.geomopt import geometric_solver
+    from pyscf.scf import hf
+
+    mol = gto.M(atom=list(zip(symbols, positions)), basis=basis, verbose=0)
+    mf = hf.RHF(mol)
+    mf.conv_tol = 1e-10
+    converged, optimised = geometric_solver.kernel(mf, maxsteps=100)
+    assert converged
+    energy = hf.RHF(optimised).run(conv_tol=1e-10).e_tot
+    minimum = Molecule(
+        symbols=list(symbols),
+        positions=optimised.atom_coords(unit="Angstrom"),
+    )
+    return energy, interatomic_distances(minimum)
+
+
+def nevpt2_in_final_orbitals(reference, mc, nroots, ss=None):
+    """Return SC-NEVPT2 per root on a CASCI in a CASSCF's final orbitals.
+
+    The CI vectors are converged to 1e-12: NEVPT2 is not variational in
+    them.
+    """
+    from pyscf import mcscf, mrpt
+
+    casci = mcscf.CASCI(reference, mc.ncas, mc.nelecas)
+    if ss is not None:
+        casci.fix_spin_(ss=ss)
+    casci.fcisolver.nroots = nroots
+    casci.fcisolver.conv_tol = 1e-12
+    casci.kernel(mc.mo_coeff)
+    return [mrpt.NEVPT(casci, root=i).kernel() for i in range(nroots)]
+
+
+def make_frequency_analysis(frequencies, **overrides):
+    """Build a ProjectedFrequencyAnalysis; ``n_projected`` defaults to 7."""
+    values = {
+        "frequencies": np.asarray(frequencies, dtype=float),
+        "n_projected": 7,
+    }
+    values.update(overrides)
+    return ProjectedFrequencyAnalysis(**values)
+
+
+def make_seam_analysis(frequencies=None, **overrides):
+    """Build a one-atom SeamAnalysis at a minimum unless overridden.
+
+    ``frequencies`` is a ProjectedFrequencyAnalysis or None.
+    """
+    values = {
+        "energy_a": -1.0,
+        "energy_b": -1.0,
+        "positions_angstrom": np.zeros((1, 3)),
+        "atomic_masses": np.ones(1),
+        "multiplicity_a": 1,
+        "multiplicity_b": 3,
+        "n_negative": 0,
+        "minimum_criterion": SEAM_CURVATURE_CRITERION,
+        "frequency_analysis": frequencies,
+    }
+    values.update(overrides)
+    return SeamAnalysis(**values)
+
+
+def make_known_spectrum_model(linear=False):
+    """Build a three-atom Hessian with known seam eigenvalues.
+
+    The expected spectrum is constructed with an independent SVD so it can
+    check the MECP projection code. Positions are in Bohr. Return
+    ``(positions, masses, hessian, diff_grad, spectrum, n_projected)``;
+    ``linear=True`` places the atoms on a line.
+    """
+    positions = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0] if linear else [0.0, 1.0, 0.0],
+        ]
+    )
+    masses = np.array([1.0, 12.0, 16.0])
+    sqrt_mass = np.repeat(np.sqrt(masses), 3)
+    centered = positions - np.average(positions, axis=0, weights=masses)
+    external = []
+    for axis in np.eye(3):
+        external.append(
+            (np.tile(axis, (3, 1)) * np.sqrt(masses)[:, None]).ravel()
+        )
+        external.append(
+            (np.cross(centered, axis) * np.sqrt(masses)[:, None]).ravel()
+        )
+    u, singular, _ = np.linalg.svd(
+        np.column_stack(external), full_matrices=True
+    )
+    rank = np.count_nonzero(singular > 1.0e-10)
+    normal = u[:, rank]
+    basis = u[:, rank + 1 :]
+    spectrum = np.linspace(0.01, 0.03, basis.shape[1])
+    weighted = (basis * spectrum) @ basis.T
+    hessian = weighted * np.outer(sqrt_mass, sqrt_mass)
+    diff_grad = (normal * sqrt_mass).reshape(3, 3)
+    return positions, masses, hessian, diff_grad, spectrum, rank + 1
+
+
+def compute_projected_frequencies(positions, masses, hessian, diff_grad):
+    """Run the MECP mass-weighted projection on a bare job.
+
+    Return ``(frequencies, modes, eigenvalues, n_projected)`` from
+    ``_projected_frequencies_and_modes`` without running any state jobs.
+    """
+    job = make_bare(
+        GaussianMECPJob,
+        molecule=SimpleNamespace(most_abundant_masses=masses),
+    )
+    return job._projected_frequencies_and_modes(hessian, positions, diff_grad)
+
+
+def write_orca_hessian_file(path, matrix):
+    """Write ``matrix`` as an ORCA ``.hess`` file in 5-column blocks."""
+    n = len(matrix)
+    lines = ["$orca_hessian_file", "$hessian", str(n)]
+    for first in range(0, n, 5):
+        columns = list(range(first, min(first + 5, n)))
+        lines.append(" ".join(map(str, columns)))
+        for row in range(n):
+            lines.append(
+                str(row)
+                + " "
+                + " ".join(f"{matrix[row, col]:.12E}" for col in columns)
+            )
+    lines.append("$end")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def make_orca_mecp_settings(**kwargs):
+    """ORCAMECPJobSettings for a sextet/quartet cation unless overridden."""
+    values = {
+        "charge": 1,
+        "multiplicity1": 6,
+        "multiplicity2": 4,
+        "functional": "B3LYP",
+        "basis": "TZVP",
+    }
+    values.update(kwargs)
+    return ORCAMECPJobSettings(**values)

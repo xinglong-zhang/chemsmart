@@ -730,7 +730,9 @@ class TestMolCLIAlignDirectInvocation:
         arm: with filenames falsy (e.g. molecules supplied via some
         other means), the hint must not be appended."""
         single_atom_file = tmp_path / "single.xyz"
-        single_atom_file.write_text("1\ncomment\nH 0.0 0.0 0.0\n")
+        single_atom_file.write_text(
+            "1\ncomment\nH 0.0 0.0 0.0\n", encoding="utf-8"
+        )
         with pytest.raises(click.exceptions.BadParameter) as exc_info:
             _invoke_align_callback_directly(
                 directory=str(tmp_path), filetype="xyz"

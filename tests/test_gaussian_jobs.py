@@ -1,6 +1,8 @@
 import os
 from filecmp import cmp
-from unittest.mock import MagicMock, PropertyMock, patch
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -9,6 +11,7 @@ from chemsmart.jobs.gaussian import GaussianOptJob
 from chemsmart.jobs.gaussian.crest import GaussianCrestJob
 from chemsmart.jobs.gaussian.custom import GaussianCustomJob
 from chemsmart.jobs.gaussian.dias import GaussianDIASJob
+from chemsmart.jobs.gaussian.fragment import GaussianFragmentJob
 from chemsmart.jobs.gaussian.irc import GaussianIRCJob
 from chemsmart.jobs.gaussian.job import (
     GaussianComJob,
@@ -25,6 +28,7 @@ from chemsmart.jobs.gaussian.pka import (
 from chemsmart.jobs.gaussian.qrc import GaussianQRCJob
 from chemsmart.jobs.gaussian.resp import GaussianRESPJob
 from chemsmart.jobs.gaussian.settings import (
+    GaussianFragmentJobSettings,
     GaussianIRCJobSettings,
     GaussianJobSettings,
     GaussianLinkJobSettings,
@@ -115,7 +119,7 @@ class TestGaussianJobs:
         g16_file = os.path.join(tmpdir, "gaussian_pbc_constraint_opt.com")
         assert os.path.isfile(g16_file)
         # check that the written file has constraints and PBC conditions
-        lines = open(g16_file).readlines()
+        lines = open(g16_file, encoding="utf-8").readlines()
         for i in range(8):
             assert (
                 " -1 " in lines[i + 8]
@@ -143,7 +147,7 @@ class TestGaussianJobs:
         assert os.path.isfile(g16_file2)
 
         # check that the written file has constraints and PBC conditions
-        lines = open(g16_file2).readlines()
+        lines = open(g16_file2, encoding="utf-8").readlines()
         for i in range(7):
             assert (
                 " -1 " in lines[i + 8]
@@ -226,9 +230,8 @@ class TestGaussianQRCJobs:
         incomplete_job = MagicMock()
         incomplete_job.is_complete.return_value = False
         with patch.object(
-            type(job),
-            "both_qrc_jobs",
-            new_callable=PropertyMock,
+            job,
+            "get_array_child_jobs",
             return_value=[complete_job, incomplete_job],
         ):
             assert job.is_complete() is False
@@ -246,7 +249,7 @@ class TestGaussianQRCJobs:
         with patch(
             "chemsmart.jobs.gaussian.qrc.GaussianGeneralJob"
         ) as mock_general_job:
-            job._prepare_both_qrc_jobs()
+            job.get_array_child_jobs()
 
         labels = [
             call.kwargs["label"] for call in mock_general_job.call_args_list
@@ -707,6 +710,100 @@ class TestGaussianTrajJobs:
         assert create_kwargs["num_procs"] == 4
         assert create_kwargs["representative_strategy"] == "top3"
 
+    def test_traj_num_structures_to_run_selects_stable_end_slice(
+        self,
+        tmpdir,
+        gaussian_yaml_settings_gas_solv_project_name,
+        gaussian_jobrunner_no_scratch,
+    ):
+        """Array submit uses stable last-N labels via ``get_array_child_jobs``."""
+
+        gaussian_jobrunner_no_scratch.scratch_dir = tmpdir
+        project_settings = GaussianProjectSettings.from_project(
+            gaussian_yaml_settings_gas_solv_project_name
+        )
+        settings = project_settings.opt_settings()
+        settings.charge = 0
+        settings.multiplicity = 1
+
+        molecules = []
+        for index in range(5):
+            mol = Molecule(
+                symbols=["C"],
+                positions=[[float(index), 0.0, 0.0]],
+                charge=0,
+                multiplicity=1,
+            )
+            mol.energy = float(index)
+            molecules.append(mol)
+
+        job = GaussianTrajJob(
+            molecules=molecules,
+            settings=settings,
+            label="traj_ns",
+            jobrunner=gaussian_jobrunner_no_scratch,
+            proportion_structures_to_use=1.0,
+            num_structures_to_run=3,
+        )
+
+        assert [j.label for j in job.get_array_child_jobs()] == [
+            "traj_ns_c3",
+            "traj_ns_c4",
+            "traj_ns_c5",
+        ]
+
+    def test_traj_selected_jobs_stable_when_middle_already_complete(
+        self,
+        tmpdir,
+        gaussian_yaml_settings_gas_solv_project_name,
+        gaussian_jobrunner_no_scratch,
+        mocker,
+    ):
+        """Completed frames in the end slice must not shift array indices."""
+
+        gaussian_jobrunner_no_scratch.scratch_dir = tmpdir
+        project_settings = GaussianProjectSettings.from_project(
+            gaussian_yaml_settings_gas_solv_project_name
+        )
+        settings = project_settings.opt_settings()
+        settings.charge = 0
+        settings.multiplicity = 1
+
+        molecules = []
+        for index in range(5):
+            mol = Molecule(
+                symbols=["C"],
+                positions=[[float(index), 0.0, 0.0]],
+                charge=0,
+                multiplicity=1,
+            )
+            mol.energy = float(index)
+            molecules.append(mol)
+
+        job = GaussianTrajJob(
+            molecules=molecules,
+            settings=settings,
+            label="traj_stable",
+            jobrunner=gaussian_jobrunner_no_scratch,
+            proportion_structures_to_use=1.0,
+            num_structures_to_run=3,
+        )
+
+        prepared = job.all_structures_run_jobs
+        # Simulate c4 already complete; incomplete filter would drop it.
+        mocker.patch.object(prepared[3], "is_complete", return_value=True)
+        for index, child in enumerate(prepared):
+            if index != 3:
+                mocker.patch.object(child, "is_complete", return_value=False)
+        mocker.patch.object(job, "_prepare_all_jobs", return_value=prepared)
+
+        selected = job.get_array_child_jobs()
+        assert [j.label for j in selected] == [
+            "traj_stable_c3",
+            "traj_stable_c4",
+            "traj_stable_c5",
+        ]
+
 
 class TestGaussianJobConstruction:
     def test_rejects_invalid_settings_type(self, a_molecule):
@@ -754,9 +851,9 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.inputfile, "w") as f:
+        with open(job.inputfile, "w", encoding="utf-8") as f:
             f.write("input")
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("output")
 
         job._backup_files()
@@ -774,7 +871,7 @@ class TestGaussianJobBackupAndOutput:
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
         for f in [job.inputfile, job.outputfile, job.chkfile]:
-            with open(f, "w") as fh:
+            with open(f, "w", encoding="utf-8") as fh:
                 fh.write("data")
 
         job._backup_files(backup_chk=True)
@@ -798,7 +895,7 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("dummy output")
 
         mock_output = MagicMock()
@@ -818,7 +915,7 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("dummy output")
 
         with patch(
@@ -834,7 +931,7 @@ class TestGaussianJobBackupAndOutput:
         job = GaussianJob(
             molecule=a_molecule, settings=gaussian_settings, label="mylabel"
         )
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             f.write("dummy output")
 
         mock_pbc_output = MagicMock()
@@ -938,6 +1035,7 @@ class TestGaussianJobFactories:
 
         assert isinstance(job, GaussianOptJob)
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_from_jobtype_opt_without_explicit_jobrunner_creates_one(
         self, a_molecule, gaussian_settings
     ):
@@ -959,6 +1057,7 @@ class TestGaussianJobFactories:
         )
         assert isinstance(job, GaussianComJob)
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_from_jobtype_com_without_explicit_jobrunner_creates_one(
         self, a_molecule, gaussian_settings
     ):
@@ -968,6 +1067,7 @@ class TestGaussianJobFactories:
         assert isinstance(job, GaussianComJob)
         assert job.jobrunner is not None
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_from_jobtype_g16_without_explicit_jobrunner_works(
         self, a_molecule, gaussian_settings
     ):
@@ -1873,56 +1973,6 @@ class TestGaussianCrestJobProperties:
             "crest_test_c4",
         ]
 
-    def test_incomplete_conformers_jobs_filters_by_is_complete(
-        self, ethanol_conformers, gaussian_settings
-    ):
-        job = self._job(ethanol_conformers, gaussian_settings)
-        statuses = [True, False, True, False]
-        fake_jobs = []
-        for status in statuses:
-            fake_job = MagicMock()
-            fake_job.is_complete.return_value = status
-            fake_jobs.append(fake_job)
-
-        with patch.object(
-            GaussianCrestJob,
-            "all_conformers_jobs",
-            new_callable=lambda: property(lambda self: fake_jobs),
-        ):
-            incomplete = job.incomplete_conformers_jobs
-        assert incomplete == [fake_jobs[1], fake_jobs[3]]
-
-    def test_last_run_job_index_returns_first_incomplete(
-        self, ethanol_conformers, gaussian_settings
-    ):
-        job = self._job(ethanol_conformers, gaussian_settings)
-        statuses = [True, True, False, False]
-        fake_jobs = []
-        for status in statuses:
-            fake_job = MagicMock()
-            fake_job.is_complete.return_value = status
-            fake_jobs.append(fake_job)
-
-        with patch.object(
-            GaussianCrestJob,
-            "all_conformers_jobs",
-            new_callable=lambda: property(lambda self: fake_jobs),
-        ):
-            assert job.last_run_job_index == 2
-
-    def test_last_run_job_index_is_total_count_when_all_complete(
-        self, ethanol_conformers, gaussian_settings
-    ):
-        job = self._job(ethanol_conformers, gaussian_settings)
-        fake_jobs = [MagicMock(is_complete=lambda: True) for _ in range(4)]
-
-        with patch.object(
-            GaussianCrestJob,
-            "all_conformers_jobs",
-            new_callable=lambda: property(lambda self: fake_jobs),
-        ):
-            assert job.last_run_job_index == 4
-
 
 class TestGaussianCrestJobRunAndCompletion:
     def test_run_all_jobs_only_runs_up_to_num_confs_to_opt(
@@ -2349,21 +2399,6 @@ class TestGaussianTrajJobCompletion:
             new_callable=lambda: property(lambda self: fake_jobs),
         ):
             assert job.is_complete() is False
-
-    def test_last_run_job_index_returns_first_incomplete(
-        self, ethanol_traj_molecules, gaussian_settings
-    ):
-        job = self._job(ethanol_traj_molecules, gaussian_settings)
-        fake_jobs = [
-            MagicMock(is_complete=lambda: True),
-            MagicMock(is_complete=lambda: False),
-        ]
-        with patch.object(
-            GaussianTrajJob,
-            "all_structures_run_jobs",
-            new_callable=lambda: property(lambda self: fake_jobs),
-        ):
-            assert job.last_run_job_index == 1
 
     def test_incomplete_structure_run_jobs_filters(
         self, ethanol_traj_molecules, gaussian_settings
@@ -3938,3 +3973,133 @@ class TestGaussianTDDFTJob:
             jobrunner=sentinel_runner,
         )
         assert job.jobrunner is sentinel_runner
+
+
+def test_fragment_fake_runner_writes_complete_linked_job(
+    fragment_settings, pbs_server, tmp_path
+):
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    job = GaussianFragmentJob(molecule, fragment_settings)
+    runner = JobRunner.from_job(job, pbs_server, fake=True, scratch=False)
+    job.jobrunner = runner
+    job.folder = str(tmp_path)
+    job.run()
+    assert (
+        Path(job.inputfile).read_text(encoding="utf-8").count("--Link1--") == 2
+    )
+    assert job.is_complete()
+
+
+@pytest.mark.parametrize("flat_irc", [False, True])
+def test_fragment_irc_keeps_fragments_and_runs_both_directions(
+    fragment_settings, mocker, flat_irc
+):
+    fragment_settings.jobtype = "irc"
+    fragment_settings.flat_irc = flat_irc
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    job = GaussianFragmentJob(
+        molecule, fragment_settings, label="hydrogen_irc_fragment"
+    )
+    jobs = job._get_irc_jobs()
+    assert [child.settings.jobtype for child in jobs] == ["ircf", "ircr"]
+    suffix = "_flat" if flat_irc else ""
+    assert [child.label for child in jobs] == [
+        f"hydrogen_ircf{suffix}_fragment",
+        f"hydrogen_ircr{suffix}_fragment",
+    ]
+    assert all(isinstance(child, GaussianFragmentJob) for child in jobs)
+    assert all(
+        child.settings.fragment_multiplicities == [2, -2] for child in jobs
+    )
+    assert jobs[0].chkfile != jobs[1].chkfile
+    run_job = mocker.patch.object(GaussianFragmentJob, "run")
+    job._run()
+    assert run_job.call_count == 2
+
+
+def test_fragment_job_requires_fragment_settings(gaussian_settings):
+    assert GaussianFragmentJob.settings_class() is GaussianFragmentJobSettings
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    with pytest.raises(ValueError, match="GaussianFragmentJobSettings"):
+        GaussianFragmentJob(molecule, gaussian_settings)
+
+
+def test_fragment_irc_subjob_requires_irc_job(fragment_settings):
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    job = GaussianFragmentJob(molecule, fragment_settings)
+    with pytest.raises(ValueError, match="only for IRC fragment jobs"):
+        job._create_irc_subjob("f")
+
+
+def test_fragment_irc_label_without_irc_suffix(fragment_settings):
+    """Labels not produced by the CLI still get an ``_irc`` suffix."""
+    fragment_settings.jobtype = "irc"
+    molecule = Molecule(symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]])
+    job = GaussianFragmentJob(molecule, fragment_settings, label="hydrogen")
+    labels = [child.label for child in job._get_irc_jobs()]
+    assert labels == ["hydrogen_ircf", "hydrogen_ircr"]
+
+
+class TestNestableChildEdgeCases:
+    """Per-child construction and guard branches of nestable jobs.
+
+    The guard methods only read a few attributes, so they are called on a
+    ``SimpleNamespace`` instead of a fully constructed job.
+    """
+
+    def test_crest_builds_single_conformer_child(
+        self, ethanol_conformers, gaussian_settings
+    ):
+        job = GaussianCrestJob(
+            molecules=ethanol_conformers,
+            settings=gaussian_settings,
+            label="crest_test",
+            jobrunner=None,
+            num_confs_to_run=2,
+        )
+
+        assert job.num_array_children == 2
+        child = job.get_array_child_job(1)
+        assert child.label == "crest_test_c2"
+        # The child gets a copy of the selected conformer.
+        assert (
+            child.molecule.positions == ethanol_conformers[1].positions
+        ).all()
+        with pytest.raises(ValueError, match="out of range"):
+            job.get_array_child_job(2)
+
+    @pytest.mark.parametrize(
+        ("num_structures_to_run", "expected"),
+        [(None, [0, 1, 2]), (0, []), (-1, [])],
+    )
+    def test_traj_selected_structure_indices(
+        self, num_structures_to_run, expected
+    ):
+        job = SimpleNamespace(
+            num_unique_structures=3,
+            num_structures_to_run=num_structures_to_run,
+        )
+        assert GaussianTrajJob._selected_structure_indices(job) == expected
+
+    def test_dias_rejects_unknown_mode_for_sampled_point(self):
+        job = SimpleNamespace(mode="bogus")
+        with pytest.raises(ValueError, match="Invalid mode: bogus"):
+            GaussianDIASJob._sampled_whole_molecule_at_point(job, 0)
+
+    def test_qrc_rejects_unknown_direction(self):
+        job = SimpleNamespace(label="q", jobtype=None)
+        with pytest.raises(ValueError, match="Invalid QRC direction 'x'"):
+            GaussianQRCJob._prepare_qrc_job(job, "x")
+
+    def test_qrc_batch_errors_propagate(self):
+        job = SimpleNamespace(
+            label="q", get_array_child_jobs=lambda: [MagicMock()]
+        )
+        with (
+            patch(
+                "chemsmart.jobs.gaussian.qrc.run_child_jobs_as_batch",
+                side_effect=RuntimeError("boom"),
+            ),
+            pytest.raises(RuntimeError, match="boom"),
+        ):
+            GaussianQRCJob._run_both_jobs(job)

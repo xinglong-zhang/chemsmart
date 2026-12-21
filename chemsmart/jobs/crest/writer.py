@@ -49,7 +49,7 @@ class CRESTInputWriter(InputWriter):
         job_inputfile = os.path.join(folder, "constraints.inp")
         logger.info(f"Writing CREST constraints file to: {job_inputfile}")
 
-        with open(job_inputfile, "w") as f:
+        with open(job_inputfile, "w", encoding="utf-8") as f:
             self.write_constraints(f)
 
         logger.info(

@@ -112,12 +112,12 @@ class TestCRESTJobs:
         assert (folder / "constraints.inp").is_file()
         assert (folder / f"{job.label}.out").is_file()
 
-        inp = (folder / "constraints.inp").read_text()
+        inp = (folder / "constraints.inp").read_text(encoding="utf-8")
         assert "$constrain" in inp
         assert "distance: 1, 2" in inp
         assert "force constant=0.5" in inp
 
-        out = (folder / f"{job.label}.out").read_text()
+        out = (folder / f"{job.label}.out").read_text(encoding="utf-8")
         assert "--cinp constraints.inp" in out
         assert "--gfn2" in out
         assert "--alpb water" in out
@@ -291,12 +291,12 @@ class TestCRESTConformerSearchJobRun:
         assert (folder / "constraints.inp").is_file()
         assert (folder / f"{job.label}.out").is_file()
 
-        inp = (folder / "constraints.inp").read_text()
+        inp = (folder / "constraints.inp").read_text(encoding="utf-8")
         assert "$constrain" in inp
         assert "distance: 1, 2" in inp
         assert "force constant=0.5" in inp
 
-        out = (folder / f"{job.label}.out").read_text()
+        out = (folder / f"{job.label}.out").read_text(encoding="utf-8")
         assert "--cinp constraints.inp" in out
         assert "--gfn2" in out
         assert "--alpb water" in out

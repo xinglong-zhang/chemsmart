@@ -5,8 +5,10 @@ This module provides ORCA job functionality including various job types,
 settings, and runners for ORCA quantum chemistry calculations.
 """
 
+from .batch import ORCABatchJob
 from .irc import ORCAIRCJob
 from .job import ORCAGeneralJob, ORCAInpJob, ORCAJob
+from .mecp import ORCAMECPJob
 from .modred import ORCAModredJob
 from .opt import ORCAOptJob
 from .qmmm import ORCAQMMMJob
@@ -24,9 +26,11 @@ jobs = ORCAJob.subclasses()
 __all__ = [
     "ORCAOptJob",
     "ORCAIRCJob",
+    "ORCABatchJob",
     "ORCAJob",
     "ORCAInpJob",
     "ORCAGeneralJob",
+    "ORCAMECPJob",
     "ORCAModredJob",
     "ORCAJobRunner",
     "ORCAQRCJob",

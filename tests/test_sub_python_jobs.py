@@ -90,9 +90,9 @@ class TestThermochemistrySubmission:
 
         node_result = run_generated_script_command(run_scripts[0])
         assert node_result.exit_code == 0, node_result.output
-        assert (node / "thermo.dat").read_text() == (
+        assert (node / "thermo.dat").read_text(encoding="utf-8") == (
             local / "thermo.dat"
-        ).read_text()
+        ).read_text(encoding="utf-8")
 
     def test_no_files_is_an_error(
         self, tmp_path, monkeypatch, server_yaml_file
@@ -142,12 +142,14 @@ class TestBoltzmannSubmission:
         assert not list(node.glob("*.dat"))
         run_scripts = list(node.glob("chemsmart_run_*.py"))
         assert len(run_scripts) == 1
-        assert "'boltzmann'" in run_scripts[0].read_text()
+        assert "'boltzmann'" in run_scripts[0].read_text(encoding="utf-8")
 
         node_result = run_generated_script_command(run_scripts[0])
         assert node_result.exit_code == 0, node_result.output
         node_report = node / local_reports[0].name
-        assert node_report.read_text() == local_reports[0].read_text()
+        assert node_report.read_text(encoding="utf-8") == local_reports[
+            0
+        ].read_text(encoding="utf-8")
 
 
 class TestIterateSubmission:
@@ -183,9 +185,9 @@ class TestIterateSubmission:
             folder / "chemsmart_run_iterate_config.py"
         )
         assert node_result.exit_code == 0, node_result.output
-        assert (folder / "node.xyz").read_text() == (
+        assert (folder / "node.xyz").read_text(encoding="utf-8") == (
             folder / "local.xyz"
-        ).read_text()
+        ).read_text(encoding="utf-8")
 
     def test_separate_outputs_survive_the_generated_command(
         self, iterate_submission_folder, server_yaml_file
@@ -361,7 +363,9 @@ class TestGrouperSubmission:
         assert result.exit_code == 0, result.output
         run_scripts = list(node.glob("chemsmart_run_*.py"))
         assert len(run_scripts) == 1
-        assert "--cutoff-entropy-grimme" not in run_scripts[0].read_text()
+        assert "--cutoff-entropy-grimme" not in run_scripts[0].read_text(
+            encoding="utf-8"
+        )
 
         node_result = run_generated_script_command(run_scripts[0])
         assert node_result.exit_code == 0, node_result.output
@@ -454,7 +458,7 @@ class TestGrouperSubmission:
         assert result.exit_code == 0, result.output
         run_scripts = list(tmp_path.glob("chemsmart_run_*.py"))
         assert len(run_scripts) == 1
-        assert expected in run_scripts[0].read_text()
+        assert expected in run_scripts[0].read_text(encoding="utf-8")
 
 
 class TestSelectedServer:

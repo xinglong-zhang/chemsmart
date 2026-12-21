@@ -20,6 +20,48 @@ The basic command structure is:
 
    chemsmart run/sub [OPTIONS] <CMD> [CMD_OPTIONS] <SUBCMD> [SUBCMD_OPTIONS]
 
+.. _file-and-folder-names:
+
+***********************
+ File and Folder Names
+***********************
+
+.. warning::
+
+   Although CHEMSMART accepts spaces in file and folder names, they are **strongly discouraged**. Use names without
+   spaces, e.g. ``my_molecule.xyz`` in ``~/projects/catalysis``, rather than ``my molecule.xyz`` in ``~/My
+   Projects/Catalysis``; replace spaces with ``_`` or ``-``. **Many quantum chemistry programs, schedulers and HPC tools
+   do not handle spaces**, every such path must be quoted on the command line, and shell lines you write yourself (for
+   example in server ``ENVARS``) break if you forget. The rules below exist so that an existing name with spaces still
+   works, not to recommend one.
+
+This applies to every path CHEMSMART handles: input files passed with ``-f``, the folder you run or submit from, and
+paths in configuration files.
+
+-  **Quote paths with spaces on the command line**, as for any shell command:
+
+   .. code:: bash
+
+      chemsmart run gaussian -p test -f "my molecule.xyz" opt
+
+   Without the quotes the shell passes ``my`` and ``molecule.xyz`` as two separate arguments.
+
+-  **Job output names don't contain spaces.** For calculation jobs (``gaussian``, ``orca``, ``pyscf``, ``xtb``,
+   ``crest``, ``nciplot``, ``mol``, ``grouper`` and ``sterimol``), the job label comes from the input file name with
+   spaces and other special characters replaced by ``_``, so ``my molecule.xyz`` gives ``my_molecule_opt.com`` and
+   ``my_molecule_opt.log``. Use ``-l`` / ``--label`` to choose a different name.
+
+-  **Folders with spaces** work for both ``chemsmart run`` and ``chemsmart sub``. CHEMSMART quotes the folder and the
+   program paths in every command and submission script it writes.
+
+-  **Windows paths** can use ``\`` or ``/``; CHEMSMART converts them where a command needs it.
+
+-  **Configuration files** have a few extra rules, for example for shell blocks and backslashes in YAML; see
+   :ref:`config-paths`.
+
+All files CHEMSMART writes (inputs, run scripts, logs and results) are UTF-8 encoded on every operating system. On
+Windows, open them in an editor that reads UTF-8, which modern editors do by default.
+
 *****************************
  Common Options for All Jobs
 *****************************
@@ -79,6 +121,18 @@ Execution Control Options
       -  bool or None
       -  Force scratch on (``--scratch``) or off (``--no-scratch``). Omit both (``None``) to use program YAML
          ``SCRATCH`` when set, otherwise the job-runner class default (see :doc:`configuration-server-settings`)
+
+   -  -  ``--run-in-parallel/--no-run-in-parallel``
+
+      -  bool
+
+      -  With ``chemsmart sub``: allow concurrent scheduler array tasks and expand nestable jobs (QRC/DIAS/CREST/traj)
+         into array tasks. Default is serial: top-level batches use one array task at a time (``%1``); nestable jobs
+         submit as a single parent with nested serial children. Local ``run`` keeps children serial.
+
+   -  -  ``-M, --max-tasks``
+      -  int
+      -  Max concurrent array tasks (``%M`` in SLURM/PBS/LSF). Ignored under serial mode. Alias: ``--max-concurrency``
 
 .. note::
 
@@ -177,6 +231,55 @@ These options are only available with ``chemsmart sub``:
 When ``-N`` is omitted, jobs are submitted using the existing per-job behavior. Batch task output and status are
 recorded separately, with a final count of successful, failed, and unfinished tasks.
 
+.. _cli-batch-array-submission:
+
+*********************************
+ Batch jobs and scheduler arrays
+*********************************
+
+A top-level ``BatchJob`` (for example a multi-molecule pKa table, or other multi-target CLI batches) is submitted as
+**one** scheduler array with **one task per child**. Nestable jobs (QRC, DIAS, CREST, traj) are different: see
+``--run-in-parallel`` above.
+
+**Default (serial array)**
+
+Without ``--run-in-parallel``, batch arrays use one concurrent task (``%1`` on SLURM/PBS/LSF). Children still share a
+single array job, but only one runs at a time.
+
+**Concurrent tasks**
+
+Pass ``--run-in-parallel`` and optionally ``-M`` / ``--max-tasks`` to cap concurrency (``%M`` in SLURM
+``--array=1-N%M``, PBS ``#PBS -J 1-N%M``, or LSF ``#BSUB -J "name[1-N%M]"``). Each array task still uses one node;
+``-M`` is **not** a node count. Without ``-M``, all tasks may run at once unless ``CHEMSMART_MAX_SUBMITTERS`` (or the
+server / jobrunner max-submitters setting) limits concurrency.
+
+.. code:: bash
+
+   # Up to 4 concurrent tasks, 32 cores each (scheduler may pack them onto fewer nodes)
+   chemsmart sub -s SLURM --run-in-parallel -M 4 -n 32 gaussian -p my_project -f mols.xyz -i 1,2,3,4 -c 0 -m 1 opt
+
+   # Up to 4 concurrent tasks (cores from ``-n`` or server defaults)
+   chemsmart sub -s SLURM --run-in-parallel -M 4 gaussian -p my_project -f mols.xyz -i 1,2,3,4 -c 0 -m 1 opt
+
+   # QRC forward/reverse as two array tasks
+   chemsmart sub -s SLURM --run-in-parallel gaussian -p my_project -f ts.log qrc
+
+   # pKa table: one task per row, at most 4 concurrent
+   chemsmart sub -s SLURM --run-in-parallel -M 4 gaussian -p my_project -f pka_input.csv pka -s direct batch
+
+**Dry-run scripts**
+
+.. code:: bash
+
+   chemsmart sub --test --print-command gaussian -p my_project -f pka_input.csv pka -s direct batch
+
+This writes submit and run scripts without queueing. ``--print-command`` prints the reconstructed ``chemsmart run``
+arguments. Without ``-s``, the scheduler is auto-detected, so on a machine with no scheduler (for example a laptop) pass
+one explicitly, such as ``chemsmart sub -s SLURM --test ...``, to preview the scripts for that cluster.
+
+Batch array submission requires **SLURM**, **PBS/Torque**, or **LSF**. See :doc:`configuration-server-settings` for
+``SCHEDULER`` and related server options.
+
 ********************
  Available Commands
 ********************
@@ -199,6 +302,7 @@ For specific job types, see the detailed tutorials:
 
 -  :doc:`gaussian-cli-options`
 -  :doc:`orca-cli-options`
+-  :doc:`pyscf-cli-options`
 -  :doc:`xtb-cli-options`
 -  :doc:`crest-cli-options`
 -  :doc:`pymol-cli-options`

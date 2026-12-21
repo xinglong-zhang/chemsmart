@@ -79,7 +79,7 @@ class GrouperJobRunner(JobRunner):
             return 0
         except Exception as e:
             logger.error(f"Error during grouping: {str(e)}")
-            with open(job.errfile, "w") as err:
+            with open(job.errfile, "w", encoding="utf-8") as err:
                 err.write(f"Error during grouping: {str(e)}\n")
             return 1
 
@@ -186,7 +186,7 @@ class GrouperJobRunner(JobRunner):
             group_filename = os.path.join(
                 job.output_dir, f"{file_prefix}_{i+1}.xyz"
             )
-            with open(group_filename, "w") as f:
+            with open(group_filename, "w", encoding="utf-8") as f:
                 for j, (mol, original_idx) in enumerate(ordered_pairs):
                     # Write the molecule coordinates
                     f.write(f"{mol.num_atoms}\n")

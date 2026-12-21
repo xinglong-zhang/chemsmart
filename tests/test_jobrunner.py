@@ -4,7 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from click.testing import CliRunner
 
+from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
 from chemsmart.jobs.crest.runner import CRESTJobRunner, FakeCRESTJobRunner
 from chemsmart.jobs.gaussian import runner as gaussian_runner_module
@@ -20,13 +22,13 @@ from chemsmart.jobs.runner import (
     JobRunner,
     _executable_class_for_program,
     decide_phase_transition,
-    get_configured_max_submitters,
-    get_submitter_worker_count,
+    get_configured_array_concurrency_limit,
     run_phase_jobs,
 )
 from chemsmart.jobs.thermochemistry.runner import ThermochemistryJobRunner
 from chemsmart.jobs.xtb.runner import FakeXTBJobRunner, XTBJobRunner
 from chemsmart.settings.server import Server
+from chemsmart.utils.utils import quote_path
 from tests.helpers import ConcreteJobRunner, dummy_job
 
 
@@ -118,6 +120,9 @@ class TestProgramAwareNames:
         job.inputfile = str(tmp_path / "molecule_opt.log")
         job.outputfile = str(tmp_path / "molecule_opt.out")
         job.errfile = str(tmp_path / "molecule_opt.err")
+        if program == "Gaussian":
+            job.chkfile = str(tmp_path / "molecule_opt.chk")
+            job.oldchkfile = None
 
         runner._set_up_variables_in_scratch(job)
 
@@ -336,7 +341,8 @@ def _write_server_yaml(
         "    LOCAL_RUN: True\n"
         f"{xtb_line}"
         "    ENVARS: |\n"
-        "        export SCRATCH=~/scratch\n"
+        "        export SCRATCH=~/scratch\n",
+        encoding="utf-8",
     )
     return path
 
@@ -504,8 +510,17 @@ class TestGaussianJobRunnerDirectHelpers:
     indirectly (and incompletely) through full job-run integration
     tests elsewhere."""
 
-    def test_init_defaults_scratch_to_class_attribute(self, pbs_server):
-        runner = GaussianJobRunner(server=pbs_server, scratch=None, fake=True)
+    def test_init_defaults_scratch_to_class_attribute(
+        self, pbs_server, tmp_path
+    ):
+        # An existing scratch_dir keeps scratch on; otherwise it depends on
+        # whether the server's ~/scratch exists on this machine.
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=None,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         assert runner.scratch is GaussianJobRunner.SCRATCH
 
     def test_executable_property_wraps_filenotfounderror(
@@ -689,8 +704,8 @@ class TestGaussianJobRunnerDirectHelpers:
         runner = GaussianJobRunner(server=pbs_server, scratch=False, fake=True)
         monkeypatch.setattr(runner, "_get_executable", lambda: "/opt/g16")
         runner.job_inputfile = "/scratch/job/mytest.com"
-        assert (
-            runner._get_command(job=None) == "/opt/g16 /scratch/job/mytest.com"
+        assert runner._get_command(job=None) == (
+            f"{quote_path('/opt/g16')} {quote_path('/scratch/job/mytest.com')}"
         )
 
     def test_get_executable_delegates_to_executable_object(
@@ -762,16 +777,24 @@ class TestGaussianJobRunnerDirectHelpers:
         job_folder = tmp_path / "job_folder"
         job_folder.mkdir()
 
-        (running_dir / "copy_job.log").write_text("fake log contents")
+        (running_dir / "copy_job.log").write_text(
+            "fake log contents", encoding="utf-8"
+        )
 
-        runner = GaussianJobRunner(server=pbs_server, scratch=True, fake=True)
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=True,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         runner.running_directory = str(running_dir)
+        runner.job_chkfile = str(running_dir / "copy_job.chk")
         job = dummy_job("gaussian", folder=job_folder, label="copy_job")
 
         runner._postrun(job)
 
         assert (job_folder / "copy_job.log").exists()
-        assert (job_folder / "copy_job.log").read_text() == (
+        assert (job_folder / "copy_job.log").read_text(encoding="utf-8") == (
             "fake log contents"
         )
         assert os.path.exists(str(running_dir / "copy_job.log"))
@@ -788,13 +811,23 @@ class TestGaussianJobRunnerDirectHelpers:
         monkeypatch.chdir(tmp_path)
 
         os.makedirs("Gau-scratch")
-        with open(os.path.join("Gau-scratch", "prefixed_job.log"), "w") as f:
+        with open(
+            os.path.join("Gau-scratch", "prefixed_job.log"),
+            "w",
+            encoding="utf-8",
+        ) as f:
             f.write("should not be copied")
         job_folder = tmp_path / "job_folder"
         job_folder.mkdir()
 
-        runner = GaussianJobRunner(server=pbs_server, scratch=True, fake=True)
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=True,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         runner.running_directory = "Gau-scratch"
+        runner.job_chkfile = os.path.join("Gau-scratch", "prefixed_job.chk")
         job = dummy_job("gaussian", folder=job_folder, label="prefixed_job")
 
         runner._postrun(job)
@@ -808,15 +841,21 @@ class TestGaussianJobRunnerDirectHelpers:
         running_dir.mkdir()
         job_folder = tmp_path / "job_folder2"
         job_folder.mkdir()
-        (running_dir / "fail_job.log").write_text("contents")
+        (running_dir / "fail_job.log").write_text("contents", encoding="utf-8")
 
         def _raise_copy(src, dst):
             raise OSError("disk full")
 
         monkeypatch.setattr(gaussian_runner_module, "copy", _raise_copy)
 
-        runner = GaussianJobRunner(server=pbs_server, scratch=True, fake=True)
+        runner = GaussianJobRunner(
+            server=pbs_server,
+            scratch=True,
+            scratch_dir=str(tmp_path),
+            fake=True,
+        )
         runner.running_directory = str(running_dir)
+        runner.job_chkfile = str(running_dir / "fail_job.chk")
         job = dummy_job("gaussian", folder=job_folder, label="fail_job")
 
         runner._postrun(job)  # should not raise; failure is logged
@@ -942,20 +981,20 @@ class TestFakeGaussianDirect:
         path = make_gaussian_com_file(route="# opt freq b3lyp/gen")
         # append a gen/genecp-style basis-set block (content_groups[3:]),
         # separated from the coordinate block by a blank line.
-        with open(path, "a") as f:
+        with open(path, "a", encoding="utf-8") as f:
             f.write("\nC 0\n6-31g(d)\n****\n\n")
 
         fake = FakeGaussian(path)
         assert len(fake.input_blocks) > 3
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "6-31g(d)" in output
 
     def test_run_uses_semiempirical_energy_line(self, make_gaussian_com_file):
         path = make_gaussian_com_file(route="# opt freq pm6")
         fake = FakeGaussian(path)
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "E(PM6)" in output
 
     def test_run_uses_ab_initio_energy_line(self, make_gaussian_com_file):
@@ -967,7 +1006,7 @@ class TestFakeGaussianDirect:
         assert fake.input_object.functional is None
         assert fake.input_object.ab_initio == "hf"
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "E(hf)" in output
 
     def test_run_uses_unknown_method_energy_line(self, make_gaussian_com_file):
@@ -977,7 +1016,7 @@ class TestFakeGaussianDirect:
         assert fake.input_object.semiempirical is None
         assert fake.input_object.ab_initio is None
         fake.run()
-        output = Path(fake.output_filepath).read_text()
+        output = Path(fake.output_filepath).read_text(encoding="utf-8")
         assert "E(Unknow Method)" in output
 
 
@@ -1006,7 +1045,7 @@ class TestSubResourceOverrides:
 
         monkeypatch.setattr(
             Server,
-            "_check_running_jobs",
+            "check_running_jobs",
             lambda self, job: None,
         )
         monkeypatch.setattr(
@@ -1041,6 +1080,91 @@ class TestSubResourceOverrides:
         assert captured["server"] is fake_server
         assert captured["num_cores"] == 7
         assert captured["num_gpus"] == 2
+        assert captured["mem_gb"] == 23
+        assert captured["num_hours"] == 12.5
+        assert captured["queue_name"] == "debug"
+
+    def test_cli_resources_reach_array_submission_server(
+        self,
+        monkeypatch,
+        multiple_molecules_xyz_file,
+        gaussian_project_config_dir,
+    ):
+        """Array (--run-in-parallel) batches must also submit through the
+        configured server, so per-task scheduler directives honour CLI
+        resource overrides like the single-job path does."""
+        monkeypatch.setenv(
+            "CHEMSMART_CONFIG_DIR", str(gaussian_project_config_dir)
+        )
+        configured = []
+
+        def _fresh_server(name):
+            # Like a YAML lookup: every call builds a new, unconfigured
+            # Server, so only the instance sub() configured has overrides.
+            server = Server(
+                name=name,
+                NUM_CORES=2,
+                NUM_GPUS=0,
+                MEM_GB=8,
+                NUM_HOURS=1,
+                QUEUE_NAME="normal",
+            )
+            configured.append(server)
+            return server
+
+        captured = {}
+
+        def _capture_batch(self, batch_job, policy=None, **kwargs):
+            captured.update(
+                server=self,
+                num_children=len(batch_job.jobs),
+                num_cores=self.num_cores,
+                mem_gb=self.mem_gb,
+                num_hours=self.num_hours,
+                queue_name=self.queue_name,
+            )
+
+        monkeypatch.setattr(Server, "submit_batch", _capture_batch)
+        monkeypatch.setattr(
+            Server, "from_servername", staticmethod(_fresh_server)
+        )
+
+        result = CliRunner().invoke(
+            sub,
+            [
+                "--server",
+                "dummy",
+                "--test",
+                "--run-in-parallel",
+                "-M",
+                "2",
+                "--num-cores",
+                "7",
+                "--mem-gb",
+                "23",
+                "--time-hours",
+                "12.5",
+                "--queue",
+                "debug",
+                "gaussian",
+                "-p",
+                "test",
+                "-f",
+                multiple_molecules_xyz_file,
+                "-i",
+                "1,2",
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "opt",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert captured["server"] is configured[0]
+        assert captured["num_children"] == 2
+        assert captured["num_cores"] == 7
         assert captured["mem_gb"] == 23
         assert captured["num_hours"] == 12.5
         assert captured["queue_name"] == "debug"
@@ -1327,7 +1451,7 @@ class TestJobRunnerErrFileCleanup:
         job.folder = str(tmp_path)
         job.label = "myjob"
         for suffix in [".err", ".pbserr", ".slurmerr"]:
-            (tmp_path / f"myjob{suffix}").write_text("x")
+            (tmp_path / f"myjob{suffix}").write_text("x", encoding="utf-8")
 
         concrete_jobrunner._remove_err_files(job)
 
@@ -1478,74 +1602,50 @@ class TestJobRunnerDeleteScratchDirectory:
 
 
 class TestModuleLevelHelpers:
-    def test_get_configured_max_submitters_from_env(self, monkeypatch):
+    def test_array_concurrency_limit_from_env(self, monkeypatch):
         monkeypatch.setenv("CHEMSMART_MAX_SUBMITTERS", "7")
-        assert get_configured_max_submitters(jobrunner=None) == 7
+        assert get_configured_array_concurrency_limit(jobrunner=None) == 7
 
-    def test_get_configured_max_submitters_from_runner_num_cores(
-        self, monkeypatch
-    ):
+    def test_array_concurrency_limit_ignores_num_cores(self, monkeypatch):
+        """Cores per task and array concurrency are unrelated."""
         monkeypatch.delenv("CHEMSMART_MAX_SUBMITTERS", raising=False)
-        runner = MagicMock(spec=[])
+        runner = MagicMock(spec=["num_cores"])
         runner.num_cores = 4
-        assert get_configured_max_submitters(jobrunner=runner) == 4
+        assert get_configured_array_concurrency_limit(jobrunner=runner) is None
 
-    def test_get_configured_max_submitters_zero_env_falls_through(
-        self, monkeypatch
-    ):
+    def test_array_concurrency_limit_zero_env_falls_through(self, monkeypatch):
         """A non-positive env value is treated as unset (covers
         _positive_int_or_none's `parsed <= 0` branch), falling through
         to the next resolution step instead of returning 0."""
         monkeypatch.setenv("CHEMSMART_MAX_SUBMITTERS", "0")
-        runner = MagicMock(spec=[])
-        runner.num_cores = 5
-        assert get_configured_max_submitters(jobrunner=runner) == 5
+        runner = MagicMock(spec=["max_submitters"])
+        runner.max_submitters = 5
+        assert get_configured_array_concurrency_limit(jobrunner=runner) == 5
 
-    def test_get_configured_max_submitters_from_runner_max_submitters(
+    def test_array_concurrency_limit_from_runner_max_submitters(
         self, monkeypatch
     ):
         monkeypatch.delenv("CHEMSMART_MAX_SUBMITTERS", raising=False)
         runner = MagicMock(spec=["max_submitters"])
         runner.max_submitters = 9
-        assert get_configured_max_submitters(jobrunner=runner) == 9
+        assert get_configured_array_concurrency_limit(jobrunner=runner) == 9
 
-    def test_get_configured_max_submitters_from_server_max_submitters(
-        self, monkeypatch
+    def test_array_concurrency_limit_from_server_max_submitters(
+        self, monkeypatch, pbs_server
     ):
         monkeypatch.delenv("CHEMSMART_MAX_SUBMITTERS", raising=False)
-        runner = MagicMock(spec=["server"])
-        runner.server = MagicMock(spec=["max_submitters"])
-        runner.server.max_submitters = 6
-        assert get_configured_max_submitters(jobrunner=runner) == 6
+        runner = JobRunner(server=pbs_server, fake=True)
+        monkeypatch.setattr(
+            type(pbs_server), "max_submitters", 6, raising=False
+        )
+        assert get_configured_array_concurrency_limit(jobrunner=runner) == 6
 
-    def test_get_configured_max_submitters_from_server_num_cores(
-        self, monkeypatch
-    ):
-        monkeypatch.delenv("CHEMSMART_MAX_SUBMITTERS", raising=False)
-        runner = MagicMock(spec=["server"])
-        runner.server = MagicMock(spec=["num_cores"])
-        runner.server.num_cores = 12
-        assert get_configured_max_submitters(jobrunner=runner) == 12
-
-    def test_get_configured_max_submitters_falls_back_to_cpu_count(
-        self, monkeypatch
-    ):
+    def test_array_concurrency_limit_none_when_unset(self, monkeypatch):
         monkeypatch.delenv("CHEMSMART_MAX_SUBMITTERS", raising=False)
         with patch("os.cpu_count", return_value=16):
-            assert get_configured_max_submitters(jobrunner=None) == 16
-
-    def test_get_submitter_worker_count_bounds_by_num_jobs(self, monkeypatch):
-        monkeypatch.setenv("CHEMSMART_MAX_SUBMITTERS", "10")
-        assert get_submitter_worker_count(None, num_jobs=3) == 3
-
-    def test_get_submitter_worker_count_bounds_by_max_submitters(
-        self, monkeypatch
-    ):
-        monkeypatch.setenv("CHEMSMART_MAX_SUBMITTERS", "2")
-        assert get_submitter_worker_count(None, num_jobs=10) == 2
-
-    def test_get_submitter_worker_count_at_least_one_for_zero_jobs(self):
-        assert get_submitter_worker_count(None, num_jobs=0) == 1
+            assert (
+                get_configured_array_concurrency_limit(jobrunner=None) is None
+            )
 
 
 class TestDecidePhaseTransition:
@@ -1599,4 +1699,192 @@ class TestRunPhaseJobs:
             before_run=None,
             logger_obj=None,
             phase_label="opt",
+        )
+
+
+@pytest.mark.parametrize("explicit_source", [False, True])
+def test_orca_mecp_stages_orbital_guess(tmp_path, explicit_source):
+    folder = tmp_path / "job"
+    scratch = tmp_path / "scratch"
+    folder.mkdir()
+    scratch.mkdir()
+    source = folder / "state.gbw"
+    source.write_bytes(b"reference orbitals")
+    inp = scratch / "crossing.inp"
+    inp.write_text('%mecp\n moinp "state.gbw"\nend\n', encoding="utf-8")
+    runner = object.__new__(ORCAJobRunner)
+    runner.scratch = True
+    runner.scratch_dir = str(scratch)
+    runner.running_directory = str(scratch)
+    runner.job_inputfile = str(inp)
+    job = SimpleNamespace(
+        folder=str(folder),
+        inputfile=str(inp),
+        settings=SimpleNamespace(
+            moinp=str(source) if explicit_source else None
+        ),
+    )
+    runner._copy_over_extra_files(job)
+    assert (scratch / "state.gbw").read_bytes() == source.read_bytes()
+    source.unlink()
+    with pytest.raises(FileNotFoundError, match="orbital file does not exist"):
+        runner._copy_over_extra_files(job)
+
+
+def test_gaussian_analytic_hessian_requires_checkpoint(tmp_path):
+    runner = object.__new__(GaussianJobRunner)
+    job = SimpleNamespace(chkfile=str(tmp_path / "missing.chk"))
+    with pytest.raises(RuntimeError, match="Missing analytic checkpoint"):
+        runner.format_hessian_checkpoint(job)
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("disk error"), ValueError("invalid report")]
+)
+def test_orca_postrun_logs_quality_report_failure(error, caplog):
+    runner = object.__new__(ORCAJobRunner)
+    runner.scratch = False
+    job = SimpleNamespace(
+        TYPE="orcamecp", log_results=MagicMock(side_effect=error)
+    )
+    runner._postrun(job)
+    job.log_results.assert_called_once_with()
+    assert "Failed to write ORCA MECP quality report" in caplog.text
+
+
+def test_gaussian_postrun_preserves_custom_checkpoint_name(tmp_path):
+    scratch = tmp_path / "scratch"
+    folder = tmp_path / "job"
+    scratch.mkdir()
+    folder.mkdir()
+    checkpoint = scratch / "shared_A.chk"
+    checkpoint.write_bytes(b"analytic reference")
+    runner = object.__new__(GaussianJobRunner)
+    runner.scratch = True
+    runner.running_directory = str(scratch)
+    runner.job_chkfile = str(checkpoint)
+    runner._postrun(
+        SimpleNamespace(folder=str(folder), label="crossing_step1_A")
+    )
+    assert (folder / checkpoint.name).read_bytes() == checkpoint.read_bytes()
+
+
+def test_gaussian_input_stages_reference_checkpoint(tmp_path, monkeypatch):
+    from chemsmart.jobs.gaussian import writer as writer_module
+
+    source = tmp_path / "reference.chk"
+    source.write_bytes(b"reference wavefunction")
+    target = tmp_path / "scratch"
+    target.mkdir()
+    runner = object.__new__(GaussianJobRunner)
+    runner.scratch = True
+    runner.running_directory = str(target)
+    writer = MagicMock()
+    monkeypatch.setattr(
+        writer_module, "GaussianInputWriter", lambda job: writer
+    )
+    runner._write_input(SimpleNamespace(oldchkfile=str(source)))
+    writer.write.assert_called_once_with(target_directory=str(target))
+    assert (target / source.name).read_bytes() == source.read_bytes()
+    monkeypatch.setattr(
+        GaussianJobRunner, "scratch_dir", property(lambda self: None)
+    )
+    with pytest.raises(ValueError, match="scratch directory is required"):
+        runner._scratch_job_directory(SimpleNamespace())
+
+
+class TestParallelFlagHelpText:
+    def test_run_help_describes_serial_batch_default(self):
+        result = CliRunner().invoke(run, ["--help"])
+        assert result.exit_code == 0
+        help_text = " ".join(result.output.split())
+        assert (
+            "Batch children always run serially with full resources"
+            in help_text
+        )
+        assert "use chemsmart sub for cluster concurrency" in help_text
+        assert "Max concurrent SLURM array tasks" not in help_text
+
+    def test_sub_help_describes_array_concurrency(self):
+        result = CliRunner().invoke(sub, ["--help"])
+        assert result.exit_code == 0
+        help_text = " ".join(result.output.split())
+        assert "cap concurrency with -M/--max-tasks" in help_text
+        assert "Batch children always run serially" not in help_text
+
+
+class TestJobrunnerOptionsDecorator:
+    """``click_jobrunner_options`` works bare or with an entry point."""
+
+    @staticmethod
+    def _help_for(command):
+        result = CliRunner().invoke(command, ["--help"])
+        assert result.exit_code == 0, result.output
+        return " ".join(result.output.split())
+
+    def test_factory_without_entry_point_documents_both_commands(self):
+        import click
+
+        from chemsmart.cli.jobrunner import click_jobrunner_options
+
+        @click.command()
+        @click_jobrunner_options()
+        def cmd(**kwargs):
+            pass
+
+        help_text = self._help_for(cmd)
+        assert "cap concurrency with -M/--max-tasks" in help_text
+        assert "Batch children always run serially" in help_text
+
+    def test_bare_decorator_passes_options_through(self):
+        import click
+
+        from chemsmart.cli.jobrunner import click_jobrunner_options
+
+        seen = {}
+
+        @click.command()
+        @click_jobrunner_options
+        def cmd(**kwargs):
+            seen.update(kwargs)
+
+        result = CliRunner().invoke(cmd, ["-M", "3", "--run-in-parallel"])
+        assert result.exit_code == 0, result.output
+        assert seen["array_concurrency"] == 3
+
+
+class TestMaxTasksCliOptions:
+    def test_sub_cli_accepts_m_short_flag_without_warning(self, caplog):
+        caplog.set_level("WARNING")
+        result = CliRunner().invoke(
+            sub,
+            ["-M", "2", "gaussian", "--help"],
+        )
+        assert result.exit_code == 0
+        assert not any(
+            "deprecated" in record.message.lower() for record in caplog.records
+        )
+
+    def test_sub_cli_accepts_max_tasks_long_form_without_warning(self, caplog):
+        caplog.set_level("WARNING")
+        result = CliRunner().invoke(
+            sub,
+            ["--max-tasks", "2", "gaussian", "--help"],
+        )
+        assert result.exit_code == 0
+        assert not any(
+            "deprecated" in record.message.lower() for record in caplog.records
+        )
+
+    def test_sub_cli_accepts_max_concurrency_alias_without_warning(
+        self, caplog
+    ):
+        caplog.set_level("WARNING")
+        result = CliRunner().invoke(
+            sub,
+            ["--max-concurrency", "2", "gaussian", "--help"],
+        )
+        assert result.exit_code == 0
+        assert not any(
+            "deprecated" in record.message.lower() for record in caplog.records
         )

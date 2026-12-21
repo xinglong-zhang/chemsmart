@@ -171,7 +171,7 @@ class DependencyUpdater(Updater):
             logger.error("pyproject.toml not found.")
             return set()
 
-        with self.pyproject_path.open("r") as f:
+        with self.pyproject_path.open("r", encoding="utf-8") as f:
             pyproject_toml = tomlkit.parse(f.read())
 
         # Safely handle missing 'project' or 'dependencies' keys
@@ -188,7 +188,7 @@ class DependencyUpdater(Updater):
             )
             return set()
 
-        with env_yml_path.open("r") as f:
+        with env_yml_path.open("r", encoding="utf-8") as f:
             env_data = yaml.safe_load(f)
 
         dependencies = set()
@@ -211,7 +211,7 @@ class DependencyUpdater(Updater):
             return set()
 
         # Read detected dependencies from pipreqs output (with versions)
-        with requirements_path.open("r") as f:
+        with requirements_path.open("r", encoding="utf-8") as f:
             detected_deps = {line.strip() for line in f if line.strip()}
 
         # Extract existing dependencies
@@ -267,7 +267,7 @@ class DependencyUpdater(Updater):
             logger.info("No new dependencies to add.")
             return
 
-        with self.pyproject_path.open("r") as f:
+        with self.pyproject_path.open("r", encoding="utf-8") as f:
             pyproject_toml = tomlkit.parse(f.read())
 
         # Function to normalize package name to lowercase while preserving
@@ -286,7 +286,7 @@ class DependencyUpdater(Updater):
         for dep in adjusted_deps:
             pyproject_toml["project"]["dependencies"].append(dep)
 
-        with self.pyproject_path.open("w") as f:
+        with self.pyproject_path.open("w", encoding="utf-8") as f:
             f.write(tomlkit.dumps(pyproject_toml))
 
         logger.info(f"Added missing dependencies: {', '.join(adjusted_deps)}")
@@ -632,15 +632,12 @@ class ConfigurationUpdater(Updater):
     @staticmethod
     def _yaml():
         """Create the round-trip YAML parser/emitter used for config files."""
-        from ruamel.yaml import YAML
+        from chemsmart.io.yaml import round_trip_yaml
 
-        yaml_parser = YAML()
+        yaml_parser = round_trip_yaml()
         yaml_parser.representer.add_representer(
             _ExplicitYamlNull, _represent_explicit_yaml_null
         )
-        yaml_parser.preserve_quotes = True
-        yaml_parser.indent(mapping=4, sequence=4, offset=2)
-        yaml_parser.width = 4096
         return yaml_parser
 
     def _load_server_template(self) -> Mapping:
@@ -757,7 +754,9 @@ class ConfigurationUpdater(Updater):
                 overrides[program] = (
                     _ExplicitYamlNull()
                     if folder.casefold() == "null"
-                    else os.path.expanduser(folder)
+                    # normpath gives one separator style on Windows,
+                    # where "~/a/b" expands to "C:\Users\me/a/b".
+                    else os.path.normpath(os.path.expanduser(folder))
                 )
         return overrides
 

@@ -128,7 +128,9 @@ def create_logger(
     for module in disable:
         logging.getLogger(module).disabled = True
 
-    logging.getLogger("matplotlib").setLevel(logging.WARNING)
+    # Third-party packages that flood the output with debug messages
+    for package in ("matplotlib", "h5py"):
+        logging.getLogger(package).setLevel(logging.WARNING)
     logger = logging.getLogger()
 
     level = logging.DEBUG if debug else logging.INFO

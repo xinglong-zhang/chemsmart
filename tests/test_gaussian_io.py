@@ -1,3 +1,4 @@
+import copy
 import os.path
 
 import numpy as np
@@ -5,6 +6,7 @@ import pytest
 from ase import units
 from ase.symbols import Symbols
 
+from chemsmart.io.gaussian import BSEMetadata
 from chemsmart.io.gaussian.cube import CubeFileOperator, GaussianCubeFile
 from chemsmart.io.gaussian.input import Gaussian16Input, Gaussian16QMMMInput
 from chemsmart.io.gaussian.output import (
@@ -758,7 +760,8 @@ class TestGaussian16Input:
             "not-a-mm-keyword 1 2 3\n"
             "\n"
             "HrmBnd1 CT OH HC 50.0 109.5\n"
-            "\n"
+            "\n",
+            encoding="utf-8",
         )
         g16 = Gaussian16QMMMInput(filename=str(com))
         params = g16._get_mm_parameters_text()
@@ -1260,6 +1263,7 @@ class TestGaussian16Output:
             == "# cam-b3lyp gen td(singlets,nstates=50,root=1)"
         )
         assert g16_output.spin == "unrestricted"
+        assert g16_output.td_root == 1
         assert g16_output.num_atoms == 49
         assert g16_output.tddft_transitions[0] == (0.7744, 1601.13, 0.0084)
         assert g16_output.tddft_transitions[1] == (1.0201, 1215.37, 0.0632)
@@ -2002,6 +2006,8 @@ class TestGaussian16Output:
         )
         assert g16_link_sp.is_link
         assert g16_link_sp.jobtype == "sp"
+        assert g16_link_sp.spin_squared_before_annihilation == 1.005
+        assert g16_link_sp.spin_squared_after_annihilation == 0.0404
         assert len(g16_link_sp.vibrational_frequencies) == 0
         assert (
             g16_link_sp.num_vib_modes == g16_link_sp.num_vib_frequencies == 0
@@ -2476,7 +2482,14 @@ class TestGaussian16Output:
         assert g16.light_elements_basis == "6-31g(d)"
         # Heavy elements has explicit orbital basis
         assert g16.heavy_elements == ["Cl", "Br"]
-        heavy_basis = g16.heavy_elements_basis
+        # Basis name is identified by matching the printed functions
+        # against the Basis Set Exchange library
+        assert g16.heavy_elements_basis_candidates == {
+            "Cl": ["6-311g"],
+            "Br": ["6-311g"],
+        }
+        assert g16.heavy_elements_basis == "6-311g"
+        heavy_basis = g16.heavy_elements_basis_functions
 
         cl_shells = heavy_basis["Cl"]
         assert [shell["shell"] for shell in cl_shells] == [
@@ -2549,7 +2562,14 @@ class TestGaussian16Output:
         # Heavy element (Ag) has explicit orbital basis
         assert g16.heavy_elements == ["Ag"]
 
-        ag_shells = g16.heavy_elements_basis["Ag"]
+        # The name is worked out by matching the printed functions (and
+        # ECP) against Basis Set Exchange. def2-TZVP and def2-TZVPD are
+        # identical for Ag; the shorter name is reported.
+        assert g16.heavy_elements_basis_candidates == {
+            "Ag": ["def2-tzvp", "def2-tzvpd"]
+        }
+        assert g16.heavy_elements_basis == "def2-tzvp"
+        ag_shells = g16.heavy_elements_basis_functions["Ag"]
         assert [s["shell"] for s in ag_shells] == [
             "S",
             "S",
@@ -2579,7 +2599,7 @@ class TestGaussian16Output:
         assert np.isclose(ag_last_exp, 1.3971100000e00)
         assert np.isclose(ag_last_coeff, 1.0000000000e00)
 
-        ecp = g16.heavy_elements_ecp
+        ecp = g16.heavy_elements_ecp_functions
         ag_ecp = ecp["Ag"]
         assert ag_ecp["n_valence_electrons"] == 19
         channel_names = [ch["name"] for ch in ag_ecp["channels"]]
@@ -2604,6 +2624,176 @@ class TestGaussian16Output:
         assert np.isclose(ag_last_exp, 10.21)
         assert np.isclose(ag_last_coef, 73.71926087)
         assert np.isclose(spin_orbit_coef, 0.0)
+
+    def test_read_settings_from_genecp_output_gets_basis_name(
+        self, gaussian_full_genecp_outfile
+    ):
+        """Settings read from an output take ``heavy_elements_basis`` as a
+        basis set name, never the parsed shells: the input writer treats
+        that value as a name (e.g. ``.lower()``)."""
+        settings = Gaussian16Output(
+            filename=gaussian_full_genecp_outfile
+        ).read_settings()
+        assert settings.heavy_elements == ["Ag"]
+        assert settings.heavy_elements_basis == "def2-tzvp"
+
+    @pytest.mark.parametrize(
+        "br_names, expected", [(["6-31g"], "6-311g, 6-31g"), ([], None)]
+    )
+    def test_basis_names_by_element_without_a_common_name(
+        self, gaussian_full_gen_outfile, br_names, expected
+    ):
+        out = Gaussian16Output(gaussian_full_gen_outfile)
+        # Exercise selection after orbital matching, including an unknown
+        # element. These all-electron candidates require no ECP.
+        out.__dict__["heavy_elements_basis_candidates"] = {
+            "Cl": ["6-311g"],
+            "Br": br_names,
+        }
+        assert out.heavy_elements_basis == expected
+        assert out.heavy_elements_basis_by_element == {
+            "Cl": "6-311g",
+            "Br": "6-31g" if br_names else None,
+        }
+
+    def test_per_element_basis_names_require_an_explicit_basis_file(
+        self, gaussian_full_gen_outfile, tmp_path
+    ):
+        out = Gaussian16Output(gaussian_full_gen_outfile)
+        # Exercise the output-to-settings boundary independently of BSE's
+        # name matching, using different per-element identified names.
+        out.__dict__["heavy_elements_basis_by_element"] = {
+            "Cl": "6-311g",
+            "Br": "6-31g",
+        }
+        settings = out.read_settings()
+        # One name per heavy element, in the order of heavy_elements.
+        assert out.heavy_elements == ["Cl", "Br"]
+        assert (
+            out.heavy_elements_basis
+            == settings.heavy_elements_basis
+            == "6-311g, 6-31g"
+        )
+        with pytest.raises(ValueError, match="per heavy element.*gen_genecp"):
+            settings.get_genecp_section(out.molecule)
+
+        basis_file = tmp_path / "mixed_basis.txt"
+        contents = (
+            " ".join(out.light_elements)
+            + " 0\n"
+            + out.light_elements_basis
+            + "\n****\n"
+            + "Cl 0\n6-311g\n****\nBr 0\n6-31g\n****\n"
+        )
+        basis_file.write_text(contents, encoding="utf-8")
+        settings.gen_genecp_file = str(basis_file)
+        section = settings.get_genecp_section(out.molecule)
+        assert section.string == contents
+        assert "6-311g, 6-31g" not in section.string
+        # Reading settings must not change the names or mapping used by
+        # database assembly.
+        assert out.heavy_elements_basis == "6-311g, 6-31g"
+        assert out.heavy_elements_basis_by_element == {
+            "Cl": "6-311g",
+            "Br": "6-31g",
+        }
+
+    def test_heavy_elements_basis_name_round_trip_with_sp_shells(self):
+        # Write a BSE basis with SP shells the way Gaussian prints it under
+        # #p, parse it back and identify its name from the functions.
+        import basis_set_exchange as bse
+
+        g94 = bse.get_basis("6-31G*", elements=["Si"], fmt="gaussian94")
+        block_lines = []
+        for line in g94.splitlines():
+            tokens = line.split()
+            if not tokens or tokens[0] in ("Si", "****") or line[0] == "!":
+                continue
+            if tokens[0].isalpha():
+                block_lines.append(line)
+            else:
+                values = [v.replace("E", "D") for v in tokens]
+                block_lines.append(
+                    f"Exponent= {values[0]} Coefficients= "
+                    + " ".join(values[1:])
+                )
+        shells = Gaussian16Output._parse_explicit_basis_block(block_lines)
+        assert [s["shell"] for s in shells] == ["S", "SP", "SP", "SP", "D"]
+        assert all(len(p) == 3 for p in shells[1]["primitives"])
+
+        names = BSEMetadata().basis_names_matching("Si", shells)
+        assert "6-31g*" in names
+        assert "6-31g" not in names
+
+    def test_custom_ecp_is_not_replaced_by_inferred_basis(
+        self, gaussian_custom_ecp_outfile
+    ):
+        out = Gaussian16Output(gaussian_custom_ecp_outfile)
+        assert out.heavy_elements_ecp_functions["Ag"]["channels"][0]["terms"][
+            0
+        ][2] == (-34.68992012)
+        # The orbital match is still useful information, but it is not a
+        # complete basis/ECP specification that settings can reconstruct.
+        assert "def2-tzvp" in out.heavy_elements_basis_candidates["Ag"]
+        assert out.heavy_elements_basis is None
+        settings = out.read_settings()
+        with pytest.raises(ValueError, match="explicit.*heavy_elements_basis"):
+            settings.get_genecp_section(out.molecule)
+
+    @pytest.mark.parametrize(
+        "mismatch",
+        [
+            "absent",
+            "core",
+            "exponent",
+            "coefficient",
+            "spin_orbit",
+            "channel_name",
+            "term_count",
+        ],
+    )
+    def test_basis_name_requires_the_same_ecp(
+        self, gaussian_full_genecp_outfile, mismatch
+    ):
+        out = Gaussian16Output(gaussian_full_genecp_outfile)
+        ecp = copy.deepcopy(out.heavy_elements_ecp_functions["Ag"])
+        metadata = BSEMetadata()
+        assert metadata.basis_ecp_matches("Ag", "def2-tzvp", ecp)
+        if mismatch == "absent":
+            ecp = None
+        elif mismatch == "core":
+            ecp["n_valence_electrons"] += 1
+        elif mismatch == "channel_name":
+            ecp["channels"][0]["name"] = "Q AND UP"
+        elif mismatch == "term_count":
+            ecp["channels"][0]["terms"] = ecp["channels"][0]["terms"][1:]
+        else:
+            term = list(ecp["channels"][0]["terms"][0])
+            term[
+                {"exponent": 1, "coefficient": 2, "spin_orbit": 3}[mismatch]
+            ] += 1
+            ecp["channels"][0]["terms"][0] = tuple(term)
+        assert not metadata.basis_ecp_matches("Ag", "def2-tzvp", ecp)
+
+    def test_basis_name_rejects_ecp_the_writer_cannot_represent(
+        self, gaussian_full_genecp_outfile, monkeypatch
+    ):
+        """A BSE potential that is not a one-column scalar ECP cannot be
+        written back by the Gaussian writer, so it never counts as a match."""
+        out = Gaussian16Output(gaussian_full_genecp_outfile)
+        ecp = out.heavy_elements_ecp_functions["Ag"]
+        metadata = BSEMetadata()
+        get_basis = metadata.bse.get_basis
+
+        def spin_orbit_basis(*args, **kwargs):
+            data = copy.deepcopy(get_basis(*args, **kwargs))
+            for element in data["elements"].values():
+                for potential in element.get("ecp_potentials", []):
+                    potential["ecp_type"] = "spinorbit_ecp"
+            return data
+
+        monkeypatch.setattr(metadata.bse, "get_basis", spin_orbit_basis)
+        assert not metadata.basis_ecp_matches("Ag", "def2-tzvp", ecp)
 
     def test_read_frozen_opt_outputfile(self, gaussian_frozen_opt_outfile):
         assert os.path.exists(gaussian_frozen_opt_outfile)
@@ -3118,11 +3308,11 @@ class TestGaussian16Output:
     def test_normal_termination_with_trailing_blank_lines(
         self, gaussian_ts_genecp_outfile, tmp_path
     ):
-        with open(gaussian_ts_genecp_outfile, "r") as f:
+        with open(gaussian_ts_genecp_outfile, "r", encoding="utf-8") as f:
             contents = f.read()
 
         output_with_trailing_blanks = tmp_path / "pd_genecp_ts_trailing.log"
-        with open(output_with_trailing_blanks, "w") as f:
+        with open(output_with_trailing_blanks, "w", encoding="utf-8") as f:
             f.write(contents + "\n\n")
 
         g16_output = Gaussian16Output(
@@ -4067,17 +4257,17 @@ class TestGaussian16OutputAdditionalCoverage:
         assert g16.gen_genecp == "genecp"
         assert g16.heavy_elements is None
         assert g16.heavy_elements_basis is None
+        assert g16.heavy_elements_basis_functions is None
         assert g16.light_elements is None
         assert g16.light_elements_basis is None
-        assert g16.heavy_elements_ecp is None
+        assert g16.heavy_elements_ecp_functions is None
 
-    def test_genecp_info_empty_symbols_raises_and_is_caught(
-        self, write_tmp_file
-    ):
+    def test_genecp_info_empty_symbols_raises(self, write_tmp_file):
         """gen_genecp is not None but the Symbolic Z-matrix coordinate
         block is empty, so self.symbols raises ValueError (no symbols
-        found), which _genecp_info's try/except catches, bailing out
-        early with the all-None defaults."""
+        found). _genecp_info only catches AttributeError (#544), so the
+        gen/genecp properties raise the same error instead of returning
+        None."""
         outputfile = write_tmp_file(
             "no_symbols.log",
             "\n".join(
@@ -4100,8 +4290,10 @@ class TestGaussian16OutputAdditionalCoverage:
         g16 = Gaussian16Output(filename=outputfile)
         with pytest.raises(ValueError, match="No symbols found"):
             g16.symbols
-        assert g16.heavy_elements is None
-        assert g16.light_elements is None
+        with pytest.raises(ValueError, match="No symbols found"):
+            g16.heavy_elements
+        with pytest.raises(ValueError, match="No symbols found"):
+            g16.light_elements
 
     def test_genecp_info_multi_center_and_blank_line_handling(
         self, write_tmp_file
@@ -4149,8 +4341,8 @@ class TestGaussian16OutputAdditionalCoverage:
         assert set(g16.light_elements) == {"N", "O", "C", "H"}
         assert g16.light_elements_basis == "def2svp"
         assert set(g16.heavy_elements) == {"Br", "Cl"}
-        assert "Cl" in g16.heavy_elements_basis
-        assert "Br" in g16.heavy_elements_basis
+        assert "Cl" in g16.heavy_elements_basis_functions
+        assert "Br" in g16.heavy_elements_basis_functions
 
     def test_genecp_info_centers_line_with_nondigit_token(
         self, write_tmp_file
@@ -5048,7 +5240,8 @@ class TestGaussian16OutputAdditionalCoverage:
         assert g16.gen_genecp is None
         assert g16.heavy_elements is None
         assert g16.heavy_elements_basis is None
-        assert g16.heavy_elements_ecp is None
+        assert g16.heavy_elements_basis_functions is None
+        assert g16.heavy_elements_ecp_functions is None
         assert g16.light_elements is None
         assert g16.light_elements_basis is None
 
@@ -5466,6 +5659,199 @@ class TestGaussian16OutputAdditionalCoverage:
         assert g16.scf_energies == [-76.0]
         assert g16.mp2_energies == [-76.35026712]
         assert g16.energies == [-76.35026712]
+
+    @pytest.mark.parametrize(
+        "task,td,reference,multiplicity,root,energy",
+        [
+            ("Opt", "TD=(NStates=3,Root=1)", "R", 1, 1, -1401.02498182),
+            ("Opt", "TD=(NStates=3,Root=2)", "R", 1, 2, -1401.00764751),
+            ("Opt", "TD=(NStates=3,Root=3)", "R", 1, 3, -1400.99915467),
+            ("Opt=(TS,CalcFC)", "TD(Root=1)", "R", 1, 1, -1401.02498186),
+            ("Opt", "TD(Root=1)", "U", 3, 1, -1401.01859305),
+            ("Opt", "TDA=(Root=1)", "R", 1, 1, -1401.02498181),
+        ],
+    )
+    def test_td_energies_use_gaussians_selected_root(
+        self, write_tmp_file, task, td, reference, multiplicity, root, energy
+    ):
+        fortran_energy = f"{energy:.15E}".replace("E", "D")
+        logfile = write_tmp_file(
+            "excited_state.log",
+            f" #p {task} Freq MN15/def2SVP {td}\n"
+            " --------------------\n"
+            f" Charge = 0 Multiplicity = {multiplicity}\n"
+            f" SCF Done: E({reference}MN15) = -1401.13404338\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1401.01\n"
+            f" Excited State {root}: 2.00 eV\n"
+            " This state for optimization and/or second-order correction.\n"
+            f" Total Energy, E(TD-HF/TD-DFT) = {fortran_energy}\n"
+            " Excited State 4: 3.00 eV\n"
+            " This state for optimization and/or second-order correction.\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1401.99D+\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1.0D+999\n"
+            " Total Energy, E(TD-HF/TD-DFT) = ********\n",
+        )
+        output = Gaussian16Output(logfile)
+        assert output.multiplicity == multiplicity
+        assert output.td_root == root
+        assert output.scf_energies == [-1401.13404338]
+        assert output.energies == pytest.approx(
+            [-1401.01, energy], abs=1e-9, rel=0
+        )
+
+    def test_td_link_followed_by_ground_state_frequency(self, write_tmp_file):
+        logfile = write_tmp_file(
+            "ground_state_freq.log",
+            " #p MN15/def2SVP TD(Root=2)\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -75.8\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -75.7\n"
+            " Link1: Proceeding to internal job step number 2.\n"
+            " #p MN15/def2TZVP Freq Geom=Check\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -76.0\n",
+        )
+        output = Gaussian16Output(logfile)
+        assert output.td_root is None
+        assert output.td_energies is None
+        assert output.energies[-1] == -76.0
+
+    def test_td_link_without_preceding_scf_energy(self, write_tmp_file):
+        logfile = write_tmp_file(
+            "stable_td.log",
+            " #p MN15/def2SVP Stable=Opt\n"
+            " --------------------\n"
+            " Link1: Proceeding to internal job step number 2.\n"
+            " #p MN15/def2SVP TD(Root=2)\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -76.0\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -75.9\n",
+        )
+        output = Gaussian16Output(logfile)
+        assert output.is_link
+        assert output.energies == [-75.9]
+
+    @pytest.mark.parametrize("has_frequency_energy", [True, False])
+    def test_td_frequency_link_uses_its_own_energy(
+        self, write_tmp_file, has_frequency_energy
+    ):
+        frequency_energy = (
+            " Excited State 2: 2.00 eV\n"
+            " This state for optimization and/or second-order correction.\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1401.02\n"
+            if has_frequency_energy
+            else ""
+        )
+        logfile = write_tmp_file(
+            "excited_state_links.log",
+            " #p MN15/def2SVP Stable=Opt\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -1401.05\n"
+            " #p Opt Freq MN15/def2SVP TD(Root=2)\n"
+            " --------------------\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1401.01\n"
+            " Link1: Proceeding to internal job step number 3.\n"
+            " #N Geom=AllCheck Guess=TCheck RMN15 TD(FC,Read)/def2\n"
+            " SVP Freq\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -1401.1\n"
+            + frequency_energy
+            + " #p MN15/def2SVP TD(Root=3)\n"
+            " --------------------\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -1401.03\n",
+        )
+        output = Gaussian16Output(logfile)
+        if has_frequency_energy:
+            assert output.td_energies == [-1401.01, -1401.02]
+            assert output.energies == [-1401.05, -1401.01, -1401.02]
+            assert output.td_root == 2
+        else:
+            assert output.td_root is None
+            with pytest.raises(
+                ValueError, match="no target-state total electronic energy"
+            ):
+                _ = output.energies
+
+    def test_td_properties_follow_repeated_td_steps(self, write_tmp_file):
+        logfile = write_tmp_file(
+            "repeated_td.log",
+            " #p MN15/def2SVP TD(Root=1)\n"
+            " --------------------\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -75.9\n",
+        )
+        output = Gaussian16Output(logfile)
+        assert output.td_energies == [-75.9]
+        assert output.td_root == 1
+
+        output.contents.extend(
+            [
+                "#p MN15/def2SVP TD(Root=2)",
+                "--------------------",
+                "Total Energy, E(TD-HF/TD-DFT) = -75.8",
+            ]
+        )
+        assert output.td_energies == [-75.9, -75.8]
+        assert output.td_root == 2
+
+    @pytest.mark.parametrize("route", ["TD(Root=2)", "SP TDA(Root=2)"])
+    def test_td_missing_total_preserves_transitions(
+        self, write_tmp_file, route
+    ):
+        logfile = write_tmp_file(
+            "vertical.log",
+            f" # MN15/def2SVP {route}\n"
+            " --------------------\n"
+            " SCF Done: E(RMN15) = -76.0\n"
+            " Excited State   2:  Singlet-A  2.0 eV  620.0 nm  f=0.2\n",
+        )
+        output = Gaussian16Output(logfile)
+        with pytest.raises(
+            ValueError, match="no target-state total electronic energy"
+        ):
+            _ = output.energies
+        assert output.scf_energies == [-76.0]
+        assert output.td_root == 2
+        assert output.tddft_transitions == [(2.0, 620.0, 0.2)]
+
+    @pytest.mark.parametrize(
+        "route,expected,root",
+        [
+            ("Opt Freq MN15/def2SVP", -76.0, None),
+            ("Opt Freq MP2/6-31G", -76.35026712, None),
+            ("MN15/def2SVP TD=(Root=2)", -75.9, 2),
+            ("MN15/def2SVP T\n D=(Root=2)", -75.9, 2),
+            ("MN15/def2SVP TD", -75.9, None),
+        ],
+    )
+    def test_td_energy_does_not_change_other_energy_types(
+        self, write_tmp_file, route, expected, root
+    ):
+        lines = [
+            f" # {route}",
+            " --------------------",
+            " TD/TDA Root=3 mentioned in the title",
+            " SCF Done: E(RHF) = -76.0",
+            " Total Energy, E(TD-HF/TD-DFT) = -75.9",
+        ]
+        if "MP2" in route:
+            lines.append(" EUMP2 = -0.7635026712D+02")
+        logfile = write_tmp_file("energy.log", "\n".join(lines) + "\n")
+        output = Gaussian16Output(logfile)
+        assert output.energies == [expected]
+        assert output.td_root == root
+
+    def test_td_root_prefers_gaussians_selected_state(self, write_tmp_file):
+        logfile = write_tmp_file(
+            "selected_state.log",
+            " #p MN15/def2SVP TD=(NStates=3,Root=3)\n"
+            " --------------------\n"
+            " Excited State 1: 1.50 eV\n"
+            " Excited State 2: 2.00 eV\n"
+            " This state for optimization and/or second-order correction.\n"
+            " Total Energy, E(TD-HF/TD-DFT) = -75.9\n"
+            " Excited State 3: 2.50 eV\n",
+        )
+        assert Gaussian16Output(logfile).td_root == 2
 
     def test_modredundant_group_none_when_route_has_no_modred(
         self, write_tmp_file
@@ -6044,3 +6430,30 @@ class TestCubeFileOperatorWriteResults:
         mocker.patch.object(operator, "_all_checked", return_value=False)
         with pytest.raises(ValueError, match="geometries"):
             operator.write_results()
+
+
+def test_read_fragment_metadata(fragment_input):
+    source = Gaussian16Input(str(fragment_input))
+    assert source.fragment_ids == [1, 2]
+    assert source.fragment_charge_multiplicities == [(0, 2), (0, -2)]
+    assert source.molecule.num_atoms == 2
+
+
+@pytest.mark.parametrize(
+    "charge_line,message",
+    [
+        ("0 1 0 2.5 0 -2", "must be integers"),
+        ("0 1 0 2", "Incomplete fragment"),
+        ("0 1 0 2 0", "Incomplete fragment"),
+    ],
+)
+def test_invalid_fragment_charge_line_raises(
+    fragment_input, charge_line, message
+):
+    text = fragment_input.read_text(encoding="utf-8")
+    fragment_input.write_text(
+        text.replace("0 1 0 2 0 -2", charge_line), encoding="utf-8"
+    )
+    source = Gaussian16Input(str(fragment_input))
+    with pytest.raises(ValueError, match=message):
+        source.fragment_charge_multiplicities
