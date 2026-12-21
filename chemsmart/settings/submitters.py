@@ -1,4 +1,5 @@
 import inspect
+import json
 import logging
 import os
 import sys
@@ -132,7 +133,8 @@ class ArrayRunScript:
 
     Writes a per-array ``TASK_CLI`` map. Each array task resolves
     ``SLURM_ARRAY_TASK_ID`` / ``PBS_ARRAYID`` / ``LSB_JOBINDEX`` and runs
-    the matching CLI list.
+    the matching CLI list. Node batches run the same script with the task
+    id in ``CHEMSMART_TASK_ID``.
     """
 
     def __init__(self, task_cli, filename):
@@ -162,6 +164,11 @@ class ArrayRunScript:
 
 
         def resolve_array_task_id():
+            # A node batch passes its task id here; remove it so the job
+            # run below never sees it.
+            node_task_id = os.environ.pop('CHEMSMART_TASK_ID', '')
+            if node_task_id:
+                return int(node_task_id)
             for key in (
                 'SLURM_ARRAY_TASK_ID',
                 'PBS_ARRAYID',
@@ -179,7 +186,8 @@ class ArrayRunScript:
                     ) from exc
             raise SystemExit(
                 'No supported array task environment variable found '
-                '(SLURM_ARRAY_TASK_ID / PBS_ARRAYID / LSB_JOBINDEX).'
+                '(CHEMSMART_TASK_ID / SLURM_ARRAY_TASK_ID / PBS_ARRAYID / '
+                'LSB_JOBINDEX).'
             )
 
 
@@ -221,6 +229,7 @@ class Submitter(RegistryMixin):
 
     NAME: Optional[str] = None
     SUPPORTS_ARRAY_JOBS: bool = False
+    SUPPORTS_NODE_BATCH: bool = False
 
     def __init__(self, name, job, server, **kwargs):
         """
@@ -391,6 +400,32 @@ class Submitter(RegistryMixin):
         return f".{self.array_log_stem}.loglock"
 
     @property
+    def node_batch_stem(self):
+        """Basename for a node batch's job name, logs and manifest."""
+        label = self.array_label if self.array_label is not None else "batch"
+        return label if label.endswith("_nodes") else f"{label}_nodes"
+
+    @property
+    def node_batch_submit_script(self):
+        return f"chemsmart_sub_{self.node_batch_stem}.sh"
+
+    @property
+    def node_batch_run_script(self):
+        return f"chemsmart_run_{self.node_batch_stem}.py"
+
+    @property
+    def node_batch_manifest(self):
+        return f"{self.node_batch_stem}.json"
+
+    @property
+    def node_batch_stdout_file(self):
+        return f"{self.node_batch_stem}.out"
+
+    @property
+    def node_batch_stderr_file(self):
+        return f"{self.node_batch_stem}.err"
+
+    @property
     def run_script(self):
         """
         Get the run script filename.
@@ -506,6 +541,82 @@ class Submitter(RegistryMixin):
                 }
         shared = list(cli_args) if cli_args is not None else []
         return {task_id: list(shared) for task_id in range(1, num_jobs + 1)}
+
+    def write_node_batch_job(
+        self, jobs, num_nodes, task, cli_args=None, batch_label=None
+    ):
+        """Write scripts that run *jobs* as tasks packed onto *num_nodes*.
+
+        One allocation of *num_nodes* whole nodes runs every task; each task
+        uses *task* resources (``cores``, ``mem_gb``, ``gpus``), so a node
+        runs as many tasks at once as those allow. Tasks reuse the shared
+        array run script (``TASK_CLI`` map).
+
+        Args:
+            jobs: Jobs in task order (task id 1 is ``jobs[0]``).
+            num_nodes: Nodes in the allocation.
+            task: Resources of one task.
+            cli_args: Shared CLI args, or one CLI list per job.
+            batch_label: Label for script naming (typically
+                ``BatchJob.label``).
+        """
+        from chemsmart.jobs.batch import node_batch_tasks_per_node
+
+        if not self.SUPPORTS_NODE_BATCH:
+            raise ValueError(
+                f"Node-limited batch submission (-N) is not supported for "
+                f"scheduler {self.NAME or self.name!r}; use SLURM."
+            )
+        if not jobs:
+            logger.warning("No jobs provided for node batch")
+            return
+        self.jobs = list(jobs)
+        if batch_label is not None:
+            self.batch_label = batch_label
+        node = {
+            "cores": self.server.num_cores,
+            "mem_gb": self.server.mem_gb,
+            "gpus": self.server.num_gpus or 0,
+        }
+        per_node = node_batch_tasks_per_node(node, task)
+
+        task_cli = self._normalize_array_task_cli(self.jobs, cli_args)
+        ArrayRunScript(task_cli, self.node_batch_run_script).write()
+        with open(self.node_batch_manifest, "w") as f:
+            json.dump(
+                {
+                    "num_nodes": num_nodes,
+                    "node": node,
+                    "task": dict(task),
+                    "run_script": self.node_batch_run_script,
+                    "labels": [str(job.label) for job in self.jobs],
+                },
+                f,
+                indent=2,
+            )
+        with open(self.node_batch_submit_script, "w") as f:
+            self._write_bash_header(f)
+            self._write_node_batch_scheduler_options(f, num_nodes)
+            self._write_program_specifics(f)
+            self._write_extra_commands(f)
+            self._write_change_to_job_directory(f)
+            f.write(
+                'python -c "from chemsmart.jobs.batch import run_node_batch; '
+                f"raise SystemExit(run_node_batch('{self.node_batch_manifest}'))\"\n"
+            )
+        logger.info(
+            "Wrote node batch of %s task(s): %s node(s) x %s task(s) per node",
+            len(self.jobs),
+            num_nodes,
+            per_node,
+        )
+
+    def _write_node_batch_scheduler_options(self, f, num_nodes):
+        """Write scheduler options for a node batch allocation."""
+        raise ValueError(
+            f"Node-limited batch submission is not supported for scheduler "
+            f"{self.NAME or self.name!r}."
+        )
 
     def _write_array_runscripts(self, jobs, cli_args):
         """Write the per-array run script with a TASK_CLI map."""
@@ -1017,6 +1128,7 @@ class SLURMSubmitter(Submitter):
 
     NAME = "SLURM"
     SUPPORTS_ARRAY_JOBS = True
+    SUPPORTS_NODE_BATCH = True
 
     def __init__(self, name="SLURM", job=None, server=None, **kwargs):
         """
@@ -1115,6 +1227,43 @@ class SLURMSubmitter(Submitter):
         self._write_extra_scheduler_directives(f, omit_mail=True)
         f.write("\n")
         f.write("\n")
+
+    @property
+    def node_batch_stdout_file(self):
+        return f"{self.node_batch_stem}.slurmout"
+
+    @property
+    def node_batch_stderr_file(self):
+        return f"{self.node_batch_stem}.slurmerr"
+
+    def _write_node_batch_scheduler_options(self, f, num_nodes):
+        """Write SLURM directives for one allocation of whole nodes.
+
+        Tasks run as ``srun --exact`` steps inside it (see
+        ``chemsmart.jobs.batch.run_node_batch``).
+        """
+        f.write(f"#SBATCH --job-name={self.node_batch_stem}\n")
+        f.write(f"#SBATCH --output={self.node_batch_stdout_file}\n")
+        f.write(f"#SBATCH --error={self.node_batch_stderr_file}\n")
+        if self.server.num_gpus:
+            f.write(f"#SBATCH --gres=gpu:{self.server.num_gpus}\n")
+        f.write(
+            f"#SBATCH --nodes={num_nodes} "
+            f"--ntasks-per-node={self.server.num_cores} "
+            f"--mem={self.server.mem_gb}G\n"
+        )
+        if self.server.queue_name:
+            f.write(f"#SBATCH --partition={self.server.queue_name}\n")
+        if self.server.num_hours:
+            f.write(f"#SBATCH --time={self.server.num_hours}:00:00\n")
+        if user_settings is not None:
+            if user_settings.data.get("PROJECT"):
+                f.write(f"#SBATCH --account={user_settings.data['PROJECT']}\n")
+            if user_settings.data.get("EMAIL"):
+                f.write(f"#SBATCH --mail-user={user_settings.data['EMAIL']}\n")
+                f.write("#SBATCH --mail-type=END,FAIL\n")
+        self._write_extra_scheduler_directives(f)
+        f.write("\n\n")
 
     def _write_change_to_job_directory(self, f):
         """

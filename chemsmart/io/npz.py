@@ -143,7 +143,8 @@ class NPZFile(FileMixin):
     def __init__(self, filename, dataset=None):
         self.filename = filename
         if dataset is not None and dataset not in NPZ_DATASETS:
-            raise ValueError("Dataset must be 'revqm9' or 'qm9'.")
+            choices = ", ".join(repr(name) for name in NPZ_DATASETS)
+            raise ValueError(f"Dataset must be one of {choices}.")
         self.dataset = dataset
 
     @cached_property

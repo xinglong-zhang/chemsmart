@@ -1686,6 +1686,7 @@ def invoke_sub_process_pipeline_directly(
     job=None,
     captured=None,
     jobrunner_attrs=None,
+    ctx_obj=None,
     **result_kwargs,
 ):
     """Directly invoke ``sub``'s result callback with a stubbed
@@ -1699,9 +1700,10 @@ def invoke_sub_process_pipeline_directly(
 
     Pass ``job`` to submit something other than a bare stand-in (a list,
     a ``BatchJob`` or a nestable parent), ``jobrunner_attrs`` to set
-    attributes on the mock jobrunner, and a ``captured`` dict to receive
-    ``cli_args`` plus, for array submissions, ``batch_job`` and
-    ``batch_cli_args``.
+    attributes on the mock jobrunner, ``ctx_obj`` for extra ``ctx.obj``
+    entries (e.g. ``num_nodes``), and a ``captured`` dict to receive
+    ``cli_args`` plus, for batch submissions, ``batch_job``,
+    ``batch_cli_args`` and ``policy``.
     """
     from types import SimpleNamespace
     from unittest.mock import MagicMock, patch
@@ -1729,7 +1731,9 @@ def invoke_sub_process_pipeline_directly(
     )
     fake_server.submit_batch = (
         lambda batch_job, policy=None, test=False, cli_args=None: (
-            captured.update(batch_job=batch_job, batch_cli_args=cli_args)
+            captured.update(
+                batch_job=batch_job, batch_cli_args=cli_args, policy=policy
+            )
         )
     )
 
@@ -1756,7 +1760,7 @@ def invoke_sub_process_pipeline_directly(
         mock_jobrunner.server = fake_server
         for name, value in (jobrunner_attrs or {}).items():
             setattr(mock_jobrunner, name, value)
-        ctx.obj = {"jobrunner": mock_jobrunner}
+        ctx.obj = {"jobrunner": mock_jobrunner, **(ctx_obj or {})}
         if not _omit_subcommand_key:
             ctx.obj["subcommand"] = subcommand_list
         with ctx:

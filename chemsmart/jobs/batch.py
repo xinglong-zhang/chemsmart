@@ -10,13 +10,20 @@ of engine-specific jobs, plus submit-time helpers for scheduler arrays:
 - ``batch_entry`` attach and per-task CLI rewrite for array runscripts
 - nestable single-child invoke via ``--child-index`` / lazy child factories
 - ``NestableJobMixin`` shared ``get_array_child_job`` / ``get_array_child_jobs`` API
+- node-limited batches: many tasks packed onto ``-N`` nodes of one allocation
 """
 
+import json
 import logging
 import os
+import subprocess
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from enum import Enum
 from functools import partial
+from pathlib import Path
 from typing import (
     Any,
     Callable,
@@ -822,3 +829,113 @@ def resolve_array_cli_args(
             "rewrite_cli callback was provided for per-task CLI args."
         )
     return [rewrite_cli(shared_cli_args, entry) for entry in entries]
+
+
+# Node-limited batches: one allocation of N nodes runs every task, packing as
+# many tasks onto each node as its cores, memory and GPUs allow.
+NODE_BATCH_TASK_ID_ENV_VAR = "CHEMSMART_TASK_ID"
+
+
+def node_batch_tasks_per_node(
+    node: Mapping[str, int], task: Mapping[str, int]
+) -> int:
+    """Return how many tasks fit on one node at the same time.
+
+    *node* and *task* map ``cores``, ``mem_gb`` and ``gpus`` to counts; the
+    scarcest resource sets the limit, e.g. 128 cores / 2 per task = 64.
+    """
+    for name in ("cores", "mem_gb"):
+        if task[name] < 1:
+            raise ValueError(f"Each task needs at least 1 for {name}.")
+        if task[name] > node[name]:
+            raise ValueError(
+                f"A task needs {name}={task[name]} but a node has only "
+                f"{node[name]}."
+            )
+    task_gpus = task.get("gpus") or 0
+    if task_gpus > (node.get("gpus") or 0):
+        raise ValueError(
+            f"A task needs gpus={task_gpus} but a node has only "
+            f"{node.get('gpus') or 0}."
+        )
+    per_node = min(
+        node["cores"] // task["cores"], node["mem_gb"] // task["mem_gb"]
+    )
+    if task_gpus:
+        per_node = min(per_node, node["gpus"] // task_gpus)
+    return per_node
+
+
+def node_batch_step_command(task: Mapping[str, int]) -> list[str]:
+    """Return the ``srun`` prefix that places one task inside the allocation.
+
+    ``--exact`` gives the step only the cores it asks for, so Slurm packs
+    steps onto any node with free cores and starts the next as one ends.
+    """
+    command = [
+        "srun",
+        "--exact",
+        "--nodes=1",
+        "--ntasks=1",
+        f"--cpus-per-task={task['cores']}",
+        f"--mem={task['mem_gb']}G",
+    ]
+    if task.get("gpus"):
+        command.append(f"--gres=gpu:{task['gpus']}")
+    return command
+
+
+def run_node_batch(manifest_path: str) -> int:
+    """Run every task of a node batch, keeping all task slots busy.
+
+    Runs inside the Slurm allocation. At most ``num_nodes`` x tasks-per-node
+    tasks run at once; whenever one finishes the next starts. Each task's
+    output is written to the batch log as one headed block, as array tasks
+    do. Returns 1 if any task failed, else 0.
+    """
+    manifest = json.loads(Path(manifest_path).read_text())
+    task = manifest["task"]
+    labels = manifest["labels"]
+    slots = manifest["num_nodes"] * node_batch_tasks_per_node(
+        manifest["node"], task
+    )
+    command = [
+        *node_batch_step_command(task),
+        sys.executable,
+        manifest["run_script"],
+    ]
+    lock = threading.Lock()
+
+    def run_task(task_id):
+        env = {**os.environ, NODE_BATCH_TASK_ID_ENV_VAR: str(task_id)}
+        result = subprocess.run(
+            command, env=env, capture_output=True, text=True, check=False
+        )
+        name = f"task {task_id} ({labels[task_id - 1]})"
+        with lock:
+            for stream, text in (
+                (sys.stdout, result.stdout),
+                (sys.stderr, result.stderr),
+            ):
+                stream.write(f"===== BEGIN {name} =====\n{text}")
+                if text and not text.endswith("\n"):
+                    stream.write("\n")
+                stream.write(
+                    f"===== END {name} (exit={result.returncode}) =====\n"
+                )
+                stream.flush()
+        return result.returncode
+
+    logger.info("Running %s task(s), at most %s at once", len(labels), slots)
+    with ThreadPoolExecutor(
+        max_workers=max(1, min(slots, len(labels)))
+    ) as pool:
+        codes = list(pool.map(run_task, range(1, len(labels) + 1)))
+    failed = [label for label, code in zip(labels, codes, strict=True) if code]
+    print(
+        f"Node batch finished: {len(labels) - len(failed)} succeeded, "
+        f"{len(failed)} failed."
+    )
+    if failed:
+        print("Failed tasks: " + ", ".join(failed))
+    return 1 if failed else 0

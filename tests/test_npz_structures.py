@@ -665,6 +665,11 @@ class TestNPZStructures:
         assert result.exit_code == 0, (result.output, result.exception)
         assert ctx_obj["molecule_indices"] == [2, 1]
         assert job.call_count == 2
+        passed_formulas = [
+            call.kwargs["molecule"].chemical_symbols
+            for call in job.call_args_list
+        ]
+        assert passed_formulas == [["H", "H"], ["He"]]
 
     @pytest.mark.parametrize(
         "extra",
@@ -1100,3 +1105,183 @@ class TestNPZValuesInDatabaseColumns:
         assert record["molecules"][0][
             "dipole_moment_magnitude"
         ] == pytest.approx(1.2762092032023672e-05)
+
+
+class TestNPZAdditionalCoverage:
+    def test_iter_molecule_results_isolates_per_structure_errors(
+        self, tmp_path
+    ):
+        path = tmp_path / "mixed_ragged.npz"
+        coords = np.array(
+            [
+                np.array([[0.0, 0.0, 0.0]]),
+                np.array([[np.nan, 0.0, 0.0]]),
+                np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]]),
+            ],
+            dtype=object,
+        )
+        charges = np.array(
+            [
+                np.array([2]),
+                np.array([1]),
+                np.array([1, 1]),
+            ],
+            dtype=object,
+        )
+        np.savez(path, coords=coords, charges=charges)
+        results = list(NPZFile(str(path)).iter_molecule_results(":"))
+        assert [idx for idx, _, _ in results] == [1, 2, 3]
+        assert results[0][1] is not None and results[0][2] is None
+        assert results[1][1] is None and results[1][2] is not None
+        assert results[2][1] is not None and results[2][2] is None
+
+    def test_iter_molecule_results_raises_on_invalid_index_or_schema(
+        self, tmp_path
+    ):
+        bad_schema = tmp_path / "bad.npz"
+        np.savez(bad_schema, foo=np.array([1, 2, 3]))
+        with pytest.raises(ValueError):
+            list(NPZFile(str(bad_schema)).iter_molecule_results(":"))
+
+        good = tmp_path / "good.npz"
+        write_revqm9_npz(good)
+        with pytest.raises(IndexError):
+            list(NPZFile(str(good)).iter_molecule_results("1,99"))
+
+    def test_single_molecule_2d_coords_and_matching_identities_happy_path(
+        self, tmp_path
+    ):
+        path = tmp_path / "single2d.npz"
+        np.savez(
+            path,
+            coords=np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]]),
+            charges=np.array([1, 1]),
+            elements=np.array(["H", "H"]),
+            energies=np.array([-1.17]),
+        )
+        molecules = NPZFile(str(path)).get_molecules(return_list=True)
+        assert len(molecules) == 1
+        assert molecules[0].chemical_symbols == ["H", "H"]
+        assert molecules[0].energy == pytest.approx(-1.17)
+
+    def test_matching_elements_and_atomic_numbers_multi_molecule(
+        self, tmp_path
+    ):
+        path = tmp_path / "matched.npz"
+        np.savez(
+            path,
+            coords=np.array(
+                [
+                    [[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]],
+                    [[0.0, 0.0, 0.0], [0.0, 0.0, 1.1]],
+                ]
+            ),
+            charges=np.array([[1, 1], [6, 8]]),
+            elements=np.array([["H", "H"], ["C", "O"]]),
+            atomic_numbers=np.array([[1, 1], [6, 8]]),
+        )
+        molecules = NPZFile(str(path)).get_molecules(return_list=True)
+        assert [m.chemical_symbols for m in molecules] == [
+            ["H", "H"],
+            ["C", "O"],
+        ]
+
+    def test_infinite_coordinates_rejected(self, tmp_path):
+        path = tmp_path / "inf.npz"
+        np.savez(
+            path,
+            coords=np.array([[[np.inf, 0.0, 0.0]]]),
+            charges=np.array([[1]]),
+        )
+        with pytest.raises(ValueError, match="finite"):
+            NPZFile(str(path)).get_molecules(return_list=True)
+
+    def test_from_filepath_with_indices_xyz_missing_and_single_npz(
+        self, tmp_path
+    ):
+        xyz = tmp_path / "three.xyz"
+        xyz.write_text("1\na\nH 0 0 0\n1\nb\nHe 0 0 1\n1\nc\nLi 0 0 2\n")
+        mols, indices = Molecule.from_filepath_with_indices(
+            str(xyz), index="3,1"
+        )
+        assert indices == [3, 1]
+        assert [m.chemical_symbols for m in mols] == [["Li"], ["H"]]
+
+        mols_none, idx_none = Molecule.from_filepath_with_indices(
+            str(xyz), index=None
+        )
+        assert len(mols_none) == 3
+        assert idx_none is None
+
+        with pytest.raises(FileNotFoundError):
+            Molecule.from_filepath_with_indices(
+                str(tmp_path / "missing.xyz"), index="1"
+            )
+
+        npz_path = tmp_path / "rev.npz"
+        write_revqm9_npz(npz_path)
+        single_mols, single_idx = Molecule.from_filepath_with_indices(
+            str(npz_path), index="2"
+        )
+        assert single_idx == [2]
+        assert len(single_mols) == 1
+        assert single_mols[0].chemical_symbols == ["H", "H"]
+
+    def test_npz_molecule_constructs_real_gaussian_orca_xtb_inputs(
+        self, tmp_path, io_test_directory, gaussian_jobrunner_no_scratch
+    ):
+        from pathlib import Path
+
+        from chemsmart.jobs.gaussian.settings import GaussianJobSettings
+        from chemsmart.jobs.gaussian.singlepoint import GaussianSinglePointJob
+        from chemsmart.jobs.gaussian.writer import GaussianInputWriter
+        from chemsmart.jobs.orca.settings import ORCAJobSettings
+        from chemsmart.jobs.orca.singlepoint import ORCASinglePointJob
+        from chemsmart.jobs.orca.writer import ORCAInputWriter
+
+        npz_path = Path(io_test_directory) / "revQM9_subset.npz"
+        mol = Molecule.from_filepath(str(npz_path), index="1")
+        mol.charge = 0
+        mol.multiplicity = 1
+
+        g_settings = GaussianJobSettings(
+            functional="B3LYP",
+            basis="def2-SVP",
+            charge=0,
+            multiplicity=1,
+            jobtype="sp",
+        )
+        g_job = GaussianSinglePointJob(
+            molecule=mol,
+            settings=g_settings,
+            label="npz_g",
+            jobrunner=gaussian_jobrunner_no_scratch,
+        )
+        GaussianInputWriter(job=g_job).write(target_directory=str(tmp_path))
+        g_text = (tmp_path / "npz_g.com").read_text()
+        assert "0 1" in g_text
+        assert mol.chemical_symbols[0] in g_text
+
+        o_settings = ORCAJobSettings(
+            functional="B3LYP",
+            basis="def2-SVP",
+            charge=0,
+            multiplicity=1,
+            jobtype="sp",
+        )
+        o_job = ORCASinglePointJob(
+            molecule=mol,
+            settings=o_settings,
+            label="npz_o",
+            jobrunner=gaussian_jobrunner_no_scratch,
+        )
+        ORCAInputWriter(job=o_job).write(target_directory=str(tmp_path))
+        o_text = (tmp_path / "npz_o.inp").read_text()
+        assert "* xyz 0 1" in o_text
+        assert mol.chemical_symbols[0] in o_text
+
+        xyz_out = tmp_path / "mol.xyz"
+        mol.write_xyz(str(xyz_out), mode="w")
+        roundtrip = Molecule.from_filepath(str(xyz_out))
+        assert roundtrip.chemical_symbols == mol.chemical_symbols
+        np.testing.assert_allclose(roundtrip.positions, mol.positions)
