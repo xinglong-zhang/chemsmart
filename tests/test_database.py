@@ -4312,7 +4312,7 @@ class TestNPZDatabaseCoverage:
         )
         assert res_oob.exit_code != 0
 
-    def test_exporter_inspector_and_none_dataset_properties_on_npz_db(
+    def test_exporter_inspector_and_missing_dataset_properties_on_npz_db(
         self, tmp_path, io_test_directory
     ):
         from pathlib import Path
@@ -4337,12 +4337,8 @@ class TestNPZDatabaseCoverage:
         DatabaseExporter(db_path, str(csv_out)).export()
         assert csv_out.is_file() and csv_out.read_text().strip()
 
-        # DatabaseFile handles explicit dataset_properties=None safely
+        # DatabaseFile builds a record without dataset_properties
         mol = DatabaseFile(db_path).build_molecule_from_database(
-            {
-                "chemical_symbols": ["H"],
-                "positions": [[0.0, 0.0, 0.0]],
-                "dataset_properties": None,
-            }
+            {"chemical_symbols": ["H"], "positions": [[0.0, 0.0, 0.0]]}
         )
         assert mol.chemical_symbols == ["H"]

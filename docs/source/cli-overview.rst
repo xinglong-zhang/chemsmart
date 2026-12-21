@@ -334,10 +334,10 @@ Batch array submission requires **SLURM**, **PBS/Torque**, or **LSF**. See :doc:
  Node-limited batches (``-N``)
 *******************************
 
-``-N`` / ``--num-nodes`` runs all jobs of a submission in **one** SLURM allocation of that many whole nodes, instead of
-an array. ``-n``, ``-m`` and ``-g`` then describe **each job**, while the server settings describe one node. Each node
-runs as many jobs at once as its cores, memory and GPUs allow, and whenever a job finishes the next one starts on the
-freed cores.
+``-N`` / ``--num-nodes`` runs all jobs of a submission in **one** scheduler allocation (SLURM, PBS/Torque or LSF) of
+that many whole nodes, instead of an array. ``-n``, ``-m`` and ``-g`` then describe **each job**, while the server
+settings describe one node. Each node runs as many jobs at once as its cores, memory and GPUs allow, and whenever a job
+finishes the next one starts on the freed cores.
 
 For example, on nodes with 128 cores and 256 GB:
 
@@ -354,8 +354,28 @@ For example, on nodes with 128 cores and 256 GB:
 -  Tasks are built like array tasks: each replays the command for its own structure (``-f input.log -i <N>``), so any
    input format that ``-i`` can select from works, and labels follow the usual ``<file>_idx<N>_<job>`` convention.
 
-Inside the allocation every job runs as an ``srun --exact`` step that requests only its own cores and memory (Slurm
-21.08 or later). Each job's output is written to ``<label>_nodes.slurmout`` / ``.slurmerr`` as one headed block, and the
+How a job reaches a node inside the allocation depends on the scheduler:
+
+-  **SLURM**: every job runs as an ``srun --exact`` step that requests only its own cores and memory, and Slurm places
+   it on a node with free cores (Slurm 21.08 or later). Slurm also enforces each job's memory and binds its GPUs.
+
+-  **PBS/Torque and LSF**: chemsmart reads the allocated hosts (``PBS_NODEFILE`` or ``LSB_DJOB_HOSTFILE``) and starts
+   each job on a host with a free slot, using the first available of ``pbs_tmrsh`` (PBS Pro), ``pbsdsh -h`` (Torque) or
+   ``ssh`` on PBS, and ``blaunch`` or ``ssh`` on LSF. Set ``NODE_LAUNCHER`` in the server yaml to use another command
+   (see :doc:`configuration-server-settings`).
+
+Limits outside SLURM:
+
+-  **Per-job memory is not enforced.** ``-m`` still sets how many jobs fit on a node, but a job that uses more than its
+   share is not stopped, so set ``-m`` to what each job really needs.
+-  **GPU jobs are rejected.** Unlike Slurm, these launchers cannot give each job its own GPUs, so jobs on one node would
+   share them; use SLURM for GPU jobs.
+-  **LSF launch nodes.** On LSF systems where ``LSB_DJOB_HOSTFILE`` also lists a separate launch (batch) node, chemsmart
+   cannot tell it from a compute node and may start jobs on it. ``NODE_LAUNCHER`` does not change which hosts are used.
+
+Each job runs through a small task script (``chemsmart_task_<label>_nodes.sh``) that enters the submission directory and
+repeats the server's program setup, since remote launchers start in a bare shell. Each job's output is written to the
+batch log (e.g. ``<label>_nodes.slurmout`` / ``.slurmerr`` or ``.pbsout`` / ``.pbserr``) as one headed block, and the
 allocation fails if any job fails, listing the failed jobs at the end.
 
 ********************

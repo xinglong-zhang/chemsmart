@@ -2,6 +2,7 @@ import inspect
 import json
 import logging
 import os
+import shlex
 import sys
 from abc import abstractmethod
 from typing import Optional
@@ -418,6 +419,10 @@ class Submitter(RegistryMixin):
         return f"chemsmart_run_{self.node_batch_stem}.py"
 
     @property
+    def node_batch_task_script(self):
+        return f"chemsmart_task_{self.node_batch_stem}.sh"
+
+    @property
     def node_batch_manifest(self):
         return f"{self.node_batch_stem}.json"
 
@@ -550,7 +555,9 @@ class Submitter(RegistryMixin):
         One allocation of *num_nodes* whole nodes runs every task; each task
         uses *task* resources (``cores``, ``mem_gb``, ``gpus``), so a node
         runs as many tasks at once as those allow. Tasks reuse the shared
-        array run script (``TASK_CLI`` map).
+        array run script (``TASK_CLI`` map) through a task script that sets
+        up the job environment on whichever node runs the task; the
+        scheduler's ``_node_batch_placement`` says how tasks reach a node.
 
         Args:
             batch_job: ``BatchJob`` whose children are the tasks, in order
@@ -564,7 +571,8 @@ class Submitter(RegistryMixin):
         if not self.SUPPORTS_NODE_BATCH:
             raise ValueError(
                 f"Node-limited batch submission (-N) is not supported for "
-                f"scheduler {self.NAME or self.name!r}; use SLURM."
+                f"scheduler {self.NAME or self.name!r}; use SLURM, PBS or "
+                f"LSF."
             )
         if not batch_job.jobs:
             logger.warning("No jobs provided for node batch")
@@ -577,16 +585,24 @@ class Submitter(RegistryMixin):
             "gpus": self.server.num_gpus or 0,
         }
         per_node = node_batch_tasks_per_node(node, task)
+        placement = self._node_batch_placement()
+        if placement["kind"] != "slurm" and task.get("gpus"):
+            raise ValueError(
+                "GPU jobs in a node batch need SLURM, which binds each job "
+                f"to its own GPUs; {self.NAME} cannot."
+            )
 
         task_cli = self._normalize_array_task_cli(self.jobs, cli_args)
         ArrayRunScript(task_cli, self.node_batch_run_script).write()
+        self._write_node_batch_task_script()
         with open(self.node_batch_manifest, "w") as f:
             json.dump(
                 {
                     "num_nodes": num_nodes,
                     "node": node,
                     "task": dict(task),
-                    "run_script": self.node_batch_run_script,
+                    "placement": placement,
+                    "task_script": self.node_batch_task_script,
                     "labels": [str(job.label) for job in self.jobs],
                 },
                 f,
@@ -608,6 +624,52 @@ class Submitter(RegistryMixin):
             num_nodes,
             per_node,
         )
+
+    def _write_node_batch_task_script(self):
+        """Write the script that runs one node batch task on any node.
+
+        Remote launchers (``pbsdsh``, ``blaunch``, ``ssh``) start a bare
+        shell, so the script enters its own directory and repeats the job
+        environment setup. It takes the task id and an output path prefix,
+        and writes the task's stdout, stderr and exit status there.
+        """
+        with open(self.node_batch_task_script, "w") as f:
+            self._write_bash_header(f)
+            f.write('cd "$(dirname "$0")"\n\n')
+            self._write_program_specifics(f)
+            self._write_extra_commands(f)
+            f.write('export CHEMSMART_TASK_ID="$1"\n')
+            f.write(
+                f"python {self.node_batch_run_script} "
+                '>"$2.out" 2>"$2.err"\n'
+            )
+            f.write('echo $? >"$2.status"\n')
+        os.chmod(self.node_batch_task_script, 0o755)
+
+    def _node_batch_placement(self):
+        """Return how node batch tasks reach a node, for the manifest."""
+        raise ValueError(
+            f"Node-limited batch submission is not supported for scheduler "
+            f"{self.NAME or self.name!r}."
+        )
+
+    def _host_placement(self, host_file_env, launchers):
+        """Place tasks on hosts listed in *host_file_env*.
+
+        *launchers* are command prefixes with a ``{host}`` placeholder,
+        tried in order; the server's ``NODE_LAUNCHER`` replaces them.
+        """
+        if self.server.node_launcher is not None:
+            launchers = [shlex.split(self.server.node_launcher)]
+            if not any("{host}" in part for part in launchers[0]):
+                raise ValueError(
+                    "NODE_LAUNCHER must contain {host}, e.g. 'ssh {host}'."
+                )
+        return {
+            "kind": "hosts",
+            "host_file_env": host_file_env,
+            "launchers": [list(launcher) for launcher in launchers],
+        }
 
     def _write_node_batch_scheduler_options(self, f, num_nodes):
         """Write scheduler options for a node batch allocation."""
@@ -999,6 +1061,7 @@ class PBSSubmitter(Submitter):
     """
 
     NAME = "PBS"
+    SUPPORTS_NODE_BATCH = True
     SUPPORTS_ARRAY_JOBS = True
 
     def __init__(self, name="PBS", job=None, server=None, **kwargs):
@@ -1068,6 +1131,53 @@ class PBSSubmitter(Submitter):
             f: File handle for writing directory change command.
         """
         f.write('cd "$PBS_O_WORKDIR"\n\n')
+
+    def _node_batch_placement(self):
+        """Start tasks on hosts from ``PBS_NODEFILE``.
+
+        ``pbs_tmrsh`` (PBS Pro) and ``pbsdsh -h`` (Torque) start a task on
+        a host inside the job; ``ssh`` is the fallback.
+        """
+        return self._host_placement(
+            "PBS_NODEFILE",
+            [
+                ["pbs_tmrsh", "{host}"],
+                ["pbsdsh", "-h", "{host}", "--"],
+                ["ssh", "{host}"],
+            ],
+        )
+
+    @property
+    def node_batch_stdout_file(self):
+        return f"{self.node_batch_stem}.pbsout"
+
+    @property
+    def node_batch_stderr_file(self):
+        return f"{self.node_batch_stem}.pbserr"
+
+    def _write_node_batch_scheduler_options(self, f, num_nodes):
+        """Write PBS directives for one allocation of whole nodes."""
+        f.write(f"#PBS -N {self.node_batch_stem}\n")
+        f.write(f"#PBS -o {self.node_batch_stdout_file}\n")
+        f.write(f"#PBS -e {self.node_batch_stderr_file}\n")
+        if self.server.num_gpus:
+            f.write(f"#PBS -l gpus={self.server.num_gpus}\n")
+        f.write(
+            f"#PBS -l select={num_nodes}:ncpus={self.server.num_cores}:"
+            f"mpiprocs={self.server.num_cores}:mem={self.server.mem_gb}G\n"
+        )
+        if self.server.queue_name:
+            f.write(f"#PBS -q {self.server.queue_name}\n")
+        if self.server.num_hours:
+            f.write(f"#PBS -l walltime={self.server.num_hours}:00:00\n")
+        if user_settings is not None:
+            if user_settings.data.get("PROJECT"):
+                f.write(f"#PBS -P {user_settings.data['PROJECT']}\n")
+            if user_settings.data.get("EMAIL"):
+                f.write(f"#PBS -M {user_settings.data['EMAIL']}\n")
+                f.write("#PBS -m abe\n")
+        self._write_extra_scheduler_directives(f)
+        f.write("\n\n")
 
     def _write_array_scheduler_options(self, f, array_concurrency):
         """Write PBS array directives for one task per child job.
@@ -1234,6 +1344,10 @@ class SLURMSubmitter(Submitter):
     def node_batch_stderr_file(self):
         return f"{self.node_batch_stem}.slurmerr"
 
+    def _node_batch_placement(self):
+        """Slurm places each task on a node with free cores (``--exact``)."""
+        return {"kind": "slurm"}
+
     def _write_node_batch_scheduler_options(self, f, num_nodes):
         """Write SLURM directives for one allocation of whole nodes.
 
@@ -1295,6 +1409,7 @@ class LSFSubmitter(Submitter):
 
     NAME = "LSF"
     SUPPORTS_ARRAY_JOBS = True
+    SUPPORTS_NODE_BATCH = True
 
     def __init__(self, name="LSF", job=None, server=None, **kwargs):
         """
@@ -1356,6 +1471,36 @@ class LSFSubmitter(Submitter):
             f: File handle for writing directory change command.
         """
         f.write('cd "$LS_SUBCWD"\n\n')
+
+    def _node_batch_placement(self):
+        """Start tasks on hosts from ``LSB_DJOB_HOSTFILE`` with ``blaunch``."""
+        return self._host_placement(
+            "LSB_DJOB_HOSTFILE", [["blaunch", "{host}"], ["ssh", "{host}"]]
+        )
+
+    @property
+    def node_batch_stdout_file(self):
+        return f"{self.node_batch_stem}.bsubout"
+
+    @property
+    def node_batch_stderr_file(self):
+        return f"{self.node_batch_stem}.bsuberr"
+
+    def _write_node_batch_scheduler_options(self, f, num_nodes):
+        """Write LSF directives for one allocation of whole nodes."""
+        f.write(f"#BSUB -J {self.node_batch_stem}\n")
+        f.write(f"#BSUB -o {self.node_batch_stdout_file}\n")
+        f.write(f"#BSUB -e {self.node_batch_stderr_file}\n")
+        if user_settings is not None and user_settings.data.get("PROJECT"):
+            f.write(f"#BSUB -P {user_settings.data['PROJECT']}\n")
+        f.write(f"#BSUB -nnodes {num_nodes}\n")
+        if self.server.num_gpus:
+            f.write(f"#BSUB -gpu num={self.server.num_gpus}\n")
+        if self.server.num_hours:
+            # LSF -W is [hour:]minute; bare integers are minutes.
+            f.write(f"#BSUB -W {self.server.num_hours}:00\n")
+        self._write_extra_scheduler_directives(f)
+        f.write("\n\n")
 
     def _write_array_scheduler_options(self, f, array_concurrency):
         """Write LSF array directives for one task per child job.
