@@ -1,6 +1,8 @@
 import logging
+import os
 import platform
 from multiprocessing import set_start_method
+from pathlib import Path
 
 import click
 
@@ -155,6 +157,13 @@ def process_pipeline(ctx, *args, **kwargs):
             job[0].label = batch_label
         elif isinstance(job, Job):
             job.label = batch_label
+
+    if is_batch_task and isinstance(job, Job):
+        label_file = os.environ.get("CHEMSMART_BATCH_LABEL_FILE")
+        if label_file:
+            Path(label_file).write_text(job.label)
+        if os.environ.get("CHEMSMART_BATCH_RETRY") == "1":
+            job.skip_completed = False
 
     # Handle None return (e.g., from post-processing subcommands like
     # boltzmann)

@@ -155,7 +155,7 @@ def test_streaming_failure_and_resume(tmp_path, mocker, capacity):
     assert "--gres=gpu:1" in launch.call_args.args[0]
     report = json.loads((tmp_path / "batch.report.json").read_text())
     assert (
-        report["successful"] == 1
+        report["successful"] == 0
         and report["unfinished"] > 0
         and report["stopped"]
     )

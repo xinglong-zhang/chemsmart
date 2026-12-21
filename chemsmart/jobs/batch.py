@@ -12,6 +12,7 @@ of engine-specific jobs, plus submit-time helpers for scheduler arrays:
 - ``NestableJobMixin`` shared ``get_array_child_job`` / ``get_array_child_jobs`` API
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -904,21 +905,41 @@ def run_streaming_npz_batch(manifest_path):
     input_dir.mkdir(exist_ok=True)
     status_file = Path(f"{prefix}.status.jsonl")
     report_file = Path(f"{prefix}.report.json")
-    previous_successes = set()
+    # Bind each success to the replay arguments and the actual input geometry.
+    request = hashlib.sha256()
+    for key in (
+        "filename",
+        "format",
+        "base_label",
+        "job_label",
+        "task_arguments",
+    ):
+        request.update(json.dumps(manifest.get(key), sort_keys=True).encode())
+    force = any(
+        option in ("-R", "--no-skip-completed")
+        for option in manifest.get("task_arguments", ())
+    )
+    previous = {}
     if status_file.exists():
-        latest = {}
         for line in status_file.read_text().splitlines():
             try:
                 item = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            latest[item["index"]] = item["status"]
-        previous_successes = {
-            index for index, status in latest.items() if status == "successful"
-        }
+            if isinstance(item, dict) and "index" in item:
+                previous[item["index"]] = (
+                    item.get("fingerprint")
+                    if item.get("status") == "successful"
+                    else None
+                )
+    fingerprints = {}
     status_lock = threading.Lock()
 
     def record(index, label, status, **details):
+        if status == "successful":
+            details["fingerprint"] = fingerprints.pop(index)
+        elif status == "failed":
+            fingerprints.pop(index, None)
         _append_status(
             status_file,
             {"index": index, "label": label, "status": status, **details},
@@ -971,13 +992,18 @@ def run_streaming_npz_batch(manifest_path):
         for index, molecule, error in iter_batch_structures(manifest):
             total += 1
             label = _streaming_label(manifest, index)
-            if index in previous_successes:
-                successful += 1
-                continue
             if error is not None:
                 record(index, label, "failed", error=str(error))
                 failed += 1
                 continue
+            digest = request.copy()
+            digest.update(str(molecule.symbols).encode())
+            digest.update(molecule.positions.tobytes())
+            fingerprint = digest.hexdigest()
+            if not force and previous.get(index) == fingerprint:
+                successful += 1
+                continue
+            fingerprints[index] = fingerprint
             while len(pending) >= active_nodes:
                 done, _ = wait(pending, return_when=FIRST_COMPLETED)
                 for future in done:
@@ -1002,7 +1028,7 @@ def run_streaming_npz_batch(manifest_path):
             xyz_path = input_dir / f"structure_{index:06d}.xyz"
             molecule.write_xyz(str(xyz_path), mode="w")
             record(index, label, "pending")
-            chunk.append([index, str(xyz_path)])
+            chunk.append([index, str(xyz_path), index in previous])
             if len(chunk) < chunk_size:
                 continue
             chunk_number += 1
@@ -1058,7 +1084,8 @@ def run_streaming_chunk(manifest_path, entries_json, result_path):
     prefix = Path(manifest_path).with_suffix("")
 
     def run_one(entry):
-        index, filename = entry
+        index, filename = entry[:2]
+        retry = len(entry) > 2 and entry[2]
         label = _streaming_label(manifest, index)
         stdout_path = Path(f"{prefix}_{index:06d}.out")
         stderr_path = Path(f"{prefix}_{index:06d}.err")
@@ -1071,6 +1098,12 @@ def run_streaming_chunk(manifest_path, entries_json, result_path):
         )
         environment = os.environ.copy()
         environment["OMP_NUM_THREADS"] = str(manifest["task_cores"])
+        label_path = Path(filename).with_suffix(".label")
+        label_path.unlink(missing_ok=True)
+        environment["CHEMSMART_BATCH_LABEL_FILE"] = str(label_path.resolve())
+        environment.pop("CHEMSMART_BATCH_RETRY", None)
+        if retry:
+            environment["CHEMSMART_BATCH_RETRY"] = "1"
         try:
             with (
                 stdout_path.open("w") as stdout,
@@ -1095,6 +1128,9 @@ def run_streaming_chunk(manifest_path, entries_json, result_path):
             details = {"error": str(error)}
         finally:
             Path(filename).unlink(missing_ok=True)
+            if label_path.exists():
+                label = label_path.read_text()
+                label_path.unlink()
         return {
             "index": index,
             "label": label,

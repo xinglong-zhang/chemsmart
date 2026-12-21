@@ -403,6 +403,15 @@ def test_streaming_batch_shares_one_step_across_molecules(tmp_path):
     assert sum(command[0] == "srun" for command in commands) == 1
     assert sum(command[0] != "srun" for command in commands) == 2
 
+    with patch("chemsmart.jobs.batch.subprocess.run", side_effect=run_task):
+        commands.clear()
+        assert run_streaming_npz_batch(manifest_path) == 0
+        assert not commands
+        manifest["task_arguments"].extend(["--solvent", "water"])
+        manifest_path.write_text(json.dumps(manifest))
+        assert run_streaming_npz_batch(manifest_path) == 0
+        assert sum(command[0] != "srun" for command in commands) == 2
+
 
 def test_npz_batch_prepares_selected_structures(tmp_path, monkeypatch):
     source = Path(__file__).parent / "data/IOTests/revQM9_subset.npz"
@@ -482,6 +491,9 @@ def test_streaming_replay_uses_original_source_and_sp_qualifier(
         source="sample.xyz",
         index=4,
     )
+    label_file = tmp_path / "actual.label"
+    monkeypatch.setenv("CHEMSMART_BATCH_LABEL_FILE", str(label_file))
+    monkeypatch.setenv("CHEMSMART_BATCH_RETRY", "1")
     with (
         patch("chemsmart.cli.run._run_single_job") as execute,
         patch("chemsmart.jobs.xtb.job.XTBJob.is_complete", return_value=True),
@@ -490,6 +502,8 @@ def test_streaming_replay_uses_original_source_and_sp_qualifier(
     assert result.exit_code == 0, result.output
     job = execute.call_args.args[0]
     assert job.label == "sample_idx4_sp_gas_phase"
+    assert label_file.read_text() == job.label
+    assert not job.skip_completed
     assert Path(job.folder) == tmp_path / job.label
 
 
