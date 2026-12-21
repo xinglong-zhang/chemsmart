@@ -4638,10 +4638,10 @@ class TestGaussianRunSubNoParallelIntegration:
         assert mock_submit_array.call_args.kwargs["test"] is True
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 1
         assert (
-            mock_submit_array.call_args.kwargs["batch_label"]
+            mock_submit_array.call_args.kwargs["batch_job"].label
             == batch_job.label
         )
-        assert len(mock_submit_array.call_args.kwargs["jobs"]) == 2
+        assert len(mock_submit_array.call_args.kwargs["batch_job"].jobs) == 2
         cli_args = mock_submit_array.call_args.kwargs["cli_args"]
         assert len(cli_args) == 2
         assert self._cli_index(cli_args[0]) == "1"
@@ -4785,7 +4785,7 @@ class TestGaussianRunSubNoParallelIntegration:
         assert_batch_rewriter_bound_to(batch_job.rewrite_cli, "opt")
         assert mock_submit_array.call_count == 1
         assert mock_submit_array.call_args.kwargs["array_concurrency"] == 2
-        assert len(mock_submit_array.call_args.kwargs["jobs"]) == 3
+        assert len(mock_submit_array.call_args.kwargs["batch_job"].jobs) == 3
         cli_args = mock_submit_array.call_args.kwargs["cli_args"]
         assert len(cli_args) == 3
         assert self._cli_index(cli_args[0]) == "1"
@@ -4976,9 +4976,10 @@ class TestGaussianRunSubNoParallelIntegration:
         assert result.exit_code == 0, result.output
         mock_submit.assert_not_called()
         assert mock_submit_array.call_count == 1
-        assert len(mock_submit_array.call_args.kwargs["jobs"]) == 2
+        assert len(mock_submit_array.call_args.kwargs["batch_job"].jobs) == 2
         assert (
-            mock_submit_array.call_args.kwargs["batch_label"] == "ts_qrc_array"
+            mock_submit_array.call_args.kwargs["batch_job"].label
+            == "ts_qrc_array"
         )
         cli_args = mock_submit_array.call_args.kwargs["cli_args"]
         assert len(cli_args) == 2

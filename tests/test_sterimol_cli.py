@@ -552,7 +552,7 @@ class TestSterimolArraySubmission:
                 catch_exceptions=False,
             )
         assert result.exit_code == 0, result.output
-        children = submit_array.call_args.kwargs["jobs"]
+        children = submit_array.call_args.kwargs["batch_job"].jobs
         tasks = submit_array.call_args.kwargs["cli_args"]
         assert [child.label for child in children] == [
             label_stem.format(n=n) for n in (1, 2)

@@ -763,50 +763,38 @@ class Server(RegistryMixin):
 
     def submit_array_job(
         self,
-        jobs,
+        batch_job,
         array_concurrency=None,
         test=False,
         cli_args=None,
-        batch_label=None,
         **kwargs,
     ):
-        """Submit child jobs as a scheduler array job.
+        """Submit *batch_job*'s children as a scheduler array job.
 
         Writes per-task run scripts and an array submit script, then
-        optionally queues the array. Script naming uses *batch_label*
-        when provided (typically ``BatchJob.label``).
+        optionally queues the array. Scripts are named after
+        ``batch_job.label``.
 
         Args:
-            jobs: Child ``Job`` instances in array order.
+            batch_job: ``BatchJob`` whose children are the array tasks.
             array_concurrency: Optional array concurrency throttle ``M``
                 (SLURM ``--array=1-N%M``, PBS ``-J 1-N%M``, LSF ``-J "name[1-N%M]"``).
             test: If True, write scripts only (do not submit).
             cli_args: Shared or per-job CLI arguments for run scripts.
-            batch_label: Label for ``chemsmart_sub_array_<label>.sh``.
             **kwargs: Extra submitter construction parameters.
         """
-        if not jobs:
+        if not batch_job.jobs:
             logger.warning("No jobs to submit as array")
             return
 
-        first_job = jobs[0]
-        if batch_label is not None:
-            # Duplicate-check the batch container label, not every child.
-            # The check reads only the label, so the engine-neutral base
-            # class serves every program.
-            from chemsmart.jobs.batch import BatchJob
-
-            self.check_running_jobs(BatchJob(jobs=jobs, label=batch_label))
-        else:
-            for job in jobs:
-                self.check_running_jobs(job)
-
+        first_job = batch_job.jobs[0]
+        # Duplicate-check the batch container, not every child.
+        self.check_running_jobs(batch_job)
         submitter = self.get_submitter(first_job, **kwargs)
         submitter.write_array_job(
-            jobs=jobs,
+            batch_job=batch_job,
             array_concurrency=array_concurrency,
             cli_args=cli_args,
-            batch_label=batch_label,
         )
 
         if not test:
@@ -814,42 +802,36 @@ class Server(RegistryMixin):
 
     def submit_node_batch(
         self,
-        jobs,
+        batch_job,
         policy,
         test=False,
         cli_args=None,
-        batch_label=None,
         **kwargs,
     ):
-        """Submit *jobs* as tasks packed onto ``policy.num_nodes`` nodes.
+        """Submit *batch_job*'s children packed onto ``policy.num_nodes``.
 
         Writes the shared task run script, a manifest and one allocation
         script, then optionally queues it.
 
         Args:
-            jobs: Child ``Job`` instances in task order.
+            batch_job: ``BatchJob`` whose children are the tasks; its label
+                names the scripts.
             policy: ``NodeBatchPolicy`` with node count and task resources.
             test: If True, write scripts only (do not submit).
             cli_args: Shared or per-job CLI arguments for the run script.
-            batch_label: Label for script naming (``BatchJob.label``).
             **kwargs: Extra submitter construction parameters.
         """
-        if not jobs:
+        if not batch_job.jobs:
             logger.warning("No jobs to submit as node batch")
             return
 
-        from chemsmart.jobs.batch import BatchJob
-
-        self.check_running_jobs(
-            BatchJob(jobs=jobs, label=batch_label or jobs[0].label)
-        )
-        submitter = self.get_submitter(jobs[0], **kwargs)
+        self.check_running_jobs(batch_job)
+        submitter = self.get_submitter(batch_job.jobs[0], **kwargs)
         submitter.write_node_batch_job(
-            jobs=jobs,
+            batch_job=batch_job,
             num_nodes=policy.num_nodes,
             task=policy.task,
             cli_args=cli_args,
-            batch_label=batch_label,
         )
         if not test:
             self._queue_script(submitter.node_batch_submit_script)
@@ -935,11 +917,10 @@ class Server(RegistryMixin):
                 policy.num_nodes,
             )
             return self.submit_node_batch(
-                jobs=batch_job.jobs,
+                batch_job=batch_job,
                 policy=policy,
                 test=test,
                 cli_args=array_cli_args,
-                batch_label=batch_job.label,
                 **kwargs,
             )
 
@@ -952,11 +933,10 @@ class Server(RegistryMixin):
             throttle,
         )
         return self.submit_array_job(
-            jobs=batch_job.jobs,
+            batch_job=batch_job,
             array_concurrency=throttle,
             test=test,
             cli_args=array_cli_args,
-            batch_label=batch_job.label,
             **kwargs,
         )
 

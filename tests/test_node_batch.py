@@ -205,11 +205,10 @@ class TestNodeBatchSubmitter:
         submitter = SLURMSubmitter(job=jobs[0], server=server)
 
         submitter.write_node_batch_job(
-            jobs=jobs,
+            batch_job=BatchJob(jobs=jobs, label="mol_batch"),
             num_nodes=5,
             task={"cores": 2, "mem_gb": 4, "gpus": 0},
             cli_args=[["gaussian", "-i", "1"], ["gaussian", "-i", "2"]],
-            batch_label="mol_batch",
         )
 
         script = node_batch_scripts / "chemsmart_sub_mol_batch_nodes.sh"
@@ -238,7 +237,7 @@ class TestNodeBatchSubmitter:
         submitter = PBSSubmitter(job=SimpleNamespace(label="a"), server=server)
         with pytest.raises(ValueError, match="use SLURM"):
             submitter.write_node_batch_job(
-                jobs=[SimpleNamespace(label="a")],
+                batch_job=BatchJob(jobs=[SimpleNamespace(label="a")]),
                 num_nodes=1,
                 task={"cores": 1, "mem_gb": 1, "gpus": 0},
             )
@@ -248,7 +247,7 @@ class TestNodeBatchSubmitter:
         job = SimpleNamespace(label="a")
         with pytest.raises(ValueError, match="cores=256"):
             SLURMSubmitter(job=job, server=server).write_node_batch_job(
-                jobs=[job],
+                batch_job=BatchJob(jobs=[job]),
                 num_nodes=1,
                 task={"cores": 256, "mem_gb": 1, "gpus": 0},
             )
@@ -272,11 +271,7 @@ class TestServerNodeBatch:
         ):
             server.submit_batch(batch, policy=policy, cli_args=["x"])
         node.assert_called_once_with(
-            jobs=batch.jobs,
-            policy=policy,
-            test=False,
-            cli_args=["x"],
-            batch_label="mols",
+            batch_job=batch, policy=policy, test=False, cli_args=["x"]
         )
         array.assert_not_called()
 
@@ -296,9 +291,11 @@ class TestServerNodeBatch:
         jobs = [SimpleNamespace(label="a")]
         policy = NodeBatchPolicy(num_nodes=1, task_cores=2, task_mem_gb=4)
         with patch.object(server, "_queue_script") as queue:
-            server.submit_node_batch(jobs, policy, test=True, batch_label="b")
+            server.submit_node_batch(
+                BatchJob(jobs=jobs, label="b"), policy, test=True
+            )
             queue.assert_not_called()
-            server.submit_node_batch(jobs, policy, batch_label="b")
+            server.submit_node_batch(BatchJob(jobs=jobs, label="b"), policy)
         queue.assert_called_once_with("chemsmart_sub_b_nodes.sh")
 
 

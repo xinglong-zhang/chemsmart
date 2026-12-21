@@ -73,7 +73,7 @@ class TestMultiStructureSubmission:
         submit.assert_not_called()
         array.assert_called_once()
         tasks = array.call_args.kwargs["cli_args"]
-        jobs = array.call_args.kwargs["jobs"]
+        jobs = array.call_args.kwargs["batch_job"].jobs
         assert len(tasks) == len(jobs) == 2
         for index, (args, job) in enumerate(zip(tasks, jobs)):
             assert str(args) in result.output.splitlines()

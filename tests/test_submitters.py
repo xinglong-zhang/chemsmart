@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from chemsmart.jobs.batch import BatchJob
 from chemsmart.settings.server import Server
 from chemsmart.settings.submitters import (
     FUGAKUSubmitter,
@@ -175,7 +176,7 @@ class TestSubmitterArrayJob:
         job = make_mock_job()
         submitter = PBSSubmitter(job=job, server=pbs_test_server)
         with caplog.at_level("WARNING"):
-            submitter.write_array_job(jobs=[])
+            submitter.write_array_job(batch_job=BatchJob(jobs=[]))
         assert "No jobs provided" in caplog.text
 
     def test_write_array_job_shared_cli_args(
@@ -189,13 +190,16 @@ class TestSubmitterArrayJob:
         with patch.object(
             submitter, "_write_array_submitscript"
         ) as mock_submit:
-            submitter.write_array_job(jobs=jobs, cli_args=["gaussian", "opt"])
+            submitter.write_array_job(
+                batch_job=BatchJob(jobs=jobs, label="mylabel"),
+                cli_args=["gaussian", "opt"],
+            )
 
         assert submitter.jobs == jobs
         mock_submit.assert_called_once_with(None)
         # One shared run script maps every 1-based task id to the CLI.
         with open(
-            "chemsmart_run_array_gaussian_mylabel_array.py", encoding="utf-8"
+            "chemsmart_run_array_mylabel_array.py", encoding="utf-8"
         ) as f:
             content = f.read()
         for task_id in (1, 2, 3):
@@ -211,10 +215,13 @@ class TestSubmitterArrayJob:
         per_job_args = [["gaussian", "opt", "0"], ["gaussian", "opt", "1"]]
 
         with patch.object(submitter, "_write_array_submitscript"):
-            submitter.write_array_job(jobs=jobs, cli_args=per_job_args)
+            submitter.write_array_job(
+                batch_job=BatchJob(jobs=jobs, label="mylabel"),
+                cli_args=per_job_args,
+            )
 
         with open(
-            "chemsmart_run_array_gaussian_mylabel_array.py", encoding="utf-8"
+            "chemsmart_run_array_mylabel_array.py", encoding="utf-8"
         ) as f:
             content = f.read()
         assert "1: ['gaussian', 'opt', '0']" in content
@@ -805,20 +812,18 @@ class TestWriteArrayJobFull:
             ),
         ):
             submitter.write_array_job(
-                jobs=jobs, array_concurrency=1, cli_args=["gaussian", "opt"]
+                batch_job=BatchJob(jobs=jobs, label="mylabel"),
+                array_concurrency=1,
+                cli_args=["gaussian", "opt"],
             )
 
-        assert os.path.exists("chemsmart_sub_array_gaussian_mylabel.sh")
-        with open(
-            "chemsmart_sub_array_gaussian_mylabel.sh", encoding="utf-8"
-        ) as f:
+        assert os.path.exists("chemsmart_sub_array_mylabel.sh")
+        with open("chemsmart_sub_array_mylabel.sh", encoding="utf-8") as f:
             content = f.read()
         assert content.startswith("#!/bin/bash")
         assert 'cd "$PBS_O_WORKDIR"' in content
         assert "#PBS -J 1-2%1" in content
-        assert (
-            "python chemsmart_run_array_gaussian_mylabel_array.py" in content
-        )
+        assert "python chemsmart_run_array_mylabel_array.py" in content
 
     def test_array_cli_args_length_mismatch_falls_back_shared(
         self, pbs_test_server, tmp_path, monkeypatch
@@ -833,10 +838,13 @@ class TestWriteArrayJobFull:
         mismatched_args = [["gaussian", "opt"], ["gaussian", "ts"]]
 
         with patch.object(submitter, "_write_array_submitscript"):
-            submitter.write_array_job(jobs=jobs, cli_args=mismatched_args)
+            submitter.write_array_job(
+                batch_job=BatchJob(jobs=jobs, label="mylabel"),
+                cli_args=mismatched_args,
+            )
 
         with open(
-            "chemsmart_run_array_gaussian_mylabel_array.py", encoding="utf-8"
+            "chemsmart_run_array_mylabel_array.py", encoding="utf-8"
         ) as f:
             content = f.read()
         for task_id in (1, 2, 3):
@@ -855,10 +863,12 @@ class TestWriteArrayJobFull:
         jobs = [make_mock_job(label=f"j{i}") for i in range(2)]
 
         with patch.object(submitter, "_write_array_submitscript"):
-            submitter.write_array_job(jobs=jobs, cli_args=None)
+            submitter.write_array_job(
+                batch_job=BatchJob(jobs=jobs, label="mylabel"), cli_args=None
+            )
 
         with open(
-            "chemsmart_run_array_gaussian_mylabel_array.py", encoding="utf-8"
+            "chemsmart_run_array_mylabel_array.py", encoding="utf-8"
         ) as f:
             content = f.read()
         assert "1: []" in content
@@ -924,7 +934,7 @@ class TestArraySchedulerOptionBranches:
         submitter = PBSSubmitter(
             job=make_mock_job(label="mylabel"), server=pbs_test_server
         )
-        submitter.batch_label = "mols_opt_array"
+        submitter.batch_job = BatchJob(jobs=[], label="mols_opt_array")
         assert submitter.array_log_stem == "mols_opt_array"
         assert (
             submitter.array_run_script
@@ -938,7 +948,7 @@ class TestArraySchedulerOptionBranches:
         submitter = FUGAKUSubmitter(
             job=make_mock_job(label="mylabel"), server=server
         )
-        submitter.batch_label = "b"
+        submitter.batch_job = BatchJob(jobs=[], label="b")
         assert submitter.array_stdout_file == "b_array.out"
         assert submitter.array_stderr_file == "b_array.err"
         with pytest.raises(ValueError, match="'FUGAKU'"):
@@ -996,7 +1006,7 @@ class TestArraySchedulerOptionBranches:
             job=make_mock_job(label="mylabel"), server=server
         )
         submitter.jobs = [make_mock_job() for _ in range(3)]
-        submitter.batch_label = "b"
+        submitter.batch_job = BatchJob(jobs=[], label="b")
         buf = StringIO()
         with patch.object(user_settings, "data", {"PROJECT": "proj9"}):
             submitter._write_array_scheduler_options(

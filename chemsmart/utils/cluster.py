@@ -24,14 +24,16 @@ def normalize_scheduler_job_label(name: str) -> str:
     """Map scheduler-visible names to chemsmart container labels.
 
     Array batches appear under several scheduler names: submit scripts use
-    ``array_<label>``, SLURM ``--job-name`` uses ``<label>_array``, and
-    ``BatchJob.label`` is the bare ``<label>``. Duplicate-submit checks
-    compare against the bare label.
+    ``array_<label>``, SLURM ``--job-name`` uses ``<label>_array`` (or
+    ``<label>_nodes`` for a ``sub -N`` node batch), and ``BatchJob.label``
+    is the bare ``<label>``. Duplicate-submit checks compare against the
+    bare label.
     """
     if name.startswith("array_"):
         name = name[len("array_") :]
-    if name.endswith("_array"):
-        name = name[: -len("_array")]
+    for suffix in ("_array", "_nodes"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
     return name
 
 

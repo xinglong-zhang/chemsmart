@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from chemsmart.jobs.batch import BatchJob
 from chemsmart.jobs.gaussian.batch import GaussianBatchJob
 from chemsmart.jobs.job import Job
 from chemsmart.settings.executable import (
@@ -640,7 +641,7 @@ class TestServerSubmitArrayJob:
     def test_no_jobs_warns_and_returns(self, caplog):
         server = Server("s", SCHEDULER="PBS")
         with caplog.at_level("WARNING"):
-            server.submit_array_job(jobs=[])
+            server.submit_array_job(batch_job=BatchJob(jobs=[]))
         assert "No jobs to submit" in caplog.text
 
     def test_submits_array_job_by_default(self):
@@ -653,13 +654,15 @@ class TestServerSubmitArrayJob:
             patch.object(server, "get_submitter", return_value=mock_submitter),
             patch.object(server, "_submit_array_job") as mock_submit_array,
         ):
+            batch = BatchJob(jobs=jobs, label="mols")
             server.submit_array_job(
-                jobs=jobs, array_concurrency=2, cli_args=[]
+                batch_job=batch, array_concurrency=2, cli_args=[]
             )
 
-        assert mock_check.call_count == 2
+        # Only the batch container is queued, so only it is checked.
+        mock_check.assert_called_once_with(batch)
         mock_submitter.write_array_job.assert_called_once_with(
-            jobs=jobs, array_concurrency=2, cli_args=[], batch_label=None
+            batch_job=batch, array_concurrency=2, cli_args=[]
         )
         mock_submit_array.assert_called_once_with(jobs[0], mock_submitter)
 
@@ -673,7 +676,7 @@ class TestServerSubmitArrayJob:
             patch.object(server, "get_submitter", return_value=mock_submitter),
             patch.object(server, "_submit_array_job") as mock_submit_array,
         ):
-            server.submit_array_job(jobs=jobs, test=True)
+            server.submit_array_job(batch_job=BatchJob(jobs=jobs), test=True)
 
         mock_submit_array.assert_not_called()
 
@@ -1154,7 +1157,7 @@ class TestArraySubmitInfrastructure:
             lambda self, f: None,
         )
 
-    def test_slurm_array_submit_script_name_uses_batch_label(self):
+    def test_slurm_array_submit_script_name_uses_batch_job_label(self):
         server = Server(
             "array-slurm",
             SCHEDULER="SLURM",
@@ -1164,7 +1167,7 @@ class TestArraySubmitInfrastructure:
         )
         child = type("Child", (), {"label": "child1", "PROGRAM": "gaussian"})()
         submitter = SLURMSubmitter(job=child, server=server)
-        submitter.batch_label = "mols_batch"
+        submitter.batch_job = BatchJob(jobs=[], label="mols_batch")
         assert (
             submitter.array_submit_script
             == "chemsmart_sub_array_mols_batch.sh"
@@ -1201,10 +1204,9 @@ class TestArraySubmitInfrastructure:
         shared_cli = ["gaussian", "-f", "mols.xyz", "-i", "1,2,3,4", "opt"]
 
         submitter.write_array_job(
-            jobs=children,
+            batch_job=BatchJob(jobs=children, label="mols_batch"),
             array_concurrency=2,
             cli_args=shared_cli,
-            batch_label="mols_batch",
         )
 
         assert (tmp_path / "chemsmart_sub_array_mols_batch.sh").exists()
@@ -1262,10 +1264,9 @@ class TestArraySubmitInfrastructure:
         submitter = SLURMSubmitter(job=children[0], server=server)
 
         submitter.write_array_job(
-            jobs=children,
+            batch_job=BatchJob(jobs=children, label="no_throttle"),
             array_concurrency=None,
             cli_args=["gaussian", "opt"],
-            batch_label="no_throttle",
         )
 
         submit_text = (
@@ -1303,10 +1304,9 @@ class TestArraySubmitInfrastructure:
         submitter = PBSSubmitter(job=children[0], server=server)
 
         submitter.write_array_job(
-            jobs=children,
+            batch_job=BatchJob(jobs=children, label="pbs_no_throttle"),
             array_concurrency=None,
             cli_args=["gaussian", "opt"],
-            batch_label="pbs_no_throttle",
         )
 
         submit_text = (
@@ -1335,7 +1335,9 @@ class TestArraySubmitInfrastructure:
         )
 
         with caplog.at_level(logging.WARNING):
-            submitter.write_array_job(jobs=[], batch_label="empty_batch")
+            submitter.write_array_job(
+                batch_job=BatchJob(jobs=[], label="empty_batch")
+            )
 
         assert "No jobs provided for array job" in caplog.text
         assert not (tmp_path / "chemsmart_sub_array_empty_batch.sh").exists()
@@ -1356,8 +1358,7 @@ class TestArraySubmitInfrastructure:
             ValueError, match="Batch array submission is not supported"
         ):
             submitter.write_array_job(
-                jobs=[submitter.job],
-                batch_label="unsupported",
+                batch_job=BatchJob(jobs=[submitter.job], label="unsupported")
             )
 
     def test_without_mail_directives_strips_scheduler_mail_lines(self):
@@ -1402,10 +1403,9 @@ class TestArraySubmitInfrastructure:
         ]
 
         submitter.write_array_job(
-            jobs=children,
+            batch_job=BatchJob(jobs=children, label="pka_batch"),
             array_concurrency=2,
             cli_args=per_job_cli,
-            batch_label="pka_batch",
         )
 
         run_text = (
@@ -1465,11 +1465,10 @@ class TestArraySubmitInfrastructure:
             )(),
         ]
         server.submit_array_job(
-            jobs=children,
+            batch_job=BatchJob(jobs=children, label="pka_batch"),
             array_concurrency=1,
             test=True,
             cli_args=["gaussian", "opt"],
-            batch_label="pka_batch",
         )
 
         assert (tmp_path / "chemsmart_sub_array_pka_batch.sh").exists()
@@ -1536,10 +1535,9 @@ class TestArraySubmitInfrastructure:
         submitter = PBSSubmitter(job=children[0], server=server)
 
         submitter.write_array_job(
-            jobs=children,
+            batch_job=BatchJob(jobs=children, label="mols_batch"),
             array_concurrency=2,
             cli_args=["gaussian", "opt"],
-            batch_label="mols_batch",
         )
 
         submit_text = (
@@ -1584,10 +1582,9 @@ class TestArraySubmitInfrastructure:
         children = self._array_children(tmp_path, count=3)
         submitter = SLURMSubmitter(job=children[0], server=server)
         submitter.write_array_job(
-            jobs=children,
+            batch_job=BatchJob(jobs=children, label="mols_batch"),
             array_concurrency=1,
             cli_args=["gaussian", "opt"],
-            batch_label="mols_batch",
         )
 
         submit_text = (
@@ -1624,10 +1621,9 @@ class TestArraySubmitInfrastructure:
         submitter = LSFSubmitter(job=children[0], server=server)
 
         submitter.write_array_job(
-            jobs=children,
+            batch_job=BatchJob(jobs=children, label="pka_batch"),
             array_concurrency=1,
             cli_args=["gaussian", "opt"],
-            batch_label="pka_batch",
         )
 
         submit_text = (
@@ -1778,20 +1774,18 @@ class TestSubmitBatch:
 
         def _fake_submit_array(
             self,
-            jobs,
+            batch_job,
             array_concurrency=None,
             test=False,
             cli_args=None,
-            batch_label=None,
             **kwargs,
         ):
             captured.update(
                 {
-                    "jobs": list(jobs),
+                    "batch_job": batch_job,
                     "array_concurrency": array_concurrency,
                     "test": test,
                     "cli_args": cli_args,
-                    "batch_label": batch_label,
                 }
             )
 
@@ -1835,10 +1829,9 @@ class TestSubmitBatch:
             cli_args=["gaussian", "-f", "mols.xyz", "-i", "1,2", "opt"],
         )
 
-        assert captured["batch_label"] == "mols_batch"
+        assert captured["batch_job"] is batch
         assert captured["array_concurrency"] == 1
         assert captured["test"] is True
-        assert len(captured["jobs"]) == 2
         assert captured["cli_args"] == [
             ["gaussian", "-f", "mols.xyz", "-i", "1", "opt"],
             ["gaussian", "-f", "mols.xyz", "-i", "2", "opt"],
@@ -1957,11 +1950,10 @@ class TestSubmitBatch:
             )(),
         ]
         server.submit_array_job(
-            jobs=children,
+            batch_job=BatchJob(jobs=children, label="orca_batch"),
             array_concurrency=1,
             test=True,
             cli_args=["orca", "opt"],
-            batch_label="orca_batch",
         )
 
         assert isinstance(checked[0], BatchJob)
@@ -1978,6 +1970,8 @@ class TestNormalizeSchedulerJobLabel:
             ("pka_scale_pka_batch", "pka_scale_pka_batch"),
             ("array_pka_scale_pka_batch", "pka_scale_pka_batch"),
             ("pka_scale_pka_batch_array", "pka_scale_pka_batch"),
+            # A running ``sub -N`` node batch blocks the same batch label.
+            ("mols_opt_batch_nodes", "mols_opt_batch"),
             ("water_sp", "water_sp"),
         ],
     )
