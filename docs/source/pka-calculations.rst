@@ -212,8 +212,8 @@ Pass the file with ``pka batch`` (use ``pka submit`` for a single-fragment file)
 
    chemsmart run orca -p my_project -f acids.cdxml -c 0 -m 1 pka -s direct batch
 
-Job labels are derived from the filename. Gaussian and ORCA both use ``acids_pka_frag1``, so the outputs are
-``acids_pka_frag1_HA_opt`` and ``acids_pka_frag1_A_opt``.
+Job labels are derived from the filename. Gaussian and ORCA both use ``acids_pka_idx1``, the same index as ``-i``, so
+the outputs are ``acids_pka_idx1_HA_opt`` and ``acids_pka_idx1_A_opt``.
 
 **Charge and multiplicity**
 
@@ -843,8 +843,8 @@ to ``-O`` when provided.
    ==============================================================================
 
 **Multi-fragment CDXML workflow** — after ``chemsmart sub ... -f pka_scale.cdxml pka batch`` and ``chemsmart run pka
-batch-analyze``, basenames match the fragment labels (``<stem>_pka_frag<N>``, for example ``pka_scale_pka_frag1``).
-Example (values from a test reference acid; not physically meaningful):
+batch-analyze``, basenames match the job labels (``<stem>_pka_idx<N>``, for example ``pka_scale_pka_idx1``). Example
+(values from a test reference acid; not physically meaningful):
 
 .. code:: text
 
@@ -855,10 +855,10 @@ Example (values from a test reference acid; not physically meaningful):
    Pressure: 1.0 atm
    basename                              pKa   ΔG_soln (kcal/mol)
    ------------------------------------------------------------------------------
-   pka_scale_pka_frag1                  -8.17            -23.8913
-   pka_scale_pka_frag4                  -1.24            -15.0654
-   pka_scale_pka_frag3                   9.22             -1.7521
-   pka_scale_pka_frag5                  -2.68            -16.8958
+   pka_scale_pka_idx1                   -8.17            -23.8913
+   pka_scale_pka_idx4                   -1.24            -15.0654
+   pka_scale_pka_idx3                    9.22             -1.7521
+   pka_scale_pka_idx5                   -2.68            -16.8958
    ==============================================================================
 
 For direct dissociation, the header reads ``Batch pKa Results (Direct Dissociation)`` and the column is labeled
