@@ -1256,47 +1256,70 @@ class PKaOutputTable:
 
 
 def pka_output_name(name, suffix):
-    """Name a pKa output: *suffix* goes before any structure index.
+    """Name a pKa output, with a structure index between ``_pka`` and *suffix*.
 
     The single naming rule shared by the pKa jobs, which write their
     outputs as ``pka_output_name(job_label, "_HA_opt")``, and by the
     analysis, which finds them as ``pka_output_name(basename,
-    "_pka_HA_opt")``. Labels end in the structure index, so job
-    ``mol_pka_idx2`` writes ``mol_pka_HA_opt_idx2`` and basename
-    ``mol_idx2`` finds it.
+    "_pka_HA_opt")``. Job ``acids_pka_idx1`` writes
+    ``acids_pka_idx1_HA_opt``, and basename ``acids_idx1`` finds it.
     """
-    return str(JobLabel.parse(name).with_parts(suffix.lstrip("_")))
+    suffix = suffix if str(suffix).startswith("_") else f"_{suffix}"
+    parsed = JobLabel.parse(str(name))
+    if parsed.index is not None and (
+        parsed.stem.endswith("_pka") or suffix.startswith("_pka")
+    ):
+        species = (
+            suffix[len("_pka") :] if suffix.startswith("_pka") else suffix
+        )
+        head = parsed.stem
+        if head.endswith("_pka"):
+            head = head[: -len("_pka")]
+        return f"{head}_pka_idx{parsed.index}{species}"
+    return f"{parsed}{suffix}"
 
 
 def pka_output_name_candidates(basename, suffix):
-    """Output names to try for *basename*: the index-last name first, then,
-    for a basename that only looks indexed (e.g. a user label ``mol_idx2``
-    on a single-structure job), the literal one."""
-    names = [pka_output_name(basename, suffix)]
+    """Output names to try for a table *basename* and a ``_pka_*`` suffix."""
+    name = pka_output_name(basename, suffix)
     literal = f"{basename}{suffix}"
-    if literal not in names:
-        names.append(literal)
-    return names
+    if literal == name:
+        return [name]
+    return [name, literal]
+
+
+def pka_species_suffixes(role):
+    """Species suffixes that follow a basename such as ``acids_pka_idx1``.
+
+    ``_pka_A_opt`` is stored with the ``_pka`` that a table basename does
+    not already contain. A file basename already ends in ``_pka`` or
+    ``_pka_idx<N>``, so the companion is ``acids_pka_idx1_A_opt``.
+    """
+    species = []
+    for suffix in PKaOutputTableEntry._OUTPUT_SUFFIX_CANDIDATES[role]:
+        if suffix.startswith("_pka"):
+            suffix = suffix[len("_pka") :]
+        if suffix and suffix not in species:
+            species.append(suffix)
+    return species
 
 
 def pka_output_basename_from_path(filepath, role):
-    """Strip a known gas-phase suffix to recover the pKa job basename.
+    """Strip the species suffix to recover the pKa output basename.
 
-    A structure index is kept: ``mol_pka_HA_opt_idx2.log`` gives
-    ``mol_idx2``, from which :func:`pka_output_name` rebuilds each
-    companion output name.
+    ``acids_pka_idx1_HA_opt.log`` gives ``acids_pka_idx1``. Companion
+    outputs are that basename plus their own species suffix.
     """
     stem = os.path.splitext(os.path.basename(str(filepath)))[0]
-    suffixes = PKaOutputTableEntry._OUTPUT_SUFFIX_CANDIDATES.get(role, [])
-    for label in (JobLabel.parse(stem), JobLabel(base=stem)):
-        for suffix in suffixes:
-            if label.base.endswith(suffix):
-                return str(
-                    JobLabel(
-                        base=label.base[: -len(suffix)], index=label.index
-                    )
-                )
-    return stem
+    matches = [
+        suffix
+        for suffix in pka_species_suffixes(role)
+        if stem.endswith(suffix) and stem[: -len(suffix)]
+    ]
+    if not matches:
+        return stem
+    suffix = max(matches, key=len)
+    return stem[: -len(suffix)]
 
 
 def discover_pka_output_path(
@@ -1315,17 +1338,14 @@ def discover_pka_output_path(
     if program is None and filepath_hint is not None:
         program = get_program_type_from_file(filepath_hint)
     extensions = get_program_output_extensions(program)
-    suffixes = PKaOutputTableEntry._OUTPUT_SUFFIX_CANDIDATES[role]
+    suffixes = pka_species_suffixes(role)
     directory = directory or "."
     for suffix in suffixes:
-        for name in pka_output_name_candidates(basename, suffix):
-            for ext in extensions:
-                candidate = os.path.join(directory, f"{name}{ext}")
-                if os.path.isfile(candidate):
-                    return candidate
-    return os.path.join(
-        directory, f"{pka_output_name(basename, suffixes[0])}{extensions[0]}"
-    )
+        for ext in extensions:
+            candidate = os.path.join(directory, f"{basename}{suffix}{ext}")
+            if os.path.isfile(candidate):
+                return candidate
+    return os.path.join(directory, f"{basename}{suffixes[0]}{extensions[0]}")
 
 
 def discover_pka_reference_companion_outputs(href_gas_path, program=None):
