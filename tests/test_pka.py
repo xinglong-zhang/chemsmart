@@ -2454,8 +2454,8 @@ class TestPKa:
         assert len(job.sp_jobs) == 2
         assert isinstance(job.protonated_sp_job, ORCASinglePointJob)
         assert isinstance(job.conjugate_base_sp_job, ORCASinglePointJob)
-        assert job.protonated_sp_job.label == "1a_pka_HA_sp"
-        assert job.conjugate_base_sp_job.label == "1a_pka_A_sp"
+        assert job.protonated_sp_job.label == "1a_pka_HA_sp_CPCM_water"
+        assert job.conjugate_base_sp_job.label == "1a_pka_A_sp_CPCM_water"
 
     def test_orca_pka_subjob_is_complete_uses_parent_folder(
         self,
@@ -2548,7 +2548,10 @@ class TestPKa:
 
         job._run()
         assert all(j.is_complete() for j in job.opt_jobs)
-        assert captured["sp_labels"] == ["5a_pka_HA_sp", "5a_pka_A_sp"]
+        assert captured["sp_labels"] == [
+            "5a_pka_HA_sp_CPCM_water",
+            "5a_pka_A_sp_CPCM_water",
+        ]
 
     def test_orca_pka_subjob_is_complete_recognizes_legacy_output(
         self,

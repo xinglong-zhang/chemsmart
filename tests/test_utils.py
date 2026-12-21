@@ -2967,6 +2967,58 @@ class TestPKaTableParsing:
         )
         assert discovered["ref"].endswith("collidine_pka_Ref_opt.log")
 
+    def test_discover_orca_reference_outputs_use_the_opt_suffix(
+        self, tmp_path
+    ):
+        from chemsmart.utils.datasets import (
+            discover_pka_reference_companion_outputs,
+        )
+
+        for name in (
+            "ref_acid_opt.out",
+            "ref_acid_cb_opt.out",
+            "ref_acid_sp_smd_water.out",
+            "ref_acid_cb_sp_smd_water.out",
+        ):
+            (tmp_path / name).write_text(
+                "* O   R   C   A *\n", encoding="utf-8"
+            )
+
+        discovered = discover_pka_reference_companion_outputs(
+            str(tmp_path / "ref_acid_opt.out"), program="orca"
+        )
+        assert discovered["ref"] == str(tmp_path / "ref_acid_cb_opt.out")
+        assert discovered["href_solv"] == str(
+            tmp_path / "ref_acid_sp_smd_water.out"
+        )
+        assert discovered["ref_solv"] == str(
+            tmp_path / "ref_acid_cb_sp_smd_water.out"
+        )
+
+    def test_discover_orca_reference_outputs_still_finds_the_unsuffixed_opt(
+        self, tmp_path
+    ):
+        from chemsmart.utils.datasets import (
+            discover_pka_reference_companion_outputs,
+        )
+
+        for name in (
+            "ref_acid.out",
+            "ref_acid_cb.out",
+            "ref_acid_sp.out",
+            "ref_acid_cb_sp.out",
+        ):
+            (tmp_path / name).write_text(
+                "* O   R   C   A *\n", encoding="utf-8"
+            )
+
+        discovered = discover_pka_reference_companion_outputs(
+            str(tmp_path / "ref_acid.out"), program="orca"
+        )
+        assert discovered["ref"] == str(tmp_path / "ref_acid_cb.out")
+        assert discovered["href_solv"] == str(tmp_path / "ref_acid_sp.out")
+        assert discovered["ref_solv"] == str(tmp_path / "ref_acid_cb_sp.out")
+
     def test_pka_output_basename_from_path_matches_later_suffix(self):
         """A filename that doesn't match the first candidate suffix but
         does match a later one exercises the loop's continue arc."""
@@ -2995,6 +3047,63 @@ class TestPKaTableParsing:
         from chemsmart.utils.datasets import pka_output_name
 
         assert pka_output_name(name, suffix) == expected
+
+    def test_regular_output_suffix_matches_a_normal_single_point(self):
+        from types import SimpleNamespace
+
+        from chemsmart.utils.datasets import (
+            pka_output_name,
+            regular_output_suffix,
+        )
+
+        solvent = SimpleNamespace(
+            solvent_model="smd", solvent_id="water", custom_solvent=None
+        )
+        bare = SimpleNamespace(
+            solvent_model=None, solvent_id=None, custom_solvent=None
+        )
+
+        assert regular_output_suffix("opt", solvent) == "opt"
+        assert regular_output_suffix("sp", solvent) == "sp_smd_water"
+        assert regular_output_suffix("sp", bare) == "sp"
+        assert (
+            pka_output_name("acids_pka_idx1", "_HA_sp_smd_water")
+            == "acids_pka_idx1_HA_sp_smd_water"
+        )
+
+    def test_discover_pka_output_path_finds_the_solvent_suffix(self, tmp_path):
+        from chemsmart.utils.datasets import (
+            discover_pka_output_path,
+            pka_output_basename_from_path,
+        )
+
+        (tmp_path / "acids_pka_idx1_HA_sp_smd_water.log").touch()
+        (tmp_path / "acids_pka_idx1_A_sp_smd_water.log").touch()
+        basename = pka_output_basename_from_path(
+            "acids_pka_idx1_HA_opt.log", "ha_gas"
+        )
+
+        assert basename == "acids_pka_idx1"
+        assert discover_pka_output_path(
+            basename, str(tmp_path), "ha_sp", program="gaussian"
+        ) == str(tmp_path / "acids_pka_idx1_HA_sp_smd_water.log")
+        assert discover_pka_output_path(
+            basename, str(tmp_path), "a_sp", program="gaussian"
+        ) == str(tmp_path / "acids_pka_idx1_A_sp_smd_water.log")
+
+    def test_discover_pka_output_path_leaves_two_solvents_unmatched(
+        self, tmp_path
+    ):
+        from chemsmart.utils.datasets import discover_pka_output_path
+
+        (tmp_path / "acids_pka_idx1_HA_sp_smd_water.log").touch()
+        (tmp_path / "acids_pka_idx1_HA_sp_smd_toluene.log").touch()
+
+        found = discover_pka_output_path(
+            "acids_pka_idx1", str(tmp_path), "ha_sp", program="gaussian"
+        )
+
+        assert found == str(tmp_path / "acids_pka_idx1_HA_sp.log")
 
     def test_pka_output_basename_from_path_keeps_the_structure_index(self):
         from chemsmart.utils.datasets import pka_output_basename_from_path

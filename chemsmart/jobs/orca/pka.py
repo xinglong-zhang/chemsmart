@@ -29,7 +29,7 @@ from chemsmart.jobs.orca.opt import ORCAOptJob
 from chemsmart.jobs.orca.settings import ORCApKaJobSettings
 from chemsmart.jobs.orca.singlepoint import ORCASinglePointJob
 from chemsmart.jobs.runner import decide_phase_transition, run_phase_jobs
-from chemsmart.utils.datasets import pka_output_name
+from chemsmart.utils.datasets import pka_output_name, regular_output_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +145,12 @@ class ORCApKaJob(ORCAJob):
         if ref is None:
             return None
         return f"{ref}_cb"
+
+    @staticmethod
+    def _reference_job_label(basename, subcommand, settings):
+        if basename is None:
+            return None
+        return f"{basename}_{regular_output_suffix(subcommand, settings)}"
 
     @classmethod
     def settings_class(cls):
@@ -391,14 +397,20 @@ class ORCApKaJob(ORCAJob):
         protonated_sp_job = ORCASinglePointJob(
             molecule=protonated_mol,
             settings=protonated_sp_settings,
-            label=pka_output_name(self.label, "_HA_sp"),
+            label=pka_output_name(
+                self.label,
+                f"_HA_{regular_output_suffix('sp', protonated_sp_settings)}",
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         conjugate_base_sp_job = ORCASinglePointJob(
             molecule=conjugate_base_mol,
             settings=conjugate_base_sp_settings,
-            label=pka_output_name(self.label, "_A_sp"),
+            label=pka_output_name(
+                self.label,
+                f"_A_{regular_output_suffix('sp', conjugate_base_sp_settings)}",
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
@@ -422,14 +434,18 @@ class ORCApKaJob(ORCAJob):
         ref_acid_job = ORCAOptJob(
             molecule=ref_acid_mol,
             settings=ref_acid_settings,
-            label=self._ref_basename,
+            label=self._reference_job_label(
+                self._ref_basename, "opt", ref_acid_settings
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         ref_cb_job = ORCAOptJob(
             molecule=ref_cb_mol,
             settings=ref_cb_settings,
-            label=self._ref_conjugate_base_label,
+            label=self._reference_job_label(
+                self._ref_conjugate_base_label, "opt", ref_cb_settings
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
@@ -464,14 +480,18 @@ class ORCApKaJob(ORCAJob):
         ref_acid_sp_job = ORCASinglePointJob(
             molecule=ref_acid_mol,
             settings=ref_acid_sp_settings,
-            label=f"{self._ref_basename}_sp",
+            label=self._reference_job_label(
+                self._ref_basename, "sp", ref_acid_sp_settings
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         ref_cb_sp_job = ORCASinglePointJob(
             molecule=ref_cb_mol,
             settings=ref_cb_sp_settings,
-            label=f"{self._ref_conjugate_base_label}_sp",
+            label=self._reference_job_label(
+                self._ref_conjugate_base_label, "sp", ref_cb_sp_settings
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )

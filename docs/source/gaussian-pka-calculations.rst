@@ -88,14 +88,14 @@ Sub-job labels determine output filenames. For a job with label ``acid1_pka`` (t
 
 .. code:: text
 
-   acid1_pka_HA_opt.log      # HA gas-phase opt+freq
-   acid1_pka_A_opt.log       # A- gas-phase opt+freq
-   acid1_pka_HA_sp.log       # HA solvent single-point
-   acid1_pka_A_sp.log        # A- solvent single-point
-   acid1_pka_HRef_opt.log    # HRef gas-phase (proton exchange)
-   acid1_pka_Ref_opt.log     # Ref- gas-phase (proton exchange)
-   acid1_pka_HRef_sp.log     # HRef solvent SP (proton exchange)
-   acid1_pka_Ref_sp.log      # Ref- solvent SP (proton exchange)
+   acid1_pka_HA_opt.log             # HA gas-phase opt+freq
+   acid1_pka_A_opt.log              # A- gas-phase opt+freq
+   acid1_pka_HA_sp_smd_water.log    # HA solvent single-point (SMD water)
+   acid1_pka_A_sp_smd_water.log     # A- solvent single-point (SMD water)
+   acid1_pka_HRef_opt.log           # HRef gas-phase (proton exchange)
+   acid1_pka_Ref_opt.log            # Ref- gas-phase (proton exchange)
+   acid1_pka_HRef_sp_smd_water.log  # HRef solvent SP (proton exchange)
+   acid1_pka_Ref_sp_smd_water.log   # Ref- solvent SP (proton exchange)
 
 With several structures selected by ``-i``, the structure index comes after ``_pka`` and before the species suffix:
 ``acid1_pka_idx2_HA_opt.log``. ``pka analyze`` takes the basename ``acid1_pka_idx2`` and looks for
