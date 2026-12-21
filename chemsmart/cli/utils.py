@@ -7,7 +7,6 @@ import tempfile
 import click
 
 from chemsmart.jobs.batch import get_job_batch_entry
-
 from chemsmart.utils.utils import (
     get_list_from_string_range,
     get_range_from_list,
