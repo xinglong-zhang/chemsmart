@@ -609,11 +609,10 @@ class TestBuildJobsHooks:
         ]
         # Gas-phase and solvated batches from one file need distinct names.
         assert batch_kwargs["label"] == "mols_sp_gas_phase_batch"
-        # Each task replays its job's final label.
-        assert [job.batch_entry["label"] for job in batch_kwargs["jobs"]] == [
-            "mols_idx1_sp_gas_phase",
-            "mols_idx3_sp_gas_phase",
-        ]
+        # Each task keeps the label options; -i <N> rebuilds its label.
+        assert all(
+            "label" not in job.batch_entry for job in batch_kwargs["jobs"]
+        )
 
     def test_jobrunner_is_optional(self):
         # `run` and `sub` attach the runner to the returned job afterwards.

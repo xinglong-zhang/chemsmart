@@ -699,7 +699,7 @@ class TestXTBMultiStructureBatch:
         assert batch_kwargs["label"] == f"{stem}_{subcommand}{suffix}_batch"
         assert_batch_rewriter_bound_to(batch_kwargs["rewrite_cli"], subcommand)
 
-    def test_single_index_still_builds_one_job(
+    def test_single_index_builds_one_indexed_job(
         self, multiple_molecules_xyz_file
     ):
         result, job_cls, batch_cls = invoke_engine_multi_index_batch(
@@ -714,7 +714,7 @@ class TestXTBMultiStructureBatch:
         assert result.exit_code == 0, result.output
         batch_cls.assert_not_called()
         stem = Path(multiple_molecules_xyz_file).stem
-        assert job_cls.call_args.kwargs["label"] == f"{stem}_sp_gas_phase"
+        assert job_cls.call_args.kwargs["label"] == f"{stem}_idx2_sp_gas_phase"
 
     @pytest.mark.parametrize(
         "solvent, suffix",
@@ -754,6 +754,52 @@ class TestXTBMultiStructureBatch:
         assert [child.label for child in children] == [
             f"{stem}_idx1_sp{suffix}",
             f"{stem}_idx3_sp{suffix}",
+        ]
+        for task_cli, child in zip(tasks, children):
+            assert replay_array_task_cli(
+                task_cli, pbs_server, XTBSinglePointJob
+            ) == [child.label]
+
+    @pytest.mark.parametrize(
+        "label_options, label_stem",
+        [([], "{stem}_idx{n}_sp"), (["-l", "mine"], "mine_idx{n}_sp")]
+        # -a text follows the file name, in place of the job type
+        + [(["-a", "tag"], "{stem}_tag_idx{n}")],
+    )
+    def test_array_tasks_replay_labels_from_label_options(
+        self,
+        label_options,
+        label_stem,
+        multiple_molecules_xyz_file,
+        pbs_server,
+    ):
+        """Each task replays its child's finished label exactly, whether it
+        came from the file name, ``-l`` or ``-a``."""
+        with (
+            patch(
+                "chemsmart.cli.sub.Server.from_servername",
+                return_value=pbs_server,
+            ),
+            patch(
+                "chemsmart.settings.server.Server.submit_array_job"
+            ) as submit_array,
+        ):
+            result = CliRunner().invoke(
+                entry_point,
+                ["sub", "-s", "PBS", "--test", "xtb", "-p", "test"]
+                + ["-f", multiple_molecules_xyz_file, "-i", "1,3"]
+                + self.SELECTION
+                + label_options
+                + ["sp"],
+                obj={},
+                catch_exceptions=False,
+            )
+        assert result.exit_code == 0, result.output
+        children = submit_array.call_args.kwargs["jobs"]
+        tasks = submit_array.call_args.kwargs["cli_args"]
+        stem = Path(multiple_molecules_xyz_file).stem
+        assert [child.label for child in children] == [
+            label_stem.format(stem=stem, n=n) + "_gas_phase" for n in (1, 3)
         ]
         for task_cli, child in zip(tasks, children):
             assert replay_array_task_cli(

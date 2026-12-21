@@ -70,6 +70,51 @@ class TestFromCli:
         with pytest.raises(ValueError, match="not both"):
             JobLabel.from_cli(label="a", append_label="b", source="acid")
 
+    def test_append_label_follows_the_source_before_the_index(self):
+        label = JobLabel.from_cli(
+            label=None, append_label="tag", source="acid", subcommand="opt"
+        )
+
+        assert str(label) == "acid_tag"
+        assert str(label.indexed(2)) == "acid_tag_idx2"
+
+
+class TestSelectedIndex:
+    @pytest.mark.parametrize(
+        "label, append_label, expected",
+        [
+            (None, None, "acid_idx2_opt"),
+            ("mine", None, "mine_idx2_opt"),
+            (None, "tag", "acid_tag_idx2"),
+        ],
+    )
+    def test_index_follows_the_name(self, label, append_label, expected):
+        job_label = JobLabel.from_cli(
+            label=label,
+            append_label=append_label,
+            source="acid",
+            subcommand="opt",
+            index=2,
+        )
+
+        assert str(job_label) == expected
+
+    def test_no_index_without_i(self):
+        job_label = JobLabel.from_cli(
+            label=None, append_label=None, source="acid", subcommand="opt"
+        )
+
+        assert str(job_label) == "acid_opt"
+
+    @pytest.mark.parametrize(
+        "molecule_indices, expected",
+        [(None, None), ([None], None), ([3], 3), ([1, 3], None)],
+    )
+    def test_selected_index_is_set_for_one_structure_only(
+        self, molecule_indices, expected
+    ):
+        assert JobLabel.selected_index(molecule_indices) == expected
+
 
 class TestDerivedLabels:
     def test_the_index_follows_the_base(self):

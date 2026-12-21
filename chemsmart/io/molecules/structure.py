@@ -13,6 +13,7 @@ import networkx as nx
 import numpy as np
 from ase import units
 from ase.io import read as ase_read
+from ase.io.formats import UnknownFileTypeError
 from ase.symbols import Symbols
 from rdkit import Chem
 from rdkit.Chem import (
@@ -2088,7 +2089,15 @@ class Molecule:
         # supplied index is 1-indexed, thus need to convert
         index = string2index_1based(index)
 
-        ase_atoms = ase_read(filepath, index=index, **kwargs)
+        try:
+            ase_atoms = ase_read(filepath, index=index, **kwargs)
+        except UnknownFileTypeError as exc:
+            # ASE names only the extension, e.g. UnknownFileTypeError('xyzz').
+            raise UnknownFileTypeError(
+                f"Cannot read structures from {filepath}: neither Open Babel "
+                f"nor ASE recognises the '.{ext}' format. Convert it to a "
+                f"supported format such as .xyz."
+            ) from exc
         logger.debug(f"Read ASE atoms: {ase_atoms} at index {index}")
 
         if isinstance(ase_atoms, list):

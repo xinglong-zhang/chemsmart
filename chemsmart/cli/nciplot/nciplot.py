@@ -10,10 +10,12 @@ from chemsmart.cli.job import (
     click_job_options,
     click_pubchem_options,
 )
+from chemsmart.cli.utils import build_jobs
 from chemsmart.io.molecules.structure import Molecule
+from chemsmart.jobs.nciplot.batch import NCIPLOTBatchJob
 from chemsmart.jobs.nciplot.job import NCIPLOTJob
 from chemsmart.utils.cli import MyCommand
-from chemsmart.utils.io import clean_label
+from chemsmart.utils.labels import JobLabel
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +169,8 @@ def nciplot(
     ctx,
     filenames,
     label,
+    append_label,
+    index,
     rthres,
     ligand_file_number,
     ligand_radius,
@@ -208,6 +212,14 @@ def nciplot(
         # Wavefunction density (label will be "test")
         chemsmart sub -s xz nciplot -f test.wfn
         chemsmart run nciplot -f test.wfn
+
+        # Appended text (label will be "test_nci_promolecular")
+        chemsmart run nciplot -f test.xyz -a nci
+
+        # Structures 2 and 5 of a multi-structure file: one job each,
+        # "traj_idx2_promolecular" and "traj_idx5_promolecular"
+        # (-i 2 alone gives "traj_idx2_promolecular")
+        chemsmart run nciplot -f traj.xyz -i 2,5
 
         # Multiple files with custom label
         chemsmart sub -s xz nciplot -f test.xyz -f test2.xyz -l nci_test \\
@@ -271,44 +283,77 @@ def nciplot(
         assert (
             label is not None
         ), "Label for file is required since creating molecule from PubChem!"
-        if not label.endswith("promolecular"):
-            label = f"{label}_promolecular"
+        source = None
+        promolecular = True
+    elif filenames is None:
+        raise ValueError(
+            "Must provide at least one input file using -f option."
+        )
+    elif not isinstance(filenames, (list, tuple)):
+        raise TypeError(
+            f"Expected filenames to be a list or tuple, got "
+            f"{type(filenames).__name__}"
+        )
+    elif len(filenames) == 0:
+        raise ValueError(
+            "No filenames provided for NCIPLOT job. Please provide "
+            "at least one file."
+        )
     else:
-        if filenames is None:
-            raise ValueError(
-                "Must provide at least one input file using -f option."
+        source = "_and_".join(JobLabel.source_name(f) for f in filenames)
+        # .wfn/.wfx use the SCF wavefunction density; a single file of any
+        # other type uses the promolecular density.
+        promolecular = len(filenames) == 1 and not filenames[0].endswith(
+            (".wfn", ".wfx")
+        )
+
+    if index is not None:
+        if pubchem or len(filenames) != 1:
+            raise click.UsageError(
+                "-i/--index selects structures from one -f file; give "
+                "exactly one file."
             )
-        else:
-            if not isinstance(filenames, (list, tuple)):
-                raise TypeError(
-                    f"Expected filenames to be a list or tuple, got "
-                    f"{type(filenames).__name__}"
-                )
-            if len(filenames) == 0:
-                raise ValueError(
-                    "No filenames provided for NCIPLOT job. Please provide "
-                    "at least one file."
-                )
-            elif len(filenames) == 1:
-                label = filenames[0].split(".")[0] if label is None else label
-                # Add _promolecular suffix for non-wavefunction files
-                # (.xyz, .log, etc. use promolecular density)
-                # (.wfn, .wfx use SCF wavefunction density without suffix)
-                if not filenames[0].endswith((".wfn", ".wfx")):
-                    if label is not None and not label.endswith(
-                        "promolecular"
-                    ):
-                        label = f"{label}_promolecular"
-            else:
-                # add filenames together
-                label = (
-                    "_and_".join(
-                        [filename.split(".")[0] for filename in filenames]
-                    )
-                    if label is None
-                    else label
-                )
-    label = clean_label(label)
+        if filenames[0].endswith((".wfn", ".wfx")):
+            raise click.UsageError(
+                "-i/--index cannot select from a .wfn/.wfx wavefunction "
+                "file, which holds one structure."
+            )
+        # Selected structures run on the promolecular density.
+        promolecular = True
+
+    molecules = molecule_indices = None
+    if index is not None:
+        molecules, molecule_indices = Molecule.from_filepath_with_indices(
+            filepath=filenames[0], index=index
+        )
+
+    job_label = JobLabel.from_cli(
+        label=label,
+        append_label=append_label,
+        source=source,
+        index=JobLabel.selected_index(molecule_indices),
+    )
+    if promolecular and not str(job_label).endswith("promolecular"):
+        job_label = job_label.qualified("promolecular")
+
+    if index is not None:
+        # Like every program: one job per selected structure, labelled
+        # <name>_idx<N>_promolecular.
+        ctx.ensure_object(dict)
+        ctx.obj["molecules"] = molecules
+        ctx.obj["molecule_indices"] = molecule_indices
+        ctx.obj["label"] = str(job_label)
+        ctx.obj["job_label"] = job_label
+        skip_completed = kwargs.pop("skip_completed", False)
+        return build_jobs(
+            ctx,
+            NCIPLOTJob,
+            job_settings,
+            skip_completed,
+            kwargs,
+            batch_cls=NCIPLOTBatchJob,
+        )
+    label = str(job_label)
 
     return NCIPLOTJob(
         filenames=filenames,  # accepts multiple files

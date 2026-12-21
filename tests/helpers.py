@@ -415,7 +415,9 @@ def make_cli_ctx(
     )
     if isinstance(label, JobLabel):
         obj["job_label"] = label
-    return SimpleNamespace(obj=obj, info_name=info_name)
+    # An engine subcommand: its -f/-i/-l/-a belong to the group before it.
+    command = SimpleNamespace(params=[])
+    return SimpleNamespace(obj=obj, info_name=info_name, command=command)
 
 
 def invoke_config_server(args=None):
@@ -680,13 +682,19 @@ def invoke_engine_multi_index_batch(
     return result, job_cls, batch_cls
 
 
-def assert_batch_rewriter_bound_to(rewrite_cli, job_token):
+def assert_batch_rewriter_bound_to(
+    rewrite_cli, job_token, options_follow_token=False
+):
     """Assert a ``BatchJob.rewrite_cli`` is the shared batch rewriter bound
-    to the engine job-group token ``job_token`` (e.g. ``opt``/``sp``)."""
+    to the job token ``job_token`` (e.g. ``opt``/``sp``), whose options
+    come before it unless *options_follow_token* (e.g. ``nciplot``)."""
     from chemsmart.jobs.batch import rewrite_batch_cli_args
 
     assert rewrite_cli.func is rewrite_batch_cli_args
-    assert rewrite_cli.keywords == {"job_token": job_token}
+    assert rewrite_cli.keywords == {
+        "job_token": job_token,
+        "options_follow_token": options_follow_token,
+    }
 
 
 def replay_array_task_cli(task_cli, server, job_cls):

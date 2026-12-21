@@ -106,17 +106,21 @@ where CHEMSMART is installed: the job uses that same environment, so it must als
       -  string
       -  Explicit 1-based substituent atoms, including ``ATOM2``, for example ``"6,7,12-18"``
 
-   -  -  ``-i, --index``
-      -  string
-      -  1-based index of the structure to use (default: ``-1``, the last one)
-
    -  -  ``-l, --label``
       -  string
-      -  Job label (default: the file name, the axis, and any ``--index``)
+      -  Name of the job, in place of the file name; the axis is added to it
+
+   -  -  ``-a, --append-label``
+      -  string
+      -  Text appended to the file name; cannot be used with ``-l``
+
+   -  -  ``-i, --index``
+      -  string
+      -  1-based indices of the structures to use, e.g. ``3`` or ``1,4-6`` (default: the last one)
 
    -  -  ``-o, --output``
       -  string
-      -  JSON report to write (default: ``{label}_sterimol.json``)
+      -  JSON report to write (default: ``{label}_sterimol.json``); not with several ``-i`` structures
 
 Use exactly one of ``--auto-fragment`` and ``--atoms``. There is no default, because measuring the wrong atoms gives
 believable numbers.
@@ -151,11 +155,22 @@ The list must include ``ATOM2`` and must not include ``ATOM1``. Every other atom
 Trajectories
 ============
 
-``--index`` selects one structure, and the default is the last one:
+``--index`` selects structures, and the default is the last one:
 
 .. code:: bash
 
    chemsmart run sterimol -f scan.xyz -i 3 --axis 2 4 --auto-fragment -o frame3.json
+
+As in every program, labels are ``<name>_idx<N>_<ATOM1>_<ATOM2>``, where ``<name>`` is the file name, the ``-l`` label
+or the file name with the ``-a`` text, and ``_idx<N>`` is the structure ``-i`` selects. Each selected structure is its
+own job, and ``chemsmart sub`` submits several as one array:
+
+.. code:: bash
+
+   chemsmart run sterimol -f scan.xyz -i 1,3 --axis 2 4 --auto-fragment
+
+writes ``scan_idx1_2_4_sterimol.json`` and ``scan_idx3_2_4_sterimol.json``. ``-i 3`` alone writes
+``scan_idx3_2_4_sterimol.json``, and without ``-i`` (the last structure) the name is ``scan_2_4_sterimol.json``.
 
 *************
  JSON Output
@@ -180,7 +195,8 @@ Every run saves the values together with what is needed to reproduce and compare
      "length_convention": "Measured along the axis from the first axis atom, without Verloop's +0.40 Angstrom correction"
    }
 
-The real file holds the values at full precision. ``index`` is the option as given, and atom numbers are 1-based.
+The real file holds the values at full precision. ``index`` is the structure's ``-i`` value (``-1`` for the default),
+and atom numbers are 1-based.
 
 **************************
  Interpreting the Results

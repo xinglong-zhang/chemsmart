@@ -135,7 +135,6 @@ def click_thermochemistry_options(f):
         help="Electronic statistical weight. For MECP inputs the default is 1.",
     )(f)
     f = click.option(
-        "-a",
         "--alpha",
         default=4,
         type=int,
@@ -179,7 +178,7 @@ def click_thermochemistry_options(f):
         help="Overwrite existing output files if they already exist.",
     )(f)
     f = click.option(
-        "-i/",
+        "-I/",
         "--check-imaginary-frequencies/--no-check-imaginary-frequencies",
         default=True,
         show_default=True,
