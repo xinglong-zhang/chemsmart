@@ -8,11 +8,9 @@ before optimization so traversal rules can be checked exactly and quickly.
 
 from __future__ import annotations
 
-import ast
 import importlib
 import logging
 import os
-import shlex
 import sys
 from collections import Counter
 from datetime import datetime
@@ -50,6 +48,10 @@ from chemsmart.utils.iterate import (
     validate_iterate_config,
     validate_yaml_config,
 )
+from tests.helpers import (
+    assert_uses_submitting_python,
+    extract_run_script_cli_args,
+)
 
 pytestmark = pytest.mark.usefixtures("chemsmart_templates_config")
 
@@ -59,7 +61,6 @@ CONFIG_DIR = DATA_DIR / "configs"
 INPUT_DIR = DATA_DIR / "input"
 EXPECTED_DIR = DATA_DIR / "expected_output"
 TEMPLATE_GOLDEN = CONFIG_DIR / "iterate_template.yaml"
-run_cli_module = importlib.import_module("chemsmart.cli.run")
 
 GENERATION_LABELS = {
     "benzene_1Me",
@@ -291,14 +292,10 @@ def _assignment_signature(combo) -> tuple[tuple[int, int, int], ...]:
 def _capture_iterate_jobs(monkeypatch) -> list[IterateJob]:
     captured_jobs = []
 
-    def fake_run_single_job(job, jobrunner):
-        captured_jobs.append(job)
+    def fake_run(self, *args, **kwargs):
+        captured_jobs.append(self)
 
-    monkeypatch.setattr(
-        run_cli_module,
-        "_run_single_job",
-        fake_run_single_job,
-    )
+    monkeypatch.setattr(IterateJob, "run", fake_run)
     return captured_jobs
 
 
@@ -1291,19 +1288,9 @@ def test_iterate_sub_reconstructs_direct_multiple_options(
 
     # [sterp 2] : Parse the generated Python run script's reconstructed CLI args.
     assert result.exit_code == 0, result.output
-    run_script = tmp_path / "chemsmart_run_iterate_iterate.py"
+    run_script = tmp_path / "chemsmart_run_iterate_iterate_iterate.py"
     assert run_script.exists()
-    run_tree = ast.parse(run_script.read_text())
-    cli_assignment = next(
-        node
-        for node in ast.walk(run_tree)
-        if isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "cli_args"
-            for target in node.targets
-        )
-    )
-    reconstructed_args = ast.literal_eval(cli_assignment.value)
+    reconstructed_args = extract_run_script_cli_args(run_script)
 
     # [sterp 3] : Confirm repeated values and algorithm args survive reconstruction.
     iterate_index = reconstructed_args.index("iterate")
@@ -1419,11 +1406,11 @@ def test_iterate_template_generation_is_rejected_under_sub(tmp_path: Path):
     [
         (
             "PBS",
-            "#PBS -l select=1:ncpus=4:mpiprocs=1:mem=375G",
+            "#PBS -l select=1:ncpus=4:mpiprocs=4:mem=375G",
         ),
         (
             "SLURM",
-            "#SBATCH --nodes=1 --ntasks=1 --cpus-per-task=4 --mem=375G",
+            "#SBATCH --nodes=1 --ntasks-per-node=4 --mem=375G",
         ),
     ],
 )
@@ -1433,12 +1420,12 @@ def test_iterate_sub_test_writes_rerunnable_python_native_scripts(
     server_name: str,
     resource_directive: str,
 ):
-    """``sub --test`` reconstructs Iterate and writes native CPU scripts."""
+    """``sub --test`` reconstructs Iterate and writes rerunnable scripts."""
     # [sterp 1] : Set the temporary working directory and select the Iterate config.
     monkeypatch.chdir(tmp_path)
     config_path = CONFIG_DIR / "etkdg_generation.yaml"
 
-    # [sterp 2] : Generate native scripts for iterate YAML with CLI max-site options.
+    # [sterp 2] : Generate scripts for iterate YAML with CLI max-site options.
     result = CliRunner().invoke(
         entry_point,
         [
@@ -1464,24 +1451,15 @@ def test_iterate_sub_test_writes_rerunnable_python_native_scripts(
     # [sterp 3] : Confirm script generation succeeded for the selected scheduler.
     assert result.exit_code == 0, result.output
 
-    label = "etkdg_generation_iterate"
-    run_script = tmp_path / f"chemsmart_run_{label}.py"
-    submit_script = tmp_path / f"chemsmart_sub_{label}.sh"
+    execution_name = "iterate_etkdg_generation_iterate"
+    run_script = tmp_path / f"chemsmart_run_{execution_name}.py"
+    submit_script = tmp_path / f"chemsmart_sub_{execution_name}.sh"
     assert run_script.exists()
     assert submit_script.exists()
 
     # [sterp 4] : Parse the generated Python run script's reconstructed CLI args.
-    run_tree = ast.parse(run_script.read_text())
-    cli_assignment = next(
-        node
-        for node in ast.walk(run_tree)
-        if isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "cli_args"
-            for target in node.targets
-        )
-    )
-    reconstructed_args = ast.literal_eval(cli_assignment.value)
+    run_contents = run_script.read_text(encoding="utf-8")
+    reconstructed_args = extract_run_script_cli_args(run_script)
 
     # [sterp 5] : Verify scheduler, resource, max-site, and algorithm arguments.
     assert reconstructed_args[reconstructed_args.index("--server") + 1] == (
@@ -1506,20 +1484,61 @@ def test_iterate_sub_test_writes_rerunnable_python_native_scripts(
         < max_sites_index
         < reconstructed_args.index("etkdg")
     )
-    assert (
-        "sys.argv = ['chemsmart', 'run', *cli_args]" in run_script.read_text()
-    )
+    assert "os.environ['OMP_NUM_THREADS'] = '1'" in run_contents
 
-    # [sterp 6] : Verify the submit script uses native Python execution resources.
-    submit_contents = submit_script.read_text()
+    # [sterp 6] : Verify the submit script matches main's submitter contract.
+    submit_contents = submit_script.read_text(encoding="utf-8")
     assert resource_directive in submit_contents
     assert "conda activate" not in submit_contents
-    assert "export OMP_NUM_THREADS=1" in submit_contents
-    assert "export MKL_NUM_THREADS=1" in submit_contents
-    assert (
-        f"{shlex.quote(sys.executable)} ./{run_script.name} &"
-        in submit_contents
+    assert_uses_submitting_python(submit_script)
+    assert f"./{run_script.name} &" in submit_contents
+    assert 'wait "$!"' in submit_contents
+
+    # [sterp 7] : Invoke ``run`` directly without ``prog_name`` (as RunScript
+    # does when executed via ``python ./chemsmart_run_*.py``) so Click sets
+    # ``info_name`` from ``sys.argv[0]``, and confirm the ``.out`` report
+    # still records ``chemsmart run`` with all run-level and iterate args.
+    monkeypatch.setattr(sys, "argv", [str(run_script)])
+    run(reconstructed_args, standalone_mode=False)
+
+    report_path = tmp_path / "etkdg_generation_iterate.out"
+    assert report_path.exists()
+    command_line = next(
+        line
+        for line in report_path.read_text(encoding="utf-8").splitlines()
+        if line.strip().startswith("Command:")
     )
+    assert "chemsmart run" in command_line
+    assert f"--server {server_name}" in command_line
+    assert "--num-cores 4" in command_line
+    assert "iterate yaml" in command_line
+    assert "--max-substituted-sites 2" in command_line
+    assert "etkdg --num-conformers 3" in command_line
+    assert run_script.name not in command_line
+
+
+def test_iterate_run_command_line_preserves_max_tasks_flag(monkeypatch):
+    """``run -M 2`` reconstructs ``--max-tasks 2`` cleanly."""
+    config_path = CONFIG_DIR / "etkdg_generation.yaml"
+    captured_jobs = _capture_iterate_jobs(monkeypatch)
+    result = CliRunner().invoke(
+        run,
+        [
+            "-M",
+            "2",
+            "iterate",
+            "yaml",
+            "-f",
+            str(config_path),
+        ],
+        obj={},
+    )
+    assert result.exit_code == 0, result.output
+    assert len(captured_jobs) == 1
+    cmd = captured_jobs[0].command_line
+    assert "chemsmart run" in cmd
+    assert "--max-tasks 2" in cmd
+    assert "--array-concurrency" not in cmd
 
 
 def test_iterate_sub_test_exact_omits_unset_min_and_max(
@@ -1550,18 +1569,8 @@ def test_iterate_sub_test_exact_omits_unset_min_and_max(
     )
     assert result.exit_code == 0, result.output
 
-    run_script = tmp_path / "chemsmart_run_etkdg_generation_iterate.py"
-    run_tree = ast.parse(run_script.read_text())
-    cli_assignment = next(
-        node
-        for node in ast.walk(run_tree)
-        if isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "cli_args"
-            for target in node.targets
-        )
-    )
-    reconstructed_args = ast.literal_eval(cli_assignment.value)
+    run_script = tmp_path / "chemsmart_run_iterate_etkdg_generation_iterate.py"
+    reconstructed_args = extract_run_script_cli_args(run_script)
 
     exact_idx = reconstructed_args.index("--exact-substituted-sites")
     assert reconstructed_args[exact_idx + 1] == "3"
@@ -1607,18 +1616,8 @@ def test_iterate_sub_test_min_and_zero_max_reconstructs_cleanly(
     )
     assert result.exit_code == 0, result.output
 
-    run_script = tmp_path / "chemsmart_run_etkdg_generation_iterate.py"
-    run_tree = ast.parse(run_script.read_text())
-    cli_assignment = next(
-        node
-        for node in ast.walk(run_tree)
-        if isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "cli_args"
-            for target in node.targets
-        )
-    )
-    reconstructed_args = ast.literal_eval(cli_assignment.value)
+    run_script = tmp_path / "chemsmart_run_iterate_etkdg_generation_iterate.py"
+    reconstructed_args = extract_run_script_cli_args(run_script)
 
     min_idx = reconstructed_args.index("--min-substituted-sites")
     max_idx = reconstructed_args.index("--max-substituted-sites")
