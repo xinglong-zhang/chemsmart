@@ -12,6 +12,7 @@ This module consolidates the assembler pipeline:
 - build_provenance: provenance metadata builder
 """
 
+import json
 import logging
 from functools import cached_property
 
@@ -22,6 +23,7 @@ from chemsmart.database.utils import (
     canonical_json_hash,
     canonicalize_route_string,
     compute_trajectory_id,
+    convert_numpy,
     directory_size,
     file_size,
     get_record_id,
@@ -228,9 +230,21 @@ class BaseAssembler:
             "inchi": mol.inchi,
             "chiral_centers": mol.chiral_centers,
             "moments_of_inertia": mol.moments_of_inertia,
+            "moments_of_inertia_tensor": mol.moments_of_inertia_tensor,
+            "moments_of_inertia_principal_axes": (
+                mol.moments_of_inertia_principal_axes
+            ),
+            "rotational_temperatures": mol.rotational_temperatures,
+            "pbc_conditions": mol.pbc_conditions,
+            "translation_vectors": mol.translation_vectors,
+            "velocities": mol.velocities,
             "frozen_atoms": mol.frozen_atoms,
             "energy": mol.energy,
             "forces": mol.forces,
+            "vibrational_reduced_masses": mol.vibrational_reduced_masses,
+            "vibrational_force_constants": mol.vibrational_force_constants,
+            "vibrational_ir_intensities": mol.vibrational_ir_intensities,
+            "vibrational_mode_symmetries": mol.vibrational_mode_symmetries,
         }
         if mol.mulliken_atomic_charges is not None:
             molecule_info["mulliken_atomic_charges"] = (
@@ -262,6 +276,12 @@ class BaseAssembler:
                     "vibrational_modes": mol.vibrational_modes,
                 }
             )
+        try:
+            json.dumps(convert_numpy(mol.info))
+        except (TypeError, ValueError) as exc:
+            logger.warning("Cannot serialize molecule info: %s", exc)
+        else:
+            molecule_info["info"] = mol.info
         return molecule_info
 
     def get_calculation_results(self):
@@ -310,6 +330,25 @@ class BaseAssembler:
             )
         return calculation_results
 
+    def get_output_properties(self, property_names, existing_results=None):
+        """Collect serializable output properties without replacing existing results."""
+        existing_results = existing_results or {}
+        properties = {}
+        for name in property_names:
+            if name in existing_results:
+                continue
+            try:
+                value = convert_numpy(getattr(self.output, name))
+                json.dumps(value)
+            except Exception:
+                logger.warning(
+                    "Failed to parse output property %s", name, exc_info=True
+                )
+                continue
+            if value is not None:
+                properties[name] = value
+        return properties
+
 
 class GaussianAssembler(BaseAssembler):
     OUTPUT_CLASS = Gaussian16Output
@@ -348,6 +387,16 @@ class GaussianAssembler(BaseAssembler):
                 "vibrational_mode_symmetries": self.output.vibrational_mode_symmetries,
             }
         )
+        calculation_results.update(
+            self.get_output_properties(
+                (
+                    "excitation_energies_eV",
+                    "absorptions_in_nm",
+                    "oscillatory_strengths",
+                ),
+                existing_results=calculation_results,
+            )
+        )
         return calculation_results
 
 
@@ -370,6 +419,17 @@ class ORCAAssembler(BaseAssembler):
             {
                 "molar_absorption_coefficients": self.output.molar_absorption_coefficients,
             }
+        )
+        calculation_results.update(
+            self.get_output_properties(
+                (
+                    "integrated_absorption_coefficients",
+                    "transition_dipole_deriv_norm",
+                    "transition_dipoles",
+                    "quadrupole",
+                ),
+                existing_results=calculation_results,
+            )
         )
         return calculation_results
 

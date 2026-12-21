@@ -9,11 +9,14 @@ from chemsmart.database.assemble import (
     SingleFolderAssembler,
 )
 from chemsmart.database.database import Database
-from chemsmart.io.folder import BaseFolder
 from chemsmart.io.xtb.folder import XTBFolder
 from chemsmart.utils.cli import MyCommand
+from chemsmart.utils.io import (
+    get_program_output_extensions,
+    get_program_type_from_file,
+)
 
-from .database import database
+from .database import database, prepare_database_submission
 
 logger = logging.getLogger(__name__)
 
@@ -84,103 +87,124 @@ def assemble(
             "Use 'gaussian', 'orca', 'pyscf', or 'xtb'."
         )
 
-    files = []
+    # A queued invocation must not discover or parse files on the submit host.
+    job = prepare_database_submission(
+        ctx, "assemble", {"directory": directory, "output": output}
+    )
+    if job is not None:
+        return job
+
     file_programs = programs & {"gaussian", "orca", "pyscf"}
-    if file_programs:
-        base_folder = BaseFolder(folder=directory)
-        for prog in sorted(file_programs):
-            files.extend(
-                base_folder.get_all_output_files_in_current_folder_and_subfolders_by_program(
-                    program=prog
-                )
-            )
-        files = sorted(set(files))
-
-    folders = []
-    folder_programs = programs & {"xtb"}
-    if folder_programs:
-        base_folder = BaseFolder(folder=directory)
-        for prog in sorted(folder_programs):
-            output_files = base_folder.get_all_output_files_in_current_folder_and_subfolders_by_program(
-                program=prog
-            )
-            candidate_folders = {
-                os.path.dirname(os.path.abspath(output_file))
-                for output_file in output_files
+    file_suffixes = tuple(
+        sorted(
+            {
+                suffix
+                for prog in file_programs
+                for suffix in get_program_output_extensions(prog)
             }
-            if prog == "xtb":
-                for folder in sorted(candidate_folders):
-                    try:
-                        is_calculation_directory = XTBFolder(
-                            folder=folder
-                        ).is_xtb_calculation_directory
-                    except ValueError as e:
-                        logger.error(
-                            f"Skipping invalid xTB calculation directory "
-                            f"'{folder}': {e}"
-                        )
-                        continue
-                    if is_calculation_directory:
-                        folders.append(folder)
-        folders = sorted(set(folders))
-
-    if not files and not folders:
-        program_label = program or "gaussian, orca, pyscf, or xtb"
-        logger.error(
-            f"No {program_label} output found in directory: {directory}"
         )
-        return None
+    )
+    xtb_suffixes = get_program_output_extensions("xtb")
 
-    if program is None:
+    def iter_targets():
+        """Discover and assemble supported calculations during one tree walk."""
+        visited = 0
+        detected = 0
+        logger.info("Scanning calculation outputs in %s", directory)
+
+        def report_error(error):
+            logger.error("Cannot scan directory: %s", error)
+
+        for folder, dirs, filenames in os.walk(
+            directory, onerror=report_error
+        ):
+            dirs.sort()
+            visited += 1
+            if visited % 100 == 0:
+                logger.info(
+                    "Scanning: %d directories visited, %d sources found",
+                    visited,
+                    detected,
+                )
+            xtb_candidate = False
+            for name in sorted(filenames):
+                if name.endswith(xtb_suffixes):
+                    xtb_candidate = True
+                if not file_programs or not name.endswith(file_suffixes):
+                    continue
+                path = os.path.join(folder, name)
+                if get_program_type_from_file(path) in file_programs:
+                    detected += 1
+                    yield path, SingleFileAssembler, "filename"
+            if "xtb" in programs and xtb_candidate:
+                try:
+                    valid = XTBFolder(
+                        folder=folder
+                    ).is_xtb_calculation_directory
+                except ValueError as exc:
+                    logger.error(
+                        "Skipping invalid xTB directory '%s': %s", folder, exc
+                    )
+                    continue
+                if valid:
+                    detected += 1
+                    yield folder, SingleFolderAssembler, "folder"
         logger.info(
-            f"Found {len(files)} output file(s) and "
-            f"{len(folders)} xTB folder(s), assembling..."
-        )
-    elif program == "xtb":
-        logger.info(f"Found {len(folders)} xTB folder(s), assembling...")
-    else:
-        logger.info(
-            f"Found {len(files)} {program} output files, assembling..."
+            "Finished scanning: %d directories visited, %d sources found",
+            visited,
+            detected,
         )
 
-    # Parse all collected files or folders
-    rows = []
-    for file in files:
+    targets = iter_targets()
+
+    # Commit bounded batches so long jobs make progress and retain completed work.
+    db = None
+    initial_count = 0
+    batch = []
+    inserted = 0
+    processed = 0
+    for target, assembler_class, keyword in targets:
         try:
-            assembler = SingleFileAssembler(
-                filename=file, index=index, include_failed=include_failed
+            assembler = assembler_class(
+                **{keyword: target}, index=index, include_failed=include_failed
             )
             data = assembler.assemble_data
             if data:
-                rows.append(data)
-        except Exception as e:
-            logger.error(f"Failed to parse {file}: {e}")
-
-    for folder in folders:
-        try:
-            assembler = SingleFolderAssembler(
-                folder=folder, index=index, include_failed=include_failed
+                if db is None:
+                    db = Database(db_file=output)
+                    db.create()
+                    initial_count = db.count_records()
+                batch.append(data)
+        except Exception:
+            logger.exception("Failed to parse %s", target)
+        processed += 1
+        if len(batch) >= 100:
+            inserted += db.insert_records(batch)
+            batch.clear()
+        if processed % 100 == 0:
+            logger.info(
+                "Processed %d sources; wrote %d records", processed, inserted
             )
-            data = assembler.assemble_data
-            if data:
-                rows.append(data)
-        except Exception as e:
-            logger.error(f"Failed to parse {folder}: {e}")
 
-    if not rows:
-        logger.error("No valid data parsed. Aborting.")
+    if batch:
+        inserted += db.insert_records(batch)
+    if not processed:
+        logger.error("No supported calculation outputs found in %s", directory)
         return None
-
-    # Write to chemsmart database
-    db = Database(db_file=output)
-    db.create()
-    attempted = db.insert_records(rows)
+    if not inserted:
+        logger.error("No valid data inserted.")
+        return None
     actual = db.count_records()
-    if attempted != actual:
+    added = actual - initial_count
+    replaced = inserted - added
+    if replaced > 0:
         logger.warning(
-            f"Processed {attempted} source(s), but only {actual} unique "
-            f"record(s) were stored ({attempted - actual} duplicates were "
-            f"replaced)."
+            "Processed %d source(s): added %d new record(s) and replaced "
+            "%d duplicate(s) (%d total in database).",
+            inserted,
+            added,
+            replaced,
+            actual,
         )
-    logger.info(f"Assembled {actual} record(s) into database: {output}")
+    logger.info("Assembled %d record(s) into database: %s", actual, output)
     return None

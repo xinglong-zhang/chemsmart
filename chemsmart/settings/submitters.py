@@ -24,7 +24,13 @@ user_settings = CHEMSMARTUserSettings()
 logger = logging.getLogger(__name__)
 
 # These jobs run in Python, so server.yaml has no program section for them
-PYTHON_PROGRAMS = ("grouper", "iterate", "sterimol", "thermochemistry")
+PYTHON_PROGRAMS = (
+    "database",
+    "grouper",
+    "iterate",
+    "sterimol",
+    "thermochemistry",
+)
 
 # Mail directives that would notify per array task; strip them from array
 # scripts so arrays use the submitter's array-level mail policy instead.
