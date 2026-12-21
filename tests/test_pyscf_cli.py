@@ -21,11 +21,12 @@ from chemsmart.io.pyscf.output import PySCFH5File, PySCFOutput
 from chemsmart.jobs.pyscf.runner import PySCFJobRunner
 from chemsmart.jobs.pyscf.settings import PySCFJobSettings
 from chemsmart.settings.user import CHEMSMARTUserSettings
+from chemsmart.utils.utils import quote_path
 from tests.helpers import run_pyscf_and_capture_settings
 
 
 def test_thermochemistry_starts_without_h5py(
-    tmp_path, gaussian_co2_opt_outfile
+    tmp_path, gaussian_co2_opt_outfile, local_server_config_dir
 ):
     """Start a fresh interpreter before any PySCF module has been imported."""
     result = subprocess.run(
@@ -46,11 +47,12 @@ def test_thermochemistry_starts_without_h5py(
             "thermo",
         ],
         cwd=tmp_path,
+        env={**os.environ, "CHEMSMART_CONFIG_DIR": local_server_config_dir},
         capture_output=True,
         text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "-188.444680" in (tmp_path / "thermo").read_text()
+    assert "-188.444680" in (tmp_path / "thermo").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("command", [run, sub], ids=["run", "sub"])
@@ -425,7 +427,8 @@ class TestPySCFCliRealRuns:
         (tmp_path / "sideways.yaml").write_text(
             "gas:\n  ab_initio: hf\n  basis: sto-3g\n"
             "  irc_direction: sideways\n"
-            "solv:\n  ab_initio: hf\n  basis: sto-3g\n"
+            "solv:\n  ab_initio: hf\n  basis: sto-3g\n",
+            encoding="utf-8",
         )
         with patch.object(
             CHEMSMARTUserSettings,
@@ -477,8 +480,9 @@ class TestPySCFCliRealRuns:
             "1,2",
             "sp",
         )
-        assert len(glob.glob("*_idx1_*.h5")) == 1
-        assert len(glob.glob("*_idx2_*.h5")) == 1
+        # the structure index follows the base, before the job type
+        assert len(glob.glob("*_idx1_sp*.h5")) == 1
+        assert len(glob.glob("*_idx2_sp*.h5")) == 1
 
     def test_single_selected_index_runs_one_job(
         self, multiple_molecules_xyz_file, temporary_working_dir
@@ -625,7 +629,8 @@ class TestFailedJobsThroughTheCli:
     def test_batch_runs_every_structure_before_reporting(
         self, multiple_molecules_xyz_file, temporary_working_dir
     ):
-        dies = f"{sys.executable} -c 'raise SystemExit(1)'"
+        # Double quotes work in both bash-style and Windows command lines.
+        dies = f'{quote_path(sys.executable)} -c "raise SystemExit(1)"'
         with patch.object(PySCFJobRunner, "_get_command", return_value=dies):
             result = self._run(
                 "-f",
@@ -640,8 +645,8 @@ class TestFailedJobsThroughTheCli:
             )
         assert result.exit_code == 1
         assert "2 of 2 jobs failed" in result.output
-        assert len(glob.glob("*_idx1_*.py")) == 1
-        assert len(glob.glob("*_idx2_*.py")) == 1
+        assert len(glob.glob("*_idx1_sp*.py")) == 1
+        assert len(glob.glob("*_idx2_sp*.py")) == 1
 
     def test_passing_preview_still_exits_zero(
         self, pyscf_water_xyz, temporary_working_dir
@@ -668,7 +673,8 @@ class TestHessianLevelOfTheory:
     def _other_project(self, tmp_path):
         (tmp_path / "other.yaml").write_text(
             "gas:\n  functional: pbe\n  basis: sto-3g\n"
-            "solv:\n  functional: pbe\n  basis: sto-3g\n"
+            "solv:\n  functional: pbe\n  basis: sto-3g\n",
+            encoding="utf-8",
         )
         return patch.object(
             CHEMSMARTUserSettings,

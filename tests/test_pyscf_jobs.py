@@ -26,6 +26,7 @@ from chemsmart.jobs.pyscf.singlepoint import PySCFSinglePointJob
 from chemsmart.jobs.pyscf.ts import PySCFTSJob
 from chemsmart.jobs.pyscf.writer import PySCFScriptWriter
 from chemsmart.settings.executable import PySCFExecutable
+from chemsmart.utils.utils import quote_path
 from tests.helpers import make_pyscf_settings
 
 
@@ -161,7 +162,7 @@ class TestFakePySCFJobRunner:
             pyscf_jobrunner_no_scratch,
             **extra,
         )
-        with open(job.inputfile) as handle:
+        with open(job.inputfile, encoding="utf-8") as handle:
             script = handle.read()
         assert "CHEMSMART PySCF driver" in script
         assert "def2-svp" in script
@@ -237,7 +238,8 @@ class TestPySCFRerun:
             jobrunner=PySCFJobRunner(server=pbs_server, scratch=False),
             skip_completed=False,
         )
-        dies = f"{sys.executable} -c 'raise SystemExit(1)'"
+        # Double quotes work in both bash-style and Windows command lines.
+        dies = f'{quote_path(sys.executable)} -c "raise SystemExit(1)"'
         with patch.object(PySCFJobRunner, "_get_command", return_value=dies):
             with pytest.raises(JobFailedError, match="no results file"):
                 rerun.run()
@@ -501,7 +503,8 @@ class TestPySCFJobRunner:
         )
         runner._prerun(job)
         assert runner._get_command(job) == (
-            f"{runner.executable.get_executable()} {runner.job_inputfile}"
+            f"{quote_path(runner.executable.get_executable())} "
+            f"{quote_path(runner.job_inputfile)}"
         )
 
     @pytest.mark.parametrize(

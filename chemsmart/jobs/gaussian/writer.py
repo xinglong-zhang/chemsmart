@@ -76,7 +76,7 @@ class GaussianInputWriter(InputWriter):
         job_inputfile = os.path.join(folder, f"{self.job.label}.com")
         logger.debug(f"Writing Gaussian input file: {job_inputfile}")
 
-        f = open(job_inputfile, "w")
+        f = open(job_inputfile, "w", encoding="utf-8")
         if self.settings.input_string:
             # write the file itself for direct run
             self._write_self(f)
@@ -472,7 +472,7 @@ class GaussianInputWriter(InputWriter):
                     f"MM parameters file not found: {params_path}"
                 )
             logger.debug(f"Appending MM parameters from {params_path}")
-            with open(params_path) as handle:
+            with open(params_path, encoding="utf-8") as handle:
                 content = handle.read()
         else:
             molecule = self.job.molecule
@@ -671,7 +671,7 @@ class GaussianInputWriter(InputWriter):
                     f"Reading additional info from file: "
                     f"{append_additional_info}"
                 )
-                with open(append_additional_info) as g:
+                with open(append_additional_info, encoding="utf-8") as g:
                     for line in g.readlines():
                         f.write(line)
             else:

@@ -119,7 +119,7 @@ class MolecularJobSettings:
             raise ValueError(f"File {filename} does not exist!")
 
         # path to the file for custom_solvent parameters
-        with open(filename) as f:
+        with open(filename, encoding="utf-8") as f:
             lines = f.readlines()
 
         lines = [line.strip() for line in lines]
@@ -249,7 +249,7 @@ def read_molecular_job_yaml(
     default_file = os.path.join(file_directory, "defaults.yaml")
     default_config = {}
     if os.path.exists(default_file):
-        with open(default_file) as f:
+        with open(default_file, encoding="utf-8") as f:
             default_config = yaml.safe_load(f)
         logger.debug(
             f"Using the following pre-set defaults: \n{default_config}"
@@ -305,7 +305,7 @@ def read_molecular_job_yaml(
     all_jobs = gas_phase_jobs + sp_job + td_job
 
     # read in project config
-    with open(filename) as f:
+    with open(filename, encoding="utf-8") as f:
         project_config = yaml.safe_load(f)
         logger.debug(
             f"Project settings from yaml {filename}: \n{project_config}"

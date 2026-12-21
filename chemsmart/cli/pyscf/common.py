@@ -2,8 +2,9 @@
 
 import logging
 
+from chemsmart.cli.utils import job_label_from_context
 from chemsmart.io.pyscf.output import PySCFOutput
-from chemsmart.utils.cli import create_sp_label
+from chemsmart.utils.cli import sp_label_qualifier
 from chemsmart.utils.io import get_program_type_from_file
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -95,12 +96,12 @@ def build_pyscf_jobs(ctx, job_class, settings, skip_completed, kwargs):
 
     molecules = ctx.obj["molecules"]
     molecule_indices = ctx.obj["molecule_indices"]
-    label = ctx.obj["label"]
+    label = job_label_from_context(ctx).qualified(sp_label_qualifier(settings))
 
     if len(molecules) > 1 and molecule_indices is not None:
         jobs = []
         for molecule, idx in zip(molecules, molecule_indices):
-            molecule_label = create_sp_label(f"{label}_idx{idx}", settings)
+            molecule_label = str(label.indexed(idx))
             jobs.append(
                 job_class(
                     molecule=molecule,
@@ -114,7 +115,7 @@ def build_pyscf_jobs(ctx, job_class, settings, skip_completed, kwargs):
         return jobs
 
     molecule = molecules[-1]
-    final_label = create_sp_label(label, settings)
+    final_label = str(label)
     logger.info(
         f"Running PySCF {settings.jobtype} on {molecule} "
         f"with label {final_label}"

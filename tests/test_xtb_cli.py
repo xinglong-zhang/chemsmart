@@ -1,15 +1,24 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from click.testing import CliRunner
 
+from chemsmart.cli.main import entry_point
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
+from chemsmart.cli.xtb.xtb import xtb
 from chemsmart.jobs.xtb.hess import XTBHessJob
 from chemsmart.jobs.xtb.opt import XTBOptJob
 from chemsmart.jobs.xtb.settings import XTBJobSettings
 from chemsmart.jobs.xtb.singlepoint import XTBSinglePointJob
-from tests.helpers import invoke_xtb_cli, run_xtb_and_capture_settings
+from tests.helpers import (
+    assert_batch_rewriter_bound_to,
+    invoke_engine_multi_index_batch,
+    invoke_xtb_cli,
+    replay_array_task_cli,
+    run_xtb_and_capture_settings,
+)
 
 
 class TestXTBHelp:
@@ -646,6 +655,130 @@ class TestXTBCLIGroupValidation:
         assert labels[0] != labels[1]
 
 
+class TestXTBMultiStructureBatch:
+    """Several selected structures become one ``XTBBatchJob``, like the
+    Gaussian and ORCA fan-out, so ``sub`` submits a single array whose
+    tasks each replay one ``--index``."""
+
+    SELECTION = ["-c", "0", "-m", "1"]
+
+    @pytest.mark.parametrize(
+        "subcommand, job_class_path, suffix",
+        [
+            (
+                "sp",
+                "chemsmart.jobs.xtb.singlepoint.XTBSinglePointJob",
+                "_gas_phase",
+            ),
+            ("opt", "chemsmart.jobs.xtb.opt.XTBOptJob", ""),
+            ("hess", "chemsmart.jobs.xtb.hess.XTBHessJob", ""),
+        ],
+    )
+    def test_multi_index_builds_batch_of_per_index_jobs(
+        self, subcommand, job_class_path, suffix, multiple_molecules_xyz_file
+    ):
+        result, job_cls, batch_cls = invoke_engine_multi_index_batch(
+            xtb,
+            job_class_path,
+            "chemsmart.jobs.xtb.batch.XTBBatchJob",
+            ["-p", "test", "-f", multiple_molecules_xyz_file, "-i", "1,3"]
+            + self.SELECTION
+            + [subcommand],
+            ctx_obj={"jobrunner": MagicMock()},
+        )
+        assert result.exit_code == 0, result.output
+        stem = Path(multiple_molecules_xyz_file).stem
+        batch_cls.assert_called_once()
+        batch_kwargs = batch_cls.call_args.kwargs
+        assert [job.label for job in batch_kwargs["jobs"]] == [
+            f"{stem}_idx1_{subcommand}{suffix}",
+            f"{stem}_idx3_{subcommand}{suffix}",
+        ]
+        # The batch is named like its jobs, so gas-phase and solvated
+        # batches from one file get different array scripts.
+        assert batch_kwargs["label"] == f"{stem}_{subcommand}{suffix}_batch"
+        assert_batch_rewriter_bound_to(batch_kwargs["rewrite_cli"], subcommand)
+
+    def test_single_index_still_builds_one_job(
+        self, multiple_molecules_xyz_file
+    ):
+        result, job_cls, batch_cls = invoke_engine_multi_index_batch(
+            xtb,
+            "chemsmart.jobs.xtb.singlepoint.XTBSinglePointJob",
+            "chemsmart.jobs.xtb.batch.XTBBatchJob",
+            ["-p", "test", "-f", multiple_molecules_xyz_file, "-i", "2"]
+            + self.SELECTION
+            + ["sp"],
+            ctx_obj={"jobrunner": MagicMock()},
+        )
+        assert result.exit_code == 0, result.output
+        batch_cls.assert_not_called()
+        stem = Path(multiple_molecules_xyz_file).stem
+        assert job_cls.call_args.kwargs["label"] == f"{stem}_sp_gas_phase"
+
+    @pytest.mark.parametrize(
+        "solvent, suffix",
+        [([], "_gas_phase"), (["-sm", "alpb", "-si", "water"], "_alpb_water")],
+    )
+    def test_sub_submits_one_array_whose_tasks_replay_one_structure(
+        self, solvent, suffix, multiple_molecules_xyz_file, pbs_server
+    ):
+        """Each task's CLI, replayed under ``run``, rebuilds exactly its
+        child: one structure, the same label."""
+        with (
+            patch(
+                "chemsmart.cli.sub.Server.from_servername",
+                return_value=pbs_server,
+            ),
+            patch(
+                "chemsmart.settings.server.Server.submit_array_job"
+            ) as submit_array,
+            patch("chemsmart.settings.server.Server.submit") as submit,
+        ):
+            result = CliRunner().invoke(
+                entry_point,
+                ["sub", "-s", "PBS", "--test", "xtb", "-p", "test"]
+                + ["-f", multiple_molecules_xyz_file, "-i", "1,3"]
+                + self.SELECTION
+                + solvent
+                + ["sp"],
+                obj={},
+                catch_exceptions=False,
+            )
+        assert result.exit_code == 0, result.output
+        submit.assert_not_called()
+        submit_array.assert_called_once()
+        children = submit_array.call_args.kwargs["jobs"]
+        tasks = submit_array.call_args.kwargs["cli_args"]
+        stem = Path(multiple_molecules_xyz_file).stem
+        assert [child.label for child in children] == [
+            f"{stem}_idx1_sp{suffix}",
+            f"{stem}_idx3_sp{suffix}",
+        ]
+        for task_cli, child in zip(tasks, children):
+            assert replay_array_task_cli(
+                task_cli, pbs_server, XTBSinglePointJob
+            ) == [child.label]
+
+    def test_run_executes_every_selected_structure(
+        self, tmp_path, monkeypatch, multiple_molecules_xyz_file, pbs_server
+    ):
+        """``run`` executes the batch locally, one child per structure."""
+        monkeypatch.chdir(tmp_path)
+        stem = Path(multiple_molecules_xyz_file).stem
+        # The local batch checks each child finished; run() is replaced.
+        with patch.object(XTBOptJob, "is_complete", return_value=True):
+            labels = replay_array_task_cli(
+                ["xtb", "-p", "test", "-f", multiple_molecules_xyz_file]
+                + ["-i", "1,3"]
+                + self.SELECTION
+                + ["opt"],
+                pbs_server,
+                XTBOptJob,
+            )
+        assert labels == [f"{stem}_idx1_opt", f"{stem}_idx3_opt"]
+
+
 class TestXTBJobClasses:
     def test_xtb_job_types_are_distinct(self):
         assert XTBOptJob.TYPE == "xtbopt"
@@ -689,9 +822,9 @@ class TestXTBSubmission:
         submit_script = tmp_path / "chemsmart_sub_xtb_water_sp_gas_phase.sh"
         assert run_script.exists()
         assert submit_script.exists()
-        assert "'--test'" not in run_script.read_text()
-        assert "'xtb'" in run_script.read_text()
+        assert "'--test'" not in run_script.read_text(encoding="utf-8")
+        assert "'xtb'" in run_script.read_text(encoding="utf-8")
         assert (
             "conda activate ~/anaconda3/envs/chemsmart"
-            in submit_script.read_text()
+            in submit_script.read_text(encoding="utf-8")
         )

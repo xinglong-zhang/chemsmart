@@ -504,7 +504,9 @@ class TestPostrun:
     ):
         scratch_dir = tmp_path / "scratch"
         scratch_dir.mkdir()
-        (scratch_dir / "myjob.xyz").write_text("3\n\nO 0 0 0\n")
+        (scratch_dir / "myjob.xyz").write_text(
+            "3\n\nO 0 0 0\n", encoding="utf-8"
+        )
         job_folder = tmp_path / "jobfolder"
         job_folder.mkdir()
 
@@ -528,7 +530,9 @@ class TestPostrun:
         # resolve to the same path and the copy is skipped.
         job_folder = tmp_path / "jobfolder"
         job_folder.mkdir()
-        (job_folder / "myjob.xyz").write_text("3\n\nO 0 0 0\n")
+        (job_folder / "myjob.xyz").write_text(
+            "3\n\nO 0 0 0\n", encoding="utf-8"
+        )
 
         runner = XTBJobRunner(
             server=pbs_server,
@@ -625,7 +629,7 @@ class TestFakeXTBJobRunner:
         settings = XTBJobSettings(charge=0, multiplicity=1, jobtype="sp")
 
         def _write_xyz(path, mode="w"):
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8") as f:
                 f.write("1\n\nH 0 0 0\n")
 
         molecule = MagicMock()
@@ -644,7 +648,7 @@ class TestFakeXTBJobRunner:
         assert job.label == "myjob_fake"
         assert os.path.exists(job.outputfile)
         assert os.path.exists(job.errfile)
-        assert "fake xtb" in Path(job.outputfile).read_text()
+        assert "fake xtb" in Path(job.outputfile).read_text(encoding="utf-8")
 
 
 class TestFakeXTB:
@@ -660,7 +664,7 @@ class TestFakeXTB:
 
     def test_writes_output_and_empty_err_file(self, tmp_path):
         xyzfile = tmp_path / "mol.xyz"
-        xyzfile.write_text("1\n\nH 0 0 0\n")
+        xyzfile.write_text("1\n\nH 0 0 0\n", encoding="utf-8")
         outputfile = tmp_path / "job.out"
         errfile = tmp_path / "job.err"
         fake = FakeXTB(
@@ -671,8 +675,8 @@ class TestFakeXTB:
         )
         result = fake.run()
         assert result == 0
-        content = outputfile.read_text()
+        content = outputfile.read_text(encoding="utf-8")
         assert "xtb version 0.0.0 (Fake)" in content
         assert "xtb mol.xyz --gfn 2" in content
         assert "finished run (fake xtb)" in content
-        assert errfile.read_text() == ""
+        assert errfile.read_text(encoding="utf-8") == ""

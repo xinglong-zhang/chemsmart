@@ -20,6 +20,21 @@ import subprocess
 import requests
 
 
+def normalize_scheduler_job_label(name: str) -> str:
+    """Map scheduler-visible names to chemsmart container labels.
+
+    Array batches appear under several scheduler names: submit scripts use
+    ``array_<label>``, SLURM ``--job-name`` uses ``<label>_array``, and
+    ``BatchJob.label`` is the bare ``<label>``. Duplicate-submit checks
+    compare against the bare label.
+    """
+    if name.startswith("array_"):
+        name = name[len("array_") :]
+    if name.endswith("_array"):
+        name = name[: -len("_array")]
+    return name
+
+
 class ClusterHelper:
     """
     Helper for querying running jobs on HPC schedulers.
@@ -103,7 +118,9 @@ class ClusterHelper:
             line = raw_line.strip()
             if self.username in line:
                 line_elem = line.split()
-                job_id = int(line_elem[0])
+                # e.g., job_id = 123_[1-4] should return 123 for the base job ID
+                # where [1-4] corresponds to the first to fourth job in the array.
+                job_id = int(line_elem[0].split("_", 1)[0])
                 running_job_ids.append(job_id)
         return running_job_ids
 
@@ -126,7 +143,9 @@ class ClusterHelper:
             line = raw_line.strip()
             if self.username in line:
                 line_elem = line.split()
-                job_id = int(line_elem[1])
+                # sacct uses the same array IDs as squeue (123_1 running,
+                # 123_[4-6] queued); match them on the base job ID 123.
+                job_id = int(line_elem[1].split("_", 1)[0])
                 # Checks for currently running jobs
                 if job_id in running_job_ids:
                     running_job_names.append(line_elem[-1])
@@ -155,7 +174,10 @@ class ClusterHelper:
         for line in out.decode("utf-8").split("\n"):
             if "Job Id:" in line:
                 job_id_name = line.split("Job Id:")[-1].strip()
-                job_id = int(job_id_name.split(".")[0])
+                # e.g., 555.server, 555[].server (array job submitted with
+                # #PBS -J) or 555[3].server (its third subjob) all return
+                # 555 for the base job ID.
+                job_id = int(job_id_name.split(".", 1)[0].split("[", 1)[0])
                 if job_id not in running_job_ids:
                     running_job_ids.append(job_id)
             if "Job_Name" in line:

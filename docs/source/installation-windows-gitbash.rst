@@ -112,6 +112,11 @@ What ``make configure`` does on Git Bash:
    config ccdc --folder <CCDC_FOLDER>`` does. A CCDC folder that does not exist or has no ``ccdc-software`` is reported
    and skipped. These prompts use Python's ``click.prompt()`` and work correctly on all platforms.
 
+   Type Windows folders as you normally would, e.g. ``C:\Program Files\g16`` or ``C:/Program Files/g16``; spaces and
+   backslashes are kept. Even so, folders without spaces are strongly recommended (e.g. ``C:\programs\g16`` rather than
+   ``C:\Program Files\g16``). The SCRATCH folder in particular must not contain spaces, because it is also written into
+   ``export SCRATCH=...`` shell lines. See :ref:`config-paths` for editing paths in the YAML files by hand.
+
 #. **Configures the conda path** — auto-detects your conda installation via ``which conda`` and updates the
    ``~/.chemsmart/server/*.yaml`` files with the correct conda path for your remote HPC cluster. If conda is not found
    in PATH, a message is logged — add conda to your PATH and re-run ``chemsmart config server``.

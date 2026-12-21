@@ -55,7 +55,7 @@ class NCIPLOTInputWriter(InputWriter):
         job_inputfile = os.path.join(folder, f"{self.job.label}.nci")
         logger.debug(f"Writing NCIPLOT input file: {job_inputfile}.")
 
-        with open(job_inputfile, "w") as f:
+        with open(job_inputfile, "w", encoding="utf-8") as f:
             self._write_all(f)
             logger.info(
                 f"Finished writing NCIPLOT input file: {job_inputfile}"

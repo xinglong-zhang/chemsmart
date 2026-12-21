@@ -202,7 +202,7 @@ def iterate(
         )
 
     # Load TOML configuration file
-    with open(filename, "r") as f:
+    with open(filename, "r", encoding="utf-8") as f:
         # Load and unwrap to get standard Python dict/list types
         raw_config = tomlkit.load(f).unwrap()
 

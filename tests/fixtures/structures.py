@@ -619,7 +619,7 @@ def benzene_cif_file(cif_test_directory):
 def minimal_cif_file():
     """Write the minimal test CIF content to a temporary file."""
     with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".cif", delete=False
+        mode="w", suffix=".cif", delete=False, encoding="utf-8"
     ) as f:
         f.write(MINIMAL_TEST_CIF_CONTENT)
         temp_path = f.name

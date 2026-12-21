@@ -14,6 +14,7 @@ import click
 from chemsmart.cli.job import click_job_options
 from chemsmart.cli.orca.orca import click_orca_solvent_options, orca
 from chemsmart.cli.orca.qmmm import create_orca_qmmm_subcommand
+from chemsmart.cli.utils import build_jobs, freeze_atoms_on_copy
 from chemsmart.utils.cli import MyGroup
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -101,78 +102,18 @@ def opt(
     # validate charge and multiplicity consistency only for direct opt jobs
     check_charge_and_multiplicity(opt_settings)
 
-    # get molecules from context
-    molecules = ctx.obj["molecules"]
-
-    # get label for the job output files
-    label = ctx.obj["label"]
-
-    # Set atoms to freeze for constrained optimization
+    from chemsmart.jobs.orca.batch import ORCABatchJob
     from chemsmart.jobs.orca.opt import ORCAOptJob
-    from chemsmart.utils.utils import (
-        convert_list_to_gaussian_frozen_list,
-        get_list_from_string_range,
+
+    return build_jobs(
+        ctx,
+        ORCAOptJob,
+        opt_settings,
+        skip_completed,
+        kwargs,
+        batch_cls=ORCABatchJob,
+        prepare_molecule=freeze_atoms_on_copy(freeze_atoms),
     )
-
-    # Get the original molecule indices from context
-    molecule_indices = ctx.obj["molecule_indices"]
-
-    # Handle multiple molecules: create one job per molecule
-    if len(molecules) > 1 and molecule_indices is not None:
-        logger.info(f"Creating {len(molecules)} ORCA optimization jobs")
-        jobs = []
-        for molecule, idx in zip(molecules, molecule_indices):
-            # Create a copy to avoid side effects from mutation
-            molecule = molecule.copy()
-            molecule_label = f"{label}_idx{idx}"
-            logger.info(
-                f"Optimizing molecule {idx}: {molecule} with label {molecule_label}"
-            )
-
-            # Apply frozen atoms if specified
-            if freeze_atoms is not None:
-                frozen_atoms_list = get_list_from_string_range(freeze_atoms)
-                logger.debug(f"Freezing atoms: {frozen_atoms_list}")
-                molecule.frozen_atoms = convert_list_to_gaussian_frozen_list(
-                    frozen_atoms_list, molecule
-                )
-            else:
-                logger.debug("No atoms will be frozen during optimization")
-
-            job = ORCAOptJob(
-                molecule=molecule,
-                settings=opt_settings,
-                label=molecule_label,
-                skip_completed=skip_completed,
-                **kwargs,
-            )
-            jobs.append(job)
-        logger.debug(f"Created {len(jobs)} ORCA optimization jobs")
-        return jobs
-    else:
-        # Single molecule case
-        molecule = molecules[-1]
-        molecule = molecule.copy()
-        logger.info(f"Optimizing molecule: {molecule}")
-
-        if freeze_atoms is not None:
-            frozen_atoms_list = get_list_from_string_range(freeze_atoms)
-            logger.debug(f"Freezing atoms: {frozen_atoms_list}")
-            molecule.frozen_atoms = convert_list_to_gaussian_frozen_list(
-                frozen_atoms_list, molecule
-            )
-        else:
-            logger.debug("No atoms will be frozen during optimization")
-
-        job = ORCAOptJob(
-            molecule=molecule,
-            settings=opt_settings,
-            label=label,
-            skip_completed=skip_completed,
-            **kwargs,
-        )
-        logger.debug(f"Created ORCA optimization job: {job}")
-        return job
 
 
 create_orca_qmmm_subcommand(opt)

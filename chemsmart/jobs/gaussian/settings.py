@@ -17,7 +17,10 @@ import os
 import re
 
 from chemsmart.io.gaussian import GAUSSIAN_SOLVATION_MODELS
-from chemsmart.io.gaussian.gengenecp import GenGenECPSection
+from chemsmart.io.gaussian.gengenecp import (
+    GenGenECPSection,
+    lists_several_basis_names,
+)
 from chemsmart.jobs.mecp import (
     MECP_CONVERGENCE_PRESETS,
     MECPConvergenceSettingsMixin,
@@ -779,8 +782,10 @@ class GaussianJobSettings(MolecularJobSettings):
         """
         Check if GenECP elements are properly specified.
 
-        Verifies that both heavy elements and their basis set are
-        defined for GenECP pseudopotential calculations.
+        Verifies that both heavy elements and a concrete basis name are
+        defined. A list of per-element names (e.g. ``"6-311g, 6-31g"`` from
+        an output whose heavy elements use different basis sets) is
+        excluded: it cannot be rendered from one basis set name.
 
         Returns:
             bool: True if GenECP elements are properly specified.
@@ -788,6 +793,7 @@ class GaussianJobSettings(MolecularJobSettings):
         return (
             self.heavy_elements is not None
             and self.heavy_elements_basis is not None
+            and not lists_several_basis_names(self.heavy_elements_basis)
         )
 
     @property
@@ -820,7 +826,8 @@ class GaussianJobSettings(MolecularJobSettings):
             GenGenECPSection: GenECP section for Gaussian input.
 
         Raises:
-            ValueError: If neither GenECP elements nor file are specified.
+            ValueError: If neither a concrete basis name nor a basis file
+                is specified. Per-element basis names require a file.
         """
         if self._genecp_elements_specified:
             logger.info(
@@ -848,8 +855,22 @@ class GaussianJobSettings(MolecularJobSettings):
             genecp_section = GenGenECPSection.from_genecp_path(
                 genecp_path=self.gen_genecp_file
             )
+        elif (
+            self.heavy_elements_basis is not None
+            and lists_several_basis_names(self.heavy_elements_basis)
+        ):
+            raise ValueError(
+                f"heavy_elements_basis {self.heavy_elements_basis!r} gives "
+                f"one basis set per heavy element ({self.heavy_elements}). "
+                "Supply a complete gen_genecp_file with the per-element "
+                "basis functions and any ECPs before generating input."
+            )
         else:
-            raise ValueError("Could not get GenECPSection")
+            raise ValueError(
+                "Could not get GenECPSection. Supply an explicit "
+                "heavy_elements_basis or gen_genecp_file; an unmatched "
+                "basis/ECP cannot be reconstructed from a basis name."
+            )
         return genecp_section
 
     def prune_heavy_elements(self, molecule):
@@ -3191,7 +3212,7 @@ class GaussianQMMMJobSettings(GaussianJobSettings):
         by_index = {}
         ordered = []
 
-        with open(path) as handle:
+        with open(path, encoding="utf-8") as handle:
             for line_number, raw in enumerate(handle, start=1):
                 line = raw.strip()
                 if not line or line.startswith("#"):

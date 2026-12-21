@@ -78,7 +78,7 @@ def test_molecule_round_trip_preserves_float64_geometry(pyscf_output):
 
 def test_failed_status_never_reads_as_complete(tmp_path):
     logfile = tmp_path / "failed.out"
-    logfile.write_text("PySCF version 2.14.0\n")
+    logfile.write_text("PySCF version 2.14.0\n", encoding="utf-8")
     write_pyscf_h5(
         tmp_path / "failed.h5",
         spec={"jobtype": "sp", "stages": ["scf"]},
@@ -102,7 +102,7 @@ def test_failed_status_never_reads_as_complete(tmp_path):
 
 def test_missing_results_read_as_not_terminated(tmp_path):
     logfile = tmp_path / "absent.out"
-    logfile.write_text("PySCF version 2.14.0\n")
+    logfile.write_text("PySCF version 2.14.0\n", encoding="utf-8")
     output = PySCFOutput(logfile)
     assert output.normal_termination is False
     assert output.file_date is None
@@ -113,7 +113,7 @@ def test_missing_results_read_as_not_terminated(tmp_path):
 def test_corrupt_results_read_as_not_terminated(tmp_path):
     """A file truncated by a crash must never count as a completed run."""
     logfile = tmp_path / "corrupt.out"
-    logfile.write_text("PySCF version 2.14.0\n")
+    logfile.write_text("PySCF version 2.14.0\n", encoding="utf-8")
     (tmp_path / "corrupt.h5").write_bytes(b"not an hdf5 file")
     assert PySCFOutput(logfile).normal_termination is False
 

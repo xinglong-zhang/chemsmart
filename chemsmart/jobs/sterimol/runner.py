@@ -33,7 +33,7 @@ class SterimolJobRunner(JobRunner):
         report = self._build_report(job)
         # The terminal locally, and the scheduler's output file on a node
         print(self._format_report(report), flush=True)
-        with open(job.outputfile, "w") as f:
+        with open(job.outputfile, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2)
         print(f"Report:       {job.outputfile}", flush=True)
 

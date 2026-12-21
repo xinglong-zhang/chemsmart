@@ -1,3 +1,4 @@
+import copy
 import csv
 import json
 import sqlite3
@@ -21,6 +22,8 @@ from chemsmart.database.records import AssembledRecord
 from chemsmart.database.utils import (
     SCHEMA_VERSION,
     bool_to_str,
+    canonical_custom_basis_hash,
+    canonical_json_hash,
     canonicalize_route_string,
     check_schema_version,
     compute_trajectory_id,
@@ -61,7 +64,7 @@ RECORD_ID_XTB_GFN2_WATER = (
 )
 # Known stable structure ID: He atom at origin (0,0,0)
 STRUCTURE_ID_ORIGIN_HE = (
-    "4054373538ed8c659cd165de0c57822be13073206e4305ddc5dc6937fb2cd65b"
+    "72f30df9c2b4bb4e04452353317807faf1b82e59e2028e26b9e70d672e442a7a"
 )
 # Known stable record ID: xTB GFN2 ohess of CO2 (co2_ohess)
 RECORD_ID_XTB_CO2 = (
@@ -137,6 +140,66 @@ def _make_base_assembler(output, include_failed=False):
 
 
 class TestDatabaseUtilities:
+    @pytest.mark.parametrize(
+        "functions",
+        [None, {"Ag": [{"shell": "S", "primitives": [(1.0, 1.0)]}]}],
+    )
+    def test_custom_basis_hash_preserves_legacy_identity(self, functions):
+        """The hash ignores the inferred names and keeps the layout earlier
+        databases used (functions under heavy_elements_basis)."""
+        legacy = {
+            "heavy_elements": ["Ag"],
+            "heavy_elements_basis": functions,
+            "heavy_elements_ecp_functions": None,
+            "light_elements": ["Cl"],
+            "light_elements_basis": "def2svp",
+        }
+        modern = {
+            **legacy,
+            "heavy_elements_basis": "def2-tzvp",
+            "heavy_elements_basis_functions": functions,
+            "heavy_elements_basis_by_element": {"Ag": "def2-tzvp"},
+        }
+        snapshot = copy.deepcopy(modern)
+        expected = canonical_json_hash(legacy)
+        assert canonical_custom_basis_hash(legacy) == expected
+        assert canonical_custom_basis_hash(modern) == expected
+        assert (
+            canonical_custom_basis_hash(
+                {**modern, "heavy_elements_basis": "def2-tzvpd"}
+            )
+            == expected
+        )
+        assert (
+            canonical_custom_basis_hash(
+                {
+                    **modern,
+                    "heavy_elements_basis": "def2-tzvp, def2-svp",
+                    "heavy_elements_basis_by_element": {"Ag": None},
+                }
+            )
+            == expected
+        )
+        assert modern == snapshot
+        assert (
+            canonical_custom_basis_hash(
+                {**modern, "heavy_elements_basis_functions": {"Ag": []}}
+            )
+            != expected
+        )
+        assert (
+            canonical_custom_basis_hash(
+                {
+                    **modern,
+                    "heavy_elements_ecp_functions": {
+                        "Ag": {"n_valence_electrons": 19}
+                    },
+                }
+            )
+            != expected
+        )
+        assert canonical_custom_basis_hash(None) is None
+
     def test_is_chemsmart_database(
         self, database_chemsmart_file, database_ase_file, database_empty_file
     ):
@@ -1352,7 +1415,7 @@ class TestDatabaseExport:
             keys="program,method,basis,total_energy,charge",
         )
         exporter.to_csv()
-        with open(csv_path, newline="") as f:
+        with open(csv_path, newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
         assert len(rows) == 2
         # Verify all rows have expected structure
@@ -1460,6 +1523,22 @@ class TestDatabaseExport:
 
 
 class TestDatabaseInspect:
+    def test_record_detail_ecp_only_is_available(self, tmp_path, monkeypatch):
+        db = Database(str(tmp_path / "ecp.db"))
+        db.create()
+        inspector = DatabaseInspector(db.db_file)
+        record = {
+            "meta": {
+                "basis": "customized_basis",
+                "custom_basis": {"heavy_elements_ecp_functions": {"Ag": {}}},
+            },
+            "provenance": {"source": "ag.log"},
+        }
+        monkeypatch.setattr(inspector, "record_detail", lambda: record)
+        detail = inspector.format_record_detail()
+        assert "Heavy Elements ECP" in detail
+        assert "unavailable" not in detail
+
     def test_inspect_overview_and_record(
         self,
         tmp_path,
@@ -1573,6 +1652,97 @@ class TestDatabaseInspect:
 
 
 class TestDatabaseAssembler:
+    def test_unidentified_genecp_preserves_functions_and_ecp(
+        self, gaussian_custom_ecp_outfile, tmp_path
+    ):
+        record = SingleFileAssembler(gaussian_custom_ecp_outfile).assemble_data
+        basis = record.meta["custom_basis"]
+        assert basis["heavy_elements_basis"] is None
+        assert basis["heavy_elements_basis_by_element"] == {"Ag": None}
+        assert basis["heavy_elements_basis_functions"]["Ag"]
+        assert basis["heavy_elements_ecp_functions"]["Ag"]["channels"][0][
+            "terms"
+        ][0][2] == (-34.68992012)
+        db = Database(str(tmp_path / "custom.db"))
+        db.create()
+        db.insert_record(record)
+        stored = db.get_record(record_id=record.record_id)["meta"][
+            "custom_basis"
+        ]
+        assert stored == json.loads(json.dumps(basis))
+        detail = DatabaseInspector(
+            db.db_file, record_id=record.record_id
+        ).format_record_detail()
+        assert "Ag Basis" in detail
+        assert "unidentified" in detail
+        assert "Ag Shells" in detail
+
+    @pytest.mark.parametrize(
+        "fixture_name, legacy_id",
+        [
+            (
+                "gaussian_full_gen_outfile",
+                "259af2a502dedecbdd41241b3d3d850656cbba1a75a243c10fbb964b99f7fd67",
+            ),
+            (
+                "gaussian_full_genecp_outfile",
+                "0123d06e803a5f0818dcd81fcf7ed64ab0745f252df02c2ea284d1029da02477",
+            ),
+        ],
+    )
+    def test_custom_basis_reassembly_preserves_record_id(
+        self, request, tmp_path, fixture_name, legacy_id
+    ):
+        """Re-assembling an output gives the record ID earlier databases
+        stored (functions under heavy_elements_basis), and replaces that
+        record instead of adding a second one."""
+        record = SingleFileAssembler(
+            request.getfixturevalue(fixture_name)
+        ).assemble_data
+        assert record.record_id == legacy_id
+        custom_basis = record.meta["custom_basis"]
+        assert isinstance(custom_basis["heavy_elements_basis"], str)
+        assert custom_basis["heavy_elements_basis_by_element"] == {
+            element: custom_basis["heavy_elements_basis"]
+            for element in custom_basis["heavy_elements"]
+        }
+        legacy = copy.deepcopy(Database.record_to_dict(record))
+        legacy_basis = legacy["meta"]["custom_basis"]
+        legacy_basis.pop("heavy_elements_basis_by_element")
+        legacy_basis["heavy_elements_basis"] = legacy_basis.pop(
+            "heavy_elements_basis_functions"
+        )
+        db = Database(str(tmp_path / "upgrade.db"))
+        db.create()
+        db.insert_record(legacy)
+        legacy_detail = DatabaseInspector(
+            db.db_file, record_id=legacy_id
+        ).format_record_detail()
+        # Old records still show their shells, never the raw dict.
+        for element in legacy_basis["heavy_elements_basis"]:
+            assert f"{element} Shells" in legacy_detail
+        assert "'primitives':" not in legacy_detail
+        db.insert_record(record)
+        detail = DatabaseInspector(
+            db.db_file, record_id=legacy_id
+        ).format_record_detail()
+        assert f"[{custom_basis['heavy_elements_basis']}]" in detail
+        for element in custom_basis["heavy_elements_basis_functions"]:
+            assert f"{element} Shells" in detail
+        with db.get_connection() as conn:
+            assert (
+                conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 1
+            )
+        stored_basis = db.get_record(record_id=legacy_id)["meta"][
+            "custom_basis"
+        ]
+        assert stored_basis == json.loads(json.dumps(custom_basis))
+        for element, name in custom_basis[
+            "heavy_elements_basis_by_element"
+        ].items():
+            assert f"{element} Basis" in detail
+            assert name in detail
+
     def test_assembler_builds_records(
         self,
         gaussian_mp2_outputfile,
@@ -2196,20 +2366,31 @@ class TestGaussianAssemblerMetaDataBranches:
         assert "modredundant_group" not in meta
 
     def test_custom_basis_includes_heavy_and_light_element_details(self):
+        shells = {"Fe": [{"shell": "S", "primitives": [(1.0, 1.0)]}]}
+        ecp = {"Fe": {"n_valence_electrons": 16, "channels": []}}
         assembler = self._make_gaussian_assembler(
-            basis="gen",
-            heavy_elements="Fe",
+            basis="genecp",
+            heavy_elements=["Fe"],
             heavy_elements_basis="lanl2dz",
-            heavy_elements_ecp="lanl2dz",
-            light_elements="C,H,O",
+            heavy_elements_basis_by_element={"Fe": "lanl2dz"},
+            heavy_elements_basis_functions=shells,
+            heavy_elements_ecp_functions=ecp,
+            light_elements=["C", "H", "O"],
             light_elements_basis="6-31g(d)",
         )
         with patch(
             "chemsmart.database.assemble.is_custom_basis", return_value=True
         ):
             meta = assembler.get_meta_data()
-        assert meta["custom_basis"]["heavy_elements"] == "Fe"
-        assert meta["custom_basis"]["light_elements"] == "C,H,O"
+        assert meta["custom_basis"] == {
+            "heavy_elements": ["Fe"],
+            "heavy_elements_basis": "lanl2dz",
+            "heavy_elements_basis_by_element": {"Fe": "lanl2dz"},
+            "heavy_elements_basis_functions": shells,
+            "heavy_elements_ecp_functions": ecp,
+            "light_elements": ["C", "H", "O"],
+            "light_elements_basis": "6-31g(d)",
+        }
 
 
 class TestSingleFileAssemblerErrorHandling:
@@ -2418,7 +2599,7 @@ class TestToExtxyzEndToEnd:
         }
         with patch.object(exporter, "_collect_frames", return_value=[frame]):
             exporter.to_extxyz()
-        content = (tmp_path / "out.extxyz").read_text()
+        content = (tmp_path / "out.extxyz").read_text(encoding="utf-8")
         assert "forces:R:3" in content
 
 
@@ -2728,7 +2909,7 @@ class TestToCsvWithoutKeys:
         exporter.to_csv()
         import csv
 
-        with open(tmp_path / "out.csv", newline="") as f:
+        with open(tmp_path / "out.csv", newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
         assert list(rows[0].keys()) == [
             "record_index",
@@ -3222,10 +3403,13 @@ class TestFormatRecordDetail:
                     "light_elements": ["H", "C"],
                     "light_elements_basis": "6-31G",
                     "heavy_elements": ["Fe"],
-                    "heavy_elements_basis": {
+                    "heavy_elements_basis": "def2-TZVP",
+                    "heavy_elements_basis_functions": {
                         "Fe": [{"shell": "S"}, {"shell": "P"}]
                     },
-                    "heavy_elements_ecp": {"Fe": "def2-ecp"},
+                    "heavy_elements_ecp_functions": {
+                        "Fe": {"n_valence_electrons": 16, "channels": []}
+                    },
                 },
             }
         )
@@ -3233,9 +3417,30 @@ class TestFormatRecordDetail:
         assert "Light Elements" in text
         assert "[6-31G]" in text
         assert "Heavy Elements" in text
+        assert "[def2-TZVP]" in text
         assert "Fe Shells" in text
         assert "S, P" in text
         assert "Heavy Elements ECP" in text
+
+    def test_customized_basis_from_database_before_functions_key(self):
+        """Databases built before heavy_elements_basis_functions existed
+        stored the parsed shells under heavy_elements_basis."""
+        inspector = _make_inspector()
+        record = self._base_record(
+            meta={
+                "basis": "customized_basis",
+                "custom_basis": {
+                    "heavy_elements": ["Fe"],
+                    "heavy_elements_basis": {
+                        "Fe": [{"shell": "S"}, {"shell": "D"}]
+                    },
+                },
+            }
+        )
+        text = self._run(inspector, record)
+        assert "Fe Shells" in text
+        assert "S, D" in text
+        assert "[{" not in text  # the dict is not shown as a name
 
     def test_customized_basis_light_elements_only_no_light_basis(self):
         inspector = _make_inspector()

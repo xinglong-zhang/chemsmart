@@ -108,9 +108,9 @@ class TestNCIPLOTJobLabelDerivation:
 class TestNCIPLOTJobFilePaths:
     def test_inputfile_outputfile_errfile(self, nciplot_job_from_files):
         job = nciplot_job_from_files
-        assert job.inputfile == f"{job.folder}/ncitest.nci"
-        assert job.outputfile == f"{job.folder}/ncitest.nciout"
-        assert job.errfile == f"{job.folder}/ncitest.ncierr"
+        assert job.inputfile == os.path.join(job.folder, "ncitest.nci")
+        assert job.outputfile == os.path.join(job.folder, "ncitest.nciout")
+        assert job.errfile == os.path.join(job.folder, "ncitest.ncierr")
 
 
 class TestNCIPLOTJobBackup:

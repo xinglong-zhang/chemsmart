@@ -474,12 +474,12 @@ class TestReadingResultsFilesDirectly:
             self._results_file(pyscf_water_smd_failed_outfolder),
             tmp_path / "calc.h5",
         )
-        (tmp_path / "calc.out").write_text("")
+        (tmp_path / "calc.out").write_text("", encoding="utf-8")
         with pytest.raises(ValueError, match="SMD module is not available"):
             Molecule.from_filepath(str(tmp_path / "calc.out"))
 
     def test_empty_log_without_results_still_returns_none(self, tmp_path):
-        (tmp_path / "calc.out").write_text("")
+        (tmp_path / "calc.out").write_text("", encoding="utf-8")
         assert Molecule.from_filepath(str(tmp_path / "calc.out")) is None
 
     def test_other_hdf5_files_are_refused_clearly(self, tmp_path):

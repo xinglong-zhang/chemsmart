@@ -200,7 +200,7 @@ class YamlPySCFProjectSettingsBuilder:
 
     def _check_sections(self):
         """Raise if the project YAML has a section PySCF would not read."""
-        with open(self.filename) as handle:
+        with open(self.filename, encoding="utf-8") as handle:
             project = yaml.safe_load(handle) or {}
         unknown = sorted(set(project) - set(PYSCF_PROJECT_SECTIONS))
         if unknown:

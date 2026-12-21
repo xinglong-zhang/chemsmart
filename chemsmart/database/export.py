@@ -99,7 +99,7 @@ class DatabaseExporter:
     def to_json(self):
         """Export the full database as structured JSON."""
         records = self.db.get_all_records()
-        with open(self.output, "w") as f:
+        with open(self.output, "w", encoding="utf-8") as f:
             json.dump(convert_numpy(records), f, indent=4)
 
     def to_csv(self):
@@ -109,7 +109,7 @@ class DatabaseExporter:
         if self.parsed_keys:
             columns.extend(self.parsed_keys)
         rows = [self.record_to_csv_row(rec, columns) for rec in records]
-        with open(self.output, "w", newline="") as f:
+        with open(self.output, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=columns, restval="NaN")
             writer.writeheader()
             writer.writerows(rows)
@@ -149,7 +149,7 @@ class DatabaseExporter:
             f"Writing {len(frames)} XYZ frame(s) to "
             f"{os.path.basename(self.output)}"
         )
-        with open(self.output, "w") as f:
+        with open(self.output, "w", encoding="utf-8") as f:
             for frame in frames:
                 self._write_xyz_frame(f, frame)
 
@@ -164,7 +164,7 @@ class DatabaseExporter:
             f"Writing {len(frames)} Extended XYZ frame(s) to "
             f"{os.path.basename(self.output)}"
         )
-        with open(self.output, "w") as f:
+        with open(self.output, "w", encoding="utf-8") as f:
             for frame in frames:
                 self._write_extxyz_frame(f, frame)
 

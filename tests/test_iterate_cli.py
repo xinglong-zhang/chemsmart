@@ -120,7 +120,7 @@ class TestFilenameValidation:
     def test_non_toml_extension_raises(self, patch_iterate_cli_job, tmp_path):
         patch_iterate_cli_job()
         bad_file = tmp_path / "config.txt"
-        bad_file.write_text("not toml")
+        bad_file.write_text("not toml", encoding="utf-8")
         runner = CliRunner()
         result = runner.invoke(iterate, ["-f", str(bad_file)])
         assert result.exit_code != 0
@@ -138,7 +138,7 @@ class TestEmptyConfigFile:
             return_value={"skeletons": [], "substituents": []},
         )
         empty_file = tmp_path / "empty.toml"
-        empty_file.write_text("")
+        empty_file.write_text("", encoding="utf-8")
         runner = CliRunner()
         result = runner.invoke(iterate, ["-f", str(empty_file)])
         assert result.exit_code == 0
@@ -178,7 +178,7 @@ class TestResultCallback:
         self, patch_iterate_cli_job, valid_iterate_config_toml, tmp_path
     ):
         out_path = tmp_path / "result.xyz"
-        out_path.write_text("dummy")
+        out_path.write_text("dummy", encoding="utf-8")
         patch_iterate_cli_job(run_return=str(out_path))
         runner = CliRunner()
         result = runner.invoke(iterate, ["-f", valid_iterate_config_toml])

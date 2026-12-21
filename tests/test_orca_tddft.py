@@ -172,7 +172,9 @@ class TestORCATDDFTWriterDefaults:
             jobrunner=orca_jobrunner_no_scratch,
         )
         ORCAInputWriter(job=job).write(target_directory=tmpdir)
-        content = open(os.path.join(tmpdir, "orca_sp_extras.inp")).read()
+        content = open(
+            os.path.join(tmpdir, "orca_sp_extras.inp"), encoding="utf-8"
+        ).read()
         route_line = content.splitlines()[0]
         assert "TightSCF" in route_line
 
@@ -974,7 +976,7 @@ class TestORCATDCLI:
         """Verify that td-level ``--solvent-options`` and
         ``--solventfilename`` are copied onto the TDDFT settings."""
         solvent_file = tmp_path / "my_solvent"
-        solvent_file.write_text("")
+        solvent_file.write_text("", encoding="utf-8")
         result, settings = run_orca_and_capture_settings(
             "chemsmart.jobs.orca.tddft.ORCATDDFTJob",
             build_orca_td_args(
@@ -1021,6 +1023,10 @@ class TestORCATDCLI:
         """Verify that ``-i`` with several molecules returns one
         ``ORCATDDFTJob`` per selected structure, labelled by index."""
         mock_job = mocker.create_autospec(ORCATDDFTJob)
+        # The jobs are gathered into an array job, which reads each label.
+        mock_job.side_effect = lambda **kwargs: mocker.MagicMock(
+            label=kwargs["label"]
+        )
         result, _ = run_orca_and_capture_settings(
             "chemsmart.jobs.orca.tddft.ORCATDDFTJob",
             build_orca_td_args(
@@ -1032,8 +1038,8 @@ class TestORCATDCLI:
         assert result.exit_code == 0, result.output
         assert mock_job.call_count == 2
         labels = [c.kwargs["label"] for c in mock_job.call_args_list]
-        assert labels[0].endswith("_idx1")
-        assert labels[1].endswith("_idx2")
+        assert labels[0].endswith("_idx1_td")
+        assert labels[1].endswith("_idx2_td")
         settings = {id(c.kwargs["settings"]) for c in mock_job.call_args_list}
         assert len(settings) == 1
 

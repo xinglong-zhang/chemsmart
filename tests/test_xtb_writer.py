@@ -32,7 +32,7 @@ class TestXTBInputWriter:
 
         inp_file = os.path.join(tmpdir, "xtb_constrain.inp")
         assert os.path.isfile(inp_file)
-        content = open(inp_file).read()
+        content = open(inp_file, encoding="utf-8").read()
 
         dist = methane_molecule.get_distance(1, 2)
         angle = methane_molecule.get_angle(2, 1, 3)
@@ -62,7 +62,9 @@ class TestXTBInputWriter:
         )
         XTBInputWriter(job=job).write(target_directory=tmpdir)
 
-        content = open(os.path.join(tmpdir, "xtb_water_constrain.inp")).read()
+        content = open(
+            os.path.join(tmpdir, "xtb_water_constrain.inp"), encoding="utf-8"
+        ).read()
         assert "force constant" not in content
         assert "distance: 1, 2," in content
         assert "angle: 2, 1, 3," in content
@@ -177,7 +179,9 @@ class TestXTBInputWriter:
         )
         XTBInputWriter(job=job).write(target_directory=tmpdir)
 
-        content = open(os.path.join(tmpdir, "xtb_multi_constrain.inp")).read()
+        content = open(
+            os.path.join(tmpdir, "xtb_multi_constrain.inp"), encoding="utf-8"
+        ).read()
         dihedral = methane_molecule.get_dihedral(2, 1, 3, 4)
         dist = methane_molecule.get_distance(1, 2)
         assert f"dihedral: 2, 1, 3, 4, {dihedral:.4f}\n" in content

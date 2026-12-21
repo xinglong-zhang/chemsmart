@@ -151,7 +151,7 @@ class Job(RegistryMixin):
         """Run a phase of child jobs using shared orchestration semantics.
 
         This centralizes the repeated pattern of optional pre-phase refresh,
-        per-job runner propagation, and fail-fast behavior.
+        per-job runner propagation, and optional stop-on-incomplete behavior.
         """
         if before_run is not None:
             before_run()
@@ -187,7 +187,7 @@ class Job(RegistryMixin):
         self.folder = folder
 
     def _previous_backup_folders(self):
-        return sorted(glob.glob(f"{self.folder}/bk*"))
+        return sorted(glob.glob(os.path.join(self.folder, "bk*")))
 
     def _create_backup_folder_name(self, prefix="bk"):
         ts = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")

@@ -505,6 +505,20 @@ def gaussian_full_genecp_outfile(gaussian_outputs_test_directory):
     )
 
 
+@pytest.fixture()
+def gaussian_custom_ecp_outfile(tmp_path, gaussian_full_genecp_outfile):
+    """The Ag genecp output with one ECP coefficient changed, so the
+    orbital functions still match def2-TZVP but the ECP does not."""
+    with open(gaussian_full_genecp_outfile, encoding="utf-8") as f:
+        source = f.read()
+    assert source.count("-33.68992012") == 1
+    output = tmp_path / "silver_chloride_custom_ecp.log"
+    output.write_text(
+        source.replace("-33.68992012", "-34.68992012", 1), encoding="utf-8"
+    )
+    return str(output)
+
+
 # Gaussian output file for frozen coordinates
 @pytest.fixture()
 def gaussian_frozen_opt_outfile(gaussian_outputs_test_directory):
@@ -1098,7 +1112,8 @@ def fragment_input(tmp_path):
     path.write_text(
         "%chk=fragments.chk\n#p umn15/def2svp Guess=(Fragment=2,Only)\n\n"
         "Fragment guess\n\n0 1 0 2 0 -2\n"
-        "H(Fragment=1) 0.0 0.0 0.0\nH(Fragment=2) 0.0 0.0 2.0\n\n"
+        "H(Fragment=1) 0.0 0.0 0.0\nH(Fragment=2) 0.0 0.0 2.0\n\n",
+        encoding="utf-8",
     )
     return path
 

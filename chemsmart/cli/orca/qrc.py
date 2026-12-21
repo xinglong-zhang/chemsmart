@@ -14,9 +14,11 @@ import click
 from chemsmart.cli.job import (
     click_job_options,
     click_molecule_vibrational_displacement_options,
+    click_nestable_options,
 )
 from chemsmart.cli.orca.orca import click_orca_jobtype_options, orca
 from chemsmart.cli.orca.qmmm import create_orca_qmmm_subcommand
+from chemsmart.cli.utils import build_jobs
 from chemsmart.utils.cli import MyGroup, get_setting_from_jobtype_for_orca
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -25,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 @orca.group("qrc", cls=MyGroup, invoke_without_command=True)
 @click_job_options
+@click_nestable_options
 @click_orca_jobtype_options
 @click_molecule_vibrational_displacement_options
 @click.pass_context
@@ -42,6 +45,7 @@ def qrc(
     normalize,
     return_xyz,
     skip_completed,
+    child_index,
     **kwargs,
 ):
     """
@@ -68,9 +72,6 @@ def qrc(
         runs QRC modred jobs after displacing along
         vibrational mode 2 by +/- 1.5 Angstroms.
     """
-
-    # get jobrunner for running Gaussian crest jobs
-    jobrunner = ctx.obj["jobrunner"]
 
     # get settings from project
     project_settings = ctx.obj["project_settings"]
@@ -105,30 +106,27 @@ def qrc(
     # validate charge and multiplicity consistency only for direct qrc jobs
     check_charge_and_multiplicity(qrc_settings)
 
-    # get molecule from context (use the last molecule if multiple)
-    molecules = ctx.obj["molecules"]
-    molecule = molecules[-1]
-    logger.info(f"Running QRC calculation on molecule: {molecule}")
-
-    # get label for the job output files
-    label = ctx.obj["label"]
-    logger.debug(f"Job label: {label}")
-
+    from chemsmart.jobs.orca.batch import ORCABatchJob
     from chemsmart.jobs.orca.qrc import ORCAQRCJob
 
-    return ORCAQRCJob(
-        molecule=molecule,
-        settings=qrc_settings,
-        label=label,
-        jobrunner=jobrunner,
+    # a new dict: ctx.obj["parent_kwargs"] shares ``kwargs``
+    qrc_kwargs = dict(
+        kwargs,
         mode_idx=mode_idx,
         amp=amp,
         nframes=nframes,
         phase=phase,
         normalize=normalize,
         return_xyz=return_xyz,
-        skip_completed=skip_completed,
-        **kwargs,
+        child_index=child_index,
+    )
+    return build_jobs(
+        ctx,
+        ORCAQRCJob,
+        qrc_settings,
+        skip_completed,
+        qrc_kwargs,
+        batch_cls=ORCABatchJob,
     )
 
 

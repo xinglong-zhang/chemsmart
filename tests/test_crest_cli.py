@@ -1,6 +1,7 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from click.testing import CliRunner
 
 from chemsmart.cli.crest.crest import crest
@@ -21,6 +22,7 @@ class TestCRESTHelp:
         assert result.exit_code == 0, result.output
         assert "crest" in result.output
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_crest_help_lists_subcommands(self):
         result = CliRunner().invoke(run, ["crest", "--help"])
         assert result.exit_code == 0, result.output
@@ -175,7 +177,8 @@ class TestCRESTCLILabelFallback:
             )
         assert result.exit_code == 0, result.output
         label = mock_job_cls.call_args[1]["label"]
-        assert label == "output_suffix"
+        # the same fallback name as without -a
+        assert label == "crest_output_suffix"
 
     def test_append_label_suffixes_filename_derived_label(
         self, single_molecule_xyz_file
@@ -242,9 +245,9 @@ class TestCRESTSubmission:
         submit_script = tmp_path / "chemsmart_sub_crest_1-mer_conformers.sh"
         assert run_script.exists()
         assert submit_script.exists()
-        assert "'--test'" not in run_script.read_text()
-        assert "'crest'" in run_script.read_text()
+        assert "'--test'" not in run_script.read_text(encoding="utf-8")
+        assert "'crest'" in run_script.read_text(encoding="utf-8")
         assert (
             "conda activate ~/anaconda3/envs/chemsmart"
-            in submit_script.read_text()
+            in submit_script.read_text(encoding="utf-8")
         )

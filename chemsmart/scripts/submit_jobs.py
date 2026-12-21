@@ -49,7 +49,7 @@ def entry_point(filename, command):
     logger.info(f"Reading filenames from {filename}")
 
     # Read filenames from the input file
-    with open(filename, "r") as f:
+    with open(filename, "r", encoding="utf-8") as f:
         filenames = f.readlines()
     filenames = [filename.strip() for filename in filenames]
 

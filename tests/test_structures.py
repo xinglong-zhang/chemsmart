@@ -1,4 +1,5 @@
 import os
+import shutil
 import sys
 import tempfile
 from filecmp import cmp
@@ -1499,7 +1500,7 @@ class TestMoleculeAdvanced:
         assert os.path.getsize(pdb_file) > 0
 
         # Read and verify content
-        with open(pdb_file, "r") as f:
+        with open(pdb_file, "r", encoding="utf-8") as f:
             content = f.read()
             assert "HETATM" in content or "ATOM" in content
             assert "END" in content
@@ -1520,7 +1521,7 @@ class TestMoleculeAdvanced:
         assert os.path.getsize(pdb_file) > 0
 
         # Read and verify content
-        with open(pdb_file, "r") as f:
+        with open(pdb_file, "r", encoding="utf-8") as f:
             content = f.read()
             assert "HETATM" in content or "ATOM" in content
 
@@ -1648,7 +1649,7 @@ class TestMoleculeAdvanced:
             "END\n"
         )
         pdb_file = os.path.join(tmpdir, "water.pdb")
-        with open(pdb_file, "w") as f:
+        with open(pdb_file, "w", encoding="utf-8") as f:
             f.write(pdb_content)
 
         mol = Molecule.from_filepath(pdb_file)
@@ -1682,7 +1683,7 @@ class TestMoleculeAdvanced:
             "END\n"
         )
         pdb_file = os.path.join(tmpdir, "blank_elements.pdb")
-        with open(pdb_file, "w") as f:
+        with open(pdb_file, "w", encoding="utf-8") as f:
             f.write(pdb_content)
 
         mol = Molecule.from_filepath(pdb_file)
@@ -1703,7 +1704,7 @@ class TestMoleculeAdvanced:
             "END\n"
         )
         pdb_file = os.path.join(tmpdir, "models.pdb")
-        with open(pdb_file, "w") as f:
+        with open(pdb_file, "w", encoding="utf-8") as f:
             f.write(pdb_content)
 
         models = Molecule.from_filepath(pdb_file, index=":", return_list=True)
@@ -2381,7 +2382,7 @@ class TestFileHandlingAdvanced:
         )
 
         tmp_file = tmpdir.join("large.xyz")
-        with open(tmp_file, "w") as f:
+        with open(tmp_file, "w", encoding="utf-8") as f:
             f.write(large_xyz)
 
         mol = Molecule.from_filepath(tmp_file)
@@ -2391,7 +2392,7 @@ class TestFileHandlingAdvanced:
         """Test error handling for corrupted files."""
         corrupted_content = "Invalid file content"
         tmp_file = tmpdir.join("corrupted.xyz")
-        with open(tmp_file, "w") as f:
+        with open(tmp_file, "w", encoding="utf-8") as f:
             f.write(corrupted_content)
 
         with pytest.raises(ValueError):
@@ -2645,7 +2646,7 @@ class TestStructuresFromGaussianInput:
         g16_file = Gaussian16Input(filename=gaussian_opt_inputfile)
         molecule = g16_file.molecule
         tmp_file = os.path.join(tmpdir, "tmp.txt")
-        f = open(tmp_file, "w")
+        f = open(tmp_file, "w", encoding="utf-8")
         molecule.write_coordinates(f, program="gaussian")
         f.close()
         coordinates = """C       -0.5448210000   -1.1694570000    0.0001270000
@@ -2662,7 +2663,7 @@ C        2.9142600000    0.3363820000    0.0000140000
 O        3.6625230000   -0.6037690000   -0.0002940000
 H        3.3025560000    1.3842410000    0.0001510000
 Cl      -3.0556310000   -0.1578960000   -0.0001400000"""
-        with open(tmp_file, "r") as g:
+        with open(tmp_file, "r", encoding="utf-8") as g:
             written_coordinates = g.read()
         assert os.path.exists(tmp_file)
         assert all([a == b for a, b in zip(coordinates, written_coordinates)])
@@ -2799,7 +2800,7 @@ Cl      -3.0556310000   -0.1578960000   -0.0001400000"""
         assert g16_file.molecule.translation_vectors is None
         molecule = g16_file.molecule
         tmp_file = os.path.join(tmpdir, "tmp.txt")
-        f = open(tmp_file, "w")
+        f = open(tmp_file, "w", encoding="utf-8")
         molecule.write_coordinates(f, program="gaussian")
         f.close()
         coordinates = """C         -1   -0.5448210000   -1.1694570000    0.0001270000
@@ -2816,7 +2817,7 @@ C          0    2.9142600000    0.3363820000    0.0000140000
 O          0    3.6625230000   -0.6037690000   -0.0002940000
 H          0    3.3025560000    1.3842410000    0.0001510000
 Cl         0   -3.0556310000   -0.1578960000   -0.0001400000"""
-        with open(tmp_file, "r") as g:
+        with open(tmp_file, "r", encoding="utf-8") as g:
             written_coordinates = g.read()
         assert os.path.exists(tmp_file)
         assert all([a == b for a, b in zip(coordinates, written_coordinates)])
@@ -2840,7 +2841,7 @@ Cl         0   -3.0556310000   -0.1578960000   -0.0001400000"""
         ]
         molecule = g16_file.molecule
         tmp_file = os.path.join(tmpdir, "tmp.txt")
-        f = open(tmp_file, "w")
+        f = open(tmp_file, "w", encoding="utf-8")
         molecule.write_coordinates(f, program="gaussian")
         f.close()
         coordinates = """C       -1.9267226529    0.4060180273    0.0316702826
@@ -2854,7 +2855,7 @@ H        1.7722344520   -1.2511397907    0.9159625120
 H        2.3627869487   -1.0792380182   -0.7525115830
 Cl       0.6209825739    0.9860944599   -1.7876398696
 TV       4.8477468928    0.1714181332    0.5112729831"""
-        with open(tmp_file, "r") as g:
+        with open(tmp_file, "r", encoding="utf-8") as g:
             written_coordinates = g.read()
         assert os.path.exists(tmp_file)
         assert all([a == b for a, b in zip(coordinates, written_coordinates)])
@@ -2951,9 +2952,9 @@ class TestQMMMinMolecule:
         assert mol.bonded_atoms == [(1, 3)]
 
         written_input = os.path.join(tmpdir, "tmp.xyz")
-        with open(written_input, "w") as f:
+        with open(written_input, "w", encoding="utf-8") as f:
             mol._write_gaussian_coordinates(f)
-        with open(written_input, "r") as f:
+        with open(written_input, "r", encoding="utf-8") as f:
             lines = [line.strip() for line in f.readlines()]
 
             expected_lines = [
@@ -3141,7 +3142,7 @@ $$$$"""
         from chemsmart.io.file import SDFFile
 
         tmpfile = os.path.join(tmpdir, "test.sdf")
-        with open(tmpfile, "w") as f:
+        with open(tmpfile, "w", encoding="utf-8") as f:
             f.write(sdf_string)
         sdf_file = SDFFile(filename=tmpfile)
         sdf_molecule = sdf_file.molecule
@@ -3366,6 +3367,12 @@ class TestCDXFile:
         # Benzene should have 6 C-C bonds + 6 C-H bonds = 12 bonds
         assert len(graph.edges) == 12
 
+    @pytest.mark.xfail(
+        sys.platform == "win32",
+        reason="conda-forge Open Babel on Windows reads some CDX element "
+        "labels as unknown atoms",
+        strict=True,
+    )
     def test_read_single_molecule_cdx_file_imidazole(
         self, single_molecule_cdx_file_imidazole
     ):
@@ -3384,6 +3391,12 @@ class TestCDXFile:
         assert mol.num_atoms == 21
         assert mol.is_aromatic
 
+    @pytest.mark.xfail(
+        sys.platform == "win32",
+        reason="conda-forge Open Babel on Windows reads some CDX element "
+        "labels as unknown atoms",
+        strict=True,
+    )
     def test_molecule_from_filepath_cdx(
         self, single_molecule_cdx_file_imidazole
     ):
@@ -4719,9 +4732,9 @@ class TestQMMMMolecule:
             scale_factors="{(4, 5): [0.709]}",
         )
         written_input = os.path.join(tmpdir, "tmp.com")
-        with open(written_input, "w") as f:
+        with open(written_input, "w", encoding="utf-8") as f:
             mol._write_gaussian_coordinates(f)
-        with open(written_input, "r") as f:
+        with open(written_input, "r", encoding="utf-8") as f:
             lines = [line.strip() for line in f.readlines()]
         assert any("L H 4 0.709" in " ".join(line.split()) for line in lines)
         mol_list_keys = QMMMMolecule(
@@ -4732,9 +4745,9 @@ class TestQMMMMolecule:
             bonded_atoms="[[4, 5]]",
             scale_factors="{[4, 5]: [0.709]}",
         )
-        with open(written_input, "w") as f:
+        with open(written_input, "w", encoding="utf-8") as f:
             mol_list_keys._write_gaussian_coordinates(f)
-        with open(written_input, "r") as f:
+        with open(written_input, "r", encoding="utf-8") as f:
             lines = [line.strip() for line in f.readlines()]
         assert any("L H 4 0.709" in " ".join(line.split()) for line in lines)
 
@@ -5637,10 +5650,13 @@ class TestMoleculeFilepathEdgeCases:
         assert isinstance(result, Molecule)
         assert result.chemical_formula == "H2O"
 
-    def test_from_filepath_out_extension_gaussian(self, tmp_path, monkeypatch):
+    def test_from_filepath_out_extension_gaussian(
+        self, tmp_path, monkeypatch, gaussian_singlet_opt_outfile
+    ):
         # Exercise the ".out" -> gaussian branch of _read_filepath by
         # forcing get_program_type_from_file to report "gaussian" for a
-        # renamed copy of a real Gaussian log file.
+        # renamed copy of a real Gaussian log file. A named fixture keeps
+        # the file the same on every OS (folder listing order differs).
         import chemsmart.utils.io as chemsmart_io
 
         monkeypatch.setattr(
@@ -5648,28 +5664,14 @@ class TestMoleculeFilepathEdgeCases:
             "get_program_type_from_file",
             lambda _filepath: "gaussian",
         )
-
-        log_source = os.path.join(
-            os.path.dirname(__file__),
-            "data",
-        )
-        # Find any Gaussian .log fixture and copy it to a .out file.
-        gaussian_log = None
-        for root, _dirs, files in os.walk(log_source):
-            for fname in files:
-                if fname.endswith(".log") and "opt" in fname:
-                    gaussian_log = os.path.join(root, fname)
-                    break
-            if gaussian_log:
-                break
-        assert gaussian_log is not None, "no Gaussian .log fixture found"
-
-        import shutil
-
         out_path = tmp_path / "renamed.out"
-        shutil.copy(gaussian_log, out_path)
+        shutil.copy(gaussian_singlet_opt_outfile, out_path)
         result = Molecule.from_filepath(str(out_path))
-        assert result is not None
+        assert isinstance(result, Molecule)
+        assert (
+            result.num_atoms
+            == Molecule.from_filepath(gaussian_singlet_opt_outfile).num_atoms
+        )
 
     def test_from_filepath_out_extension_unsupported_program_raises(
         self, monkeypatch, write_tmp_file
@@ -6024,7 +6026,7 @@ class TestMoleculeWriteMethods:
         self, water_molecule, tmp_path
     ):
         outfile = tmp_path / "out.txt"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             with pytest.raises(ValueError, match="not supported for writing"):
                 water_molecule.write_coordinates(f, program="nwchem")
 
@@ -6032,16 +6034,16 @@ class TestMoleculeWriteMethods:
         self, water_molecule, tmp_path
     ):
         outfile = tmp_path / "out_default.txt"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             water_molecule.write_coordinates(f, program=None)
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "O" in content
 
     def test_write_coordinates_orca_program(self, water_molecule, tmp_path):
         outfile = tmp_path / "out_orca.txt"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             water_molecule.write_coordinates(f, program="orca")
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "O" in content
 
     @pytest.mark.parametrize(
@@ -6090,7 +6092,7 @@ class TestMoleculeWriteMethods:
         water_molecule.multiplicity = 1
         outfile = tmp_path / "out.cosmorsxyz"
         water_molecule.write_cosmorsxyz(str(outfile))
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         # write_cosmorsxyz appends a trailing newline for POSIX-friendly
         # text files; to_cosmorsxyz() itself returns the bare string.
         assert content == water_molecule.to_cosmorsxyz() + "\n"
@@ -6100,7 +6102,7 @@ class TestMoleculeWriteMethods:
         water_molecule.multiplicity = 1
         outfile = tmp_path / "out.com"
         water_molecule.write(str(outfile), format="com")
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "%chk=out.chk" in content
         assert "0 1\n" in content
 
@@ -6111,7 +6113,7 @@ class TestMoleculeWriteMethods:
         water_molecule.multiplicity = None
         outfile = tmp_path / "out_default.com"
         water_molecule.write_com(str(outfile), charge=2, multiplicity=3)
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "2 3\n" in content
 
     def test_write_xyz_includes_energy_when_present(
@@ -6120,13 +6122,13 @@ class TestMoleculeWriteMethods:
         water_molecule.energy = -76.123456
         outfile = tmp_path / "out_energy.xyz"
         water_molecule.write(str(outfile), format="xyz")
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "Energy(Hartree): -76.123456" in content
 
     def test_write_extxyz_without_forces(self, water_molecule, tmp_path):
         outfile = tmp_path / "out.extxyz"
         water_molecule.write(str(outfile), format="extxyz")
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "Properties=species:S:1:pos:R:3" in content
         assert "forces" not in content
 
@@ -6134,7 +6136,7 @@ class TestMoleculeWriteMethods:
         water_molecule.energy = -76.0
         outfile = tmp_path / "out.extxyz"
         water_molecule.write_extxyz(str(outfile), mode="w")
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "energy=" in content
         assert 'energy_units="Hartree"' in content
 
@@ -6142,7 +6144,7 @@ class TestMoleculeWriteMethods:
         water_molecule.forces = np.zeros((3, 3))
         outfile = tmp_path / "out.extxyz"
         water_molecule.write_extxyz(str(outfile), mode="w")
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "forces:R:3" in content
         assert 'forces_units="Hartree/Bohr"' in content
 
@@ -6153,7 +6155,7 @@ class TestMoleculeWriteMethods:
         water_molecule.forces = np.zeros((2, 3))
         outfile = tmp_path / "out.extxyz"
         water_molecule.write_extxyz(str(outfile), mode="w")
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "forces" not in content
 
     def test_write_extxyz_with_non_numeric_forces_ignored(
@@ -6162,7 +6164,7 @@ class TestMoleculeWriteMethods:
         water_molecule.forces = "not an array"
         outfile = tmp_path / "out.extxyz"
         water_molecule.write_extxyz(str(outfile), mode="w")
-        content = outfile.read_text()
+        content = outfile.read_text(encoding="utf-8")
         assert "forces" not in content
 
     def test_write_pdb_rejects_legacy_conf_id_kwargs(
@@ -6176,7 +6178,7 @@ class TestMoleculeWriteMethods:
         outfile = tmp_path / "out_pybabel.pdb"
         water_molecule.write_pdb_pybabel(str(outfile))
         assert outfile.exists()
-        assert outfile.read_text().strip() != ""
+        assert outfile.read_text(encoding="utf-8").strip() != ""
 
     def test_write_pdb_pybabel_no_cleanup_keeps_tempfile(
         self, water_molecule, tmp_path
@@ -6802,7 +6804,7 @@ class TestQMMMMoleculeExtra:
             bonded_atoms="[(1, 3)]",
         )
         outfile = tmp_path / "tmp.xyz"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             mol._write_gaussian_coordinates(f)
         assert isinstance(mol.bonded_atoms, list)
         assert mol.bonded_atoms == [(1, 3)]
@@ -6825,7 +6827,7 @@ class TestQMMMMoleculeExtra:
         )
         outfile = tmp_path / "tmp.xyz"
         with pytest.raises(ValueError, match="cannot be at the same level"):
-            with open(outfile, "w") as f:
+            with open(outfile, "w", encoding="utf-8") as f:
                 mol._write_gaussian_coordinates(f)
 
     def test_write_gaussian_coordinates_remaining_bonded_atom_level_combos(
@@ -6852,9 +6854,9 @@ class TestQMMMMoleculeExtra:
             bonded_atoms=[(1, 2), (2, 4), (3, 1)],
         )
         outfile = tmp_path / "tmp.xyz"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             mol._write_gaussian_coordinates(f)
-        with open(outfile) as f:
+        with open(outfile, encoding="utf-8") as f:
             content = f.read()
         assert "H 1" in content or "H 2" in content or "H 3" in content
 
@@ -6879,7 +6881,7 @@ class TestQMMMMoleculeExtra:
         )
         outfile = tmp_path / "tmp.xyz"
         with pytest.raises(ValueError, match="should be a list"):
-            with open(outfile, "w") as f:
+            with open(outfile, "w", encoding="utf-8") as f:
                 mol._write_gaussian_coordinates(f)
 
     def test_write_gaussian_coordinates_scale_factors_same_level_raises(
@@ -6903,7 +6905,7 @@ class TestQMMMMoleculeExtra:
         )
         outfile = tmp_path / "tmp.xyz"
         with pytest.raises(ValueError, match="cannot be at the same level"):
-            with open(outfile, "w") as f:
+            with open(outfile, "w", encoding="utf-8") as f:
                 mol._write_gaussian_coordinates(f)
 
     def test_write_gaussian_coordinates_scale_factors_remaining_combos(
@@ -6932,9 +6934,9 @@ class TestQMMMMoleculeExtra:
             },
         )
         outfile = tmp_path / "tmp.xyz"
-        with open(outfile, "w") as f:
+        with open(outfile, "w", encoding="utf-8") as f:
             mol._write_gaussian_coordinates(f)
-        with open(outfile) as f:
+        with open(outfile, encoding="utf-8") as f:
             content = f.read()
         assert "0.1" in content or "0.4" in content or "0.7" in content
 
@@ -6982,7 +6984,7 @@ class TestStructureCoverageBoost:
         )
         path = os.path.join(str(tmpdir), "h2.extxyz")
         mol.write(path, format="extxyz")
-        text = open(path).read()
+        text = open(path, encoding="utf-8").read()
         assert "forces" in text
         assert "energy=" in text
 
@@ -7013,7 +7015,7 @@ class TestStructureCoverageBoost:
         )
         path = os.path.join(str(tmpdir), "w.cosmorsxyz")
         mol.write(path, format="cosmorsxyz")
-        lines = open(path).read().strip().splitlines()
+        lines = open(path, encoding="utf-8").read().strip().splitlines()
         assert lines[0] == "3"
         assert lines[1] == "0 1"
 
@@ -7111,7 +7113,7 @@ class TestStructureCoverageBoost:
 
     def test_empty_filepath_returns_none(self, tmpdir):
         path = os.path.join(str(tmpdir), "empty.xyz")
-        open(path, "w").close()
+        open(path, "w", encoding="utf-8").close()
         assert Molecule.from_filepath(path) is None
 
     def test_from_ase_and_copy(self, single_molecule_xyz_file):
@@ -7334,7 +7336,7 @@ H       1.0 0.0 0.0
         )
         path = os.path.join(str(tmpdir), "frz.com")
         mol.write_com(path)
-        text = open(path).read()
+        text = open(path, encoding="utf-8").read()
         assert "C" in text
 
     def test_repr_str_and_chemical_symbols_none(self):
@@ -7390,7 +7392,7 @@ H       1.0 0.0 0.0
 
     def test_read_unsupported_out_and_gaussian_inp_error(self, tmpdir):
         out = os.path.join(str(tmpdir), "x.out")
-        open(out, "w").write("junk")
+        open(out, "w", encoding="utf-8").write("junk")
         with patch(
             "chemsmart.utils.io.get_program_type_from_file",
             return_value="unknown",
@@ -7399,7 +7401,7 @@ H       1.0 0.0 0.0
                 Molecule.from_filepath(out)
 
         bad = os.path.join(str(tmpdir), "bad.com")
-        open(bad, "w").write("not gaussian")
+        open(bad, "w", encoding="utf-8").write("not gaussian")
         with pytest.raises((ValueError, IndexError)):
             Molecule.from_filepath(bad)
 
@@ -7410,9 +7412,18 @@ H       1.0 0.0 0.0
         mols = Molecule.from_filepath(db, return_list=True)
         assert isinstance(mols, list) and len(mols) > 0
         first = mols[0]
-        if getattr(first, "structure_id", None):
-            one = Molecule.from_filepath(db, structure_id=first.structure_id)
-            assert one is not None
+        # Look up an ID stored in the database: Molecule.structure_id is
+        # recomputed from the geometry, and #742 changed that hash
+        # (4 -> 3 decimal places) after this fixture database was built.
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(db)) as conn:
+            (stored_id,) = conn.execute(
+                "SELECT structure_id FROM structures LIMIT 1"
+            ).fetchone()
+        one = Molecule.from_filepath(db, structure_id=stored_id)
+        assert one is not None
         if getattr(first, "molecule_id", None):
             by_mol = Molecule.from_filepath(
                 db, molecule_id=first.molecule_id, return_list=True
@@ -7697,7 +7708,7 @@ H 1.0 0.0 0.0 L
         )
         path = os.path.join(str(tmpdir), "badf.extxyz")
         mol.write_extxyz(path)
-        assert "energy=" in open(path).read()
+        assert "energy=" in open(path, encoding="utf-8").read()
 
     def test_return_list_from_filepath(self, single_molecule_xyz_file):
         result = Molecule.from_filepath(
@@ -7923,7 +7934,7 @@ class TestStructureEdgeCases:
         mol.forces = [["a", "b", "c"]] * 3
         path = tmp_path / "w.extxyz"
         mol.write_extxyz(str(path))
-        assert "forces" not in path.read_text()
+        assert "forces" not in path.read_text(encoding="utf-8")
 
     def test_to_pdb_reraises_kekulize_error_without_bonds(
         self, water_molecule
@@ -8075,7 +8086,7 @@ class TestCIFFileReading:
     def test_atom_loop_ignores_blank_lines_and_comments(
         self, benzene_cif_file, tmp_path, separator
     ):
-        source = Path(benzene_cif_file).read_text()
+        source = Path(benzene_cif_file).read_text(encoding="utf-8")
         from chemsmart.io.file import CIFFile
 
         lines = source.splitlines(keepends=True)
@@ -8088,7 +8099,7 @@ class TestCIFFileReading:
             headers_end += 1
         lines.insert(headers_end + 1, separator)
         path = tmp_path / "separated.cif"
-        path.write_text("".join(lines))
+        path.write_text("".join(lines), encoding="utf-8")
         original = CIFFile(benzene_cif_file).molecule
         result = CIFFile(path).molecule
         assert result.chemical_symbols == original.chemical_symbols
@@ -8101,7 +8112,8 @@ class TestCIFFileReading:
         path.write_text(
             "data_cartesian\nloop_\n_atom_site_type_symbol\n"
             "_atom_site_Cartn_x\n_atom_site_Cartn_y\n_atom_site_Cartn_z\n"
-            "C 1.0 2.0 3.0\nO 4.0 5.0 6.0\n"
+            "C 1.0 2.0 3.0\nO 4.0 5.0 6.0\n",
+            encoding="utf-8",
         )
         molecule = CIFFile(path).molecule
         assert molecule.chemical_symbols == ["C", "O"]
@@ -8153,7 +8165,7 @@ class TestCIFFileReading:
     def test_read_empty_cif_file(self):
         """Test reading empty CIF file raises ValueError."""
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".cif", delete=False
+            mode="w", suffix=".cif", delete=False, encoding="utf-8"
         ) as f:
             temp_path = f.name
 
@@ -8206,7 +8218,7 @@ class TestCIFFileEdgeCases:
         from chemsmart.io.file import CIFFile
 
         path = tmp_path / "multi.cif"
-        path.write_text(self.MULTI_BLOCK_CIF)
+        path.write_text(self.MULTI_BLOCK_CIF, encoding="utf-8")
         cif = CIFFile(path)
 
         molecules = cif.get_molecules(index=":", return_list=True)
@@ -8233,7 +8245,8 @@ class TestCIFFileEdgeCases:
             "_atom_site_fract_x\n"
             "_atom_site_fract_y\n"
             "_atom_site_fract_z\n"
-            "C 0.0 0.0 0.0\n"
+            "C 0.0 0.0 0.0\n",
+            encoding="utf-8",
         )
         with pytest.raises(ValueError, match="no unit cell parameters"):
             CIFFile(path).molecule
@@ -8248,7 +8261,8 @@ class TestCIFFileEdgeCases:
             "loop_\n"
             "_atom_site_label\n"
             "_atom_site_type_symbol\n"
-            "C1 C\n"
+            "C1 C\n",
+            encoding="utf-8",
         )
         with pytest.raises(ValueError, match="No atomic coordinates"):
             CIFFile(path).molecule
@@ -8259,7 +8273,10 @@ class TestCIFFileEdgeCases:
 
         path = tmp_path / "noloop.cif"
         path.write_text(
-            "data_noloop\n" "_atom_site_type_symbol C\n" "_cell_length_a 5.0\n"
+            "data_noloop\n"
+            "_atom_site_type_symbol C\n"
+            "_cell_length_a 5.0\n",
+            encoding="utf-8",
         )
         with pytest.raises(ValueError, match="No atomic coordinates"):
             CIFFile(path).molecule
@@ -8277,7 +8294,8 @@ class TestCIFFileEdgeCases:
             "_atom_site_Cartn_y\n"
             "_atom_site_Cartn_z\n"
             "? 0.0 0.0 0.0\n"
-            "Cl 1.0 1.0 1.0\n"
+            "Cl 1.0 1.0 1.0\n",
+            encoding="utf-8",
         )
         molecule = CIFFile(path).molecule
         assert molecule.chemical_symbols == ["Cl"]
@@ -8294,7 +8312,8 @@ class TestCIFFileEdgeCases:
             "_atom_site_Cartn_x\n"
             "_atom_site_Cartn_y\n"
             "_atom_site_Cartn_z\n"
-            "C abc 0.0 0.0\n"
+            "C abc 0.0 0.0\n",
+            encoding="utf-8",
         )
         with pytest.raises(ValueError, match="Invalid numeric value"):
             CIFFile(path).molecule
@@ -8313,7 +8332,8 @@ class TestCIFFileEdgeCases:
             "_atom_site_Cartn_x\n"
             "_atom_site_Cartn_y\n"
             "_atom_site_Cartn_z\n"
-            "C 0.0 0.0 0.0\n"
+            "C 0.0 0.0 0.0\n",
+            encoding="utf-8",
         )
         molecule = CIFFile(path).molecule
         assert molecule.chemical_symbols == ["C"]
@@ -8411,7 +8431,8 @@ class TestCCDCIntegration:
             "  CHEMSMART_CSD_TEST_HOME: ~/csd_data\n"
             "  CHEMSMART_CSD_TEST_EXPAND: $CHEMSMART_CSD_TEST_BASE/mogul\n"
             '  CHEMSMART_CSD_TEST_QUOTED: "/some/path with space"\n'
-            "  CHEMSMART_CSD_TEST_PLAIN: plain_value\n"
+            "  CHEMSMART_CSD_TEST_PLAIN: plain_value\n",
+            encoding="utf-8",
         )
 
         env = configure_csd_environment()
@@ -8487,7 +8508,8 @@ class TestCCDCIntegration:
         (tmp_path / "usersettings.yaml").write_text(
             "CCDC:\n"
             "  CSDHOME: /path/to/CCDC/ccdc-software\n"
-            "  CCDC_MOGUL_DATA: /path/to/mogul\n"
+            "  CCDC_MOGUL_DATA: /path/to/mogul\n",
+            encoding="utf-8",
         )
 
         settings = CHEMSMARTUserSettings()
@@ -8564,7 +8586,7 @@ class TestCCDCIntegration:
     )
     def test_local_backend_precedes_http_cache(self, mock_available, tmp_path):
         reader = CCDCReader(725244, cache_dir=tmp_path)
-        reader.cached_file.write_text("http cache")
+        reader.cached_file.write_text("http cache", encoding="utf-8")
         with patch.object(
             reader, "_export_cif_via_csd_api", return_value="local.cif"
         ) as export:
@@ -8579,7 +8601,7 @@ class TestCCDCIntegration:
         self, mock_available, tmp_path
     ):
         path = tmp_path / "temporary.cif"
-        path.write_text(MINIMAL_TEST_CIF_CONTENT)
+        path.write_text(MINIMAL_TEST_CIF_CONTENT, encoding="utf-8")
         reader = CCDCReader(725244, cache=False, cache_dir=tmp_path)
         with patch.object(reader, "_fetch_http_cif", return_value=str(path)):
             assert reader.get_molecule(allow_asymmetric_unit=True) is not None
@@ -8593,7 +8615,7 @@ class TestCCDCIntegration:
         self, mock_available, tmp_path
     ):
         path = tmp_path / "invalid.cif"
-        path.write_text("invalid")
+        path.write_text("invalid", encoding="utf-8")
         reader = CCDCReader(725244, cache=False, cache_dir=tmp_path)
         with patch.object(reader, "_fetch_http_cif", return_value=str(path)):
             with pytest.raises(ValueError):
@@ -8769,7 +8791,7 @@ class TestCCDCIntegration:
         cache_dir = tmp_path / "cache"
         cache_dir.mkdir()
         reader = CCDCReader(725244, cache_dir=cache_dir)
-        reader._csd_cached_file.write_text("cached")
+        reader._csd_cached_file.write_text("cached", encoding="utf-8")
         with patch.object(reader, "_export_cif_via_csd_api") as export:
             assert reader.fetch_cif() == str(reader._csd_cached_file)
             export.assert_not_called()
@@ -9110,7 +9132,7 @@ class TestCCDCIntegration:
         try:
             assert path.is_file()
             assert path.suffix == ".cif"
-            assert path.read_text() == MINIMAL_TEST_CIF_CONTENT
+            assert path.read_text(encoding="utf-8") == MINIMAL_TEST_CIF_CONTENT
             assert not reader.cache_dir.exists()
         finally:
             path.unlink()

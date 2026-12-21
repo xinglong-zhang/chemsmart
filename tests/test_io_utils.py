@@ -171,7 +171,9 @@ class TestGetOutfileFormat:
 
     def test_unknown_format(self):
         """Test unknown file format."""
-        with tempfile.NamedTemporaryFile(mode="w", delete=False) as f:
+        with tempfile.NamedTemporaryFile(
+            mode="w", delete=False, encoding="utf-8"
+        ) as f:
             f.write("This is just random text\n" * 10)
             f.flush()
             temp_name = f.name
@@ -719,19 +721,19 @@ class TestGetProgramTypeFromFileErrorPaths:
         lines = ["irrelevant text\n"] * 250
         lines[210] = "* O   R   C   A *\n"
         outfile = tmp_path / "late_marker.out"
-        outfile.write_text("".join(lines))
+        outfile.write_text("".join(lines), encoding="utf-8")
         assert get_program_type_from_file(str(outfile)) == "unknown"
 
     def test_match_within_first_200_lines_is_detected(self, tmp_path):
         lines = ["irrelevant text\n"] * 250
         lines[50] = "* O   R   C   A *\n"
         outfile = tmp_path / "early_marker.out"
-        outfile.write_text("".join(lines))
+        outfile.write_text("".join(lines), encoding="utf-8")
         assert get_program_type_from_file(str(outfile)) == "orca"
 
     def test_blank_lines_are_skipped(self, tmp_path):
         outfile = tmp_path / "blank_then_marker.out"
-        outfile.write_text("\n\n\n* O   R   C   A *\n")
+        outfile.write_text("\n\n\n* O   R   C   A *\n", encoding="utf-8")
         assert get_program_type_from_file(str(outfile)) == "orca"
 
 
@@ -757,22 +759,22 @@ class TestResolveOutputPath:
     def test_different_paths_returned_unchanged(self, tmp_path):
         in_path = tmp_path / "input.xyz"
         out_path = tmp_path / "output.xyz"
-        in_path.write_text("x")
+        in_path.write_text("x", encoding="utf-8")
         resolved, changed = resolve_output_path(str(in_path), str(out_path))
         assert resolved == str(out_path)
         assert changed is False
 
     def test_same_path_gets_numeric_suffix(self, tmp_path):
         path = tmp_path / "same.xyz"
-        path.write_text("x")
+        path.write_text("x", encoding="utf-8")
         resolved, changed = resolve_output_path(str(path), str(path))
         assert resolved == str(tmp_path / "same_1.xyz")
         assert changed is True
 
     def test_existing_suffix_candidate_is_skipped(self, tmp_path):
         path = tmp_path / "same.xyz"
-        path.write_text("x")
-        (tmp_path / "same_1.xyz").write_text("taken")
+        path.write_text("x", encoding="utf-8")
+        (tmp_path / "same_1.xyz").write_text("taken", encoding="utf-8")
         resolved, changed = resolve_output_path(str(path), str(path))
         assert resolved == str(tmp_path / "same_2.xyz")
         assert changed is True
@@ -897,6 +899,28 @@ class TestObtainMolsFromCdxViaObabel:
         mols = obtain_mols_from_cdx_via_obabel("molecule.cdx")
         assert len(mols) == 1
         assert mols[0].GetNumAtoms() == 1
+
+    def test_raises_when_atoms_have_no_element(self, mocker):
+        """Windows' Open Babel CDX reader can return element-less atoms
+        ('*'); they must not become a molecule with a wrong formula."""
+        mocker.patch(
+            "chemsmart.utils.io.shutil.which", return_value="/usr/bin/obabel"
+        )
+        sdf_text = (
+            "\n     RDKit          2D\n\n"
+            "  2  0  0  0  0  0  0  0  0  0999 V2000\n"
+            "    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+            "    1.0000    0.0000    0.0000 *   0  0  0  0  0  0  0  0  0  0  0  0\n"
+            "M  END\n$$$$\n"
+        )
+        fake_result = MagicMock()
+        fake_result.returncode = 0
+        fake_result.stdout = sdf_text.encode()
+        mocker.patch(
+            "chemsmart.utils.io.subprocess.run", return_value=fake_result
+        )
+        with pytest.raises(ValueError, match="element of 1 atom"):
+            obtain_mols_from_cdx_via_obabel("molecule.cdx")
 
 
 class TestSafeSanitizeKekulizationFallback:
@@ -1651,7 +1675,9 @@ class TestUpdateShellConfigBranches:
             shell_file, ["export CHEMSMART_HOME=/opt/chemsmart"]
         )
         assert shell_file.exists()
-        assert "Added by chemsmart installer" in shell_file.read_text()
+        assert "Added by chemsmart installer" in shell_file.read_text(
+            encoding="utf-8"
+        )
 
 
 class TestUpdatePowershellProfilesMalformedBlock:

@@ -74,7 +74,7 @@ def test_export_preserves_original_log_and_readable_geometry(
 def test_missing_state_does_not_publish_partial_export(tmp_path):
     job = make_bare(GaussianMECPJob, folder=str(tmp_path), label="sample")
     source = tmp_path / "source.log"
-    source.write_text("state A")
+    source.write_text("state A", encoding="utf-8")
     with pytest.raises(RuntimeError, match="Missing final state B"):
         job._export_final_gaussian_logs(
             {"A": str(source), "B": str(tmp_path / "missing.log")}
@@ -607,14 +607,18 @@ def test_completed_mecp_requires_requested_frequency_outputs(tmp_path):
         label="crossing",
     )
     Path(job.optimization_folder).mkdir()
-    Path(job.optimization_report_file).write_text("Converged at step 3.\n")
+    Path(job.optimization_report_file).write_text(
+        "Converged at step 3.\n", encoding="utf-8"
+    )
     assert not job._job_is_complete()
     Path(job.frequency_type_folder).mkdir()
     (Path(job.frequency_type_folder) / "crossing_seam_check.log").write_text(
-        "checked\n"
+        "checked\n", encoding="utf-8"
     )
     assert not job._job_is_complete()
-    (tmp_path / "crossing_mecp_freq.log").write_text("frequencies\n")
+    (tmp_path / "crossing_mecp_freq.log").write_text(
+        "frequencies\n", encoding="utf-8"
+    )
     assert job._job_is_complete()
 
 
@@ -1124,7 +1128,7 @@ def test_step_and_seam_logs_include_diagnostics(tmp_path):
     )
     contents = (
         Path(job.frequency_type_folder) / "crossing_seam_check.log"
-    ).read_text()
+    ).read_text(encoding="utf-8")
     assert "SADDLE POINT ON SEAM" in contents
     assert "** NEGATIVE **" in contents
     assert "n_projected=7 " in contents
@@ -1140,7 +1144,7 @@ def test_mecp_driver_writes_final_marker_on_convergence(make_driver_job):
         states.append((step, state))
         Path(
             job.optimization_folder, f"{job.label}_step{step}_{state}.log"
-        ).write_text(f"converged state {state}")
+        ).write_text(f"converged state {state}", encoding="utf-8")
         return 0.0, np.zeros((1, 3))
 
     job._run_state = run_state
@@ -1153,15 +1157,18 @@ def test_mecp_driver_writes_final_marker_on_convergence(make_driver_job):
 
     assert states == [(1, "A"), (1, "B")]
     for state, path in job.final_gaussian_logs.items():
-        assert Path(path).read_text() == f"converged state {state}"
+        assert (
+            Path(path).read_text(encoding="utf-8")
+            == f"converged state {state}"
+        )
     assert job.molecule.positions == pytest.approx(np.zeros((1, 3)))
-    report = Path(job.optimization_report_file).read_text()
+    report = Path(job.optimization_report_file).read_text(encoding="utf-8")
     assert "Optimization converged at step 1." in report
     assert report.endswith("Converged at step 1.\n")
     assert Path(job.trajectory_file).is_file()
     assert Path(job.final_report_file).is_file()
-    assert (
-        "seam_minimum=NOT_CHECKED" in Path(job.final_report_file).read_text()
+    assert "seam_minimum=NOT_CHECKED" in Path(job.final_report_file).read_text(
+        encoding="utf-8"
     )
     assert not Path(job.frequency_type_folder).exists()
 
@@ -1207,7 +1214,8 @@ def test_seam_follow_selects_lower_verified_branch(tmp_path, failed_branch):
             for state in ("A", "B"):
                 path = Path(self.folder) / f"{self.label}_{state}.log"
                 path.write_text(
-                    f"selected geometry {self.label} state {state}"
+                    f"selected geometry {self.label} state {state}",
+                    encoding="utf-8",
                 )
                 outputs[state] = str(path)
             self._last_seam_result = make_seam_analysis(
@@ -1242,7 +1250,7 @@ def test_seam_follow_selects_lower_verified_branch(tmp_path, failed_branch):
     job._export_final_gaussian_logs(selected.state_output_files)
     for state, path in job.final_gaussian_logs.items():
         assert (
-            Path(path).read_text()
+            Path(path).read_text(encoding="utf-8")
             == f"selected geometry crossing_seam_follow_minus state {state}"
         )
 
@@ -1261,7 +1269,9 @@ def test_seam_follow_selects_lower_verified_branch(tmp_path, failed_branch):
     assert branch.macro_steps == 1
     assert written == [("check", -2.0), ("freq", -2.0)]
     follow_folder = tmp_path / "crossing_seam_follow"
-    summary = (follow_folder / "crossing_seam_follow.log").read_text()
+    summary = (follow_folder / "crossing_seam_follow.log").read_text(
+        encoding="utf-8"
+    )
     assert "selected_branch=minus" in summary
     assert "selected_macro_steps=1" in summary
     assert not (tmp_path / "crossing_seam_follow.log").exists()
@@ -1453,10 +1463,12 @@ def test_gaussian_and_orca_share_final_report_format(tmp_path):
         job.settings = settings
         job.molecule = SimpleNamespace(symbols=["H", "H"], positions=positions)
         assert job.log_results(5, -2.0, -2.0, result) == job.final_report_file
-        report = Path(job.final_report_file).read_text()
+        report = Path(job.final_report_file).read_text(encoding="utf-8")
         Path(job.final_report_file).unlink()
         assert job.log_results() == job.final_report_file
-        assert Path(job.final_report_file).read_text() == report
+        assert (
+            Path(job.final_report_file).read_text(encoding="utf-8") == report
+        )
         with pytest.raises(ValueError, match="convergence thresholds"):
             job.log_results(energy_gap_tolerance=1e-4)
         selected = job.results
@@ -1665,9 +1677,11 @@ def test_numfreq_only_skips_optimizer_and_restart(tmp_path):
         assert kwargs == {"write_frequencies": True}
         Path(job.frequency_type_folder).mkdir()
         Path(job.frequency_type_folder, "existing_seam_check.log").write_text(
-            "saddle"
+            "saddle", encoding="utf-8"
         )
-        Path(job.folder, "existing_mecp_freq.log").write_text("frequency")
+        Path(job.folder, "existing_mecp_freq.log").write_text(
+            "frequency", encoding="utf-8"
+        )
         return result
 
     job.verify_seam_minimum = verify
@@ -1772,7 +1786,8 @@ def test_read_real_gaussian_cartesian_hessian():
 def test_hessian_reader_rejects_truncated_matrix(tmp_path):
     path = tmp_path / "truncated.log"
     path.write_text(
-        "NAtoms= 1\nForce constants in Cartesian coordinates:\n 1 2 3\n 1 1.0D+00\n"
+        "NAtoms= 1\nForce constants in Cartesian coordinates:\n 1 2 3\n 1 1.0D+00\n",
+        encoding="utf-8",
     )
     with pytest.raises(RuntimeError, match="incomplete"):
         Gaussian16Output(path).read_cartesian_hessian()
@@ -1804,7 +1819,8 @@ def test_analytic_hessian_subjob_route_and_reading(
             Path(self.outputfile).write_text(
                 "Force constants in Cartesian coordinates:\n 1 2 3\n"
                 " 1 1.0D+00\n 2 0.0D+00 2.0D+00\n"
-                " 3 0.0D+00 0.0D+00 3.0D+00\n"
+                " 3 0.0D+00 0.0D+00 3.0D+00\n",
+                encoding="utf-8",
             )
 
         def _output(self):
@@ -1900,7 +1916,9 @@ def test_analytic_seam_verification_reuses_projection_without_displacements(
         (prefix + "hessian_analytic", "B", True),
     ]
     assert Path(job.frequency_type_folder).name.endswith("_analytic_frequency")
-    frequency_log = (tmp_path / "driver_mecp_freq.log").read_text()
+    frequency_log = (tmp_path / "driver_mecp_freq.log").read_text(
+        encoding="utf-8"
+    )
     assert "hessian_method=analytic" in frequency_log
     assert "hess_step=" not in frequency_log
 
@@ -1912,7 +1930,7 @@ def test_completion_rejects_frequency_from_other_hessian_method(
     job.settings.mecp_numfreq = True
     job.settings.hessian_method = "analytic"
     (tmp_path / "driver_mecp_freq.log").write_text(
-        "hessian_method=numerical\n"
+        "hessian_method=numerical\n", encoding="utf-8"
     )
     assert not job._job_is_complete()
 
@@ -2114,13 +2132,14 @@ def test_output_reads_selected_state_outputs(tmp_path, monkeypatch):
     reference_dir.mkdir()
     for state in ("A", "B"):
         (reference_dir / f"reference_{state}.log").write_text(
-            "Gaussian output"
+            "Gaussian output", encoding="utf-8"
         )
     report = Path(job.final_report_file)
     report.write_text(
         "state_output_A=numerical_frequency/reference_A.log\n"
         "state_output_B=numerical_frequency/reference_B.log\n"
-        "status=COMPLETED\n"
+        "status=COMPLETED\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(
         gaussian_output, "Gaussian16Output", lambda path: Path(path)
@@ -2131,7 +2150,7 @@ def test_output_reads_selected_state_outputs(tmp_path, monkeypatch):
     }
     (reference_dir / "reference_B.log").unlink()
     assert set(job.output["selected"]) == {"A"}
-    report.write_text("status=RUNNING\n")
+    report.write_text("status=RUNNING\n", encoding="utf-8")
     assert job.output is None
 
 
@@ -2146,11 +2165,11 @@ def test_output_keeps_gaussian_step_history(tmp_path, monkeypatch):
         "crossing_step1_B.log",
         "crossing_step2_A.log",
     ):
-        (folder / name).write_text("output")
+        (folder / name).write_text("output", encoding="utf-8")
     (folder / "crossing_step3_A.log").touch()
     nested = folder / "nested"
     nested.mkdir()
-    (nested / "crossing_step4_A.log").write_text("output")
+    (nested / "crossing_step4_A.log").write_text("output", encoding="utf-8")
     monkeypatch.setattr(
         gaussian_output, "Gaussian16Output", lambda path: Path(path)
     )
@@ -2182,7 +2201,9 @@ def test_result_without_minimum_check_has_no_check_method(tmp_path):
     from chemsmart.io.mecp import MECPFinalReport
 
     report = tmp_path / "final_report.log"
-    report.write_text("seam_minimum=NOT_CHECKED\nstatus=COMPLETED\n")
+    report.write_text(
+        "seam_minimum=NOT_CHECKED\nstatus=COMPLETED\n", encoding="utf-8"
+    )
     result = MECPFinalReport(str(report)).result
     assert result.is_minimum is None
     assert result.minimum_check_method is None
@@ -2237,7 +2258,9 @@ def test_gaussian_restart_uses_saved_geometry_and_checkpoints(
     folder = Path(job.optimization_folder)
     folder.mkdir(parents=True)
     for state in ("A", "B"):
-        (folder / f"{job.label}_{state}.chk").write_text("checkpoint")
+        (folder / f"{job.label}_{state}.chk").write_text(
+            "checkpoint", encoding="utf-8"
+        )
     calls = []
 
     def run_state(positions, step, state):
@@ -2260,10 +2283,9 @@ def test_gaussian_restart_uses_saved_geometry_and_checkpoints(
         job.molecule.positions, saved_positions * units.Bohr
     )
     assert set(calls[0][3]) == {(None, "A"), (None, "B")}
-    assert (
-        "Restarting from saved state at step 3"
-        in Path(job.optimization_report_file).read_text()
-    )
+    assert "Restarting from saved state at step 3" in Path(
+        job.optimization_report_file
+    ).read_text(encoding="utf-8")
     assert not Path(job.state_file).exists()
 
 
@@ -2308,7 +2330,7 @@ def test_gaussian_optimizer_resumes_after_nonconverged_step(
     assert calls == [
         (step, state) for step in (1, 2, 3) for state in ("A", "B")
     ]
-    report = Path(job.optimization_report_file).read_text()
+    report = Path(job.optimization_report_file).read_text(encoding="utf-8")
     assert "spin_squared_A=0.750000 spin_squared_B=NA" in report
     assert "Converged at step 3." in report
     assert not Path(job.state_file).exists()
@@ -2364,10 +2386,10 @@ def test_gaussian_missing_completion_and_export_directory(
     assert not job._job_is_complete()
     del job._export_final_gaussian_logs
     source = tmp_path / "original.log"
-    source.write_text("original data")
+    source.write_text("original data", encoding="utf-8")
     job._export_final_gaussian_logs({"A": str(source), "B": str(source)})
     assert all(
-        Path(path).read_text() == "original data"
+        Path(path).read_text(encoding="utf-8") == "original data"
         for path in job.final_gaussian_logs.values()
     )
 
@@ -2390,24 +2412,28 @@ def test_gaussian_invalid_frequency_configuration(kwargs, match):
 def test_gaussian_cartesian_hessian_ignores_nonmatrix_lines(tmp_path):
     path = tmp_path / "hessian.log"
     path.write_text(
-        "NAtoms= 1\nForce constants in Cartesian coordinates:\n\nignored text\n 1 2 3\n 9 0.1 0.2 0.3\n 1 invalid\n 1 1D+00\n 2 0 2D+00\n 3 0 0 3D+00\n"
+        "NAtoms= 1\nForce constants in Cartesian coordinates:\n\nignored text\n 1 2 3\n 9 0.1 0.2 0.3\n 1 invalid\n 1 1D+00\n 2 0 2D+00\n 3 0 0 3D+00\n",
+        encoding="utf-8",
     )
     np.testing.assert_allclose(
         Gaussian16Output(str(path)).read_cartesian_hessian(),
         np.diag([1.0, 2.0, 3.0]),
     )
-    path.write_text("Force constants in Cartesian coordinates:\n")
+    path.write_text(
+        "Force constants in Cartesian coordinates:\n", encoding="utf-8"
+    )
     with pytest.raises(RuntimeError, match="atom count"):
         Gaussian16Output(str(path)).read_cartesian_hessian()
 
 
 def test_mecp_frequency_reader_validates_header_and_multiplicities(tmp_path):
     path = tmp_path / "freq.log"
-    path.write_text("wrong header\n")
+    path.write_text("wrong header\n", encoding="utf-8")
     with pytest.raises(ValueError, match="Not a CHEMSMART"):
         MECPProjectedFrequencyOutput(str(path))
     path.write_text(
-        "CHEMSMART MECP projected frequency analysis\nmultiplicity_A=1\nmultiplicity_B=3\n"
+        "CHEMSMART MECP projected frequency analysis\nmultiplicity_A=1\nmultiplicity_B=3\n",
+        encoding="utf-8",
     )
     output = MECPProjectedFrequencyOutput(str(path))
     assert (output.multiplicity_a, output.multiplicity_b) == (1, 3)
@@ -2436,7 +2462,7 @@ def test_incomplete_final_result_is_unavailable(tmp_path):
     from chemsmart.io.mecp import MECPFinalReport
 
     path = tmp_path / "report.log"
-    path.write_text("status=RUNNING\n")
+    path.write_text("status=RUNNING\n", encoding="utf-8")
     assert MECPFinalReport(str(path)).result is None
 
 
@@ -2464,7 +2490,8 @@ def test_route_removal_handles_separate_equals_value():
 def test_frequency_sections_stop_at_blank_lines(tmp_path):
     path = tmp_path / "sections.log"
     path.write_text(
-        "CHEMSMART MECP projected frequency analysis\nGeometry (Angstrom) and masses (amu):\nH 0 0 0 1\n\nignored\nProjected MECP frequencies (cm^-1):\nmode 1: 100.0\n\nignored\n"
+        "CHEMSMART MECP projected frequency analysis\nGeometry (Angstrom) and masses (amu):\nH 0 0 0 1\n\nignored\nProjected MECP frequencies (cm^-1):\nmode 1: 100.0\n\nignored\n",
+        encoding="utf-8",
     )
     output = MECPProjectedFrequencyOutput(str(path))
     assert output.symbols == ["H"]
@@ -2568,7 +2595,7 @@ def test_gaussian_already_minimum_needs_no_follow_branch(
 
     monkeypatch.setattr(job, "_run_seam_minimum_check", check)
     job._run()
-    text = Path(job.optimization_report_file).read_text()
+    text = Path(job.optimization_report_file).read_text(encoding="utf-8")
     assert "Initial seam status: MINIMUM" in text
     assert "Final status: VERIFIED MECP MINIMUM" in text
     assert "Seam following: completed" not in text
@@ -2578,7 +2605,7 @@ def test_gaussian_export_requires_both_state_logs(make_driver_job, tmp_path):
     job = make_driver_job()
     del job._export_final_gaussian_logs
     source = tmp_path / "A.log"
-    source.write_text("state A")
+    source.write_text("state A", encoding="utf-8")
     with pytest.raises(RuntimeError, match="Missing final state B"):
         job._export_final_gaussian_logs(
             {"A": str(source), "B": str(tmp_path / "missing.log")}
@@ -2590,8 +2617,10 @@ def test_gaussian_history_excludes_nested_state_files(make_driver_job):
     job = make_driver_job()
     folder = Path(job.optimization_folder)
     (folder / "nested").mkdir(parents=True)
-    (folder / "nested" / "crossing_step1_A.log").write_text("incomplete")
-    (folder / "unrelated.log").write_text("unrelated")
+    (folder / "nested" / "crossing_step1_A.log").write_text(
+        "incomplete", encoding="utf-8"
+    )
+    (folder / "unrelated.log").write_text("unrelated", encoding="utf-8")
     assert job.output is None
 
 
@@ -2599,7 +2628,9 @@ def test_gaussian_history_includes_seam_branch_directory(make_driver_job):
     job = make_driver_job()
     folder = Path(job.mecp_files.follow_folder) / "minus_optimization"
     folder.mkdir(parents=True)
-    (folder / "crossing_step2_A.log").write_text("interrupted state")
+    (folder / "crossing_step2_A.log").write_text(
+        "interrupted state", encoding="utf-8"
+    )
     output = job.output
     assert len(output["optimization_steps"]) == 1
 
@@ -2607,11 +2638,13 @@ def test_gaussian_history_includes_seam_branch_directory(make_driver_job):
 def test_mecp_frequency_sections_allow_end_of_file(tmp_path):
     path = tmp_path / "geometry.log"
     path.write_text(
-        "CHEMSMART MECP projected frequency analysis\nGeometry (Angstrom) and masses (amu):\nH 0 0 0 1\n"
+        "CHEMSMART MECP projected frequency analysis\nGeometry (Angstrom) and masses (amu):\nH 0 0 0 1\n",
+        encoding="utf-8",
     )
     assert MECPProjectedFrequencyOutput(str(path)).symbols == ["H"]
     path.write_text(
-        "CHEMSMART MECP projected frequency analysis\nProjected MECP frequencies (cm^-1):\nmode 1: 100.0\n"
+        "CHEMSMART MECP projected frequency analysis\nProjected MECP frequencies (cm^-1):\nmode 1: 100.0\n",
+        encoding="utf-8",
     )
     assert MECPProjectedFrequencyOutput(str(path)).vibrational_frequencies == [
         100.0
@@ -2626,7 +2659,8 @@ def test_mecp_thermochemistry_rejects_completed_file_without_frequencies(
         MECPProjectedFrequencyOutput.HEADER
         + "\n"
         + MECPProjectedFrequencyOutput.TERMINATION_MARKER
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     analysis = make_bare(MECPThermochemistry, filename=str(path))
     with pytest.raises(ValueError, match="does not contain projected"):

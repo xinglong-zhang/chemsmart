@@ -208,16 +208,21 @@ ifeq ($(OS_FAMILY),Windows)
 	-@if exist .coverage $(RM) .coverage 2>$(NULL)
 	-@for /R . %%f in (.coverage.*) do @$(RM) "%%f" 2>$(NULL)
 	-@if exist coverage.xml $(RM) coverage.xml 2>$(NULL)
+	-@if exist test-results.xml $(RM) test-results.xml 2>$(NULL)
 	-@if exist htmlcov $(RMDIR) htmlcov 2>$(NULL)
 else
-	-@rm -f .coverage .coverage.* coverage.xml 2>/dev/null
+	-@rm -f .coverage .coverage.* coverage.xml test-results.xml 2>/dev/null
 	-@rm -rf htmlcov 2>/dev/null
 endif
 
+# check_test_results.py fails the target when the JUnit report has failures,
+# even if pytest's exit code was lost (e.g. a library ending the process
+# with code 0). Recipe-line comments would reach cmd.exe on Windows.
 .PHONY: test
 test: lint coverage-clean ## Run tests and generate terminal, XML, and HTML coverage reports.
 	$(ENV_PREFIX)pytest \
 		-v \
+		--junitxml=test-results.xml \
 		--cov-config=pyproject.toml \
 		--cov=chemsmart \
 		--cov-branch \
@@ -227,6 +232,7 @@ test: lint coverage-clean ## Run tests and generate terminal, XML, and HTML cove
 		-l \
 		--tb=short \
 		tests/
+	$(ENV_PREFIX)python .github/scripts/check_test_results.py test-results.xml
 
 .PHONY: test-soap
 test-soap: coverage-clean ## Branch coverage for SOAP analysis.
