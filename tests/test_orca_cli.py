@@ -1561,6 +1561,9 @@ class TestORCACLIGroupValidation:
         assert settings is not None
 
     def test_unrecognized_filetype_raises(self, write_tmp_file):
+        """An unknown file gets default settings, as in Gaussian, and is
+        rejected when its structure is read."""
+        from ase.io.formats import UnknownFileTypeError
 
         bad_file = write_tmp_file("structure.weird", "nonsense")
         result = invoke_orca_cli(
@@ -1568,8 +1571,7 @@ class TestORCACLIGroupValidation:
             catch_exceptions=True,
         )
         assert result.exit_code != 0
-        assert isinstance(result.exception, ValueError)
-        assert "Unrecognised filetype" in str(result.exception)
+        assert isinstance(result.exception, UnknownFileTypeError)
 
     def test_chemsmart_db_loads_molecule_by_record_index(
         self, database_chemsmart_file

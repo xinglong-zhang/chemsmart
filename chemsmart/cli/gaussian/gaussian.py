@@ -669,9 +669,9 @@ def gaussian(
             "skipping filetype validation and using default Gaussian settings"
         )
     else:
-        logger.debug(
-            f"Falling back to default Gaussian job settings for file {filename}."
-        )
+        # Other inputs (.xyz, .npz, .sdf, ...) only provide a geometry;
+        # reading the structure rejects unsupported formats.
+        logger.info(f"Using default Gaussian settings for file {filename}.")
         job_settings = GaussianJobSettings.default()
 
     # Update keywords

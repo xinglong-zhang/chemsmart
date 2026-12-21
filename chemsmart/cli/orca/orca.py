@@ -556,14 +556,6 @@ def orca(
         else:
             job_settings = ORCAJobSettings.from_filepath(filename)
             logger.info(f"Loaded ORCA settings from file: {filename}")
-    elif filename.endswith(".xyz"):
-        job_settings = ORCAJobSettings.default()
-        logger.info(f"Using default ORCA settings for XYZ file: {filename}")
-    elif filename.lower().endswith(".npz"):
-        job_settings = ORCAJobSettings.default()
-        logger.info(
-            f"Using default ORCA settings for geometry file: {filename}"
-        )
     elif filename.endswith(".db"):
         if is_chemsmart_db:
             job_settings = ORCAJobSettings.from_database(
@@ -588,9 +580,10 @@ def orca(
             "skipping filetype validation and using default ORCA settings"
         )
     else:
-        raise ValueError(
-            f"Unrecognised filetype {filename} to obtain ORCAJobSettings"
-        )
+        # Other inputs (.xyz, .npz, .sdf, ...) only provide a geometry, as
+        # in Gaussian; reading the structure rejects unsupported formats.
+        job_settings = ORCAJobSettings.default()
+        logger.info(f"Using default ORCA settings for file {filename}.")
 
     # Update keywords based on command-line arguments
     keywords = (
