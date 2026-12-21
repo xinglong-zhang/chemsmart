@@ -7,8 +7,14 @@ from click.testing import CliRunner
 
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
+from chemsmart.jobs.batch import (
+    BatchJob,
+    make_batch_cli_rewriter,
+    set_job_batch_entry,
+)
 from chemsmart.jobs.job import Job
 from chemsmart.settings.server import Server
+from tests.helpers import invoke_sub_process_pipeline_directly
 
 
 class TestMultiStructureSubmission:
@@ -200,3 +206,81 @@ class TestMultiStructureSubmission:
             prepare_structure_inputs([job], "molecules.npz", [{"name": "xtb"}])
         )
         assert result == [(job, None)]
+
+    def test_prepared_inputs_preserve_existing_batch_entries(self):
+        from chemsmart.cli.utils import prepare_structure_inputs
+
+        first = Job(molecule=None, label="first", jobrunner=None)
+        second = Job(molecule=None, label="second", jobrunner=None)
+        set_job_batch_entry(second, {"molecule_index": 2})
+        prepared = prepare_structure_inputs(
+            [first, second], "molecules.npz", [{"name": "xtb"}]
+        )
+        assert list(prepared) == [(first, None), (second, None)]
+
+    def test_print_command_uses_shared_args_for_batch_without_entries(
+        self, capsys
+    ):
+
+        job = Job(molecule=None, label="child", jobrunner=None)
+        batch = BatchJob(jobs=[job], rewrite_cli=make_batch_cli_rewriter("sp"))
+        args = ["gaussian", "sp"]
+        captured = {}
+        invoke_sub_process_pipeline_directly(
+            args, job=batch, captured=captured, print_command=True
+        )
+
+        assert captured["batch_cli_args"] == args
+        assert str(args) in capsys.readouterr().out.splitlines()
+
+    @pytest.mark.parametrize("program", ["xtb", "gaussian", "orca", "crest"])
+    def test_pubchem_selection_submits_selected_structure(
+        self,
+        tmp_path,
+        monkeypatch,
+        program,
+        gaussian_yaml_settings_gas_solv_project_name,
+        orca_yaml_settings_gas_solv_project_name,
+    ):
+        from chemsmart.io.molecules.structure import Molecule
+
+        projects = {
+            "gaussian": gaussian_yaml_settings_gas_solv_project_name,
+            "orca": orca_yaml_settings_gas_solv_project_name,
+        }
+        source = tmp_path / "molecules.xyz"
+        source.write_text("1\nfirst\nHe 0 0 0\n1\nsecond\nHe 1 0 0\n")
+        molecules = Molecule.from_filepath(
+            str(source), index=":", return_list=True
+        )
+        server = Server(
+            "test", SCHEDULER="SLURM", NUM_CORES=8, MEM_GB=24, NUM_GPUS=0
+        )
+        monkeypatch.chdir(tmp_path)
+        with (
+            patch.object(Molecule, "from_pubchem", return_value=molecules),
+            patch.object(Server, "current", return_value=server),
+            patch.object(server, "submit") as submit,
+        ):
+            result = CliRunner().invoke(
+                sub,
+                [
+                    "--test",
+                    program,
+                    "-p",
+                    projects.get(program, "test"),
+                    "--pubchem",
+                    "helium",
+                    "-i",
+                    "2",
+                    "-c",
+                    "0",
+                    "-m",
+                    "1",
+                    "conformers" if program == "crest" else "sp",
+                ],
+            )
+        assert result.exit_code == 0, (result.output, result.exception)
+        submit.assert_called_once()
+        submitted = submit.call_args.kwargs["job"].molecule
+        np.testing.assert_allclose(submitted.positions, [[1.0, 0.0, 0.0]])

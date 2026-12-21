@@ -6,6 +6,8 @@ import tempfile
 
 import click
 
+from chemsmart.jobs.batch import get_job_batch_entry
+
 from chemsmart.utils.utils import (
     get_list_from_string_range,
     get_range_from_list,
@@ -71,7 +73,7 @@ def prepare_structure_inputs(jobs, source, commands):
             c.get("name") in {"xtb", "crest", "gaussian", "orca"}
             for c in commands
         )
-        and all(not getattr(job, "_batch_entry", None) for job in jobs)
+        and all(get_job_batch_entry(job) is None for job in jobs)
     )
     if eligible and not str(source).lower().endswith((".npz", ".xyz")):
         raise click.UsageError(
