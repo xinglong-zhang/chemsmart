@@ -50,7 +50,8 @@ logger = logging.getLogger(__name__)
     "--num-nodes",
     type=click.IntRange(min=1),
     default=None,
-    help="Run all jobs in one SLURM allocation of this many nodes. -n/-m/-g "
+    help="Run all jobs in one scheduler allocation (SLURM, PBS or LSF) of "
+    "this many nodes. -n/-m/-g "
     "then set the resources of each job (-m defaults to the node's memory "
     "in proportion to -n), each node runs as many jobs at once as they "
     "allow, and a job starts as soon as another finishes. Always runs jobs "
