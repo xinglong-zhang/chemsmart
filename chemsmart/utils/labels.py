@@ -86,26 +86,50 @@ class JobLabel:
         return name
 
     @classmethod
-    def from_cli(cls, *, label, append_label, source, subcommand=None):
-        """Build a job label from ``-l/--label`` and ``-a/--append-label``.
+    def from_cli(
+        cls, *, label, append_label, source, subcommand=None, index=None
+    ):
+        """Build a job label from ``-l/--label``, ``-a/--append-label`` and
+        the structure ``-i/--index`` selects:
+        ``<name>_idx<N>_<subcommand>``.
 
         - ``-l``: the user's label, with the subcommand added when the
           label does not contain it, before a trailing ``_qmmm``
           (``-l mols_qmmm`` with ``opt`` gives ``mols_opt_qmmm``).
-        - ``-a``: *source* followed by the appended text, which replaces
-          the subcommand.
+        - ``-a``: *source* followed by the appended text, in place of the
+          subcommand; a structure index follows it (``acid_tag_idx2``).
         - neither: *source* followed by the subcommand.
+        - *index*: the 1-based position of the structure ``-i`` selected,
+          placed after the name (``acid_tag_idx2``, ``mine_idx2_opt``).
+          ``None`` without ``-i``, and when ``-i`` selects several
+          structures, whose jobs each take their own index.
 
         Raises:
             ValueError: If both ``-l`` and ``-a`` are given.
         """
-        # chemsmart.utils.io loads the Molecule class; import it only here.
-        from chemsmart.utils.io import clean_label
-
         if label is not None and append_label is not None:
             raise ValueError(
                 "Give either -l/--label or -a/--append-label, but not both."
             )
+        return cls._from_label_options(
+            label, append_label, source, subcommand
+        ).indexed(index)
+
+    @staticmethod
+    def selected_index(molecule_indices):
+        """The 1-based index of the one structure ``-i`` selected, else
+        ``None`` (no ``-i``, or several structures)."""
+        if molecule_indices is None or len(molecule_indices) != 1:
+            return None
+        index = molecule_indices[0]
+        return None if index is None else int(index)
+
+    @classmethod
+    def _from_label_options(cls, label, append_label, source, subcommand):
+        """The label ``-l``/``-a`` and *source* give, without an index."""
+        # chemsmart.utils.io loads the Molecule class; import it only here.
+        from chemsmart.utils.io import clean_label
+
         if label is not None:
             label = clean_label(label)
             if not subcommand or subcommand in label:

@@ -386,15 +386,6 @@ def pyscf(
             molecules is not None
         ), f"Could not obtain molecule from PubChem {pubchem}!"
 
-    job_label = JobLabel.from_cli(
-        label=label,
-        append_label=append_label,
-        # A PubChem structure has no file name to build the label from.
-        source=JobLabel.source_name(filename),
-        subcommand=ctx.invoked_subcommand,
-    )
-    label = str(job_label)
-
     molecule_indices = None
     if index is not None:
         molecules, molecule_indices = (
@@ -407,6 +398,16 @@ def pyscf(
     if not isinstance(molecules, list):
         molecules = [molecules]
         molecule_indices = [molecule_indices]
+
+    job_label = JobLabel.from_cli(
+        label=label,
+        append_label=append_label,
+        # A PubChem structure has no file name to build the label from.
+        source=JobLabel.source_name(filename),
+        subcommand=ctx.invoked_subcommand,
+        index=JobLabel.selected_index(molecule_indices),
+    )
+    label = str(job_label)
 
     ctx.obj["project_settings"] = project_settings
     ctx.obj["job_settings"] = job_settings

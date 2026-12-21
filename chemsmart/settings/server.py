@@ -754,15 +754,11 @@ class Server(RegistryMixin):
         first_job = jobs[0]
         if batch_label is not None:
             # Duplicate-check the batch container label, not every child.
-            from chemsmart.jobs.gaussian.batch import GaussianBatchJob
-            from chemsmart.jobs.orca.batch import ORCABatchJob
+            # The check reads only the label, so the engine-neutral base
+            # class serves every program.
+            from chemsmart.jobs.batch import BatchJob
 
-            program = first_job.PROGRAM.lower() if first_job.PROGRAM else ""
-            if program == "orca":
-                check_job = ORCABatchJob(jobs=jobs, label=batch_label)
-            else:
-                check_job = GaussianBatchJob(jobs=jobs, label=batch_label)
-            self.check_running_jobs(check_job)
+            self.check_running_jobs(BatchJob(jobs=jobs, label=batch_label))
         else:
             for job in jobs:
                 self.check_running_jobs(job)

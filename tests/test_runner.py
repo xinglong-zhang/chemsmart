@@ -746,6 +746,41 @@ class TestBatchCliRewrite:
         assert rewritten.index("-l") < rewritten.index("opt")
         assert rewritten.index("-i") < rewritten.index("opt")
 
+    @pytest.mark.parametrize("option", ["-a", "--append-label", "-l"])
+    def test_rewrite_batch_cli_args_keeps_label_options(self, option):
+        """A task keeps the user's -l/-a: with ``-i <N>``,
+        ``JobLabel.from_cli`` gives the same ``<name>_idx<N>`` label."""
+        from chemsmart.jobs.batch import prepare_batch_jobs
+
+        jobs = [SimpleNamespace(label="a"), SimpleNamespace(label="b")]
+        rewrite = prepare_batch_jobs(jobs, [1, 2], job_token="opt")
+        shared = ["xtb", "-f", "mols.npz", option, "tag", "-i", "1,2", "opt"]
+
+        assert rewrite(shared, jobs[1].batch_entry) == [
+            "xtb",
+            "-f",
+            "mols.npz",
+            option,
+            "tag",
+            "-i",
+            "2",
+            "opt",
+        ]
+
+    def test_rewrite_batch_cli_args_keeps_subcommand_label_options(self):
+        """``orca ts -a`` belongs to the subcommand, not the job label."""
+        from chemsmart.jobs.batch import rewrite_batch_cli_args
+
+        shared = ["orca", "-f", "ts.xyz", "-i", "1,2", "ts", "-a", "ext"]
+        rewritten = rewrite_batch_cli_args(
+            shared,
+            {"molecule_index": 1, "label": "ts_idx1_ts"},
+            job_token="ts",
+        )
+        assert rewritten[rewritten.index("ts") + 1 :] == ["-a", "ext"]
+        assert rewritten[rewritten.index("--label") + 1] == "ts_idx1_ts"
+        assert rewritten.index("--label") < rewritten.index("ts")
+
     def test_rewrite_batch_cli_args_child_index_preserves_parent_label(self):
         from chemsmart.jobs.batch import rewrite_batch_cli_args
 
@@ -850,16 +885,17 @@ class TestBatchCliRewrite:
             jobs, [1, 2], job_token="opt", filepath="mols.xyz"
         )
         assert rewrite_cli.func is rewrite_batch_cli_args
-        assert rewrite_cli.keywords == {"job_token": "opt"}
+        assert rewrite_cli.keywords == {
+            "job_token": "opt",
+            "options_follow_token": False,
+        }
         assert get_job_batch_entry(jobs[0]) == {
             "filepath": "mols.xyz",
             "molecule_index": 1,
-            "label": "mols_opt_idx1",
         }
         assert get_job_batch_entry(jobs[1]) == {
             "filepath": "mols.xyz",
             "molecule_index": 2,
-            "label": "mols_opt_idx2",
         }
 
     def test_prepare_batch_jobs_returns_none_for_single_job(self):
@@ -907,7 +943,10 @@ class TestBatchCliRewrite:
         jobs = [SimpleNamespace(label="qf"), SimpleNamespace(label="qr")]
         rewrite_cli = prepare_nestable_batch_jobs(jobs, job_token="qrc")
         assert rewrite_cli.func is rewrite_batch_cli_args
-        assert rewrite_cli.keywords == {"job_token": "qrc"}
+        assert rewrite_cli.keywords == {
+            "job_token": "qrc",
+            "options_follow_token": False,
+        }
         assert get_job_batch_entry(jobs[0]) == {"child_index": 1}
         assert get_job_batch_entry(jobs[1]) == {"child_index": 2}
 
@@ -2286,7 +2325,7 @@ class TestBatchGuardsAndEdgeCases:
         rewrite = prepare_batch_jobs(jobs, [1, 2], job_token="opt")
 
         assert callable(rewrite)
-        assert jobs[0].batch_entry == {"molecule_index": 1, "label": "a"}
+        assert jobs[0].batch_entry == {"molecule_index": 1}
 
     @pytest.mark.parametrize(
         ("tokens", "expected"),

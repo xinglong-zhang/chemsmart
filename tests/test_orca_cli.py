@@ -1572,6 +1572,7 @@ class TestORCACLIGroupValidation:
         )
         assert result.exit_code != 0
         assert isinstance(result.exception, UnknownFileTypeError)
+        assert "'.weird' format" in str(result.exception)
 
     def test_chemsmart_db_loads_molecule_by_record_index(
         self, database_chemsmart_file

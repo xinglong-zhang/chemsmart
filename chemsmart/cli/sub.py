@@ -20,9 +20,7 @@ from chemsmart.jobs.batch import (
     resolve_array_cli_args,
     warn_legacy_job_list,
 )
-from chemsmart.jobs.gaussian.batch import GaussianBatchJob
 from chemsmart.jobs.job import Job
-from chemsmart.jobs.orca.batch import ORCABatchJob
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.server import SchedulerArrayPolicy, Server
 from chemsmart.utils.cli import CtxObjArguments, MyGroup
@@ -263,13 +261,13 @@ def process_pipeline(ctx, *args, **kwargs):
         if kwargs.get("test"):
             logger.warning('Not submitting as "test" flag specified.')
 
-        program = (parent_job.PROGRAM or "").lower()
-        batch_cls = ORCABatchJob if program == "orca" else GaussianBatchJob
-
         rewrite_cli = prepare_nestable_batch_jobs(
             children, job_token=_invoked_job_token(ctx)
         )
-        batch_job = batch_cls(
+        # A container for submission only: submit_batch reads its children,
+        # label and rewriter, so the engine-neutral base class serves every
+        # program.
+        batch_job = BatchJob(
             jobs=children,
             label=f"{parent_job.label}_array",
             jobrunner=jobrunner,

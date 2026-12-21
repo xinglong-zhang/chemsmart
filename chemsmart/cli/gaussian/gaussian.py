@@ -821,24 +821,6 @@ def gaussian(
             else {}
         ),
     )
-    # Preserve the default base for subcommands that supply a full suffix.
-    default_label_base = (
-        str(JobLabel.from_cli(label=None, append_label=None, source=source))
-        if label is None and append_label is None
-        else None
-    )
-    # The fragment command adds its own suffix after the job type.
-    job_label = JobLabel.from_cli(
-        label=label,
-        append_label=append_label,
-        source=source,
-        subcommand=(
-            None
-            if ctx.invoked_subcommand == "fragment"
-            else ctx.invoked_subcommand
-        ),
-    )
-    label = str(job_label)
 
     # if user has specified an index to use to access particular structure
     # then return that structure as a list and track the original indices
@@ -855,6 +837,33 @@ def gaussian(
             molecule_indices, list
         ):
             molecule_indices = [molecule_indices]
+
+    # Preserve the default base for subcommands that supply a full suffix.
+    default_label_base = (
+        str(
+            JobLabel.from_cli(
+                label=None,
+                append_label=None,
+                source=source,
+                index=JobLabel.selected_index(molecule_indices),
+            )
+        )
+        if label is None and append_label is None
+        else None
+    )
+    # The fragment command adds its own suffix after the job type.
+    job_label = JobLabel.from_cli(
+        label=label,
+        append_label=append_label,
+        source=source,
+        subcommand=(
+            None
+            if ctx.invoked_subcommand == "fragment"
+            else ctx.invoked_subcommand
+        ),
+        index=JobLabel.selected_index(molecule_indices),
+    )
+    label = str(job_label)
 
     logger.debug(f"Obtained molecules: {molecules}")
     logger.debug(f"Molecule indices: {molecule_indices}")
