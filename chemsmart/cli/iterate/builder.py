@@ -1,6 +1,7 @@
 """Input-neutral Iterate job construction."""
 
 import logging
+import shlex
 import sys
 
 import click
@@ -10,8 +11,84 @@ from chemsmart.jobs.iterate.settings import (
     IterateJobSettings,
     resolve_algorithm_config,
 )
+from chemsmart.utils.cli import CtxObjArguments
 
 logger = logging.getLogger(__name__)
+
+
+def _option_key(param: click.Parameter) -> str:
+    """Return the canonical option key for CtxObjArguments."""
+    for opt in getattr(param, "opts", ()):
+        if opt.startswith("--"):
+            return opt[2:].replace("-", "_")
+    return param.name
+
+
+def _reconstruct_command_line(ctx) -> str:
+    """Reconstruct the full CLI invocation from Click context metadata."""
+    subcommands = (ctx.obj or {}).get("subcommand")
+    if not subcommands:
+        return " ".join(sys.argv)
+
+    commands = list(subcommands)
+    names = {cmd["name"] for cmd in commands}
+
+    # ``run`` is a plain click.Group (not MyGroup), so it does not append
+    # itself to ctx.obj["subcommand"]. Populate its metadata from the Click
+    # parent chain when present so CtxObjArguments includes run-level options
+    # (e.g. --server, --num-cores) and links ``iterate`` to its parent even
+    # when ``run(cli_args)`` is invoked without ``prog_name`` (where Click
+    # sets ``info_name`` to ``os.path.basename(sys.argv[0])``).
+    parent = ctx
+    while parent is not None:
+        if (
+            getattr(parent.command, "name", None) == "run"
+            and "run" not in names
+        ):
+            run_info_name = parent.info_name
+            commands = [
+                (
+                    {**cmd, "parent": "run"}
+                    if cmd.get("parent") == run_info_name
+                    else cmd
+                )
+                for cmd in commands
+            ]
+            run_cmd = {
+                "name": "run",
+                "parent": None,
+                "kwargs": {
+                    _option_key(param): {
+                        "value": parent.params.get(param.name),
+                        "nargs": param.nargs,
+                        "is_multiple": getattr(param, "multiple", False),
+                        "type": param.type,
+                        "is_flag": getattr(param, "is_flag", False),
+                        "is_argument": isinstance(param, click.Argument),
+                        "secondary_opts": param.secondary_opts,
+                    }
+                    for param in parent.command.params
+                    if param.name in parent.params
+                },
+            }
+            commands.insert(0, run_cmd)
+            names.add("run")
+            break
+        parent = parent.parent
+
+    entry_point = (
+        "run"
+        if "run" in names
+        else (
+            "sub"
+            if "sub" in names
+            else "iterate" if "iterate" in names else None
+        )
+    )
+    reconstructed = CtxObjArguments(
+        commands, entry_point=entry_point
+    ).reconstruct_command_line()
+    return shlex.join(["chemsmart", *reconstructed])
 
 
 def build_iterate_job(
@@ -68,7 +145,7 @@ def build_iterate_job(
         outputfile=data["outputfile"],
         separate_outputs=data["separate_outputs"],
         output_directory=data["directory"],
-        command_line=" ".join(sys.argv),
+        command_line=_reconstruct_command_line(ctx),
         show_worker_logs=logger.isEnabledFor(logging.DEBUG),
         skip_completed=data["skip_completed"],
     )

@@ -156,7 +156,7 @@ def generate_yaml_template(
             f"Use --overwrite or specify a different filename."
         )
 
-    with open(output_path, "w") as f:
+    with open(output_path, "w", encoding="utf-8") as f:
         f.write(ITERATE_YAML_TEMPLATE)
 
     logger.debug(f"Generated YAML template: {output_path}")
