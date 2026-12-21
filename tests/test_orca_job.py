@@ -643,8 +643,8 @@ class TestLazyJobProperties:
         assert job.has_reference_jobs is True
         ref_opt_jobs = job.ref_opt_jobs
         assert job.ref_opt_jobs is ref_opt_jobs
-        assert job.ref_acid_job.label == "href"
-        assert job.ref_conjugate_base_job.label == "href_cb"
+        assert job.ref_acid_job.label == "href_opt"
+        assert job.ref_conjugate_base_job.label == "href_cb_opt"
 
     def test_ref_sp_jobs_created_lazily_with_reference(
         self,
@@ -736,8 +736,8 @@ class TestLazyJobProperties:
             job, "_get_cached_reference_pair", return_value=None
         ):
             ref_acid_job, ref_cb_job = job._prepare_ref_opt_jobs()
-        assert ref_acid_job.label == "href"
-        assert ref_cb_job.label == "href_cb"
+        assert ref_acid_job.label == "href_opt"
+        assert ref_cb_job.label == "href_cb_opt"
 
 
 @pytest.mark.usefixtures("_clear_shared_reference_cache")
@@ -1500,8 +1500,8 @@ class TestPkaOutputFiles:
             _stub_is_complete(ref_job)
             ref_job.is_complete.return_value = True
         _, _, href_file, ref_file = job._pka_output_files()
-        assert href_file == "href.out"
-        assert ref_file == "href_cb.out"
+        assert href_file == "href_opt.out"
+        assert ref_file == "href_cb_opt.out"
 
 
 @pytest.mark.usefixtures("_clear_shared_reference_cache")

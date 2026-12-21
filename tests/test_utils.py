@@ -2197,7 +2197,7 @@ class TestPKaTableParsing:
         xyz_file = write_tmp_file("acid.xyz", "2\nacid\nC 0 0 0\nH 0 0 1\n")
         table_file = write_tmp_file(
             "table.csv",
-            "filepath,proton_index,charge,multiplicity\n" f"{xyz_file},,0,1\n",
+            f"filepath,proton_index,charge,multiplicity\n{xyz_file},,0,1\n",
         )
 
         with pytest.raises(ValueError, match="Missing proton_index"):
@@ -2967,42 +2967,154 @@ class TestPKaTableParsing:
         )
         assert discovered["ref"].endswith("collidine_pka_Ref_opt.log")
 
+    def test_discover_orca_reference_outputs_use_the_opt_suffix(
+        self, tmp_path
+    ):
+        from chemsmart.utils.datasets import (
+            discover_pka_reference_companion_outputs,
+        )
+
+        for name in (
+            "ref_acid_opt.out",
+            "ref_acid_cb_opt.out",
+            "ref_acid_sp_smd_water.out",
+            "ref_acid_cb_sp_smd_water.out",
+        ):
+            (tmp_path / name).write_text(
+                "* O   R   C   A *\n", encoding="utf-8"
+            )
+
+        discovered = discover_pka_reference_companion_outputs(
+            str(tmp_path / "ref_acid_opt.out"), program="orca"
+        )
+        assert discovered["ref"] == str(tmp_path / "ref_acid_cb_opt.out")
+        assert discovered["href_solv"] == str(
+            tmp_path / "ref_acid_sp_smd_water.out"
+        )
+        assert discovered["ref_solv"] == str(
+            tmp_path / "ref_acid_cb_sp_smd_water.out"
+        )
+
+    def test_discover_orca_reference_outputs_still_finds_the_unsuffixed_opt(
+        self, tmp_path
+    ):
+        from chemsmart.utils.datasets import (
+            discover_pka_reference_companion_outputs,
+        )
+
+        for name in (
+            "ref_acid.out",
+            "ref_acid_cb.out",
+            "ref_acid_sp.out",
+            "ref_acid_cb_sp.out",
+        ):
+            (tmp_path / name).write_text(
+                "* O   R   C   A *\n", encoding="utf-8"
+            )
+
+        discovered = discover_pka_reference_companion_outputs(
+            str(tmp_path / "ref_acid.out"), program="orca"
+        )
+        assert discovered["ref"] == str(tmp_path / "ref_acid_cb.out")
+        assert discovered["href_solv"] == str(tmp_path / "ref_acid_sp.out")
+        assert discovered["ref_solv"] == str(tmp_path / "ref_acid_cb_sp.out")
+
     def test_pka_output_basename_from_path_matches_later_suffix(self):
         """A filename that doesn't match the first candidate suffix but
         does match a later one exercises the loop's continue arc."""
         from chemsmart.utils.datasets import pka_output_basename_from_path
 
-        # role "ha_gas" suffixes: ["_pka_HA_opt", "_pka_HA", "_pka"]
-        # "mol_pka_HA" doesn't end with "_pka_HA_opt" but does end
-        # with "_pka_HA".
+        # "mol_pka_HA" doesn't end with "_HA_opt" but does end with "_HA".
         assert (
-            pka_output_basename_from_path("mol_pka_HA.log", "ha_gas") == "mol"
+            pka_output_basename_from_path("mol_pka_HA.log", "ha_gas")
+            == "mol_pka"
         )
 
     @pytest.mark.parametrize(
         ("name", "suffix", "expected"),
         [
             ("mol_pka", "_HA_opt", "mol_pka_HA_opt"),
-            # the structure index stays last
-            ("mol_pka_idx2", "_HA_opt", "mol_pka_HA_opt_idx2"),
-            ("mol_idx12", "_pka_A_sp", "mol_pka_A_sp_idx12"),
+            # the structure index stays between _pka and the species suffix
+            ("mol_pka_idx2", "_HA_opt", "mol_pka_idx2_HA_opt"),
+            ("mol_idx12", "_pka_A_sp", "mol_pka_idx12_A_sp"),
             # "idx" without a number is part of the name
             ("mol_idx", "_pka", "mol_idx_pka"),
         ],
     )
-    def test_pka_output_name_puts_the_structure_index_last(
+    def test_pka_output_name_puts_the_index_before_the_species_suffix(
         self, name, suffix, expected
     ):
         from chemsmart.utils.datasets import pka_output_name
 
         assert pka_output_name(name, suffix) == expected
 
+    def test_regular_output_suffix_matches_a_normal_single_point(self):
+        from types import SimpleNamespace
+
+        from chemsmart.utils.datasets import (
+            pka_output_name,
+            regular_output_suffix,
+        )
+
+        solvent = SimpleNamespace(
+            solvent_model="smd", solvent_id="water", custom_solvent=None
+        )
+        bare = SimpleNamespace(
+            solvent_model=None, solvent_id=None, custom_solvent=None
+        )
+
+        assert regular_output_suffix("opt", solvent) == "opt"
+        assert regular_output_suffix("sp", solvent) == "sp_smd_water"
+        assert regular_output_suffix("sp", bare) == "sp"
+        assert (
+            pka_output_name("acids_pka_idx1", "_HA_sp_smd_water")
+            == "acids_pka_idx1_HA_sp_smd_water"
+        )
+
+    def test_discover_pka_output_path_finds_the_solvent_suffix(self, tmp_path):
+        from chemsmart.utils.datasets import (
+            discover_pka_output_path,
+            pka_output_basename_from_path,
+        )
+
+        (tmp_path / "acids_pka_idx1_HA_sp_smd_water.log").touch()
+        (tmp_path / "acids_pka_idx1_A_sp_smd_water.log").touch()
+        basename = pka_output_basename_from_path(
+            "acids_pka_idx1_HA_opt.log", "ha_gas"
+        )
+
+        assert basename == "acids_pka_idx1"
+        assert discover_pka_output_path(
+            basename, str(tmp_path), "ha_sp", program="gaussian"
+        ) == str(tmp_path / "acids_pka_idx1_HA_sp_smd_water.log")
+        assert discover_pka_output_path(
+            basename, str(tmp_path), "a_sp", program="gaussian"
+        ) == str(tmp_path / "acids_pka_idx1_A_sp_smd_water.log")
+
+    def test_discover_pka_output_path_leaves_two_solvents_unmatched(
+        self, tmp_path
+    ):
+        from chemsmart.utils.datasets import discover_pka_output_path
+
+        (tmp_path / "acids_pka_idx1_HA_sp_smd_water.log").touch()
+        (tmp_path / "acids_pka_idx1_HA_sp_smd_toluene.log").touch()
+
+        found = discover_pka_output_path(
+            "acids_pka_idx1", str(tmp_path), "ha_sp", program="gaussian"
+        )
+
+        assert found == str(tmp_path / "acids_pka_idx1_HA_sp.log")
+
     def test_pka_output_basename_from_path_keeps_the_structure_index(self):
         from chemsmart.utils.datasets import pka_output_basename_from_path
 
         assert (
-            pka_output_basename_from_path("mol_pka_HA_opt_idx2.log", "ha_gas")
-            == "mol_idx2"
+            pka_output_basename_from_path("mol_pka_idx2_HA_opt.log", "ha_gas")
+            == "mol_pka_idx2"
+        )
+        assert (
+            pka_output_basename_from_path("acids_pka_idx1_A_opt.log", "a_gas")
+            == "acids_pka_idx1"
         )
 
     def test_discover_pka_output_path_finds_a_label_that_only_looks_indexed(
@@ -3024,6 +3136,27 @@ class TestPKaTableParsing:
             basename, str(tmp_path), "a_gas", program="gaussian"
         ) == str(tmp_path / "mol_idx3_pka_A_opt.log")
 
+    def test_discover_pka_output_path_matches_the_basename_suffix(
+        self, tmp_path
+    ):
+        """Companions share the basename. A different index placement is
+        a different file."""
+        from chemsmart.utils.datasets import (
+            discover_pka_output_path,
+            pka_output_basename_from_path,
+        )
+
+        (tmp_path / "acids_pka_idx1_A_opt.log").touch()
+        (tmp_path / "acids_pka_A_opt_idx1.log").touch()
+        basename = pka_output_basename_from_path(
+            "acids_pka_idx1_HA_opt.log", "ha_gas"
+        )
+
+        assert basename == "acids_pka_idx1"
+        assert discover_pka_output_path(
+            basename, str(tmp_path), "a_gas", program="gaussian"
+        ) == str(tmp_path / "acids_pka_idx1_A_opt.log")
+
     def test_pka_output_basename_from_path_no_suffix_match(self):
         from chemsmart.utils.datasets import pka_output_basename_from_path
 
@@ -3041,7 +3174,7 @@ class TestPKaTableParsing:
         write_tmp_file("mol_pka_A_opt.log", "Gaussian, Inc.\n")
 
         result = discover_pka_output_path(
-            "mol", str(tmp_path), "a_gas", filepath_hint=hint_file
+            "mol_pka", str(tmp_path), "a_gas", filepath_hint=hint_file
         )
         assert result == str(tmp_path / "mol_pka_A_opt.log")
 
@@ -3051,7 +3184,7 @@ class TestPKaTableParsing:
         from chemsmart.utils.datasets import discover_pka_output_path
 
         result = discover_pka_output_path(
-            "mol", str(tmp_path), "a_gas", program="gaussian"
+            "mol_pka", str(tmp_path), "a_gas", program="gaussian"
         )
         assert result == str(tmp_path / "mol_pka_A_opt.log")
 
@@ -3874,7 +4007,7 @@ class TestPKaTableParsing:
 
         table_file = write_tmp_file(
             "molecules.txt",
-            "filepath proton_index charge multiplicity\n" "mol1.xyz 10 0 1\n",
+            "filepath proton_index charge multiplicity\nmol1.xyz 10 0 1\n",
         )
         assert PKaTableEntry.is_submission_table(table_file) is True
 

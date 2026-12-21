@@ -1911,7 +1911,7 @@ class TestPKa:
         assert "proton-index is required" not in result.output
         labels = [job.label for job in submitted_pka_child_jobs(captured)]
         assert len(labels) == 2
-        assert all("_frag" in label for label in labels)
+        assert all("_idx" in label for label in labels)
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_cdxml_batch_uses_molecule_charge_without_parent_flags(
@@ -2042,7 +2042,7 @@ class TestPKa:
             assert run_result.exit_code == 0, run_result.output
             assert "proton-index is required" not in run_result.output
         assert len(run_labels) == 2
-        assert all("_frag" in label for label in run_labels)
+        assert all("_idx" in label for label in run_labels)
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_cdxml_batch_ignores_sibling_csv(
@@ -2097,7 +2097,7 @@ class TestPKa:
         assert result.exit_code == 0, result.output
         labels = [job.label for job in submitted_pka_child_jobs(captured)]
         assert len(labels) == 2
-        assert all("_frag" in label for label in labels)
+        assert all("_idx" in label for label in labels)
 
     def test_pka_resolve_proton_index_accepts_explicit_index(self):
         from chemsmart.cli.pka import resolve_proton_index
@@ -2454,8 +2454,8 @@ class TestPKa:
         assert len(job.sp_jobs) == 2
         assert isinstance(job.protonated_sp_job, ORCASinglePointJob)
         assert isinstance(job.conjugate_base_sp_job, ORCASinglePointJob)
-        assert job.protonated_sp_job.label == "1a_pka_HA_sp"
-        assert job.conjugate_base_sp_job.label == "1a_pka_A_sp"
+        assert job.protonated_sp_job.label == "1a_pka_HA_sp_CPCM_water"
+        assert job.conjugate_base_sp_job.label == "1a_pka_A_sp_CPCM_water"
 
     def test_orca_pka_subjob_is_complete_uses_parent_folder(
         self,
@@ -2548,7 +2548,10 @@ class TestPKa:
 
         job._run()
         assert all(j.is_complete() for j in job.opt_jobs)
-        assert captured["sp_labels"] == ["5a_pka_HA_sp", "5a_pka_A_sp"]
+        assert captured["sp_labels"] == [
+            "5a_pka_HA_sp_CPCM_water",
+            "5a_pka_A_sp_CPCM_water",
+        ]
 
     def test_orca_pka_subjob_is_complete_recognizes_legacy_output(
         self,
@@ -2916,7 +2919,7 @@ class TestPkaCliDirectBranchCoverage:
         assert len(captured["submissions"]) == 1
         labels = [job.label for job in submitted_jobs(captured)]
         assert len(labels) == 2
-        assert all("_frag" in label for label in labels)
+        assert all("_idx" in label for label in labels)
 
     @pytest.mark.parametrize("backend", ["gaussian", "orca"])
     def test_sub_pka_submit_multi_index_creates_one_job_per_index(
@@ -3232,7 +3235,7 @@ class TestPkaCliDirectBranchCoverage:
         ).jobs
 
         assert len(jobs) == 1
-        assert jobs[0].label == "frag_frag1_pka"
+        assert jobs[0].label == "frag_pka_idx1"
         assert jobs[0].settings.charge == 0
         assert jobs[0].settings.multiplicity == 1
 

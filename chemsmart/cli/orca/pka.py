@@ -441,7 +441,7 @@ def _create_orca_pka_jobs_from_molecules(
 
     jobs = []
     for idx, pka_mol in enumerate(pka_molecules, start=1):
-        mol_label = f"{base_name}_frag{idx}_pka"
+        mol_label = str(JobLabel.parse(f"{base_name}_pka").indexed(idx))
         row_opt_settings = apply_pka_molecule_charge_multiplicity(
             opt_settings, pka_mol
         )
