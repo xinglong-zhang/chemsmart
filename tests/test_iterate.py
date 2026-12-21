@@ -1,786 +1,3136 @@
-import os
+"""Focused integration tests for the Iterate v2 generation workflow.
 
+The suite deliberately tests public behavior with small molecules.  Geometry
+tests run the complete YAML -> CLI -> runner -> analyzer -> XYZ path and
+compare against manually generated golden files.  Combination tests stop
+before optimization so traversal rules can be checked exactly and quickly.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import shlex
+import sys
+from collections import Counter
+from datetime import datetime
+from itertools import product
+from pathlib import Path
+
+import click
 import numpy as np
 import pytest
-import tomlkit
+import yaml
+from click.testing import CliRunner
 
-from chemsmart.cli.iterate.iterate import validate_config
-from chemsmart.jobs.iterate.job import IterateJob
-from chemsmart.jobs.iterate.settings import IterateJobSettings
+from chemsmart.cli.iterate.direct_cmd import build_iterate_direct_config
+from chemsmart.cli.main import entry_point
+from chemsmart.cli.run import run
+from chemsmart.jobs.iterate.job import IterateExecutionError, IterateJob
+from chemsmart.jobs.iterate.report import (
+    ERROR_CODE_INPUT,
+    ERROR_CODE_INTERNAL,
+    ERROR_CODE_TIMEOUT,
+    IterateReport,
+)
+from chemsmart.jobs.iterate.runner import (
+    IterateAssignment,
+    IterateCombination,
+    IterateJobRunner,
+)
+from chemsmart.jobs.iterate.settings import (
+    IterateJobSettings,
+    resolve_algorithm_config,
+)
+from chemsmart.utils.iterate import (
+    generate_yaml_template,
+    validate_iterate_config,
+    validate_yaml_config,
+)
 
 pytestmark = pytest.mark.usefixtures("chemsmart_templates_config")
 
+TESTS_DIR = Path(__file__).resolve().parent
+DATA_DIR = TESTS_DIR / "data" / "IterateTests"
+CONFIG_DIR = DATA_DIR / "configs"
+INPUT_DIR = DATA_DIR / "input"
+EXPECTED_DIR = DATA_DIR / "expected_output"
+TEMPLATE_GOLDEN = CONFIG_DIR / "iterate_template.yaml"
+run_cli_module = importlib.import_module("chemsmart.cli.run")
 
-def test_iterate_integration_workflow(
-    tmpdir,
-    monkeypatch,
-    iterate_integration_config_file,
-    iterate_input_directory,
-    iterate_expected_output_file,
-    iterate_jobrunner,
-):
-    """
-    Test the full Iterate workflow (Integration Test):
-    1. Load config from TOML (integration_iterate.toml)
-    2. Run IterateJob
-    3. Compare output with expected XYZ file
-    """
-    # Change CWD to input directory so relative paths in TOML work
-    monkeypatch.chdir(iterate_input_directory)
+GENERATION_LABELS = {
+    "benzene_1Me",
+    "benzene_1OH",
+    "benzene_3Me",
+    "benzene_3OH",
+    "benzene_1Me_3Me",
+    "benzene_1Me_3OH",
+    "benzene_1OH_3Me",
+    "benzene_1OH_3OH",
+}
 
-    # 1. Load and validate configuration
-    with open(iterate_integration_config_file, "r", encoding="utf-8") as f:
-        raw_config = tomlkit.load(f).unwrap()
 
-    config = validate_config(raw_config, iterate_integration_config_file)
+def _read_xyz(path: Path) -> dict[str, tuple[list[str], np.ndarray]]:
+    """Parse a merged or single-structure XYZ file by comment label."""
+    lines = path.read_text().splitlines()
+    structures = {}
+    cursor = 0
 
-    # 2. Setup Job Settings
-    job_settings = IterateJobSettings(
-        config_file=iterate_integration_config_file,
-        method="lagrange_multipliers",
-    )
-    job_settings.skeleton_list = config["skeletons"]
-    job_settings.substituent_list = config["substituents"]
+    while cursor < len(lines):
+        if not lines[cursor].strip():
+            cursor += 1
+            continue
 
-    # 3. Setup Job
-    # Use a temporary file for output
-    output_file = tmpdir / "test_output"
+        atom_count = int(lines[cursor].strip())
+        cursor += 1
+        label = lines[cursor].strip()
+        cursor += 1
 
-    jobrunner = iterate_jobrunner
-    job = IterateJob(
-        settings=job_settings,
-        jobrunner=jobrunner,
-        nprocs=4,
-        outputfile=str(output_file),
-    )
+        symbols = []
+        coordinates = []
+        for line in lines[cursor : cursor + atom_count]:
+            fields = line.split()
+            assert (
+                len(fields) >= 4
+            ), f"Malformed XYZ atom line in {path}: {line}"
+            symbols.append(fields[0])
+            coordinates.append([float(value) for value in fields[1:4]])
+        cursor += atom_count
 
-    # 4. Run Job
-    generated_output_path = job.run()
+        assert label, f"Missing XYZ comment label in {path}"
+        assert label not in structures, f"Duplicate XYZ label: {label}"
+        structures[label] = (symbols, np.asarray(coordinates, dtype=float))
 
-    # 5. Verify Output
-    assert os.path.exists(
-        generated_output_path
-    ), "Output file was not generated"
+    return structures
 
-    # Compare generated output with expected output
-    # Semantic comparison (atoms and coordinates)
-    # is preferred over byte-comparison
-    # to robustly handle floating point formatting differences in XYZ files
-    from chemsmart.io.xyz.xyzfile import XYZFile
 
-    generated_xyz = XYZFile(generated_output_path)
-    generated_structures = generated_xyz.get_molecules(
-        index=":", return_list=True
-    )
-    generated_structures_comments = generated_xyz.get_comments(
-        index=":", return_list=True
-    )
-    # attach comment to structure as molecule.info for easier comparison
-    for mol, comment in zip(
-        generated_structures, generated_structures_comments
-    ):
-        mol.info["comment"] = comment
-
-    expected_xyz = XYZFile(iterate_expected_output_file)
-    expected_structures = expected_xyz.get_molecules(
-        index=":", return_list=True
-    )
-    expected_structures_comments = expected_xyz.get_comments(
-        index=":", return_list=True
-    )
-    for mol, comment in zip(expected_structures, expected_structures_comments):
-        mol.info["comment"] = comment
-
-    # avoid silent truncation by zip()
-    assert len(generated_structures) == len(generated_structures_comments), (
-        f"Generated molecules/comments length mismatch: "
-        f"{len(generated_structures)} != {len(generated_structures_comments)}"
-    )
-    assert len(expected_structures) == len(expected_structures_comments), (
-        f"Expected molecules/comments length mismatch: "
-        f"{len(expected_structures)} != {len(expected_structures_comments)}"
-    )
-
-    # attach comment to structure as molecule.info for easier comparison
-    for mol, comment in zip(
-        generated_structures, generated_structures_comments
-    ):
-        mol.info["comment"] = (comment or "").strip()
-
-    for mol, comment in zip(expected_structures, expected_structures_comments):
-        mol.info["comment"] = (comment or "").strip()
-
-    # Sort structures by comment to ensure order-independent comparison
-    generated_structures.sort(key=lambda m: (m.info.get("comment") or ""))
-    expected_structures.sort(key=lambda m: (m.info.get("comment") or ""))
-
-    assert len(generated_structures) == len(expected_structures), (
-        f"Number of generated structures ({len(generated_structures)}) "
-        f"does not match expected ({len(expected_structures)})"
-    )
-
-    for gen, exp in zip(generated_structures, expected_structures):
-        # Compare labels/comments
-        assert gen.info.get("comment") == exp.info.get(
-            "comment"
-        ), f"Comment mismatch: {gen.info.get('comment')} != {exp.info.get('comment')}"
-
-        # Compare atom symbols
-        assert list(gen.symbols) == list(
-            exp.symbols
-        ), f"Atom symbols mismatch for {gen.info.get('comment')}"
-
-        # Compare coordinates
-        np.allclose(
-            np.asarray(gen.positions, dtype=float),
-            np.asarray(exp.positions, dtype=float),
+def _assert_structure_maps_equal(
+    actual: dict[str, tuple[list[str], np.ndarray]],
+    expected: dict[str, tuple[list[str], np.ndarray]],
+) -> None:
+    """Compare labels, atom order, and coordinates for two structure maps."""
+    assert set(actual) == set(expected)
+    for label in sorted(expected):
+        actual_symbols, actual_positions = actual[label]
+        expected_symbols, expected_positions = expected[label]
+        assert actual_symbols == expected_symbols, label
+        np.testing.assert_allclose(
+            actual_positions,
+            expected_positions,
+            rtol=0,
             atol=5e-5,
+            err_msg=label,
         )
 
 
-def test_iterate_timeout(
-    iterate_timeout_config_file,
-    iterate_input_directory,
-    iterate_jobrunner,
-    tmpdir,
-    monkeypatch,
-    caplog,
-):
-    """
-    Test that the timeout mechanism works correctly.
-    We set a very short timeout (e.g. 0.001s) which
-    should cause the worker to fail due to timeout.
-    """
-    import logging
-
-    # Change CWD to input directory for relative file paths
-    monkeypatch.chdir(iterate_input_directory)
-
-    # Capture logs
-    caplog.set_level(logging.WARNING)
-
-    # 1. Load Config
-    with open(iterate_timeout_config_file, "r", encoding="utf-8") as f:
-        raw_config = tomlkit.load(f).unwrap()
-    config = validate_config(raw_config, iterate_timeout_config_file)
-
-    # 2. Setup Job with very short timeout
-    job_settings = IterateJobSettings(
-        config_file=iterate_timeout_config_file,
-        method="lagrange_multipliers",
+def _build_job_from_config_path(
+    config_path: Path,
+    jobrunner,
+    tmp_path: Path,
+    *,
+    combination_mode: str = "independent",
+    timeout: float = 120,
+    max_substituted_sites: int | None = None,
+) -> IterateJob:
+    raw_config = yaml.safe_load(config_path.read_text())
+    config = validate_yaml_config(raw_config, str(config_path))
+    algorithm_config = resolve_algorithm_config(
+        yaml_algorithm=config.get("algorithm")
     )
-    job_settings.skeleton_list = config["skeletons"]
-    job_settings.substituent_list = config["substituents"]
-
-    output_file = tmpdir / "timeout_output"
-
-    jobrunner = iterate_jobrunner
-    job = IterateJob(
-        settings=job_settings,
+    settings = IterateJobSettings(
+        config_file=str(config_path),
+        algorithm_config=algorithm_config,
+        combination_mode=combination_mode,
+        max_substituted_sites=max_substituted_sites,
+    )
+    settings.skeleton_list = config["skeletons"]
+    settings.substituent_list = config["substituents"]
+    return IterateJob(
+        settings=settings,
         jobrunner=jobrunner,
-        nprocs=1,  # Use 1 proc to ensure we hit it
-        timeout=0.00000001,  # Ultra short timeout
-        outputfile=str(output_file),
-    )
-
-    # 4. Run Job
-    # It should not raise an exception, but handle the timeout gracefully
-    job.run()
-
-    # 5. Verify results
-    # Check logs for timeout warning
-    # Expected log from runner.py: "Timeout
-    # ({timeout}s) for combination: {label}"
-
-    # We need to construct the label to search for
-    # Carbene1_34_OTf_8
-    label = "Carbene1_34_OTf_8"
-
-    found_timeout_log = False
-    for record in caplog.records:
-        if "Timeout" in record.message and label in record.message:
-            found_timeout_log = True
-            break
-
-    assert (
-        found_timeout_log
-    ), f"Timeout warning log not found for the combination {label}. Logs: {[r.message for r in caplog.records]}"
-
-
-def test_iterate_template_generation(tmpdir, iterate_template_file):
-    """
-    Test that the iterate configuration template is
-    generated correctly and matches the golden copy.
-    """
-    from chemsmart.utils.iterate import generate_template
-
-    # 1. Generate template
-    generated_path = tmpdir / "test_template.toml"
-    generate_template(str(generated_path))
-
-    # 2. Assert file exists
-    assert generated_path.exists()
-
-    # 3. Compare content with expected template
-    with open(generated_path, "r", encoding="utf-8") as f:
-        generated_content = f.read()
-
-    with open(iterate_template_file, "r", encoding="utf-8") as f:
-        expected_content = f.read()
-
-    # Normalize newlines and strip whitespace for robust comparison
-    assert (
-        generated_content.strip() == expected_content.strip()
-    ), "Generated template does not match expected template content."
-
-    # 4. Verify it is valid TOML
-    import tomlkit
-
-    parsed = tomlkit.parse(generated_content)
-    assert "skeletons" in parsed
-    assert "substituents" in parsed
-    assert len(parsed["skeletons"]) == 1  # Based on current template examples
-    assert len(parsed["substituents"]) == 1
-
-
-def test_generate_template_adds_toml_suffix_when_missing(tmpdir):
-    from chemsmart.utils.iterate import generate_template
-
-    output_path = str(tmpdir / "no_suffix")
-    result = generate_template(output_path)
-    assert result == output_path + ".toml"
-    assert os.path.exists(result)
-
-
-def test_generate_template_raises_when_exists_without_overwrite(tmpdir):
-    from chemsmart.utils.iterate import generate_template
-
-    output_path = str(tmpdir / "existing.toml")
-    generate_template(output_path)
-    with pytest.raises(FileExistsError, match="already exists"):
-        generate_template(output_path, overwrite=False)
-
-    # overwrite=True should succeed without raising
-    generate_template(output_path, overwrite=True)
-
-
-class TestParseIndexStringDirect:
-    """Direct coverage for chemsmart.utils.iterate._parse_index_string
-    branches the full-CLI TOML-based tests don't reach (e.g. an
-    unquoted TOML integer takes the bare-int branch directly, rather
-    than the quoted-string branch the existing test cases use)."""
-
-    def test_bare_int_zero_or_negative_raises(self):
-        import click
-
-        from chemsmart.utils.iterate import _parse_index_string
-
-        with pytest.raises(click.BadParameter, match="must be positive"):
-            _parse_index_string(0, "skeleton", 0, "link_index")
-
-    def test_bare_positive_int_wrapped_in_list(self):
-        from chemsmart.utils.iterate import _parse_index_string
-
-        assert _parse_index_string(5, "skeleton", 0, "link_index") == [5]
-
-    def test_unsupported_type_raises_bad_parameter(self):
-        """A value that's neither None/int/str/list-of-int (e.g. a
-        float) falls through to the final catch-all BadParameter."""
-        import click
-
-        from chemsmart.utils.iterate import _parse_index_string
-
-        with pytest.raises(click.BadParameter, match="invalid type"):
-            _parse_index_string(3.14, "skeleton", 0, "link_index")
-
-    def test_malformed_range_string_wrapped_as_bad_parameter(self):
-        import click
-
-        from chemsmart.utils.iterate import _parse_index_string
-
-        with pytest.raises(click.BadParameter, match="Invalid format"):
-            _parse_index_string("abc-def", "skeleton", 0, "link_index")
-
-
-class TestValidateConfigDirect:
-    """Direct coverage for validate_config's dict-shape branches that
-    are awkward or impossible to express as literal TOML content."""
-
-    def test_unknown_top_level_key_raises(self):
-        import click
-
-        from chemsmart.utils.iterate import validate_config
-
-        with pytest.raises(click.BadParameter, match="Unknown top-level"):
-            validate_config({"bogus_key": []}, "f.toml")
-
-    def test_none_skeletons_normalizes_to_empty_list(self):
-        from chemsmart.utils.iterate import validate_config
-
-        result = validate_config({"skeletons": None}, "f.toml")
-        assert result["skeletons"] == []
-
-    def test_non_list_skeletons_raises(self):
-        import click
-
-        from chemsmart.utils.iterate import validate_config
-
-        with pytest.raises(click.BadParameter, match="'skeletons' must"):
-            validate_config({"skeletons": "not-a-list"}, "f.toml")
-
-    def test_none_substituents_normalizes_to_empty_list(self):
-        from chemsmart.utils.iterate import validate_config
-
-        result = validate_config({"substituents": None}, "f.toml")
-        assert result["substituents"] == []
-
-    def test_non_list_substituents_raises(self):
-        import click
-
-        from chemsmart.utils.iterate import validate_config
-
-        with pytest.raises(click.BadParameter, match="'substituents' must"):
-            validate_config({"substituents": "not-a-list"}, "f.toml")
-
-
-class TestValidateEntryDirect:
-    """Direct coverage for _validate_skeleton_entry/
-    _validate_substituent_entry's None/non-dict entry branches."""
-
-    def test_none_skeleton_entry_raises(self):
-        import click
-
-        from chemsmart.utils.iterate import _validate_skeleton_entry
-
-        with pytest.raises(click.BadParameter, match="empty/null"):
-            _validate_skeleton_entry(None, 0, "f.toml")
-
-    def test_non_dict_skeleton_entry_raises(self):
-        import click
-
-        from chemsmart.utils.iterate import _validate_skeleton_entry
-
-        with pytest.raises(click.BadParameter, match="must be a dictionary"):
-            _validate_skeleton_entry(["a"], 0, "f.toml")
-
-    def test_none_substituent_entry_raises(self):
-        import click
-
-        from chemsmart.utils.iterate import _validate_substituent_entry
-
-        with pytest.raises(click.BadParameter, match="empty/null"):
-            _validate_substituent_entry(None, 0, "f.toml")
-
-    def test_non_dict_substituent_entry_raises(self):
-        import click
-
-        from chemsmart.utils.iterate import _validate_substituent_entry
-
-        with pytest.raises(click.BadParameter, match="must be a dictionary"):
-            _validate_substituent_entry(["a"], 0, "f.toml")
-
-    def test_falsy_label_skips_syntax_check(self):
-        """A None or empty-string label short-circuits before the
-        regex check -- neither should raise."""
-        from chemsmart.utils.iterate import _rule_label_syntax
-
-        _rule_label_syntax({"label": None}, 0, "Skeleton", "f.toml")
-        _rule_label_syntax({"label": ""}, 0, "Skeleton", "f.toml")
-
-
-def test_iterate_validation_fails_on_invalid_link_index(
-    iterate_invalid_skeleton_link_index_config_file,
-):
-    """
-    Test that the validation logic correctly
-    identifies when a link_index is not
-    included in skeleton_indices.
-    """
-    from click.testing import CliRunner
-
-    from chemsmart.cli.iterate.iterate import iterate
-
-    runner = CliRunner()
-    # Pass obj={} to initialize context object, required by MyGroup middleware
-    result = runner.invoke(
-        iterate,
-        ["-f", iterate_invalid_skeleton_link_index_config_file],
-        obj={},
-    )
-
-    assert result.exit_code != 0
-    # Click 8.x format for BadParameter: "Error: Invalid value for ..."
-    # We check for key parts of the error message
-    assert "Invalid value" in result.output
-    assert (
-        "The link_index [6] is not included in 'skeleton_indices'"
-        in result.output
+        nprocs=1,
+        timeout=timeout,
+        outputfile=str(tmp_path / config_path.stem),
     )
 
 
-def test_iterate_validation_failures_comprehensive(tmpdir):
-    """
-    Test various validation failure scenarios
-    using dynamically generated configs.
-    Covers missing required fields and forbidden keys.
-    """
-    from click.testing import CliRunner
+def _build_job_from_standard_config(
+    config: dict,
+    jobrunner,
+    tmp_path: Path,
+    *,
+    combination_mode: str = "independent",
+    algorithm_config=None,
+) -> IterateJob:
+    settings = IterateJobSettings(
+        algorithm_config=algorithm_config or resolve_algorithm_config(),
+        combination_mode=combination_mode,
+    )
+    settings.skeleton_list = config["skeletons"]
+    settings.substituent_list = config["substituents"]
+    return IterateJob(
+        settings=settings,
+        jobrunner=jobrunner,
+        nprocs=1,
+        outputfile=str(tmp_path / "standard_iterate"),
+    )
 
-    from chemsmart.cli.iterate.iterate import iterate
 
-    test_cases = [
-        # Case 1: Skeleton missing file_path
-        (
-            """
-            [[skeletons]]
-            label = "s1"
-            link_index = "1"
-            [[substituents]]
-            file_path = "sub.xyz"
-            label = "sub1"
-            link_index = "1"
-            """,
-            ["Missing required field 'file_path'", "Skeleton entry 1"],
-            "Skeleton missing file_path",
-        ),
-        # Case 2: Substituent missing file_path
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1"
-            link_index = "1"
-            [[substituents]]
-            label = "sub1"
-            link_index = "1"
-            """,
-            ["Missing required field 'file_path'", "Substituent entry 1"],
-            "Substituent missing file_path",
-        ),
-        # Case 3: Skeleton has forbidden key 'smiles'
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1"
-            link_index = "1"
-            smiles = "C"
-            [[substituents]]
-            file_path = "sub.xyz"
-            label = "sub1"
-            link_index = "1"
-            """,
-            ["Unknown key(s) in skeleton entry 1", "{'smiles'}"],
-            "Skeleton forbidden key smiles",
-        ),
-        # Case 4: Substituent has forbidden key 'pubchem'
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1"
-            link_index = "1"
-            [[substituents]]
-            file_path = "sub.xyz"
-            label = "sub1"
-            link_index = "1"
-            pubchem = "100"
-            """,
-            ["Unknown key(s) in substituent entry 1", "{'pubchem'}"],
-            "Substituent forbidden key pubchem",
-        ),
-        # Case 5: Random garbage key
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1"
-            link_index = "1"
-            random_key = "garbage"
-            """,
-            ["Unknown key(s) in skeleton entry 1", "{'random_key'}"],
-            "Skeleton random garbage key",
-        ),
-        # Case 6: Zero link_index (S2 Check)
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1"
-            link_index = "0" 
-            """,
-            ["Invalid format '0'", "link_index"],
-            "Skeleton zero link_index",
-        ),
-        # Case 7: Negative skeleton_indices (S2 Check)
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1"
-            link_index = "1"
-            skeleton_indices = [1, -5, 3]
-            """,
-            ["Found invalid index <= 0", "skeleton_indices"],
-            "Skeleton negative skeleton_indices",
-        ),
-        # Case 8: Empty skeleton_indices (S2 Check - Updated)
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1"
-            link_index = "1"
-            skeleton_indices = []
-            """,
-            ["Found empty list in 'skeleton_indices'", "Skeleton entry 1"],
-            "Skeleton empty skeleton_indices",
-        ),
-        # Case 9: Empty link_index (S2 Check - Updated)
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1"
-            link_index = []
-            """,
-            ["Found empty list in 'link_index'", "Skeleton entry 1"],
-            "Skeleton empty link_index",
-        ),
-        # Case 10: Substituent multiple link_indices (S3 Check)
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1"
-            link_index = "1"
-            [[substituents]]
-            file_path = "sub.xyz"
-            label = "sub1"
-            link_index = "1, 2" 
-            """,
-            ["Multiple values found in 'link_index'", "exactly one link atom"],
-            "Substituent multiple link_index",
-        ),
-        # Case 11: Skeleton label with invalid
-        # characters (S4 Check: Safe Label)
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1/unsafe"
-            link_index = "1"
-            """,
-            ["Contains invalid characters", "Allowed characters"],
-            "Skeleton label unsafe characters",
-        ),
-        # Case 12: Substituent label with invalid
-        # characters (S4 Check: Safe Label)
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1"
-            link_index = "1"
-            [[substituents]]
-            file_path = "sub.xyz"
-            label = "sub .. 1"
-            link_index = "1"
-            """,
-            ["Contains invalid characters", "Allowed characters"],
-            "Substituent label unsafe characters",
-        ),
-        # Case 13: Label with space
-        (
-            """
-            [[skeletons]]
-            file_path = "skel.xyz"
-            label = "s1 "
-            link_index = "1"
-            """,
-            ["Contains invalid characters"],
-            "Label with space",
-        ),
-    ]
+def _build_job(
+    config_name: str,
+    jobrunner,
+    tmp_path: Path,
+    *,
+    combination_mode: str = "independent",
+    timeout: float = 120,
+    max_substituted_sites: int | None = None,
+) -> IterateJob:
+    """Build a real IterateJob from one of the small v2 YAML fixtures."""
+    return _build_job_from_config_path(
+        CONFIG_DIR / config_name,
+        jobrunner,
+        tmp_path,
+        combination_mode=combination_mode,
+        timeout=timeout,
+        max_substituted_sites=max_substituted_sites,
+    )
 
-    runner = CliRunner()
 
-    for idx, (config_content, expected_fragments, case_name) in enumerate(
-        test_cases
-    ):
-        config_file = tmpdir / f"test_config_{idx}.toml"
-        with open(config_file, "w", encoding="utf-8") as f:
-            f.write(config_content)
+def _write_iterate_config(tmp_path: Path, name: str, content: str) -> Path:
+    config_path = tmp_path / name
+    config_path.write_text(content)
+    return config_path
 
-        result = runner.invoke(iterate, ["-f", str(config_file)], obj={})
 
-        assert (
-            result.exit_code != 0
-        ), f"Case '{case_name}' failed to raise error"
-        assert (
-            "Invalid value" in result.output
-        ), f"Case '{case_name}' missing generic invalid value message"
-        for fragment in expected_fragments:
-            assert fragment in result.output, (
-                f"Case '{case_name}' failed. "
-                f"Expected fragment '{fragment}' not found in output:\n{result.output}"
+def _build_direct_config(tmp_path: Path, **overrides) -> dict:
+    kwargs = {
+        "skeleton_files": ("a.gjf",),
+        "skeleton_groups": ("[1]",),
+        "skeleton_indices": (),
+        "skeleton_labels": (),
+        "substituent_files": ("Me.gjf",),
+        "substituent_indices": (1,),
+        "substituent_groups": ("[1]",),
+        "substituent_labels": (),
+        "path_base_dir": str(tmp_path),
+    }
+    kwargs.update(overrides)
+    return build_iterate_direct_config(**kwargs)
+
+
+def _write_overlapping_slot_config(
+    tmp_path: Path,
+    name: str = "overlapping_slots.yaml",
+    *,
+    shared_substituent: bool = False,
+) -> Path:
+    benzene = INPUT_DIR / "benzene.xyz"
+    methane = INPUT_DIR / "methane.xyz"
+    water = INPUT_DIR / "water.xyz"
+    if shared_substituent:
+        substituents = f"""\
+  - file_path: "{methane}"
+    label: Me
+    link_index: 1
+    groups: [1, 2]
+"""
+    else:
+        substituents = f"""\
+  - file_path: "{water}"
+    label: OH
+    link_index: 1
+    groups: [1]
+  - file_path: "{methane}"
+    label: Me
+    link_index: 1
+    groups: [2]
+"""
+
+    return _write_iterate_config(
+        tmp_path,
+        name,
+        f"""\
+skeletons:
+  - file_path: "{benzene}"
+    label: overlap
+    skeleton_indices: "1-6"
+    slots:
+      - group: 1
+        link_indices: [1, 2]
+      - group: 2
+        link_indices: [2, 3]
+substituents:
+{substituents}""",
+    )
+
+
+def _assignment_signature(combo) -> tuple[tuple[int, int, int], ...]:
+    return tuple(
+        sorted(
+            (
+                assignment.skeleton_link_index,
+                assignment.substituent_idx,
+                assignment.substituent_link_index,
             )
+            for assignment in combo.assignments
+        )
+    )
 
 
-def test_iterate_runner_bounds_validation(tmpdir, fake_iterate_jobrunner):
-    """
-    Test that IterateJobRunner correctly
-    validates indices against molecule size.
-    (S2) Check: indices > num_atoms checking LOGS, not exceptions.
-    """
-    from unittest.mock import MagicMock, patch
+def _capture_iterate_jobs(monkeypatch) -> list[IterateJob]:
+    captured_jobs = []
 
-    from chemsmart.io.molecules.structure import Molecule
+    def fake_run_single_job(job, jobrunner):
+        captured_jobs.append(job)
 
-    # Setup wrapper for the test
-    runner = fake_iterate_jobrunner
-
-    # Mock Molecule.from_filepath to return a predictable molecule
-    # Create a dummy molecule with 5 atoms
-    mock_mol = MagicMock(spec=Molecule)
-    mock_mol.num_atoms = 5
-    # Configure mock to return itself when from_filepath is called
-
-    with (
-        patch(
-            "chemsmart.io.molecules.structure.Molecule.from_filepath",
-            return_value=mock_mol,
-        ),
-        patch("chemsmart.jobs.iterate.runner.logger") as mock_logger,
-    ):
-
-        # Case 1: Skeleton link_index out of bounds
-        config_1 = {
-            "file_path": "dummy.xyz",
-            "label": "skel1",
-            "link_index": [6],  # > 5
-        }
-        res, label = runner._load_molecule(config_1, "skeleton", 0)
-
-        assert res is None
-        assert label == "skel1"
-        # Check logs for "out of bounds"
-        # We need to check if ANY of the call args contain our message
-        found_error = False
-        for call_args in mock_logger.error.call_args_list:
-            msg = call_args[0][0]
-            if "out of bounds" in msg and "link_index [6]" in msg:
-                found_error = True
-                break
-        assert found_error, "Failed to log out-of-bounds link_index error"
-
-        # Case 2: Skeleton skeleton_indices out of bounds
-        config_2 = {
-            "file_path": "dummy.xyz",
-            "label": "skel2",
-            "link_index": [1],  # Valid
-            "skeleton_indices": [1, 2, 8],  # 8 > 5
-        }
-        res, label = runner._load_molecule(config_2, "skeleton", 1)
-
-        assert res is None
-        assert label == "skel2"
-
-        found_error = False
-        for call_args in mock_logger.error.call_args_list:
-            msg = call_args[0][0]
-            if "out of bounds" in msg and "skeleton_indices [8]" in msg:
-                found_error = True
-                break
-        assert (
-            found_error
-        ), "Failed to log out-of-bounds skeleton_indices error"
-
-        # Case 3: Valid input
-        config_3 = {
-            "file_path": "dummy.xyz",
-            "label": "skel3",
-            "link_index": [1],
-            "skeleton_indices": [1, 2, 3],
-        }
-        res, label = runner._load_molecule(config_3, "skeleton", 2)
-        assert res is not None
-        assert res == mock_mol
+    monkeypatch.setattr(
+        run_cli_module,
+        "_run_single_job",
+        fake_run_single_job,
+    )
+    return captured_jobs
 
 
-def test_iterate_cli_pipeline_success(
-    iterate_configs_directory,
-    iterate_input_directory,
-    iterate_expected_output_directory,
-    tmpdir,
-    monkeypatch,
+def _minimal_iterate_report(
+    max_substituted_sites: int | None,
+    *,
+    error: bool = False,
+) -> IterateReport:
+    return IterateReport(
+        run_id="test",
+        chemsmart_version="test",
+        rdkit_version="test",
+        started_at=datetime(2026, 1, 1, 0, 0, 0),
+        finished_at=datetime(2026, 1, 1, 0, 0, 1),
+        duration_seconds=1.0,
+        working_directory=".",
+        command_line="chemsmart run iterate yaml -f config.yaml",
+        config_file="config.yaml",
+        algorithm_name="etkdg",
+        algorithm_options={},
+        combination_mode="independent",
+        max_substituted_sites=max_substituted_sites,
+        extra_error_codes=[ERROR_CODE_INTERNAL] if error else [],
+        exit_code_override=1 if error else None,
+    )
+
+
+def test_iterate_job_names_follow_config_stem(tmp_path: Path):
+    """Config stem drives default Iterate job, output, and report names."""
+    # [sterp 1] : Build settings from a config path whose stem contains a space.
+    settings = IterateJobSettings(config_file=str(tmp_path / "my config.yaml"))
+
+    # [sterp 2] : Instantiate the job and bind its report directory to tmp_path.
+    job = IterateJob(settings=settings)
+    job.folder = str(tmp_path)
+
+    # [sterp 3] : Confirm default names use the sanitized configuration stem.
+    assert job.label == "my_config_iterate"
+    assert job.outputfile == "my_config_iterate.xyz"
+    assert job.reportfile == str(tmp_path / "my_config_iterate.out")
+
+    # [sterp 4] : Build a second job with an explicit output base path.
+    custom_output = tmp_path / "custom"
+    custom_job = IterateJob(settings=settings, outputfile=str(custom_output))
+
+    # [sterp 5] : Confirm custom output naming does not change job/report stems.
+    assert custom_job.label == "my_config_iterate"
+    assert custom_job.outputfile == str(custom_output.with_suffix(".xyz"))
+    assert custom_job.reportfile == str(tmp_path / "my_config_iterate.out")
+
+
+def test_iterate_job_skips_complete_output_unless_rerun_requested(
+    tmp_path: Path,
 ):
-    """
-    Test the full Iterate pipeline via the CLI:
-    1. Run 'chemsmart iterate -f config.toml'
-    2. Verify success exit code
-    3. Verify output file exists and matches expected content.
-    This ensures that the CLI entry point
-    correctly orchestrates the job runner.
-    """
-
-    from click.testing import CliRunner
-
-    from chemsmart.cli.iterate.iterate import iterate
-
-    # Use the renamed config file which represents a valid CLI happy path
-    config_file = os.path.join(
-        iterate_configs_directory, "cli_happy_path.toml"
-    )
-    expected_output_file = os.path.join(
-        iterate_expected_output_directory, "cli_happy_path.xyz"
+    """Complete output/report files skip the runner until rerun is forced."""
+    # [sterp 1] : Create a job with an existing XYZ output and normal report marker.
+    settings = IterateJobSettings(config_file=str(tmp_path / "complete.yaml"))
+    job = IterateJob(settings=settings)
+    job.folder = str(tmp_path)
+    (tmp_path / job.outputfile).write_text("1\ncomplete\nH 0 0 0\n")
+    Path(job.reportfile).write_text(
+        "Structures written: 1\n"
+        "Normal termination of CHEMSMART Iterate at 2026-01-01 00:00:00.\n"
     )
 
-    # Define output path in tmp directory (without extension for -o argument)
-    output_base_path = str(tmpdir / "cli_happy_path_out")
-    output_xyz_path = output_base_path + ".xyz"
+    class RecordingRunner:
+        def __init__(self):
+            self.calls = 0
 
-    # Change CWD to input directory so relative paths in configuration work
-    monkeypatch.chdir(iterate_input_directory)
+        def run(self, iterate_job, progress_callback=None):
+            self.calls += 1
 
-    runner = CliRunner()
+            class Summary:
+                exit_code = 0
 
-    # Pass obj={} to initialize context object
-    result = runner.invoke(
-        iterate,
+            return Summary()
+
+    runner = RecordingRunner()
+    job.jobrunner = runner
+
+    # [sterp 2] : Evaluate completion detection and run with skip_completed enabled.
+    is_complete = job.is_complete()
+    skipped_result = job.run()
+
+    # [sterp 3] : Confirm the complete job is skipped without calling the runner.
+    assert is_complete
+    assert job.skip_completed
+    assert skipped_result is None
+    assert runner.calls == 0
+
+    # [sterp 4] : Disable skip_completed and run the same job again.
+    job.skip_completed = False
+    summary = job.run()
+
+    # [sterp 5] : Confirm forced rerun succeeds and invokes the runner once.
+    assert summary.exit_code == 0
+    assert runner.calls == 1
+
+
+@pytest.mark.parametrize(
+    ("config_name", "expected_name", "algorithm_args"),
+    [
+        pytest.param(
+            "jlgo_generation.yaml",
+            "jlgo_generation.xyz",
+            ["jlgo"],
+            id="jlgo",
+        ),
+        pytest.param(
+            "etkdg_generation.yaml",
+            "etkdg_generation.xyz",
+            ["etkdg"],
+            id="etkdg",
+        ),
+    ],
+)
+def test_iterate_cli_generation_matches_golden(
+    config_name: str,
+    expected_name: str,
+    algorithm_args: list[str],
+    tmp_path: Path,
+):
+    """Both algorithms reproduce their manually generated eight structures."""
+    # [sterp 1] : Select the output stem for the parameterized algorithm fixture.
+    output_base = tmp_path / Path(config_name).stem
+
+    # [sterp 2] : Run the iterate YAML CLI in global mode with algorithm_args.
+    result = CliRunner().invoke(
+        run,
         [
+            "--num-cores",
+            "1",
+            "iterate",
+            "yaml",
             "-f",
-            config_file,
+            str(CONFIG_DIR / config_name),
+            "-cm",
+            "global",
             "-o",
-            output_base_path,
+            str(output_base),
+            *algorithm_args,
         ],
         obj={},
     )
 
+    # [sterp 3] : Require a clean CLI exit before reading generated XYZ output.
+    assert result.exit_code == 0, result.output
+
+    # [sterp 4] : Compare generated labels, atom order, and coordinates to golden XYZ.
+    output_path = output_base.with_suffix(".xyz")
+    actual = _read_xyz(output_path)
+    expected = _read_xyz(EXPECTED_DIR / expected_name)
+    assert set(actual) == GENERATION_LABELS
+    _assert_structure_maps_equal(actual, expected)
+
+    # [sterp 5] : Confirm the run report records eight successful combinations.
+    report_path = tmp_path / f"{Path(config_name).stem}_iterate.out"
+    report_text = report_path.read_text()
+    assert "CHEMSMART ITERATE JOB REPORT" in report_text
+    assert "Total combinations:      8" in report_text
+    assert "Generated successfully:      8" in report_text
+    assert "Number of processes:     1" in report_text
+    assert "Normal termination of CHEMSMART Iterate" in report_text
+    assert "Configuration SHA256" not in report_text
+
+
+def test_iterate_direct_adapter_parses_flat_skeleton_group(tmp_path: Path):
+    """Direct ``-skg [1,2,3]`` remains a link_index shorthand."""
+    # [sterp 1] : Convert a single flat skeleton group through the direct adapter.
+    config = _build_direct_config(
+        tmp_path,
+        skeleton_groups=("[1,2,3]",),
+    )
+
+    # [sterp 2] : Confirm the standard config stores link_index and raw/resolved paths.
+    skeleton = config["skeletons"][0]
+    assert skeleton["file_path_raw"] == "a.gjf"
+    assert skeleton["file_path"] == str(tmp_path / "a.gjf")
+    assert skeleton["link_index"] == [1, 2, 3]
+    assert skeleton["slots"] is None
+
+
+def test_iterate_direct_adapter_parses_nested_skeleton_groups(tmp_path: Path):
+    """Direct ``-skg [[1,2],[3,4]]`` becomes explicit numbered slots."""
+    # [sterp 1] : Convert two explicit skeleton slots through the direct adapter.
+    config = _build_direct_config(
+        tmp_path,
+        skeleton_groups=("[[1,2],[3,4]]",),
+        substituent_groups=("[1,2]",),
+    )
+
+    # [sterp 2] : Confirm groups are assigned globally and the shorthand is not used.
+    skeleton = config["skeletons"][0]
+    assert skeleton["link_index"] is None
+    assert skeleton["slots"] == [
+        {"group": 1, "link_indices": [1, 2]},
+        {"group": 2, "link_indices": [3, 4]},
+    ]
+
+
+def test_iterate_direct_adapter_preserves_single_explicit_slot(tmp_path: Path):
+    """Direct ``-skg [[1,2]]`` is one explicit slot, not link_index."""
+    # [sterp 1] : Convert one nested skeleton group through the direct adapter.
+    config = _build_direct_config(
+        tmp_path,
+        skeleton_groups=("[[1,2]]",),
+    )
+
+    # [sterp 2] : Confirm the explicit slot structure is retained.
+    skeleton = config["skeletons"][0]
+    assert skeleton["link_index"] is None
+    assert skeleton["slots"] == [
+        {"group": 1, "link_indices": [1, 2]},
+    ]
+
+
+def test_iterate_direct_adapter_assigns_global_groups_and_routes_substituents(
+    tmp_path: Path,
+):
+    """Skeleton groups are global, contiguous, and substituents route by group."""
+    # [sterp 1] : Mix explicit-slot and shorthand skeletons in one direct config.
+    config = _build_direct_config(
+        tmp_path,
+        skeleton_files=("a.gjf", "b.gjf", "c.gjf"),
+        skeleton_groups=("[[1,3],[5,7]]", "[2,4]", "[[6],[8]]"),
+        substituent_files=("Me.gjf", "OH.gjf"),
+        substituent_indices=(1, 1),
+        substituent_groups=("[1,3]", "[4,5]"),
+    )
+
+    # [sterp 2] : Confirm global numbering spans all skeleton entries in order.
+    skeletons = config["skeletons"]
+    assert [slot["group"] for slot in skeletons[0]["slots"]] == [1, 2]
+    assert skeletons[1]["link_index"] == [2, 4]
+    assert [slot["group"] for slot in skeletons[2]["slots"]] == [4, 5]
+    assert [sub["groups"] for sub in config["substituents"]] == [
+        [1, 3],
+        [4, 5],
+    ]
+
+
+def test_iterate_direct_adapter_optional_labels_and_indices(tmp_path: Path):
+    """Optional labels/indices require full pairing and support none placeholders."""
+    # [sterp 1] : Provide optional skeleton indices and labels for every entry.
+    config = _build_direct_config(
+        tmp_path,
+        skeleton_files=("a.gjf", "b.gjf"),
+        skeleton_groups=("[1]", "[2]"),
+        skeleton_indices=("[1,2]", "none"),
+        skeleton_labels=("core", "none"),
+        substituent_files=("Me.gjf", "OH.gjf"),
+        substituent_indices=(1, 1),
+        substituent_groups=("[1]", "[2]"),
+        substituent_labels=("Me", "none"),
+    )
+
+    # [sterp 2] : Confirm explicit values and default placeholders survive.
+    assert [skel["skeleton_indices"] for skel in config["skeletons"]] == [
+        [1, 2],
+        None,
+    ]
+    assert [skel["label"] for skel in config["skeletons"]] == [
+        "core",
+        None,
+    ]
+    assert [sub["label"] for sub in config["substituents"]] == [
+        "Me",
+        None,
+    ]
+
+
+def test_iterate_direct_default_labels_match_yaml_runner_behavior(
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """Unset direct-input labels defer to runner defaults."""
+    # [sterp 1] : Build a label-free direct config using real molecule files.
+    config = _build_direct_config(
+        tmp_path,
+        skeleton_files=(str(INPUT_DIR / "benzene.xyz"),),
+        skeleton_groups=("[1]",),
+        substituent_files=(str(INPUT_DIR / "methane.xyz"),),
+        substituent_indices=(1,),
+        substituent_groups=("[1]",),
+    )
+    job = _build_job_from_standard_config(config, iterate_jobrunner, tmp_path)
+
+    # [sterp 2] : Generate combinations and inspect the labels emitted by runner.
+    _, combinations, input_errors, _ = (
+        iterate_jobrunner._generate_combinations(job)
+    )
+
+    # [sterp 3] : Confirm default skeleton/substituent labels match YAML behavior.
+    assert input_errors == []
+    assert {combo.label for combo in combinations} == {
+        "skeleton1_1substituent1"
+    }
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"skeleton_files": ()}, id="missing-skeleton-file"),
+        pytest.param({"skeleton_groups": ()}, id="missing-skeleton-group"),
+        pytest.param({"substituent_files": ()}, id="missing-sub-file"),
+        pytest.param(
+            {"substituent_remove_branch_start": ("none", "2")},
+            id="sub-branch-count",
+        ),
+        pytest.param(
+            {"substituent_skip_cleanup": ("false", "true")},
+            id="sub-cleanup-count",
+        ),
+        pytest.param({"substituent_indices": ()}, id="missing-sub-index"),
+        pytest.param({"substituent_groups": ()}, id="missing-sub-group"),
+        pytest.param(
+            {"skeleton_files": ("a.gjf", "b.gjf")},
+            id="skeleton-group-count",
+        ),
+        pytest.param(
+            {
+                "skeleton_files": ("a.gjf", "b.gjf"),
+                "skeleton_groups": ("[1]", "[2]"),
+                "skeleton_indices": ("[1]",),
+            },
+            id="skeleton-indices-count",
+        ),
+        pytest.param(
+            {
+                "skeleton_files": ("a.gjf", "b.gjf"),
+                "skeleton_groups": ("[1]", "[2]"),
+                "skeleton_labels": ("A",),
+            },
+            id="skeleton-label-count",
+        ),
+        pytest.param(
+            {
+                "substituent_files": ("Me.gjf", "OH.gjf"),
+                "substituent_indices": (1, 1),
+                "substituent_groups": ("[1]", "[1]"),
+                "substituent_labels": ("Me",),
+            },
+            id="sub-label-count",
+        ),
+    ],
+)
+def test_iterate_direct_adapter_rejects_count_mismatches(
+    overrides: dict,
+    tmp_path: Path,
+):
+    """Multiple Click options are strictly paired and never silently zipped."""
+    # [sterp 1] : Apply the count mismatch to the default direct config.
+    with pytest.raises(click.UsageError):
+        # [sterp 2] : Require a UsageError before any truncating zip can occur.
+        _build_direct_config(tmp_path, **overrides)
+
+
+@pytest.mark.parametrize(
+    ("skeleton_groups", "message"),
+    [
+        pytest.param("not-a-list", "Python list literal", id="bad-literal"),
+        pytest.param("1", "list literal", id="non-list"),
+        pytest.param("[]", "empty list", id="empty-list"),
+        pytest.param("[1,[2,3]]", "cannot mix", id="mixed-nesting"),
+        pytest.param("[[1,[2]]]", "more than two levels", id="too-deep"),
+        pytest.param("[True]", "positive integers", id="bool"),
+        pytest.param("[0]", "invalid index <= 0", id="zero"),
+        pytest.param("[-1]", "invalid index <= 0", id="negative"),
+        pytest.param("[1.5]", "positive integers", id="float"),
+        pytest.param("[1,1]", "Duplicate", id="duplicate-flat"),
+        pytest.param("[[1,1]]", "duplicate", id="duplicate-slot"),
+    ],
+)
+def test_iterate_direct_adapter_rejects_invalid_skeleton_groups(
+    skeleton_groups: str,
+    message: str,
+    tmp_path: Path,
+):
+    """Direct list parsing rejects malformed or invalid sites."""
+    # [sterp 1] : Feed the parameterized invalid -skg literal.
+    with pytest.raises(click.BadParameter) as exc_info:
+        _build_direct_config(tmp_path, skeleton_groups=(skeleton_groups,))
+
+    # [sterp 2] : Confirm the parser reports the expected validation class.
+    assert message in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("substituent_groups", "message"),
+    [
+        pytest.param("[[1]]", "flat list", id="nested"),
+        pytest.param("[True]", "positive integers", id="bool"),
+        pytest.param("[0]", "positive integers", id="zero"),
+        pytest.param("[-1]", "positive integers", id="negative"),
+        pytest.param("[1.5]", "positive integers", id="float"),
+        pytest.param("[2]", "does not reference", id="missing-group"),
+    ],
+)
+def test_iterate_direct_adapter_rejects_invalid_substituent_groups(
+    substituent_groups: str,
+    message: str,
+    tmp_path: Path,
+):
+    """Direct ``-subg`` accepts only existing positive-integer flat groups."""
+    # [sterp 1] : Feed the parameterized invalid -subg literal.
+    with pytest.raises(click.BadParameter) as exc_info:
+        _build_direct_config(
+            tmp_path, substituent_groups=(substituent_groups,)
+        )
+
+    # [sterp 2] : Confirm the substituent group rule is reported.
+    assert message in str(exc_info.value)
+
+
+def test_iterate_direct_multiple_options_preserve_order(monkeypatch):
+    """Click multiple tuples are paired by their own preserved order."""
+    # [sterp 1] : Capture the job created from interleaved direct options.
+    captured_jobs = _capture_iterate_jobs(monkeypatch)
+
+    # [sterp 2] : Invoke iterate direct with two skeletons and two substituents.
+    result = CliRunner().invoke(
+        run,
+        [
+            "iterate",
+            "direct",
+            "--substituent-remove-branch-start",
+            "2",
+            "--substituent-remove-branch-start",
+            "none",
+            "--substituent-skip-cleanup",
+            "false",
+            "--substituent-skip-cleanup",
+            "true",
+            "-skf",
+            "first.gjf",
+            "-skg",
+            "[1]",
+            "-skf",
+            "second.gjf",
+            "-skg",
+            "[2]",
+            "-subf",
+            "Me.gjf",
+            "-subi",
+            "1",
+            "-subg",
+            "[1]",
+            "-subf",
+            "OH.gjf",
+            "-subi",
+            "1",
+            "-subg",
+            "[2]",
+        ],
+        obj={},
+    )
+
+    # [sterp 3] : Confirm standard config order matches the CLI occurrence order.
+    assert result.exit_code == 0, result.output
+    assert len(captured_jobs) == 1
+    settings = captured_jobs[0].settings
+    assert [entry["file_path_raw"] for entry in settings.skeleton_list] == [
+        "first.gjf",
+        "second.gjf",
+    ]
+    assert [entry["file_path_raw"] for entry in settings.substituent_list] == [
+        "Me.gjf",
+        "OH.gjf",
+    ]
+
+    assert [e["remove_branch_start"] for e in settings.substituent_list] == [
+        2,
+        None,
+    ]
+    assert [e["skip_cleanup"] for e in settings.substituent_list] == [
+        False,
+        True,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("algorithm_args", "expected_name", "expected_options"),
+    [
+        pytest.param([], "etkdg", {"num_conformers": 10}, id="default-etkdg"),
+        pytest.param(
+            ["etkdg", "--num-conformers", "20", "--global"],
+            "etkdg",
+            {"num_conformers": 20, "use_global_optimization": True},
+            id="explicit-etkdg",
+        ),
+        pytest.param(
+            ["jlgo", "--max-starts", "3", "--slsqp-maxiter", "4"],
+            "jlgo",
+            {"max_starts": 3, "slsqp_maxiter": 4},
+            id="explicit-jlgo",
+        ),
+        pytest.param(
+            ["jlgo", "--quality-mode", "warn"],
+            "jlgo",
+            {"quality_mode": "warn"},
+            id="jlgo-warn",
+        ),
+        pytest.param(
+            ["jlgo", "--quality-mode", "off"],
+            "jlgo",
+            {"quality_mode": "off"},
+            id="jlgo-off",
+        ),
+    ],
+)
+def test_iterate_direct_algorithm_selection_and_options(
+    algorithm_args: list[str],
+    expected_name: str,
+    expected_options: dict,
+    monkeypatch,
+):
+    """Direct input uses the same algorithm resolver as YAML input."""
+    # [sterp 1] : Capture jobs for default, explicit ETKDG, and explicit JLGO.
+    captured_jobs = _capture_iterate_jobs(monkeypatch)
+
+    # [sterp 2] : Invoke iterate direct with the parameterized algorithm args.
+    result = CliRunner().invoke(
+        run,
+        [
+            "iterate",
+            "direct",
+            "-skf",
+            "core.gjf",
+            "-skg",
+            "[1]",
+            "-subf",
+            "Me.gjf",
+            "-subi",
+            "1",
+            "-subg",
+            "[1]",
+            *algorithm_args,
+        ],
+        obj={},
+    )
+
+    # [sterp 3] : Confirm the resolved algorithm name and explicit overrides.
+    assert result.exit_code == 0, result.output
+    algorithm_config = captured_jobs[0].settings.algorithm_config
+    assert algorithm_config.name == expected_name
+    for key, value in expected_options.items():
+        assert algorithm_config.options[key] == value
+
+
+@pytest.mark.parametrize(
+    ("help_args", "snippets"),
+    [
+        pytest.param(
+            ["iterate", "--help"],
+            ["yaml", "direct"],
+            id="iterate",
+        ),
+        pytest.param(
+            ["iterate", "direct", "--help"],
+            ["--skeleton-groups", "--substituent-groups"],
+            id="direct",
+        ),
+        pytest.param(
+            ["iterate", "yaml", "etkdg", "--help"],
+            [
+                "RDKit ETKDGv3",
+                "selects the final algorithm",
+                "same algorithm",
+                "other algorithm are discarded",
+                "highest priority",
+                "chemsmart run iterate yaml -f config.yaml etkdg --num-conformers 50",
+                "chemsmart run iterate direct -skf core.gjf -skg '[1]' -subf Me.gjf -subi 1 -subg '[1]' etkdg --num-conformers 50",
+                "--global",
+            ],
+            id="yaml-etkdg",
+        ),
+        pytest.param(
+            ["iterate", "yaml", "jlgo", "--help"],
+            [
+                "Joint Lagrange",
+                "selects the final algorithm",
+                "same algorithm",
+                "other algorithm are discarded",
+                "highest priority",
+                "chemsmart run iterate yaml -f config.yaml jlgo --max-starts 16",
+                "chemsmart run iterate direct -skf core.gjf -skg '[1]' -subf Me.gjf -subi 1 -subg '[1]' jlgo --max-starts 16",
+                "--max-starts",
+            ],
+            id="yaml-jlgo",
+        ),
+        pytest.param(
+            ["iterate", "direct", "etkdg", "--help"],
+            [
+                "RDKit ETKDGv3",
+                "selects the final algorithm",
+                "same algorithm",
+                "other algorithm are discarded",
+                "highest priority",
+                "chemsmart run iterate yaml -f config.yaml etkdg --num-conformers 50",
+                "chemsmart run iterate direct -skf core.gjf -skg '[1]' -subf Me.gjf -subi 1 -subg '[1]' etkdg --num-conformers 50",
+                "--global",
+            ],
+            id="direct-etkdg",
+        ),
+        pytest.param(
+            ["iterate", "direct", "jlgo", "--help"],
+            [
+                "Joint Lagrange",
+                "selects the final algorithm",
+                "same algorithm",
+                "other algorithm are discarded",
+                "highest priority",
+                "chemsmart run iterate yaml -f config.yaml jlgo --max-starts 16",
+                "chemsmart run iterate direct -skf core.gjf -skg '[1]' -subf Me.gjf -subi 1 -subg '[1]' jlgo --max-starts 16",
+                "--max-starts",
+            ],
+            id="direct-jlgo",
+        ),
+    ],
+)
+def test_iterate_help_paths(help_args: list[str], snippets: list[str]):
+    """The input layer and shared algorithm subcommands expose useful help."""
+    # [sterp 1] : Invoke the parameterized help path without molecule args.
+    result = CliRunner().invoke(run, help_args, obj={})
+
+    # [sterp 2] : Confirm help succeeds and keeps stable semantic snippets.
+    assert result.exit_code == 0, result.output
+    assert "Options:" in result.output
+    for snippet in snippets:
+        assert snippet in result.output
+    assert "cdxml" not in result.output.lower()
+    assert "{override_help}" not in result.output
+    assert "chemsmart run iterate <input> [INPUT_OPTIONS]" not in result.output
+
+
+def test_iterate_legacy_input_command_is_not_registered():
+    """The renamed input layer no longer exposes the old command name."""
+    result = CliRunner().invoke(run, ["iterate", "cli"], obj={})
+
+    assert result.exit_code == 2
+    assert "No such command 'cli'" in result.output
+
+
+def test_iterate_cdxml_command_is_not_registered():
+    """Iterate no longer exposes the removed CDXML input placeholder."""
+    # [sterp 1] : Invoke the removed input command through the real run hierarchy.
+    result = CliRunner().invoke(run, ["iterate", "cdxml"], obj={})
+
+    # [sterp 2] : Confirm Click reports an unknown command, not the old placeholder.
+    assert result.exit_code == 2
+    assert "No such command 'cdxml'" in result.output
+    assert "not implemented" not in result.output
+
+
+@pytest.mark.parametrize("cleanup", [False, True])
+def test_iterate_direct_and_equivalent_yaml_generate_same_combinations(
+    iterate_jobrunner,
+    monkeypatch,
+    cleanup,
+    tmp_path: Path,
+):
+    """Equivalent direct and YAML configs produce identical combinations."""
+    # [sterp 1] : Build equivalent direct and YAML configs with real files.
+    benzene = INPUT_DIR / "benzene.xyz"
+    methane = INPUT_DIR / "methane.xyz"
+    water = INPUT_DIR / "water.xyz"
+    direct_config = _build_direct_config(
+        tmp_path,
+        skeleton_files=(str(benzene),),
+        skeleton_groups=("[1,3]",),
+        skeleton_labels=("benzene",),
+        substituent_files=(str(methane), str(water)),
+        substituent_indices=(1, 1),
+        substituent_groups=("[1]", "[1]"),
+        substituent_labels=("Me", "OH"),
+        substituent_remove_branch_start=("2", "none") if cleanup else (),
+        substituent_skip_cleanup=("false", "true") if cleanup else (),
+    )
+    yaml_path = _write_iterate_config(
+        tmp_path,
+        "equivalent.yaml",
+        f"""\
+skeletons:
+  - file_path: "{benzene}"
+    label: benzene
+    link_index: [1, 3]
+substituents:
+  - file_path: "{methane}"
+    label: Me
+    remove_branch_start: {2 if cleanup else "null"}
+    link_index: 1
+    groups: [1]
+  - file_path: "{water}"
+    label: OH
+    skip_cleanup: {str(cleanup).lower()}
+    link_index: 1
+    groups: [1]
+""",
+    )
+
+    # [sterp 2] : Generate combinations through the same runner path.
+    direct_job = _build_job_from_standard_config(
+        direct_config, iterate_jobrunner, tmp_path, combination_mode="global"
+    )
+    yaml_job = _build_job_from_config_path(
+        yaml_path, iterate_jobrunner, tmp_path, combination_mode="global"
+    )
+    direct_pool, direct_combinations, direct_errors, _ = (
+        iterate_jobrunner._generate_combinations(direct_job)
+    )
+    yaml_pool, yaml_combinations, yaml_errors, _ = (
+        iterate_jobrunner._generate_combinations(yaml_job)
+    )
+
+    # [sterp 3] : Confirm standard data and combination identities are identical.
+    assert direct_errors == []
+    assert yaml_errors == []
+    assert direct_job.settings.skeleton_list == yaml_job.settings.skeleton_list
     assert (
-        result.exit_code == 0
-    ), f"CLI execution failed. Output:\n{result.output}"
-    assert os.path.exists(
-        output_xyz_path
-    ), "Output XYZ file was not generated."
+        direct_job.settings.substituent_list
+        == yaml_job.settings.substituent_list
+    )
+    assert {_assignment_signature(combo) for combo in direct_combinations} == {
+        _assignment_signature(combo) for combo in yaml_combinations
+    }
+    assert {combo.label for combo in direct_combinations} == {
+        combo.label for combo in yaml_combinations
+    }
 
-    # Verify content matches
-    with open(expected_output_file, "r", encoding="utf-8") as f_exp:
-        expected_content = f_exp.read().strip()
+    def check_analyzer(config, skeleton, substituents):
+        from types import SimpleNamespace
 
-    with open(output_xyz_path, "r", encoding="utf-8") as f_out:
-        generated_content = f_out.read().strip()
+        sub, _, sub_link = substituents[0]
+        assert sub_link == 1
+        expected = (
+            4 if sub.chemical_symbols[0] == "C" else (3 if cleanup else 2)
+        )
+        assert len(sub) == expected
+        assert len(skeleton) == 11
+        return SimpleNamespace(run=lambda: skeleton)
 
-    # Basic check: Ensuring specific label
-    # presence which confirms combination logic ran
-    # The runner combines skeleton label,
-    # link index, sub label, and link index.
-    # e.g. Carbene1 + 8 + OTf + 8 -> Carbene1_8_OTf_8
-    assert "Carbene1_8_OTf_8" in generated_content
+    runner_module = importlib.import_module("chemsmart.jobs.iterate.runner")
+    monkeypatch.setattr(runner_module, "build_analyzer", check_analyzer)
+    for pool, combinations in [
+        (direct_pool, direct_combinations),
+        (yaml_pool, yaml_combinations),
+    ]:
+        for combo in combinations:
+            if len(combo.assignments) == 1:
+                result = runner_module._run_combination_task(combo, pool, 1)
+                assert (
+                    result.execution_status == "SUCCESS"
+                ), result.error_message
 
-    # Verify line count matches (structure completeness check)
-    exp_lines = expected_content.splitlines()
-    gen_lines = generated_content.splitlines()
-    assert len(exp_lines) == len(
-        gen_lines
-    ), "Generated XYZ line count differs from expected."
+
+@pytest.mark.parametrize(
+    ("combination_mode", "expected_labels"),
+    [
+        pytest.param(
+            "global",
+            {
+                "overlap_1Me",
+                "overlap_2Me",
+                "overlap_3Me",
+                "overlap_1Me_2Me",
+                "overlap_1Me_3Me",
+                "overlap_2Me_3Me",
+                "overlap_1Me_2Me_3Me",
+            },
+            id="global",
+        ),
+        pytest.param(
+            "independent",
+            {
+                "overlap_1Me",
+                "overlap_2Me",
+                "overlap_1Me_2Me",
+                "overlap_3Me",
+                "overlap_2Me_3Me",
+            },
+            id="independent",
+        ),
+    ],
+)
+def test_iterate_direct_yaml_overlapping_slots_parity(
+    combination_mode: str,
+    expected_labels: set[str],
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """Direct overlapping slots match YAML config and combinations."""
+    # [sterp 1] : Build equivalent overlapping-slot inputs with one shared substituent.
+    benzene = INPUT_DIR / "benzene.xyz"
+    methane = INPUT_DIR / "methane.xyz"
+    direct_config = _build_direct_config(
+        tmp_path,
+        skeleton_files=(str(benzene),),
+        skeleton_groups=("[[1,2],[2,3]]",),
+        skeleton_labels=("overlap",),
+        substituent_files=(str(methane),),
+        substituent_indices=(1,),
+        substituent_groups=("[1,2]",),
+        substituent_labels=("Me",),
+    )
+    yaml_path = _write_iterate_config(
+        tmp_path,
+        "overlap_equivalent.yaml",
+        f"""\
+skeletons:
+  - file_path: "{benzene}"
+    label: overlap
+    slots:
+      - group: 1
+        link_indices: [1, 2]
+      - group: 2
+        link_indices: [2, 3]
+substituents:
+  - file_path: "{methane}"
+    label: Me
+    link_index: 1
+    groups: [1, 2]
+""",
+    )
+    yaml_config = validate_yaml_config(
+        yaml.safe_load(yaml_path.read_text()), str(yaml_path)
+    )
+
+    # [sterp 2] : Confirm direct and YAML normalize to the same standard data.
+    assert direct_config["skeletons"] == yaml_config["skeletons"]
+    assert direct_config["substituents"] == yaml_config["substituents"]
+
+    # [sterp 3] : Generate combinations in the parameterized mode for both inputs.
+    direct_job = _build_job_from_standard_config(
+        direct_config,
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode=combination_mode,
+    )
+    yaml_job = _build_job_from_standard_config(
+        yaml_config,
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode=combination_mode,
+    )
+    _, direct_combinations, direct_errors, _ = (
+        iterate_jobrunner._generate_combinations(direct_job)
+    )
+    _, yaml_combinations, yaml_errors, _ = (
+        iterate_jobrunner._generate_combinations(yaml_job)
+    )
+
+    # [sterp 4] : Confirm overlap behavior and same-substituent dedup match YAML.
+    assert direct_errors == []
+    assert yaml_errors == []
+    assert {combo.label for combo in direct_combinations} == expected_labels
+    assert {combo.label for combo in yaml_combinations} == expected_labels
+    assert {_assignment_signature(combo) for combo in direct_combinations} == {
+        _assignment_signature(combo) for combo in yaml_combinations
+    }
+
+
+def test_iterate_validator_normalizes_absent_algorithm(tmp_path: Path):
+    """The shared validator accepts missing algorithm blocks as None."""
+    # [sterp 1] : Validate a minimal standard config without an algorithm block.
+    config = validate_iterate_config(
+        {
+            "skeletons": [{"file_path": "core.xyz", "link_index": [1]}],
+            "substituents": [
+                {"file_path": "Me.xyz", "link_index": [1], "groups": [1]}
+            ],
+        },
+        param_hint="config",
+        path_base_dir=str(tmp_path),
+    )
+
+    # [sterp 2] : Confirm the normalized algorithm entry is explicitly absent.
+    assert config["algorithm"] is None
+
+
+def test_iterate_validator_normalizes_algorithm_block(tmp_path: Path):
+    """The shared validator keeps YAML/CLI algorithm block validation common."""
+    # [sterp 1] : Validate a config with a legal ETKDG algorithm block.
+    config = validate_iterate_config(
+        {
+            "algorithm": {
+                "name": "etkdg",
+                "options": {"num_conformers": 5},
+            },
+            "skeletons": [{"file_path": "core.xyz", "link_index": [1]}],
+            "substituents": [
+                {"file_path": "Me.xyz", "link_index": [1], "groups": [1]}
+            ],
+        },
+        param_hint="config",
+        path_base_dir=str(tmp_path),
+    )
+
+    # [sterp 2] : Confirm algorithm name aliases/options are validated and retained.
+    assert config["algorithm"] == {
+        "name": "etkdg",
+        "options": {"num_conformers": 5},
+    }
+
+
+@pytest.mark.parametrize(
+    ("algorithm", "message"),
+    [
+        pytest.param({"name": "missing"}, "Unknown algorithm", id="name"),
+        pytest.param(
+            {"name": "etkdg", "options": {"num_conformers": True}},
+            "Invalid value",
+            id="option-bool",
+        ),
+    ],
+)
+def test_iterate_validator_rejects_invalid_algorithm_block(
+    algorithm: dict,
+    message: str,
+    tmp_path: Path,
+):
+    """Invalid algorithm blocks are rejected by the shared validator."""
+    # [sterp 1] : Validate a minimal config with the parameterized bad algorithm.
+    with pytest.raises(click.BadParameter) as exc_info:
+        validate_iterate_config(
+            {
+                "algorithm": algorithm,
+                "skeletons": [{"file_path": "core.xyz", "link_index": [1]}],
+                "substituents": [
+                    {
+                        "file_path": "Me.xyz",
+                        "link_index": [1],
+                        "groups": [1],
+                    }
+                ],
+            },
+            param_hint="config",
+            path_base_dir=str(tmp_path),
+        )
+
+    # [sterp 2] : Confirm the shared algorithm validator reports the bad block.
+    assert message in str(exc_info.value)
+
+
+def test_iterate_sub_reconstructs_direct_multiple_options(
+    tmp_path: Path,
+    monkeypatch,
+):
+    """``sub --test`` reconstructs repeated iterate direct options rerunnably."""
+    # [sterp 1] : Generate a scheduler run script from repeated direct options.
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(
+        entry_point,
+        [
+            "sub",
+            "--server",
+            "PBS",
+            "--num-cores",
+            "4",
+            "--test",
+            "iterate",
+            "direct",
+            "-skf",
+            "a.gjf",
+            "-skg",
+            "[1]",
+            "-skf",
+            "b.gjf",
+            "-skg",
+            "[[2]]",
+            "-subf",
+            "Me.gjf",
+            "-subi",
+            "1",
+            "-subg",
+            "[1]",
+            "-subf",
+            "OH.gjf",
+            "-subi",
+            "1",
+            "-subg",
+            "[2]",
+            "etkdg",
+            "--num-conformers",
+            "3",
+        ],
+        obj={},
+    )
+
+    # [sterp 2] : Parse the generated Python run script's reconstructed CLI args.
+    assert result.exit_code == 0, result.output
+    run_script = tmp_path / "chemsmart_run_iterate_iterate.py"
+    assert run_script.exists()
+    run_tree = ast.parse(run_script.read_text())
+    cli_assignment = next(
+        node
+        for node in ast.walk(run_tree)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "cli_args"
+            for target in node.targets
+        )
+    )
+    reconstructed_args = ast.literal_eval(cli_assignment.value)
+
+    # [sterp 3] : Confirm repeated values and algorithm args survive reconstruction.
+    iterate_index = reconstructed_args.index("iterate")
+    assert reconstructed_args[iterate_index + 1] == "direct"
+    assert "cli" not in reconstructed_args
+    assert [
+        reconstructed_args[idx + 1]
+        for idx, value in enumerate(reconstructed_args)
+        if value == "--skeleton-file"
+    ] == ["a.gjf", "b.gjf"]
+    assert [
+        reconstructed_args[idx + 1]
+        for idx, value in enumerate(reconstructed_args)
+        if value == "--skeleton-groups"
+    ] == ["[1]", "[[2]]"]
+    assert [
+        reconstructed_args[idx + 1]
+        for idx, value in enumerate(reconstructed_args)
+        if value == "--substituent-file"
+    ] == ["Me.gjf", "OH.gjf"]
+    assert [
+        reconstructed_args[idx + 1]
+        for idx, value in enumerate(reconstructed_args)
+        if value == "--substituent-groups"
+    ] == ["[1]", "[2]"]
+    assert (
+        reconstructed_args[reconstructed_args.index("--num-conformers") + 1]
+        == "3"
+    )
+
+    # [sterp 4] : Reparse the reconstructed run args to prove they build the same pairs.
+    captured_jobs = _capture_iterate_jobs(monkeypatch)
+    rerun = CliRunner().invoke(run, reconstructed_args, obj={})
+    assert rerun.exit_code == 0, rerun.output
+    settings = captured_jobs[0].settings
+    assert [entry["file_path_raw"] for entry in settings.skeleton_list] == [
+        "a.gjf",
+        "b.gjf",
+    ]
+    assert settings.skeleton_list[1]["slots"] == [
+        {"group": 2, "link_indices": [2]}
+    ]
+
+
+def test_iterate_timeout_is_reported(iterate_jobrunner, tmp_path: Path):
+    """A worker exceeding its limit becomes a timed-out combination."""
+    # [sterp 1] : Build a one-combination job with a near-zero worker timeout.
+    job = _build_job(
+        "single_generation.yaml",
+        iterate_jobrunner,
+        tmp_path,
+        timeout=1e-9,
+    )
+
+    # [sterp 2] : Run the job and capture the IterateExecutionError summary.
+    with pytest.raises(IterateExecutionError) as exc_info:
+        job.run()
+    summary = exc_info.value.summary
+
+    # [sterp 3] : Confirm the only combination timed out and no structure was written.
+    assert summary.total == 1
+    assert summary.succeeded == 0
+    assert summary.failed == 0
+    assert summary.timed_out == 1
+    assert summary.structures_written == 0
+    assert summary.output_paths == []
+    assert summary.error_codes == [ERROR_CODE_TIMEOUT]
+    assert summary.exit_code == 1
+    assert summary.summary_path is not None
+    assert Path(summary.summary_path).exists()
+
+
+def test_iterate_template_matches_golden(tmp_path: Path):
+    """The generated YAML template remains identical to its golden copy."""
+    # [sterp 1] : Generate the Iterate YAML template into a temporary path.
+    generated_path = Path(generate_yaml_template(str(tmp_path / "template")))
+    generated_text = generated_path.read_text()
+
+    # [sterp 2] : Compare the emitted template text and parse key defaults.
+    assert generated_text.strip() == TEMPLATE_GOLDEN.read_text().strip()
+    parsed = yaml.safe_load(generated_text)
+    assert parsed["algorithm"]["name"] == "etkdg"
+    assert len(parsed["skeletons"]) == 1
+    assert len(parsed["substituents"]) == 1
+
+
+def test_iterate_template_generation_is_rejected_under_sub(tmp_path: Path):
+    """The real CLI hierarchy must not run template utilities under ``sub``."""
+    # [sterp 1] : Choose an output path that must not be created by sub mode.
+    output_path = tmp_path / "should_not_be_written.yaml"
+
+    # [sterp 2] : Invoke template generation through the scheduler-facing command.
+    result = CliRunner().invoke(
+        entry_point,
+        [
+            "sub",
+            "iterate",
+            "yaml",
+            "--generate-template",
+            str(output_path),
+        ],
+        obj={},
+    )
+
+    # [sterp 3] : Confirm Click rejects the local utility and leaves no file behind.
+    assert result.exit_code == 2
+    assert "local utility" in result.output
+    assert not output_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("server_name", "resource_directive"),
+    [
+        (
+            "PBS",
+            "#PBS -l select=1:ncpus=4:mpiprocs=1:mem=375G",
+        ),
+        (
+            "SLURM",
+            "#SBATCH --nodes=1 --ntasks=1 --cpus-per-task=4 --mem=375G",
+        ),
+    ],
+)
+def test_iterate_sub_test_writes_rerunnable_python_native_scripts(
+    tmp_path: Path,
+    monkeypatch,
+    server_name: str,
+    resource_directive: str,
+):
+    """``sub --test`` reconstructs Iterate and writes native CPU scripts."""
+    # [sterp 1] : Set the temporary working directory and select the Iterate config.
+    monkeypatch.chdir(tmp_path)
+    config_path = CONFIG_DIR / "etkdg_generation.yaml"
+
+    # [sterp 2] : Generate native scripts for iterate YAML with CLI max-site options.
+    result = CliRunner().invoke(
+        entry_point,
+        [
+            "sub",
+            "--server",
+            server_name,
+            "--num-cores",
+            "4",
+            "--test",
+            "iterate",
+            "yaml",
+            "-f",
+            str(config_path),
+            "-ms",
+            "2",
+            "etkdg",
+            "--num-conformers",
+            "3",
+        ],
+        obj={},
+    )
+
+    # [sterp 3] : Confirm script generation succeeded for the selected scheduler.
+    assert result.exit_code == 0, result.output
+
+    label = "etkdg_generation_iterate"
+    run_script = tmp_path / f"chemsmart_run_{label}.py"
+    submit_script = tmp_path / f"chemsmart_sub_{label}.sh"
+    assert run_script.exists()
+    assert submit_script.exists()
+
+    # [sterp 4] : Parse the generated Python run script's reconstructed CLI args.
+    run_tree = ast.parse(run_script.read_text())
+    cli_assignment = next(
+        node
+        for node in ast.walk(run_tree)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "cli_args"
+            for target in node.targets
+        )
+    )
+    reconstructed_args = ast.literal_eval(cli_assignment.value)
+
+    # [sterp 5] : Verify scheduler, resource, max-site, and algorithm arguments.
+    assert reconstructed_args[reconstructed_args.index("--server") + 1] == (
+        server_name
+    )
+    assert (
+        reconstructed_args[reconstructed_args.index("--num-cores") + 1] == "4"
+    )
+    assert "--skip-completed" in reconstructed_args
+    max_sites_index = reconstructed_args.index("--max-substituted-sites")
+    assert reconstructed_args[max_sites_index + 1] == "2"
+    assert (
+        reconstructed_args[reconstructed_args.index("--num-conformers") + 1]
+        == "3"
+    )
+    assert "sub" not in reconstructed_args
+    assert (
+        reconstructed_args.index("iterate")
+        < reconstructed_args.index("yaml")
+        < max_sites_index
+        < reconstructed_args.index("etkdg")
+    )
+    assert (
+        "sys.argv = ['chemsmart', 'run', *cli_args]" in run_script.read_text()
+    )
+
+    # [sterp 6] : Verify the submit script uses native Python execution resources.
+    submit_contents = submit_script.read_text()
+    assert resource_directive in submit_contents
+    assert "conda activate" not in submit_contents
+    assert "export OMP_NUM_THREADS=1" in submit_contents
+    assert "export MKL_NUM_THREADS=1" in submit_contents
+    assert (
+        f"{shlex.quote(sys.executable)} ./{run_script.name} &"
+        in submit_contents
+    )
+
+
+def test_iterate_cli_rejects_link_outside_skeleton_indices(tmp_path: Path):
+    """A declared link atom must belong to the retained skeleton atoms."""
+    # [sterp 1] : Write YAML where link_index 7 is outside skeleton_indices 1-6.
+    config_path = tmp_path / "invalid_link.yaml"
+    config_text = """\
+skeletons:
+  - file_path: skeleton.xyz
+    label: skeleton
+    link_index: 7
+    skeleton_indices: 1-6
+substituents:
+  - file_path: substituent.xyz
+    label: Me
+    link_index: 1
+    groups: [1]
+"""
+    config_path.write_text(config_text)
+
+    # [sterp 2] : Invoke iterate YAML validation through the CLI entrypoint.
+    result = CliRunner().invoke(
+        run, ["iterate", "yaml", "-f", str(config_path)], obj={}
+    )
+
+    # [sterp 3] : Confirm Click reports the missing skeleton_indices membership.
+    assert result.exit_code == 2
+    assert "Invalid value" in result.output
+    assert (
+        "link_index [7] is not included in 'skeleton_indices'" in result.output
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        pytest.param(
+            """\
+skeletons:
+  - label: skeleton
+    link_index: 1
+substituents: []
+""",
+            "Missing required field 'file_path'",
+            id="missing-file-path",
+        ),
+        pytest.param(
+            """\
+skeletons:
+  - file_path: skeleton.xyz
+    label: unsafe/label
+    link_index: 1
+substituents: []
+""",
+            "Contains invalid characters",
+            id="unsafe-label",
+        ),
+        pytest.param(
+            """\
+skeletons:
+  - file_path: skeleton.xyz
+    label: skeleton
+    link_index: 1
+substituents:
+  - file_path: substituent.xyz
+    label: Me
+    link_index: 1,2
+    groups: [1]
+""",
+            "Multiple values found in 'link_index'",
+            id="multiple-substituent-links",
+        ),
+        pytest.param(
+            """\
+skeletons:
+  - file_path: skeleton.xyz
+    label: duplicate
+    link_index: 1
+  - file_path: skeleton2.xyz
+    label: duplicate
+    link_index: 1
+substituents:
+  - file_path: substituent.xyz
+    label: Me
+    link_index: 1
+    groups: [1,2]
+""",
+            "duplicate label 'duplicate'",
+            id="duplicate-label",
+        ),
+    ],
+)
+def test_iterate_cli_rejects_invalid_config(
+    content: str,
+    message: str,
+    tmp_path: Path,
+):
+    """Malformed YAML configs fail validation before molecule loading."""
+    # [sterp 1] : Write the parameterized malformed YAML configuration.
+    config_path = tmp_path / "invalid.yaml"
+    config_path.write_text(content)
+
+    # [sterp 2] : Invoke iterate YAML with the invalid config path.
+    result = CliRunner().invoke(
+        run, ["iterate", "yaml", "-f", str(config_path)], obj={}
+    )
+
+    # [sterp 3] : Confirm Click reports the expected validation message.
+    assert result.exit_code == 2
+    assert "Invalid value" in result.output
+    assert message in result.output
+
+
+@pytest.mark.parametrize("field", ["link_index", "skeleton_indices"])
+def test_iterate_runner_rejects_out_of_bounds_indices(
+    field: str,
+    iterate_jobrunner,
+):
+    """Runtime validation rejects indices beyond the loaded molecule size."""
+    # [sterp 1] : Replace the parameterized atom-index field with out-of-bounds 99.
+    config = {
+        "file_path": str(INPUT_DIR / "benzene.xyz"),
+        "file_path_raw": "benzene.xyz",
+        "label": "benzene",
+        "link_index": [1],
+        "skeleton_indices": [1, 2, 3, 4, 5, 6],
+    }
+    config[field] = [99]
+    errors = []
+
+    # [sterp 2] : Load the skeleton through runner-side atom-count validation.
+    molecule, label = iterate_jobrunner._load_molecule(
+        config, "skeleton", 0, errors
+    )
+
+    # [sterp 3] : Confirm the molecule is skipped and the field is reported.
+    assert molecule is None
+    assert label == "benzene"
+    assert len(errors) == 1
+    assert errors[0]["error_type"] == "IndexError"
+    assert field in errors[0]["error_message"]
+
+
+def test_iterate_cli_rejects_missing_config_file(tmp_path: Path):
+    """A missing YAML file is a CLI usage/configuration error."""
+    # [sterp 1] : Point the CLI at a YAML path that does not exist.
+    missing_path = tmp_path / "missing.yaml"
+
+    # [sterp 2] : Invoke iterate YAML with the missing -f path.
+    result = CliRunner().invoke(
+        run, ["iterate", "yaml", "-f", str(missing_path)], obj={}
+    )
+
+    # [sterp 3] : Confirm Click returns a usage error mentioning the missing file.
+    assert result.exit_code == 2
+    assert "does not exist" in result.output
+
+
+@pytest.mark.parametrize(
+    ("option_args", "expected"),
+    [
+        pytest.param(["-ms", "2"], 2, id="short"),
+        pytest.param(
+            ["--max-substituted-sites", "2"],
+            2,
+            id="long",
+        ),
+        pytest.param([], None, id="unset"),
+        pytest.param(["-ms", "0"], None, id="zero"),
+        pytest.param(["-ms", "2", "jlgo"], 2, id="before-algorithm"),
+    ],
+)
+def test_iterate_cli_max_substituted_sites_option(
+    option_args: list[str],
+    expected: int | None,
+    monkeypatch,
+):
+    """The YAML input command forwards the reusable Iterate limit option."""
+    # [sterp 1] : Capture the job built from the parameterized max-site CLI args.
+    captured_jobs = _capture_iterate_jobs(monkeypatch)
+
+    # [sterp 2] : Invoke iterate YAML with option_args before job execution.
+    result = CliRunner().invoke(
+        run,
+        [
+            "iterate",
+            "yaml",
+            "-f",
+            str(CONFIG_DIR / "combination_traversal.yaml"),
+            *option_args,
+        ],
+        obj={},
+    )
+
+    # [sterp 3] : Confirm one job is created with the normalized max-site value.
+    assert result.exit_code == 0, result.output
+    assert len(captured_jobs) == 1
+    assert captured_jobs[0].settings.max_substituted_sites == expected
+
+
+@pytest.mark.parametrize(
+    "option_args",
+    [
+        pytest.param(["-ms", "-1"], id="negative"),
+        pytest.param(["-ms", "1.5"], id="float"),
+        pytest.param(["-ms", "abc"], id="nonnumeric"),
+        pytest.param(["-ms"], id="missing-short-value"),
+    ],
+)
+def test_iterate_cli_rejects_invalid_max_substituted_sites(
+    option_args: list[str],
+    monkeypatch,
+):
+    """Invalid limits fail as Click usage errors before job execution."""
+    # [sterp 1] : Stub job execution while passing parameterized invalid limit args.
+    captured_jobs = _capture_iterate_jobs(monkeypatch)
+
+    # [sterp 2] : Invoke iterate YAML with the invalid max-substituted-sites form.
+    result = CliRunner().invoke(
+        run,
+        [
+            "iterate",
+            "yaml",
+            "-f",
+            str(CONFIG_DIR / "combination_traversal.yaml"),
+            *option_args,
+        ],
+        obj={},
+    )
+
+    # [sterp 3] : Confirm Click rejects the option before dispatching any job.
+    assert result.exit_code == 2
+    assert "Error:" in result.output
+    assert captured_jobs == []
+
+
+def test_iterate_cli_missing_molecule_file_is_input_error(tmp_path: Path):
+    """Absent molecule files are recorded as an input error.
+
+    The config is structurally valid, so validation passes, but every declared
+    molecule file is missing.  No structure can be produced, so the run is an
+    error termination recorded with ``ITR-INPUT-001`` in the run report.
+    Iterate propagates its internal completion status to the CLI process so a
+    scheduler can distinguish this failure from a successful calculation.
+    """
+    # [sterp 1] : Write a structurally valid config whose molecule files are absent.
+    config_path = tmp_path / "missing_molecule.yaml"
+    config_text = """\
+skeletons:
+  - file_path: does_not_exist.xyz
+    label: skeleton
+    link_index: 1
+substituents:
+  - file_path: also_missing.xyz
+    label: Me
+    link_index: 1
+    groups: [1]
+"""
+    config_path.write_text(config_text)
+    output_base = tmp_path / "missing_out"
+
+    # [sterp 2] : Run iterate YAML with a merged-output base path.
+    result = CliRunner().invoke(
+        run,
+        [
+            "--num-cores",
+            "1",
+            "iterate",
+            "yaml",
+            "-f",
+            str(config_path),
+            "-o",
+            str(output_base),
+        ],
+        obj={},
+    )
+
+    # [sterp 3] : Confirm the run fails as an Iterate input error.
+    assert result.exit_code == 1
+    assert isinstance(result.exception, IterateExecutionError)
+    # Nothing was generated, so the merged output file is never created.
+    assert not output_base.with_suffix(".xyz").exists()
+    # The best-effort report records the input error and error termination.
+    report_path = tmp_path / "missing_molecule_iterate.out"
+    assert report_path.exists()
+    report_text = report_path.read_text()
+
+    # [sterp 4] : Confirm the report carries the input-error code and termination.
+    assert ERROR_CODE_INPUT in report_text
+    assert "Error termination of CHEMSMART Iterate" in report_text
+
+
+def test_iterate_cli_partial_failure_retains_successes(tmp_path: Path):
+    """A partial input failure keeps the successful structure and report.
+
+    One substituent loads and is placed while a second substituent's file is
+    missing. The report records an error termination with ``ITR-INPUT-001``,
+    while the structure that did generate is retained in the merged output.
+    """
+    # [sterp 1] : Write YAML with one loadable substituent and one missing file.
+    benzene = INPUT_DIR / "benzene.xyz"
+    methane = INPUT_DIR / "methane.xyz"
+    missing = tmp_path / "missing.xyz"
+    config_path = tmp_path / "partial_failure.yaml"
+    config_path.write_text(
+        "skeletons:\n"
+        f'  - file_path: "{benzene}"\n'
+        "    label: benzene\n"
+        '    skeleton_indices: "1-6"\n'
+        "    slots:\n"
+        "      - group: 1\n"
+        "        link_indices: 1\n"
+        "substituents:\n"
+        f'  - file_path: "{methane}"\n'
+        "    label: Me\n"
+        "    link_index: 1\n"
+        "    groups: [1]\n"
+        f'  - file_path: "{missing}"\n'
+        "    label: Bad\n"
+        "    link_index: 1\n"
+        "    groups: [1]\n"
+    )
+    output_base = tmp_path / "partial_out"
+
+    # [sterp 2] : Run iterate YAML so the good substituent can still generate output.
+    result = CliRunner().invoke(
+        run,
+        [
+            "--num-cores",
+            "1",
+            "iterate",
+            "yaml",
+            "-f",
+            str(config_path),
+            "-o",
+            str(output_base),
+        ],
+        obj={},
+    )
+
+    # [sterp 3] : Confirm the CLI reports an input-error termination.
+    assert result.exit_code == 1
+    assert isinstance(result.exception, IterateExecutionError)
+    # The single loadable substituent still produced and retained its output.
+    output_path = output_base.with_suffix(".xyz")
+    assert output_path.exists()
+    assert set(_read_xyz(output_path)) == {"benzene_1Me"}
+    report_text = (tmp_path / "partial_failure_iterate.out").read_text()
+
+    # [sterp 4] : Confirm the report preserves the partial success error code.
+    assert ERROR_CODE_INPUT in report_text
+    assert "Error termination of CHEMSMART Iterate" in report_text
+
+
+def test_iterate_three_site_combination_traversal(
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """Global mode expands two substituents across three sites as 6/12/8 combos."""
+    # [sterp 1] : Build the three-site traversal fixture in global mode.
+    job = _build_job(
+        "combination_traversal.yaml",
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode="global",
+    )
+
+    # [sterp 2] : Generate all global combinations without running geometry.
+    _, combinations, input_errors, attachment_sites = (
+        iterate_jobrunner._generate_combinations(job)
+    )
+    labels = [combination.label for combination in combinations]
+
+    # [sterp 3] : Build the expected non-empty Cartesian-product label set.
+    expected_labels = set()
+    for choices in product((None, "Me", "OH"), repeat=3):
+        assignments = [
+            f"{site}{choice}"
+            for site, choice in zip((1, 3, 5), choices)
+            if choice is not None
+        ]
+        if assignments:
+            expected_labels.add("_".join(["benzene", *assignments]))
+
+    # [sterp 4] : Confirm counts, unique labels, and assignment-depth distribution.
+    assert input_errors == []
+    assert attachment_sites == 3
+    assert len(combinations) == 26
+    assert len(labels) == len(set(labels))
+    assert set(labels) == expected_labels
+    assert Counter(len(combo.assignments) for combo in combinations) == {
+        1: 6,
+        2: 12,
+        3: 8,
+    }
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        pytest.param(None, None, id="none"),
+        pytest.param(0, None, id="zero"),
+        pytest.param(2, 2, id="positive"),
+    ],
+)
+def test_iterate_settings_normalizes_max_substituted_sites(
+    raw_value,
+    expected,
+):
+    """None, zero, and positive max-site settings normalize to runtime values."""
+    # [sterp 1] : Construct settings with the parameterized raw max-site value.
+    settings = IterateJobSettings(max_substituted_sites=raw_value)
+
+    # [sterp 2] : Confirm zero becomes unlimited and positive integers remain set.
+    assert settings.max_substituted_sites == expected
+
+
+@pytest.mark.parametrize(
+    "raw_value",
+    [
+        pytest.param(-1, id="negative"),
+        pytest.param(1.0, id="float"),
+        pytest.param("1", id="string"),
+        pytest.param(True, id="true-bool"),
+        pytest.param(False, id="false-bool"),
+    ],
+)
+def test_iterate_settings_rejects_invalid_max_substituted_sites(raw_value):
+    """Negative, non-integer, and bool max-site settings are rejected."""
+    # [sterp 1] : Use the parameterized invalid raw max-site value.
+    with pytest.raises(ValueError, match="max_substituted_sites"):
+        # [sterp 2] : Construct settings and require a max_substituted_sites error.
+        IterateJobSettings(max_substituted_sites=raw_value)
+
+
+def test_iterate_settings_copy_preserves_max_substituted_sites():
+    """Copying settings preserves limited and unlimited max-site values."""
+    # [sterp 1] : Create one limited settings object and one zero-as-unlimited object.
+    limited = IterateJobSettings(max_substituted_sites=2)
+    unlimited = IterateJobSettings(max_substituted_sites=0)
+
+    # [sterp 2] : Copy both settings objects and inspect their normalized limits.
+    limited_copy = limited.copy()
+    unlimited_copy = unlimited.copy()
+
+    # [sterp 3] : Confirm the copy retains the limited value and unlimited None.
+    assert limited_copy.max_substituted_sites == 2
+    assert unlimited_copy.max_substituted_sites is None
+
+
+def test_iterate_independent_max_substituted_sites_limits_current_group(
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """A three-position slot is pruned to singles and doubles at K=2."""
+    # [sterp 1] : Build independent-mode jobs with unlimited and K=2 traversal.
+    unlimited_job = _build_job(
+        "combination_traversal.yaml",
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode="independent",
+    )
+    limited_job = _build_job(
+        "combination_traversal.yaml",
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode="independent",
+        max_substituted_sites=2,
+    )
+
+    # [sterp 2] : Generate the three-position group combinations for both limits.
+    _, unlimited, unlimited_errors, _ = (
+        iterate_jobrunner._generate_combinations(unlimited_job)
+    )
+    _, limited, limited_errors, _ = iterate_jobrunner._generate_combinations(
+        limited_job
+    )
+
+    # [sterp 3] : Confirm K=2 removes triples while preserving singles and doubles.
+    assert unlimited_errors == []
+    assert limited_errors == []
+    assert len(unlimited) == 26
+    assert len(limited) == 18
+    assert Counter(len(combo.assignments) for combo in limited) == {
+        1: 6,
+        2: 12,
+    }
+    assert {_assignment_signature(combo) for combo in limited} == {
+        _assignment_signature(combo)
+        for combo in unlimited
+        if len(combo.assignments) <= 2
+    }
+
+
+def test_iterate_global_max_substituted_sites_spans_groups(
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """Global max-site limit counts assignments across separate slot groups."""
+    # [sterp 1] : Write a three-group skeleton where each group has one site.
+    benzene = INPUT_DIR / "benzene.xyz"
+    methane = INPUT_DIR / "methane.xyz"
+    config_path = _write_iterate_config(
+        tmp_path,
+        "three_group_global.yaml",
+        f"""\
+skeletons:
+  - file_path: "{benzene}"
+    label: tri
+    skeleton_indices: "1-6"
+    slots:
+      - group: 1
+        link_indices: 1
+      - group: 2
+        link_indices: 3
+      - group: 3
+        link_indices: 5
+substituents:
+  - file_path: "{methane}"
+    label: Me1
+    link_index: 1
+    groups: [1]
+  - file_path: "{methane}"
+    label: Me2
+    link_index: 1
+    groups: [2]
+  - file_path: "{methane}"
+    label: Me3
+    link_index: 1
+    groups: [3]
+""",
+    )
+    job = _build_job_from_config_path(
+        config_path,
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode="global",
+        max_substituted_sites=2,
+    )
+
+    # [sterp 2] : Generate global combinations with max_substituted_sites=2.
+    _, combinations, input_errors, _ = (
+        iterate_jobrunner._generate_combinations(job)
+    )
+
+    # [sterp 3] : Confirm no combination exceeds two assignments across groups.
+    assert input_errors == []
+    assert len(combinations) == 6
+    assert all(len(combo.assignments) <= 2 for combo in combinations)
+    assert any(
+        {assignment.skeleton_link_index for assignment in combo.assignments}
+        == {1, 3}
+        for combo in combinations
+    )
+
+
+def test_iterate_max_substituted_sites_is_per_skeleton(
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """Max-site pruning is evaluated separately for each skeleton entry."""
+    # [sterp 1] : Write a two-site skeleton and a three-site skeleton in one config.
+    benzene = INPUT_DIR / "benzene.xyz"
+    methane = INPUT_DIR / "methane.xyz"
+    water = INPUT_DIR / "water.xyz"
+    config_path = _write_iterate_config(
+        tmp_path,
+        "multi_skeleton_limit.yaml",
+        f"""\
+skeletons:
+  - file_path: "{benzene}"
+    label: two_sites
+    skeleton_indices: "1-6"
+    slots:
+      - group: 1
+        link_indices: "1,3"
+  - file_path: "{benzene}"
+    label: three_sites
+    skeleton_indices: "1-6"
+    slots:
+      - group: 2
+        link_indices: "1,3,5"
+substituents:
+  - file_path: "{methane}"
+    label: Me
+    link_index: 1
+    groups: [1]
+  - file_path: "{water}"
+    label: OH
+    link_index: 1
+    groups: [2]
+""",
+    )
+    unlimited_job = _build_job_from_config_path(
+        config_path,
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode="global",
+    )
+    limited_job = _build_job_from_config_path(
+        config_path,
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode="global",
+        max_substituted_sites=2,
+    )
+
+    # [sterp 2] : Generate unlimited and K=2 global combinations for both skeletons.
+    _, unlimited, unlimited_errors, _ = (
+        iterate_jobrunner._generate_combinations(unlimited_job)
+    )
+    _, limited, limited_errors, _ = iterate_jobrunner._generate_combinations(
+        limited_job
+    )
+
+    # [sterp 3] : Confirm only the three-site skeleton loses its triple assignment.
+    assert unlimited_errors == []
+    assert limited_errors == []
+    assert Counter(combo.skeleton_label for combo in unlimited) == {
+        "two_sites": 3,
+        "three_sites": 7,
+    }
+    assert Counter(combo.skeleton_label for combo in limited) == {
+        "two_sites": 3,
+        "three_sites": 6,
+    }
+    assert all(len(combo.assignments) <= 2 for combo in limited)
+
+
+def test_iterate_multi_link_index_forms_one_implicit_group(
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """A multi-value link_index acts as one implicit group in both modes."""
+    # [sterp 1] : Write a shorthand three-site skeleton with Me/OH in group 1.
+    benzene = INPUT_DIR / "benzene.xyz"
+    methane = INPUT_DIR / "methane.xyz"
+    water = INPUT_DIR / "water.xyz"
+    config_path = _write_iterate_config(
+        tmp_path,
+        "link_index_implicit_group.yaml",
+        f"""\
+skeletons:
+  - file_path: "{benzene}"
+    label: shorthand
+    skeleton_indices: "1-6"
+    link_index: "1,3,5"
+substituents:
+  - file_path: "{methane}"
+    label: Me
+    link_index: 1
+    groups: [1]
+  - file_path: "{water}"
+    label: OH
+    link_index: 1
+    groups: [1]
+""",
+    )
+    combinations_by_case = {}
+
+    # [sterp 2] : Generate unlimited, independent-limited, and global-limited sets.
+    for case, mode, limit in (
+        ("unlimited", "independent", None),
+        ("independent-limited", "independent", 2),
+        ("global-limited", "global", 2),
+    ):
+        job = _build_job_from_config_path(
+            config_path,
+            iterate_jobrunner,
+            tmp_path,
+            combination_mode=mode,
+            max_substituted_sites=limit,
+        )
+        _, combinations, input_errors, _ = (
+            iterate_jobrunner._generate_combinations(job)
+        )
+        # [sterp 3] : Confirm each traversal variant loads without input errors.
+        assert input_errors == []
+        combinations_by_case[case] = combinations
+
+    # [sterp 4] : Confirm unlimited traversal covers singles, doubles, and triples.
+    unlimited = combinations_by_case["unlimited"]
+    assert len(unlimited) == 26
+    assert Counter(len(combo.assignments) for combo in unlimited) == {
+        1: 6,
+        2: 12,
+        3: 8,
+    }
+    labels = {combo.label for combo in unlimited}
+    assert {
+        "shorthand_1Me",
+        "shorthand_3OH",
+        "shorthand_1Me_3OH",
+        "shorthand_1OH_5Me",
+        "shorthand_1Me_3OH_5Me",
+    }.issubset(labels)
+
+    # [sterp 5] : Confirm K=2 gives the same signatures in independent and global modes.
+    limited_by_mode = {
+        case: combinations_by_case[case]
+        for case in ("independent-limited", "global-limited")
+    }
+    for limited in limited_by_mode.values():
+        assert len(limited) == 18
+        assert Counter(len(combo.assignments) for combo in limited) == {
+            1: 6,
+            2: 12,
+        }
+    assert {
+        _assignment_signature(combo)
+        for combo in limited_by_mode["independent-limited"]
+    } == {
+        _assignment_signature(combo)
+        for combo in limited_by_mode["global-limited"]
+    }
+
+
+def test_iterate_multi_link_index_uses_one_implicit_group_number(
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """A multi-link shorthand skeleton consumes one global group number."""
+    # [sterp 1] : Write two skeletons where the first has three shorthand sites.
+    benzene = INPUT_DIR / "benzene.xyz"
+    methane = INPUT_DIR / "methane.xyz"
+    water = INPUT_DIR / "water.xyz"
+    config_path = _write_iterate_config(
+        tmp_path,
+        "link_index_group_numbering.yaml",
+        f"""\
+skeletons:
+  - file_path: "{benzene}"
+    label: first
+    skeleton_indices: "1-6"
+    link_index: "1,3,5"
+  - file_path: "{benzene}"
+    label: second
+    skeleton_indices: "1-6"
+    link_index: 1
+substituents:
+  - file_path: "{methane}"
+    label: Me
+    link_index: 1
+    groups: [1]
+  - file_path: "{water}"
+    label: OH
+    link_index: 1
+    groups: [2]
+""",
+    )
+    job = _build_job_from_config_path(
+        config_path,
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode="global",
+    )
+
+    # [sterp 2] : Generate global combinations to observe group assignment.
+    _, combinations, input_errors, _ = (
+        iterate_jobrunner._generate_combinations(job)
+    )
+
+    # [sterp 3] : Confirm group 1 belongs to first and group 2 to second skeleton.
+    assert input_errors == []
+    assert {combo.label for combo in combinations} == {
+        "first_1Me",
+        "first_3Me",
+        "first_5Me",
+        "first_1Me_3Me",
+        "first_1Me_5Me",
+        "first_3Me_5Me",
+        "first_1Me_3Me_5Me",
+        "second_1OH",
+    }
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        pytest.param(
+            """\
+max_substituted_sites: 2
+skeletons: []
+substituents: []
+""",
+            "Unknown top-level key",
+            id="top-level",
+        ),
+        pytest.param(
+            """\
+algorithm:
+  name: etkdg
+  max_substituted_sites: 2
+skeletons: []
+substituents: []
+""",
+            "Unknown key(s) in 'algorithm' block",
+            id="algorithm",
+        ),
+        pytest.param(
+            """\
+skeletons:
+  - file_path: skeleton.xyz
+    label: skel
+    link_index: 1
+    max_substituted_sites: 2
+substituents: []
+""",
+            "Unknown key(s) in skeleton entry",
+            id="skeleton",
+        ),
+        pytest.param(
+            """\
+skeletons:
+  - file_path: skeleton.xyz
+    label: skel
+    link_index: 1
+substituents:
+  - file_path: sub.xyz
+    label: sub
+    link_index: 1
+    groups: [1]
+    max_substituted_sites: 2
+""",
+            "Unknown key(s) in substituent entry",
+            id="substituent",
+        ),
+    ],
+)
+def test_iterate_yaml_rejects_max_substituted_sites_key(
+    content: str,
+    message: str,
+    tmp_path: Path,
+):
+    """YAML rejects max_substituted_sites at every unsupported config level."""
+    # [sterp 1] : Use the parameterized YAML block containing max_substituted_sites.
+    config_path = tmp_path / "bad.yaml"
+
+    # [sterp 2] : Validate the YAML and capture the BadParameter exception.
+    with pytest.raises(click.BadParameter) as exc_info:
+        validate_yaml_config(yaml.safe_load(content), str(config_path))
+
+    # [sterp 3] : Confirm the rejected field and owning config level are reported.
+    assert message in str(exc_info.value)
+    assert "max_substituted_sites" in str(exc_info.value)
+
+
+def test_iterate_independent_and_global_combination_modes(
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """Global mode adds the cross-group structure to independent results."""
+    # [sterp 1] : Prepare a label map for independent and global mode outputs.
+    labels_by_mode = {}
+
+    # [sterp 2] : Generate combinations for each mode from the two-slot fixture.
+    for mode in ("independent", "global"):
+        job = _build_job(
+            "combination_modes.yaml",
+            iterate_jobrunner,
+            tmp_path,
+            combination_mode=mode,
+        )
+        _, combinations, input_errors, _ = (
+            iterate_jobrunner._generate_combinations(job)
+        )
+        # [sterp 3] : Confirm each mode loads cleanly before comparing labels.
+        assert input_errors == []
+        labels_by_mode[mode] = {combo.label for combo in combinations}
+
+    # [sterp 4] : Confirm only global mode includes the cross-slot assignment.
+    assert labels_by_mode["independent"] == {
+        "benzene_1Me",
+        "benzene_3OH",
+    }
+    assert labels_by_mode["global"] == {
+        "benzene_1Me",
+        "benzene_3OH",
+        "benzene_1Me_3OH",
+    }
+
+
+def test_iterate_yaml_accepts_slot_link_indices_shared_across_groups(
+    tmp_path: Path,
+):
+    """YAML validation accepts slots whose groups share skeleton position 2."""
+    # [sterp 1] : Write overlapping slots [1, 2] and [2, 3] for two groups.
+    config_path = _write_overlapping_slot_config(tmp_path)
+
+    # [sterp 2] : Validate the YAML without rejecting the shared physical site.
+    config = validate_yaml_config(
+        yaml.safe_load(config_path.read_text()), str(config_path)
+    )
+
+    slots = config["skeletons"][0]["slots"]
+
+    # [sterp 3] : Confirm both slots retain their original link-index lists.
+    assert [slot["link_indices"] for slot in slots] == [[1, 2], [2, 3]]
+
+
+def test_iterate_global_overlapping_slots_use_physical_positions_once(
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """Global mode merges overlapping slot candidates by physical link index."""
+    # [sterp 1] : Build the overlap fixture in global mode with shared site 2.
+    config_path = _write_overlapping_slot_config(tmp_path)
+    job = _build_job_from_config_path(
+        config_path,
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode="global",
+    )
+
+    # [sterp 2] : Generate global position choices across both slot groups.
+    _, combinations, input_errors, attachment_sites = (
+        iterate_jobrunner._generate_combinations(job)
+    )
+
+    # [sterp 3] : Collect candidates per physical site and reject duplicate occupancy.
+    candidates_by_site = {}
+    for combo in combinations:
+        site_indices = [
+            assignment.skeleton_link_index for assignment in combo.assignments
+        ]
+        assert len(site_indices) == len(set(site_indices))
+        for assignment in combo.assignments:
+            candidates_by_site.setdefault(
+                assignment.skeleton_link_index, set()
+            ).add(assignment.substituent_label)
+
+    # [sterp 4] : Confirm 11 non-empty combinations and merged site-2 candidates.
+    assert input_errors == []
+    assert attachment_sites == 3
+    assert len(combinations) == 11
+    assert candidates_by_site == {
+        1: {"OH"},
+        2: {"OH", "Me"},
+        3: {"Me"},
+    }
+    assert {combo.label for combo in combinations} == {
+        "overlap_1OH",
+        "overlap_2OH",
+        "overlap_2Me",
+        "overlap_3Me",
+        "overlap_1OH_2OH",
+        "overlap_1OH_2Me",
+        "overlap_1OH_3Me",
+        "overlap_2OH_3Me",
+        "overlap_2Me_3Me",
+        "overlap_1OH_2OH_3Me",
+        "overlap_1OH_2Me_3Me",
+    }
+
+
+def test_iterate_independent_overlapping_slots_expand_by_group(
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """Independent mode expands each overlapping slot group separately."""
+    # [sterp 1] : Build the overlap fixture in independent combination mode.
+    config_path = _write_overlapping_slot_config(tmp_path)
+    job = _build_job_from_config_path(
+        config_path,
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode="independent",
+    )
+
+    # [sterp 2] : Generate combinations as the union of per-group expansions.
+    _, combinations, input_errors, _ = (
+        iterate_jobrunner._generate_combinations(job)
+    )
+
+    # [sterp 3] : Confirm OH-only and Me-only group products are not cross-combined.
+    assert input_errors == []
+    assert {combo.label for combo in combinations} == {
+        "overlap_1OH",
+        "overlap_2OH",
+        "overlap_1OH_2OH",
+        "overlap_2Me",
+        "overlap_3Me",
+        "overlap_2Me_3Me",
+    }
+
+
+@pytest.mark.parametrize(
+    ("combination_mode", "expected_labels", "expected_signatures"),
+    [
+        pytest.param(
+            "global",
+            {
+                "overlap_1Me",
+                "overlap_2Me",
+                "overlap_3Me",
+                "overlap_1Me_2Me",
+                "overlap_1Me_3Me",
+                "overlap_2Me_3Me",
+                "overlap_1Me_2Me_3Me",
+            },
+            {
+                ((1, 0, 1),),
+                ((2, 0, 1),),
+                ((3, 0, 1),),
+                ((1, 0, 1), (2, 0, 1)),
+                ((1, 0, 1), (3, 0, 1)),
+                ((2, 0, 1), (3, 0, 1)),
+                ((1, 0, 1), (2, 0, 1), (3, 0, 1)),
+            },
+            id="global",
+        ),
+        pytest.param(
+            "independent",
+            {
+                "overlap_1Me",
+                "overlap_2Me",
+                "overlap_1Me_2Me",
+                "overlap_3Me",
+                "overlap_2Me_3Me",
+            },
+            {
+                ((1, 0, 1),),
+                ((2, 0, 1),),
+                ((1, 0, 1), (2, 0, 1)),
+                ((3, 0, 1),),
+                ((2, 0, 1), (3, 0, 1)),
+            },
+            id="independent",
+        ),
+    ],
+)
+def test_iterate_overlapping_groups_dedupe_same_substituent_at_same_site(
+    combination_mode: str,
+    expected_labels: set[str],
+    expected_signatures: set[tuple[tuple[int, int, int], ...]],
+    iterate_jobrunner,
+    tmp_path: Path,
+):
+    """Verify identity-based deduplication across overlapping substituent groups."""
+    # [sterp 1] : Build overlap YAML where the same Me substituent belongs to both groups.
+    config_path = _write_overlapping_slot_config(
+        tmp_path,
+        f"same_substituent_{combination_mode}.yaml",
+        shared_substituent=True,
+    )
+    job = _build_job_from_config_path(
+        config_path,
+        iterate_jobrunner,
+        tmp_path,
+        combination_mode=combination_mode,
+    )
+
+    # [sterp 2] : Generate combinations in the parameterized traversal mode.
+    _, combinations, input_errors, _ = (
+        iterate_jobrunner._generate_combinations(job)
+    )
+    labels = [combo.label for combo in combinations]
+
+    # [sterp 3] : Confirm duplicate labels and structured assignments are deduped.
+    assert input_errors == []
+    assert len(labels) == len(set(labels))
+    assert set(labels) == expected_labels
+    assert {_assignment_signature(combo) for combo in combinations} == (
+        expected_signatures
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "expected_field", "expected_message"),
+    [
+        pytest.param(
+            """\
+skeletons:
+  - file_path: skeleton.xyz
+    label: duplicate_slot
+    skeleton_indices: "1-6"
+    slots:
+      - group: 1
+        link_indices: [1, 1]
+substituents:
+  - file_path: substituent.xyz
+    label: Me
+    link_index: 1
+    groups: [1]
+""",
+            "link_indices",
+            "contains duplicate value(s) [1]",
+            id="duplicate-slot-index",
+        ),
+        pytest.param(
+            """\
+skeletons:
+  - file_path: skeleton.xyz
+    label: scalar_bool
+    link_index: true
+substituents:
+  - file_path: substituent.xyz
+    label: Me
+    link_index: 1
+    groups: [1]
+""",
+            "link_index",
+            "must contain only positive integers (1-based)",
+            id="scalar-bool-index",
+        ),
+        pytest.param(
+            """\
+skeletons:
+  - file_path: skeleton.xyz
+    label: slot_bool
+    slots:
+      - group: 1
+        link_indices: [true, 2]
+substituents:
+  - file_path: substituent.xyz
+    label: Me
+    link_index: 1
+    groups: [1]
+""",
+            "link_indices",
+            "must contain only positive integers (1-based)",
+            id="list-bool-index",
+        ),
+        pytest.param(
+            """\
+skeletons:
+  - file_path: skeleton.xyz
+    label: scalar_float
+    link_index: 1.5
+substituents:
+  - file_path: substituent.xyz
+    label: Me
+    link_index: 1
+    groups: [1]
+""",
+            "link_index",
+            "must contain only positive integers (1-based)",
+            id="scalar-float-index",
+        ),
+        pytest.param(
+            """\
+skeletons:
+  - file_path: skeleton.xyz
+    label: mixed_list
+    slots:
+      - group: 1
+        link_indices: [1, "2"]
+substituents:
+  - file_path: substituent.xyz
+    label: Me
+    link_index: 1
+    groups: [1]
+""",
+            "link_indices",
+            "must contain only positive integers (1-based)",
+            id="mixed-list-index",
+        ),
+    ],
+)
+def test_iterate_yaml_rejects_invalid_atom_indices(
+    content: str,
+    expected_field: str,
+    expected_message: str,
+    tmp_path: Path,
+):
+    """YAML atom-index validation rejects duplicate or non-strict-int entries."""
+    # [sterp 1] : Use the parameterized duplicate, bool, float, or mixed-list index.
+    config_path = tmp_path / "invalid_index.yaml"
+
+    # [sterp 2] : Validate the YAML and capture the BadParameter exception.
+    with pytest.raises(click.BadParameter) as exc_info:
+        validate_yaml_config(yaml.safe_load(content), str(config_path))
+
+    # [sterp 3] : Confirm the message names the affected field and index rule.
+    message = str(exc_info.value)
+    assert expected_field in message
+    assert expected_message in message
+
+
+def test_iterate_combination_signature_uses_structured_identity():
+    """Runner signatures distinguish physical identity outside YAML validation.
+
+    These objects directly exercise the runner contract and bypass YAML label
+    validation.
+    """
+    # [sterp 1] : Construct combinations with controlled identity-field variations.
+    base_assignments = [
+        IterateAssignment(
+            substituent_idx=0,
+            substituent_label="Me",
+            substituent_link_index=1,
+            skeleton_link_index=1,
+        ),
+        IterateAssignment(
+            substituent_idx=1,
+            substituent_label="OH",
+            substituent_link_index=1,
+            skeleton_link_index=2,
+        ),
+    ]
+    base_combination = IterateCombination(
+        skeleton_idx=0,
+        skeleton_label="core",
+        skeleton_indices=[1, 2, 3],
+        assignments=base_assignments,
+    )
+    reversed_order = IterateCombination(
+        skeleton_idx=0,
+        skeleton_label="core",
+        skeleton_indices=[1, 2, 3],
+        assignments=list(reversed(base_assignments)),
+    )
+    same_physical_identity = IterateCombination(
+        skeleton_idx=0,
+        skeleton_label="core",
+        skeleton_indices=[1, 2, 3],
+        assignments=[
+            IterateAssignment(
+                substituent_idx=0,
+                substituent_label="Me",
+                substituent_link_index=1,
+                skeleton_link_index=1,
+            ),
+            IterateAssignment(
+                substituent_idx=1,
+                substituent_label="OH",
+                substituent_link_index=1,
+                skeleton_link_index=2,
+            ),
+        ],
+    )
+    different_skeleton = IterateCombination(
+        skeleton_idx=1,
+        skeleton_label="core",
+        skeleton_indices=[1, 2, 3],
+        assignments=base_assignments,
+    )
+    different_skeleton_link = IterateCombination(
+        skeleton_idx=0,
+        skeleton_label="core",
+        skeleton_indices=[1, 2, 3],
+        assignments=[
+            IterateAssignment(
+                substituent_idx=0,
+                substituent_label="Me",
+                substituent_link_index=1,
+                skeleton_link_index=3,
+            ),
+            base_assignments[1],
+        ],
+    )
+    different_substituent = IterateCombination(
+        skeleton_idx=0,
+        skeleton_label="core",
+        skeleton_indices=[1, 2, 3],
+        assignments=[
+            IterateAssignment(
+                substituent_idx=2,
+                substituent_label="Me",
+                substituent_link_index=1,
+                skeleton_link_index=1,
+            ),
+            base_assignments[1],
+        ],
+    )
+    different_substituent_link = IterateCombination(
+        skeleton_idx=0,
+        skeleton_label="core",
+        skeleton_indices=[1, 2, 3],
+        assignments=[
+            IterateAssignment(
+                substituent_idx=0,
+                substituent_label="Me",
+                substituent_link_index=2,
+                skeleton_link_index=1,
+            ),
+            base_assignments[1],
+        ],
+    )
+
+    # [sterp 2] : Compute runner signatures for order and identity variants.
+    base_signature = IterateJobRunner._combination_signature(base_combination)
+    reversed_signature = IterateJobRunner._combination_signature(
+        reversed_order
+    )
+    same_physical_signature = IterateJobRunner._combination_signature(
+        same_physical_identity
+    )
+    different_skeleton_signature = IterateJobRunner._combination_signature(
+        different_skeleton
+    )
+    different_skeleton_link_signature = (
+        IterateJobRunner._combination_signature(different_skeleton_link)
+    )
+    different_substituent_signature = IterateJobRunner._combination_signature(
+        different_substituent
+    )
+    different_substituent_link_signature = (
+        IterateJobRunner._combination_signature(different_substituent_link)
+    )
+
+    # [sterp 3] : Confirm assignment order does not change the physical signature.
+    assert base_combination.label == reversed_order.label
+    assert base_signature == reversed_signature
+
+    # [sterp 4] : Confirm identical identity fields describe the same combination.
+    assert base_combination.label == same_physical_identity.label
+    assert base_signature == same_physical_signature
+
+    # [sterp 5] : Confirm skeleton and assignment identity fields are distinguished.
+    assert base_combination.label == different_skeleton.label
+    assert base_combination.label == different_substituent.label
+    assert base_signature != different_skeleton_signature
+    assert base_signature != different_skeleton_link_signature
+    assert base_signature != different_substituent_signature
+    assert base_signature != different_substituent_link_signature
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected_text"),
+    [
+        pytest.param(None, "Maximum substituted sites: unlimited", id="none"),
+        pytest.param(2, "Maximum substituted sites: 2", id="positive"),
+    ],
+)
+def test_iterate_report_renders_max_substituted_sites(
+    raw_value,
+    expected_text: str,
+):
+    """Normal reports render unlimited and positive max-site limits."""
+    # [sterp 1] : Render a normal report with the parameterized max-site value.
+    text = _minimal_iterate_report(raw_value).render()
+
+    # [sterp 2] : Confirm the report includes the limit text and normal termination.
+    assert expected_text in text
+    assert "Normal termination of CHEMSMART Iterate" in text
+
+
+def test_iterate_error_report_renders_max_substituted_sites():
+    """Error reports keep the max-site limit alongside internal error status."""
+    # [sterp 1] : Render an error report with max_substituted_sites set to 2.
+    text = _minimal_iterate_report(2, error=True).render()
+
+    # [sterp 2] : Confirm the limit, internal code, and error termination are present.
+    assert "Maximum substituted sites: 2" in text
+    assert ERROR_CODE_INTERNAL in text
+    assert "Error termination of CHEMSMART Iterate" in text
+
+
+@pytest.mark.parametrize(
+    ("report_value", "current_value", "expected"),
+    [
+        pytest.param("unlimited", None, True, id="unlimited-unset"),
+        pytest.param("unlimited", 2, False, id="unlimited-to-two"),
+        pytest.param("2", None, False, id="two-to-unlimited"),
+        pytest.param("2", 3, False, id="two-to-three"),
+        pytest.param("2", 2, True, id="two-to-two"),
+        pytest.param(None, None, True, id="legacy-unset"),
+        pytest.param(None, 2, False, id="legacy-to-two"),
+    ],
+)
+def test_iterate_skip_completed_compares_max_substituted_sites(
+    report_value: str | None,
+    current_value: int | None,
+    expected: bool,
+    tmp_path: Path,
+):
+    """Skip-completed compares recorded and current max-site limits."""
+    # [sterp 1] : Create a job whose current max-site limit is parameterized.
+    settings = IterateJobSettings(
+        config_file=str(tmp_path / "complete.yaml"),
+        max_substituted_sites=current_value,
+    )
+    job = IterateJob(settings=settings)
+    job.folder = str(tmp_path)
+
+    report_lines = ["CHEMSMART ITERATE JOB REPORT\n"]
+    if report_value is not None:
+        report_lines.append(f" Maximum substituted sites: {report_value}\n")
+    report_lines += [
+        " Structures written: 0\n",
+        " Normal termination of CHEMSMART Iterate at 2026-01-01 00:00:00.\n",
+    ]
+    Path(job.reportfile).write_text("".join(report_lines))
+
+    # [sterp 2] : Evaluate completion against the parameterized report value.
+    is_complete = job.is_complete()
+
+    # [sterp 3] : Confirm only matching recorded/current limits allow skipping.
+    assert is_complete is expected
+
+
+def test_iterate_cli_separate_outputs(tmp_path: Path):
+    """Separate-output mode writes one correctly named XYZ per combination."""
+    # [sterp 1] : Choose an output directory for per-combination XYZ files.
+    output_directory = tmp_path / "separate"
+
+    # [sterp 2] : Run the CLI in global mode with separate outputs enabled.
+    result = CliRunner().invoke(
+        run,
+        [
+            "--num-cores",
+            "1",
+            "iterate",
+            "yaml",
+            "-f",
+            str(CONFIG_DIR / "etkdg_generation.yaml"),
+            "-cm",
+            "global",
+            "--separate-outputs",
+            "-d",
+            str(output_directory),
+        ],
+        obj={},
+    )
+
+    # [sterp 3] : Confirm the CLI succeeds and writes one file per generation label.
+    assert result.exit_code == 0, result.output
+    output_files = sorted(output_directory.glob("*.xyz"))
+    assert len(output_files) == 8
+    assert {path.stem for path in output_files} == GENERATION_LABELS
+
+    actual = {}
+    for output_file in output_files:
+        structures = _read_xyz(output_file)
+        assert set(structures) == {output_file.stem}
+        actual.update(structures)
+
+    # [sterp 4] : Compare separated structures to the merged golden output.
+    expected = _read_xyz(EXPECTED_DIR / "etkdg_generation.xyz")
+    _assert_structure_maps_equal(actual, expected)
+    assert (output_directory / "etkdg_generation_iterate.out").exists()
+
+
+@pytest.mark.parametrize("hydrogen_index", [1, 4])
+def test_iterate_cleanup_prefers_hydrogen(monkeypatch, hydrogen_index):
+    """Equal-sized H/F branches are ordered chemically, not by atom index."""
+    import networkx as nx
+
+    from chemsmart.io.molecules.structure import Molecule
+    from chemsmart.jobs.iterate.iterate import SubstituentPreprocessor
+
+    symbols = ["C", "F", "F", "F", "F"]
+    symbols[hydrogen_index] = "H"
+    molecule = Molecule(symbols=symbols, positions=np.zeros((5, 3)))
+    monkeypatch.setattr(Molecule, "to_graph", lambda self: nx.star_graph(4))
+    processed, mapping = SubstituentPreprocessor(molecule, 1).run()
+    assert processed.chemical_symbols == ["C", "F", "F", "F"]
+    assert hydrogen_index + 1 not in mapping
+
+
+@pytest.mark.parametrize(
+    "start, skip, ring, removed, error",
+    [
+        (5, False, False, {5, 6}, None),
+        (
+            None,
+            False,
+            False,
+            set(),
+            None,
+        ),  # unsaturated chain: legacy behavior
+        (None, True, False, set(), None),
+        (2, False, False, set(), "not bonded"),
+        (5, False, True, set(), "cannot separate"),
+        (4, False, False, set(), "invalid remove_branch_start"),
+        (7, False, False, set(), "invalid remove_branch_start"),
+        (5, True, False, set(), "conflicts"),
+    ],
+)
+def test_iterate_explicit_cleanup(
+    monkeypatch, start, skip, ring, removed, error
+):
+    import networkx as nx
+
+    from chemsmart.io.molecules.structure import Molecule
+    from chemsmart.jobs.iterate.iterate import SubstituentPreprocessor
+
+    graph = nx.path_graph(6)
+    if ring:
+        graph.add_edge(5, 0)
+    molecule = Molecule(symbols=["C"] * 6, positions=np.zeros((6, 3)))
+    monkeypatch.setattr(Molecule, "to_graph", lambda self: graph)
+    if error:
+        with pytest.raises(ValueError, match=error) as exc:
+            SubstituentPreprocessor(
+                molecule, 4, start, skip, label="chain"
+            ).run()
+        assert "chain" in str(exc.value)
+        assert "4" in str(exc.value)
+        assert str(start) in str(exc.value)
+    else:
+        processed, mapping = SubstituentPreprocessor(
+            molecule, 4, start, skip
+        ).run()
+        kept = sorted(set(range(1, 7)) - removed)
+        assert len(processed) == len(kept)
+        assert mapping == {old: new for new, old in enumerate(kept, 1)}
+
+
+@pytest.mark.parametrize(
+    "options, message",
+    [
+        ({"remove_branch_start": True}, "positive integer"),
+        ({"skip_cleanup": "false"}, "boolean"),
+        ({"remove_branch_start": 2, "skip_cleanup": True}, "conflicts"),
+    ],
+)
+def test_iterate_cleanup_config_errors(tmp_path, options, message):
+    config = _build_direct_config(tmp_path)
+    config["substituents"][0].update(options)
+    # Normalized configs include path metadata, so validate the input fields only.
+    for entry in config["skeletons"] + config["substituents"]:
+        entry.pop("file_path_raw", None)
+    with pytest.raises(click.BadParameter, match=message):
+        validate_iterate_config(
+            config, param_hint="test", path_base_dir=str(tmp_path)
+        )
+
+
+@pytest.mark.parametrize("protect_core", [False, True])
+def test_iterate_cleanup_uses_bonded_start(monkeypatch, protect_core):
+    """Branch minima differ from starts; core and ring atoms stay protected."""
+    import networkx as nx
+
+    from chemsmart.io.molecules.structure import Molecule
+    from chemsmart.jobs.iterate.iterate import SkeletonPreprocessor
+
+    # Two size-two branches start at F (index 5) and O (index 6).
+    # Their lowest-index atoms are H and C, the reverse chemical ordering.
+    graph = nx.Graph([(3, 4), (4, 0), (3, 5), (5, 1), (3, 2), (2, 6), (6, 3)])
+    molecule = Molecule(
+        symbols=["H", "C", "C", "C", "F", "O", "C"],
+        positions=np.zeros((7, 3)),
+    )
+    monkeypatch.setattr(Molecule, "to_graph", lambda self: graph)
+    _, mapping = SkeletonPreprocessor(
+        molecule,
+        [4],
+        skeleton_indices=[3, 4, 7] if protect_core else None,
+    ).run()
+    assert mapping == {1: 1, 3: 2, 4: 3, 5: 4, 7: 5}
+
+
+@pytest.mark.parametrize("mode", ["strict", "warn", "off"])
+def test_iterate_quality_mode_cli_overrides_yaml(mode, tmp_path, monkeypatch):
+    """CLI selection reaches the analyzer; omitted options preserve YAML."""
+    captured = _capture_iterate_jobs(monkeypatch)
+    config = yaml.safe_load((CONFIG_DIR / "jlgo_generation.yaml").read_text())
+    config["algorithm"]["options"] = {"quality_mode": "warn"}
+    path = tmp_path / "quality.yaml"
+    path.write_text(yaml.safe_dump(config))
+    for extra, expected in [([], "warn"), (["--quality-mode", mode], mode)]:
+        result = CliRunner().invoke(
+            run, ["iterate", "yaml", "-f", str(path), "jlgo", *extra], obj={}
+        )
+        assert result.exit_code == 0, result.output
+        resolved = captured[-1].settings.algorithm_config
+        assert resolved.options["quality_mode"] == expected
+        from chemsmart.jobs.iterate.jlgo import IterateJointLagrangeAnalyzer
+
+        analyzer = IterateJointLagrangeAnalyzer(None, [], resolved.options)
+        assert analyzer._build_config().quality_mode == expected
+
+
+@pytest.mark.parametrize("value", ["invalid", False, 1, None])
+def test_iterate_quality_mode_rejects_bad_yaml(value):
+    with pytest.raises((ValueError, click.BadParameter), match="quality_mode"):
+        resolve_algorithm_config(
+            yaml_algorithm={"name": "jlgo", "options": {"quality_mode": value}}
+        )
+
+
+def test_iterate_quality_default_and_quoted_off():
+    assert (
+        resolve_algorithm_config(cli_algorithm_name="jlgo").options[
+            "quality_mode"
+        ]
+        == "strict"
+    )
+    config = yaml.safe_load('name: jlgo\noptions:\n  quality_mode: "off"\n')
+    assert (
+        resolve_algorithm_config(yaml_algorithm=config).options["quality_mode"]
+        == "off"
+    )
+
+
+def test_iterate_quality_warning_survives_worker_report(
+    iterate_jobrunner,
+    tmp_path,
+    monkeypatch,
+):
+    """Worker diagnostics retain their combination label in the .out report."""
+    from types import SimpleNamespace
+
+    runner_module = importlib.import_module("chemsmart.jobs.iterate.runner")
+    job = _build_job_from_config_path(
+        CONFIG_DIR / "jlgo_generation.yaml", iterate_jobrunner, tmp_path
+    )
+    pool, combinations, errors, _ = iterate_jobrunner._generate_combinations(
+        job
+    )
+    assert not errors
+    details = {
+        "quality_mode": "warn",
+        "quality_ok": False,
+        "quality_metrics": {
+            "min_nonbond": 1.8,
+            "n_close_20": 2,
+            "vdw075_overlap_sum": 0.9,
+        },
+    }
+    monkeypatch.setattr(
+        runner_module,
+        "build_analyzer",
+        lambda config, skeleton, subs: SimpleNamespace(
+            run=lambda: skeleton, quality_details=details
+        ),
+    )
+    with runner_module._silence_iterate_worker_logging():
+        result = runner_module._run_combination_task(combinations[0], pool, 1)
+    assert result.execution_status == "SUCCESS"
+    assert result.quality_ok is False
+    report = _minimal_iterate_report(None)
+    report.results = [result]
+    rendered = report.render()
+    assert combinations[0].label in rendered
+    assert "WARNING: quality checks failed" in rendered
+    assert "min_nonbond: 1.8" in rendered
