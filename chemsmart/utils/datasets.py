@@ -505,17 +505,24 @@ class PKaOutputTableEntry:
         "a_gas": ["_pka_A_opt", "_pka_A", "_pka_cb"],
         "ha_sp": ["_pka_HA_sp", "_pka_sp"],
         "a_sp": ["_pka_A_sp", "_pka_cb_sp"],
-        "href_gas": ["_pka_HRef_opt", "_HRef_opt", "_pka_HRef", "_HRef"],
+        "href_gas": [
+            "_pka_HRef_opt",
+            "_HRef_opt",
+            "_pka_HRef",
+            "_HRef",
+            "_opt",
+        ],
         "ref_gas": [
             "_pka_Ref_opt",
             "_Ref_opt",
             "_pka_Ref",
             "_Ref",
+            "_cb_opt",
             "_pka_cb",
             "_cb",
         ],
-        # ORCA names its reference outputs from the reference file: href,
-        # href_cb, href_sp and href_cb_sp.
+        # ORCA names its reference outputs from the reference file:
+        # ref_acid_opt, ref_acid_cb_opt, ref_acid_sp and ref_acid_cb_sp.
         "href_sp": ["_pka_HRef_sp", "_HRef_sp", "_sp"],
         "ref_sp": ["_pka_Ref_sp", "_Ref_sp", "_pka_cb_sp", "_cb_sp"],
     }
@@ -686,10 +693,9 @@ class PKaOutputTableEntry:
         for suffixes in suffix_candidates.values():
             for suffix in suffixes:
                 for name in pka_output_name_candidates(self.basename, suffix):
-                    for ext in (".log", ".out"):
-                        candidate = f"{name}{ext}"
-                        if os.path.isfile(candidate):
-                            paths.append(candidate)
+                    found = find_pka_output_file(".", name, (".log", ".out"))
+                    if found is not None:
+                        paths.append(found)
         return paths
 
     def _detect_output_program(self, suffix_candidates):
@@ -738,13 +744,14 @@ class PKaOutputTableEntry:
             if normalize_table_cell(self.get(field)) is not None:
                 continue
 
-            candidates = [
-                f"{name}{ext}"
-                for suffix in suffixes
-                for name in pka_output_name_candidates(self.basename, suffix)
-                for ext in extensions
-            ]
-            found = next(filter(os.path.exists, candidates), None)
+            found = None
+            for suffix in suffixes:
+                for name in pka_output_name_candidates(self.basename, suffix):
+                    found = find_pka_output_file(".", name, extensions)
+                    if found is not None:
+                        break
+                if found is not None:
+                    break
             self._set_field(
                 field,
                 found
@@ -1255,6 +1262,27 @@ class PKaOutputTable:
         return entries
 
 
+def regular_output_suffix(subcommand, settings=None):
+    """Suffix a regular job uses after the molecule name.
+
+    An optimization is ``opt``. A single point in a solvent uses the same
+    qualifier as :func:`chemsmart.utils.cli.create_sp_label`, for example
+    ``sp_smd_water``. A single point with no solvent is ``sp``.
+    """
+    if subcommand != "sp" or settings is None or isinstance(settings, str):
+        return subcommand
+    from chemsmart.utils.cli import create_sp_label
+
+    qualified = create_sp_label(f"mol_{subcommand}", settings)
+    prefix = f"mol_{subcommand}_"
+    if not qualified.startswith(prefix):
+        return subcommand
+    extra = qualified[len(prefix) :]
+    if not extra or extra == "gas_phase":
+        return subcommand
+    return f"{subcommand}_{extra}"
+
+
 def pka_output_name(name, suffix):
     """Name a pKa output, with a structure index between ``_pka`` and *suffix*.
 
@@ -1307,19 +1335,55 @@ def pka_species_suffixes(role):
 def pka_output_basename_from_path(filepath, role):
     """Strip the species suffix to recover the pKa output basename.
 
-    ``acids_pka_idx1_HA_opt.log`` gives ``acids_pka_idx1``. Companion
-    outputs are that basename plus their own species suffix.
+    ``acids_pka_idx1_HA_opt.log`` gives ``acids_pka_idx1``. A solvent
+    single point keeps that basename too:
+    ``acids_pka_idx1_HA_sp_smd_water.log``.
     """
     stem = os.path.splitext(os.path.basename(str(filepath)))[0]
-    matches = [
-        suffix
-        for suffix in pka_species_suffixes(role)
-        if stem.endswith(suffix) and stem[: -len(suffix)]
-    ]
-    if not matches:
-        return stem
-    suffix = max(matches, key=len)
-    return stem[: -len(suffix)]
+    suffixes = sorted(pka_species_suffixes(role), key=len, reverse=True)
+    for suffix in suffixes:
+        if stem.endswith(suffix) and stem[: -len(suffix)]:
+            return stem[: -len(suffix)]
+        marker = f"{suffix}_"
+        position = stem.find(marker)
+        if position > 0:
+            return stem[:position]
+    return stem
+
+
+def find_pka_output_file(directory, name, extensions):
+    """Return the output named *name*, or that name plus one solvent suffix.
+
+    ``acids_pka_idx1_HA_sp.log`` and ``acids_pka_idx1_HA_sp_smd_water.log``
+    both match ``acids_pka_idx1_HA_sp``. Two different solvent suffixes
+    are left unmatched.
+    """
+    directory = directory or "."
+
+    def _stored(filename):
+        if directory == ".":
+            return filename
+        return os.path.join(directory, filename)
+
+    for ext in extensions:
+        filename = f"{name}{ext}"
+        if os.path.isfile(os.path.join(directory, filename)):
+            return _stored(filename)
+    if not os.path.isdir(directory):
+        return None
+    stems = []
+    prefix = f"{name}_"
+    for filename in sorted(os.listdir(directory)):
+        stem, ext = os.path.splitext(filename)
+        if ext in extensions and stem.startswith(prefix) and stem not in stems:
+            stems.append(stem)
+    if len(stems) != 1:
+        return None
+    for ext in extensions:
+        filename = f"{stems[0]}{ext}"
+        if os.path.isfile(os.path.join(directory, filename)):
+            return _stored(filename)
+    return None
 
 
 def discover_pka_output_path(
@@ -1341,10 +1405,11 @@ def discover_pka_output_path(
     suffixes = pka_species_suffixes(role)
     directory = directory or "."
     for suffix in suffixes:
-        for ext in extensions:
-            candidate = os.path.join(directory, f"{basename}{suffix}{ext}")
-            if os.path.isfile(candidate):
-                return candidate
+        found = find_pka_output_file(
+            directory, f"{basename}{suffix}", extensions
+        )
+        if found is not None:
+            return found
     return os.path.join(directory, f"{basename}{suffixes[0]}{extensions[0]}")
 
 

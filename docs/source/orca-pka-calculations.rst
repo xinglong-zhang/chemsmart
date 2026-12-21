@@ -77,17 +77,17 @@ is ``acid1_pka`` and typical outputs are:
 
    acid1_pka_HA_opt.out
    acid1_pka_A_opt.out
-   acid1_pka_HA_sp.out
-   acid1_pka_A_sp.out
+   acid1_pka_HA_sp_smd_water.out
+   acid1_pka_A_sp_smd_water.out
 
 For proton exchange, the reference outputs are named from the reference file, e.g. for ``-r ref_acid.xyz``:
 
 .. code:: text
 
-   ref_acid.out              # HRef gas-phase
-   ref_acid_cb.out           # Ref- gas-phase
-   ref_acid_sp.out           # HRef solvent SP
-   ref_acid_cb_sp.out        # Ref- solvent SP
+   ref_acid_opt.out               # HRef gas-phase
+   ref_acid_cb_opt.out            # Ref- gas-phase
+   ref_acid_sp_smd_water.out      # HRef solvent SP (SMD water)
+   ref_acid_cb_sp_smd_water.out   # Ref- solvent SP (SMD water)
 
 With several structures selected by ``-i``, the structure index comes after ``_pka`` and before the species suffix:
 ``acid1_pka_idx2_HA_opt.out``. ``pka analyze`` takes the basename ``acid1_pka_idx2`` and looks for
@@ -162,7 +162,7 @@ For cluster submission of multi-fragment CDXML, see :ref:`cli-batch-array-submis
 
    chemsmart run pka analyze \
        -ha acid1_pka_HA_opt.out \
-       -hr ref_acid.out \
+       -hr ref_acid_opt.out \
        -rp 6.75 \
        -T 298.15
 
@@ -307,7 +307,7 @@ Example 4: Analyze Completed ORCA Outputs
 
    chemsmart run pka analyze \
        -ha phenol_pka_HA_opt.out \
-       -hr ref_acid.out \
+       -hr ref_acid_opt.out \
        -rp 6.75 \
        -T 298.15 -c 1.0 -csg 100 -ch 100
 

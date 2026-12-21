@@ -301,21 +301,23 @@ Each pKa job creates gas-phase opt+freq and solvent single-point sub-jobs. Outpu
       -  Target acid HA (gas-phase opt+freq)
    -  -  ``_A_opt``
       -  Target conjugate base A⁻ (gas-phase opt+freq)
-   -  -  ``_HA_sp``
-      -  HA solvent single-point
-   -  -  ``_A_sp``
-      -  A⁻ solvent single-point
+   -  -  ``_HA_sp_<solvent>``
+      -  HA solvent single-point, with the same solvent suffix as a normal single point
+   -  -  ``_A_sp_<solvent>``
+      -  A⁻ solvent single-point, with that same solvent suffix
    -  -  ``_HRef_opt`` / ``_Ref_opt``
       -  Reference acid / conjugate base (proton exchange only)
    -  -  ``_HRef_sp`` / ``_Ref_sp``
       -  Reference solvent single-points (proton exchange only)
 
-The job label ends in ``_pka``: for ``acid1.xyz`` it is ``acid1_pka``, so the outputs are ``acid1_pka_HA_opt.log``
-(Gaussian) or ``acid1_pka_HA_opt.out`` (ORCA), and so on. A ``-l`` / ``--label`` without ``pka`` gets ``_pka`` appended,
-as do batch-table rows. When ``-i`` selects several structures, the structure index comes after ``_pka`` and before the
-species suffix: ``acid1_pka_idx2_HA_opt.log``. Reference outputs are named from the target label in Gaussian
-(``acid1_pka_HRef_opt.log``) and from the reference file in ORCA (``ref_acid.out``, ``ref_acid_cb.out``,
-``ref_acid_sp.out``, ``ref_acid_cb_sp.out``).
+The job label ends in ``_pka``: for ``acid1.xyz`` it is ``acid1_pka``, so the optimizations are ``acid1_pka_HA_opt.log``
+(Gaussian) or ``acid1_pka_HA_opt.out`` (ORCA). A solvent single point uses the same suffix as a normal single point: SMD
+water is ``acid1_pka_HA_sp_smd_water.log`` and ``acid1_pka_A_sp_smd_water.log``. A ``-l`` / ``--label`` without ``pka``
+gets ``_pka`` appended, as do batch-table rows. When ``-i`` selects several structures, the structure index comes after
+``_pka`` and before the species suffix: ``acid1_pka_idx2_HA_opt.log`` and ``acid1_pka_idx2_HA_sp_smd_water.log``.
+Reference outputs are named from the target label in Gaussian (``acid1_pka_HRef_opt.log``,
+``acid1_pka_HRef_sp_smd_water.log``) and from the reference file in ORCA (``ref_acid_opt.out``, ``ref_acid_cb_opt.out``,
+``ref_acid_sp_smd_water.out``, ``ref_acid_cb_sp_smd_water.out``).
 
 .. _pka-file-naming-caution:
 
@@ -323,8 +325,9 @@ species suffix: ``acid1_pka_idx2_HA_opt.log``. Reference outputs are named from 
 
    **Output file names connect the calculation to the analysis.** ``pka analyze`` and ``pka batch-analyze`` find the
    companion outputs only by their names: from ``-ha acid1_pka_HA_opt.log`` they look for ``acid1_pka_A_opt.log``,
-   ``acid1_pka_HA_sp.log`` and ``acid1_pka_A_sp.log`` in the same folder. Auto-discovery silently looks for the wrong
-   files if you:
+   ``acid1_pka_HA_sp_smd_water.log`` and ``acid1_pka_A_sp_smd_water.log`` in the same folder. A single point written
+   without a solvent suffix (``acid1_pka_HA_sp.log``) is still found. Auto-discovery silently looks for the wrong files
+   if you:
 
    -  rename or move output files after the calculation,
    -  give a ``-l`` / ``--label`` whose outputs no longer follow the ``<name>_pka_<species>`` pattern, or
@@ -446,8 +449,8 @@ suffix, then looks for that same basename with each companion suffix. ``acid1_pk
 **From the HA gas-phase file (``-ha``)**
 
 -  ``<basename>_A_opt.<ext>`` — conjugate base gas-phase
--  ``<basename>_HA_sp.<ext>`` — HA solvent single-point
--  ``<basename>_A_sp.<ext>`` — conjugate base solvent SP
+-  ``<basename>_HA_sp.<ext>`` or ``<basename>_HA_sp_<solvent>.<ext>`` — HA solvent single-point
+-  ``<basename>_A_sp.<ext>`` or ``<basename>_A_sp_<solvent>.<ext>`` — conjugate base solvent SP
 
 **From the HRef gas-phase file (``-hr``)**
 
@@ -455,9 +458,10 @@ suffix, then looks for that same basename with each companion suffix. ``acid1_pk
 -  ``<basename>_HRef_sp.<ext>`` — reference acid solvent SP
 -  ``<basename>_Ref_sp.<ext>`` — reference conjugate base solvent SP
 
-ORCA's reference names (``ref_acid.out``, ``ref_acid_cb.out``, ``ref_acid_sp.out``, ``ref_acid_cb_sp.out``) are also
-recognised. ``acid1_pka_idx2_HA_opt.log`` is matched with ``acid1_pka_idx2_A_opt.log``, not with a file that uses a
-different basename.
+ORCA's reference names (``ref_acid_opt.out``, ``ref_acid_cb_opt.out``, ``ref_acid_sp.out``, ``ref_acid_cb_sp.out``) are
+also recognised, including one solvent suffix such as ``ref_acid_sp_smd_water.out``. An older optimization without
+``_opt`` (``ref_acid.out``) is still found. ``acid1_pka_idx2_HA_opt.log`` is matched with ``acid1_pka_idx2_A_opt.log``,
+not with a file that uses a different basename.
 
 Alternative suffixes (``_HRef_opt``, ``_pka_cb``, etc.) are also recognised. The file extension (``.log`` or ``.out``)
 is chosen from the detected program. Override any auto-discovered path with the corresponding flag.
