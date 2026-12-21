@@ -33,6 +33,7 @@ from chemsmart.settings.submitters import (
     PBSSubmitter,
     SLURMSubmitter,
     Submitter,
+    user_settings,
 )
 from tests.helpers import invoke_sub_process_pipeline_directly
 
@@ -123,7 +124,9 @@ class TestRunNodeBatch:
         return str(manifest)
 
     @staticmethod
-    def _fake_launch(durations=None, failing=(), write_status=True):
+    def _fake_launch(
+        durations=None, failing=(), write_status=True, newline=True
+    ):
         """Fake ``subprocess.run`` acting as the task script.
 
         The command ends in ``bash <task script> <task id> <output>``; the
@@ -149,7 +152,7 @@ class TestRunNodeBatch:
                 record["start"][task_id] = time.monotonic()
             time.sleep((durations or {}).get(task_id, 0.01))
             with open(f"{output}.out", "w") as f:
-                f.write(f"out {task_id}\n")
+                f.write(f"out {task_id}" + ("\n" if newline else ""))
             if write_status:
                 with open(f"{output}.status", "w") as f:
                     f.write("1\n" if task_id in failing else "0\n")
@@ -208,6 +211,18 @@ class TestRunNodeBatch:
         assert "===== END task 2 (mol_idx1_opt) (exit=1) =====" in out
         assert "2 succeeded, 1 failed" in out
         assert "Failed tasks: mol_idx1_opt" in out
+
+    def test_output_without_final_newline_keeps_blocks_apart(
+        self, tmp_path, capsys
+    ):
+        manifest = self._write_manifest(tmp_path, num_tasks=1)
+        fake, _ = self._fake_launch(newline=False)
+
+        with patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake):
+            run_node_batch(manifest)
+
+        out = capsys.readouterr().out
+        assert "out 1\n===== END task 1 (mol_idx0_opt) (exit=0) =====" in out
 
     def test_task_without_status_counts_as_failed(self, tmp_path, capsys):
         # The launcher succeeded but the task script never ran the job.
@@ -453,6 +468,94 @@ class TestNodeBatchSubmitter:
             self._write(PBSSubmitter, server, {**self.TASK, "gpus": 1})
         assert list(node_batch_scripts.iterdir()) == []
 
+    @pytest.mark.parametrize(
+        "submitter_cls, scheduler, expected",
+        [
+            (
+                SLURMSubmitter,
+                "SLURM",
+                [
+                    "#SBATCH --gres=gpu:4\n",
+                    "#SBATCH --partition=short\n",
+                    "#SBATCH --account=proj9\n",
+                    "#SBATCH --mail-user=user@example.com\n",
+                    "#SBATCH --mail-type=END,FAIL\n",
+                ],
+            ),
+            (
+                PBSSubmitter,
+                "PBS",
+                [
+                    "#PBS -l gpus=4\n",
+                    "#PBS -q short\n",
+                    "#PBS -P proj9\n",
+                    "#PBS -M user@example.com\n",
+                    "#PBS -m abe\n",
+                ],
+            ),
+            (LSFSubmitter, "LSF", ["#BSUB -P proj9\n", "#BSUB -gpu num=4\n"]),
+        ],
+    )
+    def test_header_carries_gpus_queue_and_user_settings(
+        self, node_batch_scripts, submitter_cls, scheduler, expected
+    ):
+        server = _node_server(scheduler, NUM_GPUS=4, QUEUE_NAME="short")
+        data = {"PROJECT": "proj9", "EMAIL": "user@example.com"}
+        with patch.object(user_settings, "data", data):
+            self._write(submitter_cls, server)
+
+        text = (
+            node_batch_scripts / "chemsmart_sub_mol_batch_nodes.sh"
+        ).read_text()
+        for line in expected:
+            assert line in text
+
+    @pytest.mark.parametrize(
+        "submitter_cls, scheduler",
+        [
+            (SLURMSubmitter, "SLURM"),
+            (PBSSubmitter, "PBS"),
+            (LSFSubmitter, "LSF"),
+        ],
+    )
+    @pytest.mark.parametrize("settings", [None, {}])
+    def test_header_omits_unset_options(
+        self, node_batch_scripts, submitter_cls, scheduler, settings
+    ):
+        # No user settings (or empty ones), no queue, GPUs or time limit.
+        user = None if settings is None else SimpleNamespace(data=settings)
+        with patch("chemsmart.settings.submitters.user_settings", user):
+            self._write(submitter_cls, _node_server(scheduler))
+
+        text = (
+            node_batch_scripts / "chemsmart_sub_mol_batch_nodes.sh"
+        ).read_text()
+        for option in (
+            "gpu",
+            "--partition",
+            "--account",
+            "--mail",
+            "--time",
+            "#PBS -q",
+            "#PBS -P",
+            "#PBS -M",
+            "walltime",
+            "#BSUB -P",
+            "#BSUB -W",
+        ):
+            assert option not in text
+
+    def test_empty_batch_writes_nothing(self, node_batch_scripts, caplog):
+        job = SimpleNamespace(label="a")
+        with caplog.at_level("WARNING"):
+            SLURMSubmitter(
+                job=job, server=_node_server()
+            ).write_node_batch_job(
+                batch_job=BatchJob(jobs=[]), num_nodes=1, task=self.TASK
+            )
+        assert "No jobs provided for node batch" in caplog.text
+        assert list(node_batch_scripts.iterdir()) == []
+
     def test_scheduler_without_node_batches_is_rejected(self):
         server = _node_server("FUGAKU")
         job = SimpleNamespace(label="a")
@@ -505,6 +608,17 @@ class TestServerNodeBatch:
             server.submit_batch(batch, policy=SchedulerArrayPolicy())
         array.assert_called_once()
         node.assert_not_called()
+
+    def test_empty_batch_is_not_submitted(self, caplog):
+        server = _node_server()
+        policy = NodeBatchPolicy(num_nodes=1, task_cores=2, task_mem_gb=4)
+        with (
+            patch.object(server, "get_submitter") as get_submitter,
+            caplog.at_level("WARNING"),
+        ):
+            server.submit_node_batch(BatchJob(jobs=[]), policy)
+        assert "No jobs to submit as node batch" in caplog.text
+        get_submitter.assert_not_called()
 
     def test_test_mode_writes_without_queueing(self, node_batch_scripts):
         server = _node_server()
@@ -581,6 +695,20 @@ class TestSubNodeBatchRouting:
         assert captured["batch_job"].label == "ts_qrc"
         assert captured["batch_cli_args"] == [["gaussian", "qrc"]]
         assert captured["cli_args"] is None
+
+    def test_test_flag_warns_that_nothing_is_submitted(self):
+        job = Mock(spec=Job, label="ts_qrc")
+        with patch("chemsmart.cli.sub.logger") as logger:
+            invoke_sub_process_pipeline_directly(
+                ["gaussian", "qrc"],
+                job=job,
+                jobrunner_attrs=self.NODE_RUNNER,
+                ctx_obj={"num_nodes": 5},
+                test=True,
+            )
+        logger.warning.assert_any_call(
+            'Not submitting as "test" flag specified.'
+        )
 
     def test_job_list_becomes_one_batch_with_a_cli_per_job(self):
         jobs = [Mock(spec=Job, label="frag_1"), Mock(spec=Job, label="frag_2")]
