@@ -512,10 +512,9 @@ def prepare_nestable_batch_jobs(
 _FILENAME_OPTIONS = frozenset({"-f", "--filename"})
 _INDEX_OPTIONS = frozenset({"-i", "--index", "--si", "--structure-index"})
 
-# Known ``batch_entry`` keys mapped to CLI flags.
-# Engine-group options insert under ``gaussian``/``orca`` (before the job
-# token). Nestable-command options insert after that token (``dias``/``qrc``/…).
-_BATCH_ENTRY_ENGINE_OPTION_FIELDS = (("label", "--label", "-l"),)
+_APPEND_LABEL_OPTIONS = frozenset({"-a", "--append-label"})
+# Known ``batch_entry`` keys mapped to CLI flags. Nestable-command options
+# insert after the job token (``dias``/``qrc``/…).
 _BATCH_ENTRY_NESTABLE_OPTION_FIELDS = (("child_index", "--child-index", None),)
 
 
@@ -555,15 +554,14 @@ def prepare_batch_jobs(
     *,
     job_token: str,
     filepath: Optional[str] = None,
+    options_follow_token: bool = False,
 ) -> Optional[RewriteCliFn]:
     """Attach per-task entries that narrow shared multi-molecule CLI args.
 
     Used by homogeneous fan-out (opt/sp/ts/…). Each entry keeps the shared
-    ``filepath``, a single ``molecule_index`` for ``-i`` narrowing, and the
-    job's label to replay as ``--label`` in the per-task array run script.
-    Commands that derive a label from settings (e.g. single-point solvent
-    suffixes) must leave an already-derived label unchanged, so the
-    replayed task reproduces the job's label.
+    ``filepath`` and a single ``molecule_index`` for ``-i`` narrowing. The
+    task keeps the user's ``-l``/``-a``, so ``JobLabel.from_cli`` builds
+    the same label from them and ``-i <N>``: ``<name>_idx<N>_…``.
 
     Args:
         jobs: Child jobs of the batch, one per molecule index.
@@ -571,6 +569,9 @@ def prepare_batch_jobs(
         job_token: Engine job-group token of the invoked command (e.g.
             ``opt``/``sp``), used to place the rewritten options.
         filepath: Shared input file replayed as ``-f``/``--filename``.
+        options_follow_token: Whether ``-f``/``-i``/``-l``/``-a`` belong to
+            *job_token* itself and follow it, as for a top-level command such
+            as ``nciplot``, rather than to the engine group before it.
 
     Returns:
         The bound per-task CLI rewriter when entries were attached, else
@@ -589,11 +590,12 @@ def prepare_batch_jobs(
         entry: dict[str, Any] = {"molecule_index": int(index)}
         if filepath is not None:
             entry["filepath"] = str(filepath)
-        entry["label"] = str(job.label)
         paired_jobs.append(job)
         entries.append(entry)
     attach_batch_entries(paired_jobs, entries)
-    return make_batch_cli_rewriter(job_token)
+    return make_batch_cli_rewriter(
+        job_token, options_follow_token=options_follow_token
+    )
 
 
 # Boolean long flags in reconstructed CLI appear alone (no following value).
@@ -697,9 +699,13 @@ def _apply_batch_entry_to_cli(
     args: list[str],
     batch_entry: Mapping[str, Any],
     *,
-    job_token: str,
+    job_token: Optional[str],
 ) -> None:
-    """Map known ``batch_entry`` fields onto shared submit CLI tokens."""
+    """Map known ``batch_entry`` fields onto shared submit CLI tokens.
+
+    Options go before *job_token*, or at the end of *args* when it is
+    ``None`` (*args* then holds only the command's own options).
+    """
     filepath = batch_entry.get("filepath")
     if filepath is not None:
         patch_cli_option(
@@ -724,16 +730,25 @@ def _apply_batch_entry_to_cli(
             prefer_short=prefer_short,
         )
 
-    for entry_key, long_opt, short_opt in _BATCH_ENTRY_ENGINE_OPTION_FIELDS:
-        if entry_key not in batch_entry or batch_entry[entry_key] is None:
-            continue
-        patch_cli_option(
-            args,
-            long_opt=long_opt,
-            short_opt=short_opt,
-            value=str(batch_entry[entry_key]),
-            insert_before=job_token,
+    label = batch_entry.get("label")
+    if label is not None:
+        # Only the engine-group options: subcommands have their own -a/-l
+        # (e.g. ``orca ts -a``).
+        job_index = (
+            len(args)
+            if job_token is None
+            else _find_job_token_index(args, job_token)
         )
+        group_options = args[:job_index]
+        # An entry's own label (e.g. a pKa table row) replaces -l/-a.
+        patch_cli_option(
+            group_options,
+            long_opt="--label",
+            short_opt="-l",
+            value=str(label),
+            drop=_APPEND_LABEL_OPTIONS,
+        )
+        args[:job_index] = group_options
 
     # Nestable options insert after the job-group token (``dias``/``qrc``/…).
     for entry_key, long_opt, short_opt in _BATCH_ENTRY_NESTABLE_OPTION_FIELDS:
@@ -753,6 +768,7 @@ def rewrite_batch_cli_args(
     batch_entry: Optional[Mapping[str, Any]],
     *,
     job_token: str,
+    options_follow_token: bool = False,
 ) -> list[str]:
     """Rewrite shared submit CLI args from a child ``batch_entry``.
 
@@ -761,7 +777,9 @@ def rewrite_batch_cli_args(
     engine job-group token of the invoked command (e.g. ``opt``/``qrc``), and
     nestable options right after it. Domain-specific overlays (e.g. pKa
     charge/multiplicity and ``batch`` → ``submit``) belong in their own
-    rewriter that calls this first.
+    rewriter that calls this first. With *options_follow_token*, the
+    options belong to *job_token* itself (a top-level command such as
+    ``nciplot``) and are rewritten after it.
 
     Raises:
         ValueError: If *job_token* is absent from *cli_args*, which would
@@ -776,13 +794,25 @@ def rewrite_batch_cli_args(
             f"Cannot rewrite batch CLI args: job token {job_token!r} is "
             f"not present in {args!r}."
         )
-    _apply_batch_entry_to_cli(args, batch_entry, job_token=job_token)
+    if options_follow_token:
+        start = _find_job_token_index(args, job_token) + 1
+        options = args[start:]
+        _apply_batch_entry_to_cli(options, batch_entry, job_token=None)
+        args[start:] = options
+    else:
+        _apply_batch_entry_to_cli(args, batch_entry, job_token=job_token)
     return args
 
 
-def make_batch_cli_rewriter(job_token: str) -> RewriteCliFn:
+def make_batch_cli_rewriter(
+    job_token: str, *, options_follow_token: bool = False
+) -> RewriteCliFn:
     """Return ``rewrite_batch_cli_args`` bound to *job_token*."""
-    return partial(rewrite_batch_cli_args, job_token=job_token)
+    return partial(
+        rewrite_batch_cli_args,
+        job_token=job_token,
+        options_follow_token=options_follow_token,
+    )
 
 
 def resolve_array_cli_args(

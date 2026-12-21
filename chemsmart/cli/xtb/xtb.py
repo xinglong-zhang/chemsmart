@@ -367,13 +367,6 @@ def xtb(
             else {}
         ),
     )
-    job_label = JobLabel.from_cli(
-        label=label,
-        append_label=append_label,
-        source=source,
-        subcommand=ctx.invoked_subcommand,
-    )
-    label = str(job_label)
 
     # if user has specified an index to use to access particular structure
     # then return that structure as a list and track the original indices
@@ -390,6 +383,15 @@ def xtb(
             molecule_indices, list
         ):
             molecule_indices = [molecule_indices]
+
+    job_label = JobLabel.from_cli(
+        label=label,
+        append_label=append_label,
+        source=source,
+        subcommand=ctx.invoked_subcommand,
+        index=JobLabel.selected_index(molecule_indices),
+    )
+    label = str(job_label)
 
     logger.debug(f"xTB project settings: {project_settings}")
     logger.debug(f"xTB job settings before merge: {job_settings.__dict__}")

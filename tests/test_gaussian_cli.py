@@ -126,6 +126,41 @@ class TestGaussianCLIPubChemOptCommand:
         assert result.exit_code == 0, result.output
         assert mock.call_args.kwargs["label"] == expected
 
+    @pytest.mark.parametrize(
+        "index, expected",
+        [
+            ("2", ["output_idx2_opt"]),
+            ("1,2", ["output_idx1_opt", "output_idx2_opt"]),
+        ],
+    )
+    def test_index_selects_from_pubchem_structures(
+        self, gaussian_jobrunner_no_scratch, index, expected
+    ):
+        """Without a file, -i selects from the fetched structures and its
+        index follows the name, as for a file."""
+        pubchem_molecules = [MagicMock(name="first"), MagicMock(name="second")]
+        job_cls = MagicMock(name="job_cls")
+        with patch(
+            "chemsmart.io.molecules.structure.Molecule.from_pubchem",
+            return_value=pubchem_molecules,
+        ):
+            result, _ = run_gaussian_and_capture_settings(
+                "chemsmart.jobs.gaussian.opt.GaussianOptJob",
+                ["-p", "gas_solv", "--pubchem", "222", "-i", index]
+                + ["-c", "0", "-m", "1", "opt"],
+                make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+                job_cls=job_cls,
+            )
+
+        assert result.exit_code == 0, result.output
+        calls = job_cls.call_args_list
+        assert [call.kwargs["label"] for call in calls] == expected
+        selected = [int(n) - 1 for n in index.split(",")]
+        # Each job runs on a copy of its selected structure.
+        assert [call.kwargs["molecule"] for call in calls] == [
+            pubchem_molecules[n].copy.return_value for n in selected
+        ]
+
     def test_database_sid_preserved_in_default_label(
         self,
         database_chemsmart_file,
@@ -4445,13 +4480,6 @@ class TestGaussianRunSubNoParallelIntegration:
         raise AssertionError(f"index option missing from {args!r}")
 
     @staticmethod
-    def _cli_label(args):
-        for opt in ("-l", "--label"):
-            if opt in args:
-                return args[args.index(opt) + 1]
-        raise AssertionError(f"label option missing from {args!r}")
-
-    @staticmethod
     def _assert_engine_options_before_job(args, job="opt"):
         job_idx = args.index(job)
         for opt in (
@@ -4618,8 +4646,8 @@ class TestGaussianRunSubNoParallelIntegration:
         assert len(cli_args) == 2
         assert self._cli_index(cli_args[0]) == "1"
         assert self._cli_index(cli_args[1]) == "2"
-        assert self._cli_label(cli_args[0]) == batch_job.jobs[0].label
-        assert self._cli_label(cli_args[1]) == batch_job.jobs[1].label
+        # The task keeps the user's label options; -i <N> adds the index.
+        assert all("--label" not in args for args in cli_args)
         for task_cli in cli_args:
             self._assert_engine_options_before_job(task_cli, job="opt")
             assert "--no-forces" in task_cli or "--forces" in task_cli
@@ -4629,7 +4657,10 @@ class TestGaussianRunSubNoParallelIntegration:
             and "--max-concurrency" not in args
             for args in cli_args
         )
-        replay_array_task_cli(cli_args[0], pbs_server, GaussianOptJob)
+        for task_cli, job in zip(cli_args, batch_job.jobs):
+            assert replay_array_task_cli(
+                task_cli, pbs_server, GaussianOptJob
+            ) == [job.label]
 
     def test_sub_default_is_serial_array_throttle(
         self,

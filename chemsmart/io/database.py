@@ -24,7 +24,7 @@ class DatabaseFile(FileMixin):
         if vibrational_modes is not None:
             vibrational_modes = [np.array(mode) for mode in vibrational_modes]
         positions = struct_dict.get("positions")
-        properties = struct_dict.get("dataset_properties") or {}
+        properties = struct_dict.get("dataset_properties", {})
         dataset_values = {
             name: properties[name]["value"]
             for name in DATASET_PROPERTY_KEYS

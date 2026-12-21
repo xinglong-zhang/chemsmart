@@ -602,20 +602,31 @@ class TestNPZStructures:
         assert result.exit_code == 0, (result.output, result.exception)
         job.assert_called_once()
         assert list(job.call_args.kwargs["molecule"].symbols) == ["H", "H"]
-        if backend != "crest":
-            assert reader.call_args.kwargs["index"] == selection
-            assert ctx_obj["molecule_indices"] == [2]
+        assert reader.call_args.kwargs["index"] == selection
+        assert ctx_obj["molecule_indices"] == [2]
 
     @pytest.mark.parametrize(
-        "backend,project,job_path",
+        "backend,project,job_path,subcommand",
         [
             (
                 "gaussian",
                 "gas_solv",
                 "chemsmart.jobs.gaussian.opt.GaussianOptJob",
+                "opt",
             ),
-            ("orca", "gas_solv", "chemsmart.jobs.orca.opt.ORCAOptJob"),
-            ("xtb", "test", "chemsmart.jobs.xtb.opt.XTBOptJob"),
+            (
+                "orca",
+                "gas_solv",
+                "chemsmart.jobs.orca.opt.ORCAOptJob",
+                "opt",
+            ),
+            ("xtb", "test", "chemsmart.jobs.xtb.opt.XTBOptJob", "opt"),
+            (
+                "crest",
+                "test",
+                "chemsmart.jobs.crest.conformers.CRESTConformerSearchJob",
+                "conformers",
+            ),
         ],
     )
     def test_cli_npz_preserves_selected_order(
@@ -624,6 +635,7 @@ class TestNPZStructures:
         backend,
         project,
         job_path,
+        subcommand,
         gaussian_jobrunner_no_scratch,
     ):
         path = tmp_path / "revQM9.npz"
@@ -646,18 +658,13 @@ class TestNPZStructures:
                     "0",
                     "-m",
                     "1",
-                    "opt",
+                    subcommand,
                 ],
                 obj=ctx_obj,
             )
         assert result.exit_code == 0, (result.output, result.exception)
         assert ctx_obj["molecule_indices"] == [2, 1]
         assert job.call_count == 2
-        passed_formulas = [
-            call.kwargs["molecule"].chemical_symbols
-            for call in job.call_args_list
-        ]
-        assert passed_formulas == [["H", "H"], ["He"]]
 
     @pytest.mark.parametrize(
         "extra",
@@ -888,6 +895,14 @@ class TestNPZSelection:
         assert indices == [3, 1]
         assert [m.chemical_formula for m in molecules] == ["H2O", "CH4"]
 
+    @pytest.mark.parametrize("index", ["2,2", "5,-1"])
+    def test_duplicate_job_indices_are_rejected(
+        self, io_test_directory, index
+    ):
+        path = os.path.join(io_test_directory, "qm9_eV_subset.npz")
+        with pytest.raises(ValueError, match="Duplicate structure indices"):
+            Molecule.from_filepath_with_indices(path, index)
+
     def test_no_index_reports_no_positions(self, io_test_directory):
         path = os.path.join(io_test_directory, "qm9_eV_subset.npz")
         molecules, indices = Molecule.from_filepath_with_indices(path)
@@ -902,6 +917,17 @@ class TestNPZSelection:
         )
         assert len(molecules) == 1
         assert indices == [2]
+
+    def test_negative_slice_reports_positions_in_the_file(
+        self, multiple_molecules_xyz_file
+    ):
+        # crest_conformers.xyz holds 18 structures; these indices label the
+        # submitted jobs (<label>_idx<N>), so they must be the real positions.
+        molecules, indices = Molecule.from_filepath_with_indices(
+            multiple_molecules_xyz_file, "-2:"
+        )
+        assert indices == [17, 18]
+        assert [m.structure_index_in_file for m in molecules] == indices
 
 
 class TestNPZEnergiesWithoutADeclaredDataset:

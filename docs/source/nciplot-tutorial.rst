@@ -58,6 +58,20 @@ accurate calculations.
 #. Directly uses the wavefunction data for density calculations
 #. Generates output files without the promolecular suffix
 
+Selecting Structures and Labels
+===============================
+
+As for every program, ``-i`` selects structures from one ``-f`` file that holds several, and each selected structure
+runs as its own promolecular job. ``-l`` names the job and ``-a`` appends text to the file name; they cannot be used
+together.
+
+.. code:: bash
+
+   chemsmart sub -s server nciplot -f traj.xyz -i 2,5 -a nci
+
+This submits one array whose tasks write ``traj_nci_idx2_promolecular`` and ``traj_nci_idx5_promolecular``. ``-i`` needs
+exactly one geometry file; it cannot select from a ``.wfn``/``.wfx`` file.
+
 .. warning::
 
    After the required files have been generated with NCIPLOT, they can be loaded using CHEMSMART's built-in :doc:`PyMOL

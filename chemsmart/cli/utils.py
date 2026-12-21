@@ -106,6 +106,11 @@ def build_jobs(
             molecule_indices,
             job_token=ctx.info_name,
             filepath=ctx.obj.get("filename"),
+            # A top-level command (nciplot) has its own -i, after its name;
+            # an engine subcommand (opt) gets it from the group before.
+            options_follow_token=any(
+                param.name == "index" for param in ctx.command.params
+            ),
         )
         # Name the batch like its jobs, so e.g. gas-phase and solvated
         # single points from one file get different array scripts.

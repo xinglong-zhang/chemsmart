@@ -13,6 +13,7 @@ import networkx as nx
 import numpy as np
 from ase import units
 from ase.io import read as ase_read
+from ase.io.formats import UnknownFileTypeError
 from ase.symbols import Symbols
 from rdkit import Chem
 from rdkit.Chem import (
@@ -1413,12 +1414,17 @@ class Molecule:
         if molecules is None or index is None:
             return molecules, None
         if selects_on_read:
-            return molecules, [m.structure_index_in_file for m in molecules]
-        molecules, indices = return_objects_and_indices_from_string_index(
-            list_of_objects=molecules, index=index
-        )
+            indices = [m.structure_index_in_file for m in molecules]
+        else:
+            molecules, indices = return_objects_and_indices_from_string_index(
+                list_of_objects=molecules, index=index
+            )
         if not isinstance(molecules, list):
             return [molecules], [indices]
+        if len(set(indices)) != len(indices):
+            raise ValueError(
+                "Duplicate structure indices would reuse job labels."
+            )
         return molecules, indices
 
     @classmethod
@@ -2083,7 +2089,15 @@ class Molecule:
         # supplied index is 1-indexed, thus need to convert
         index = string2index_1based(index)
 
-        ase_atoms = ase_read(filepath, index=index, **kwargs)
+        try:
+            ase_atoms = ase_read(filepath, index=index, **kwargs)
+        except UnknownFileTypeError as exc:
+            # ASE names only the extension, e.g. UnknownFileTypeError('xyzz').
+            raise UnknownFileTypeError(
+                f"Cannot read structures from {filepath}: neither Open Babel "
+                f"nor ASE recognises the '.{ext}' format. Convert it to a "
+                f"supported format such as .xyz."
+            ) from exc
         logger.debug(f"Read ASE atoms: {ase_atoms} at index {index}")
 
         if isinstance(ase_atoms, list):

@@ -294,6 +294,7 @@ def crest(
 
     # obtain molecule structure from file or PubChem
     molecules = None
+    molecule_indices = None
     if filename is None and pubchem is None:
         raise ValueError(
             "[filename] or [pubchem] has not been specified!\n"
@@ -329,8 +330,8 @@ def crest(
                 f"Obtained database molecule {molecules} from {filename}"
             )
         else:
-            molecules = Molecule.from_filepath(
-                filepath=filename, index=":", return_list=True
+            molecules, molecule_indices = Molecule.from_filepath_with_indices(
+                filepath=filename, index=index
             )
             assert (
                 molecules is not None
@@ -359,18 +360,10 @@ def crest(
             else {}
         ),
     )
-    job_label = JobLabel.from_cli(
-        label=label,
-        append_label=append_label,
-        source=source,
-        subcommand=ctx.invoked_subcommand,
-    )
-    label = str(job_label)
 
     # if user has specified an index to use to access particular structure
     # then return that structure as a list and track the original indices
-    molecule_indices = None
-    if index is not None and not is_chemsmart_db:
+    if index is not None and not filename and not is_chemsmart_db:
         molecules, molecule_indices = (
             return_objects_and_indices_from_string_index(
                 list_of_objects=molecules, index=index
@@ -383,6 +376,15 @@ def crest(
             molecule_indices, list
         ):
             molecule_indices = [molecule_indices]
+
+    job_label = JobLabel.from_cli(
+        label=label,
+        append_label=append_label,
+        source=source,
+        subcommand=ctx.invoked_subcommand,
+        index=JobLabel.selected_index(molecule_indices),
+    )
+    label = str(job_label)
 
     logger.debug(f"CREST project settings: {project_settings}")
     logger.debug(f"CREST job settings before merge: {job_settings.__dict__}")

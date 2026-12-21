@@ -2002,10 +2002,13 @@ class TestSubmitBatch:
         with pytest.raises(ValueError, match="rewrite_cli"):
             server.submit_batch(batch, test=True, cli_args=["gaussian", "opt"])
 
-    def test_submit_array_job_checks_orca_batch_container_label(
-        self, tmp_path, monkeypatch
+    @pytest.mark.parametrize("program", ["orca", "xtb", "crest"])
+    def test_submit_array_job_checks_the_batch_container_label(
+        self, tmp_path, monkeypatch, program
     ):
-        from chemsmart.jobs.orca.batch import ORCABatchJob
+        """The duplicate check looks for the array's label, whatever program
+        its children run."""
+        from chemsmart.jobs.batch import BatchJob
         from chemsmart.settings.server import Server
 
         monkeypatch.chdir(tmp_path)
@@ -2044,7 +2047,7 @@ class TestSubmitBatch:
                 (),
                 {
                     "label": "o1",
-                    "PROGRAM": "orca",
+                    "PROGRAM": program,
                     "folder": str(tmp_path),
                 },
             )(),
@@ -2053,7 +2056,7 @@ class TestSubmitBatch:
                 (),
                 {
                     "label": "o2",
-                    "PROGRAM": "orca",
+                    "PROGRAM": program,
                     "folder": str(tmp_path),
                 },
             )(),
@@ -2066,9 +2069,11 @@ class TestSubmitBatch:
             batch_label="orca_batch",
         )
 
-        assert isinstance(checked[0], ORCABatchJob)
-        assert checked[0].label == "orca_batch"
+        assert isinstance(checked[0], BatchJob)
         assert checked[0].jobs == children
+        assert Server._scheduler_labels_for_duplicate_check(checked[0]) == [
+            "orca_batch"
+        ]
 
 
 class TestNormalizeSchedulerJobLabel:
