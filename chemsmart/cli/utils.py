@@ -1,12 +1,10 @@
 import ast
 import logging
-import os
 import re
-import tempfile
 
 import click
 
-from chemsmart.jobs.batch import get_job_batch_entry, prepare_batch_jobs
+from chemsmart.jobs.batch import prepare_batch_jobs
 from chemsmart.utils.labels import JobLabel
 from chemsmart.utils.utils import (
     convert_list_to_gaussian_frozen_list,
@@ -77,12 +75,6 @@ def build_jobs(
         def prepare_molecule(molecule):
             return molecule
 
-    batch_label = ctx.obj.get("batch_label")
-    if batch_label is not None and len(molecules) != 1:
-        raise ValueError(
-            "A batch subtask must resolve to exactly one molecule."
-        )
-
     if len(molecules) > 1 and molecule_indices is not None:
         jobs = []
         for molecule, idx in zip(molecules, molecule_indices):
@@ -118,9 +110,7 @@ def build_jobs(
         )
 
     molecule = molecules[-1]
-    label = (
-        batch_label if batch_label is not None else str(finalize_label(label))
-    )
+    label = str(finalize_label(label))
     logger.info(f"Creating job {label}")
     return job_cls(
         molecule=prepare_molecule(molecule),
@@ -130,56 +120,6 @@ def build_jobs(
         skip_completed=skip_completed,
         **kwargs,
     )
-
-
-def prepare_structure_inputs(jobs, source, commands):
-    """Yield ``(job, input_path)`` pairs for geometry-only batch inputs.
-
-    The files must remain accessible until the submitted jobs have finished.
-    Paths are None when the input is not suitable for preparation.
-    """
-    eligible = (
-        len(jobs) > 1
-        and source
-        and any(
-            c.get("name") in {"xtb", "crest", "gaussian", "orca"}
-            for c in commands
-        )
-        and all(get_job_batch_entry(job) is None for job in jobs)
-    )
-    if eligible and not str(source).lower().endswith((".npz", ".xyz")):
-        raise click.UsageError(
-            "Multi-structure submission currently supports NPZ and XYZ "
-            "inputs only; convert the input to XYZ before submitting."
-        )
-    prepare = eligible
-    input_dir = (
-        tempfile.mkdtemp(prefix="chemsmart_inputs_", dir=os.getcwd())
-        if prepare
-        else None
-    )
-    for index, job in enumerate(jobs, start=1):
-        path = None
-        if input_dir:
-            path = os.path.join(input_dir, f"structure_{index:05d}.xyz")
-            job.molecule.write_xyz(path, mode="w")
-        yield job, path
-
-
-def prepared_structure_arguments(cli_args, input_path, label):
-    """Replace the source with one prepared structure and preserve its label."""
-    args = list(cli_args)
-    for option in ("--filename", "-f"):
-        if option in args:
-            args[args.index(option) + 1] = input_path
-            break
-    else:
-        raise ValueError("Cannot locate the structure input filename.")
-    for option in ("--index", "-i", "--structure-index", "--si"):
-        if option in args:
-            position = args.index(option)
-            del args[position : position + 2]
-    return ["--batch-label", str(label), *args]
 
 
 def freeze_atoms_on_copy(freeze_atoms):

@@ -8,7 +8,11 @@ from chemsmart.cli.crest.crest import crest
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
 from chemsmart.jobs.crest import CRESTConformerSearchJob
-from tests.helpers import run_crest_and_capture_settings
+from tests.helpers import (
+    assert_batch_rewriter_bound_to,
+    invoke_engine_multi_index_batch,
+    run_crest_and_capture_settings,
+)
 
 
 class TestCRESTHelp:
@@ -207,6 +211,35 @@ class TestCRESTCLILabelFallback:
 class TestCRESTJobClasses:
     def test_crest_job_types_are_distinct(self):
         assert CRESTConformerSearchJob.TYPE == "crestconformers"
+
+
+class TestCRESTMultiStructureBatch:
+    """Several selected structures become one ``CRESTBatchJob``, so ``sub``
+    submits a single array whose tasks each replay one ``--index``."""
+
+    def test_multi_index_builds_batch_of_per_index_jobs(
+        self, multiple_molecules_xyz_file
+    ):
+        result, job_cls, batch_cls = invoke_engine_multi_index_batch(
+            crest,
+            "chemsmart.jobs.crest.conformers.CRESTConformerSearchJob",
+            "chemsmart.jobs.crest.batch.CRESTBatchJob",
+            ["-p", "test", "-f", multiple_molecules_xyz_file, "-i", "1,3"]
+            + ["-c", "0", "-m", "1", "conformers"],
+            ctx_obj={"jobrunner": MagicMock()},
+        )
+        assert result.exit_code == 0, result.output
+        stem = Path(multiple_molecules_xyz_file).stem
+        batch_cls.assert_called_once()
+        batch_kwargs = batch_cls.call_args.kwargs
+        assert [job.label for job in batch_kwargs["jobs"]] == [
+            f"{stem}_idx1_conformers",
+            f"{stem}_idx3_conformers",
+        ]
+        assert batch_kwargs["label"] == f"{stem}_conformers_batch"
+        assert_batch_rewriter_bound_to(
+            batch_kwargs["rewrite_cli"], "conformers"
+        )
 
 
 class TestCRESTSubmission:

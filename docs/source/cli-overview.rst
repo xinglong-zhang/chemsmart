@@ -82,9 +82,9 @@ paths in configuration files.
          ``mols_opt_idx2`` are now ``mols_idx2_sp_smd_water`` and ``mols_idx2_opt``. A pKa output is
          ``acid_idx2_pka_HA_opt``.
 
-      -  ``xtb`` jobs, and ``orca td`` jobs, on several structures are submitted by ``chemsmart sub`` as one scheduler
-         array job, as other ``gaussian`` and ``orca`` jobs already were. The array is named like its jobs, without the
-         index: ``<name>_<job type>_<qualifiers>_batch``.
+      -  ``xtb`` jobs, ``crest conformers`` jobs and ``orca td`` jobs on several structures are submitted by ``chemsmart
+         sub`` as one scheduler array job, as other ``gaussian`` and ``orca`` jobs already were. The array is named like
+         its jobs, without the index: ``<name>_<job type>_<qualifiers>_batch``.
 
       -  ``gaussian pka`` jobs from a table end in ``_pka`` like other pKa jobs (``acid1_pka_HA_opt``), and an ORCA
          reference single point is ``<reference>_sp``.

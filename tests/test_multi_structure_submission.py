@@ -1,4 +1,3 @@
-from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -7,18 +6,15 @@ from click.testing import CliRunner
 
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
-from chemsmart.jobs.batch import (
-    BatchJob,
-    make_batch_cli_rewriter,
-    set_job_batch_entry,
-)
+from chemsmart.jobs.batch import BatchJob, make_batch_cli_rewriter
 from chemsmart.jobs.job import Job
 from chemsmart.settings.server import Server
 from tests.helpers import invoke_sub_process_pipeline_directly
 
 
 class TestMultiStructureSubmission:
-    @pytest.mark.parametrize("kind", ["npz", "xyz"])
+    # Any multi-structure format replays through the shared array path.
+    @pytest.mark.parametrize("kind", ["npz", "xyz", "extxyz"])
     @pytest.mark.parametrize("program", ["xtb", "crest", "gaussian", "orca"])
     def test_multi_structure_submission_replays_one_structure(
         self,
@@ -74,22 +70,16 @@ class TestMultiStructureSubmission:
                 ],
             )
         assert result.exit_code == 0, (result.output, result.exception)
-        if program == "crest":
-            array.assert_not_called()
-            tasks = [call.kwargs["cli_args"] for call in submit.call_args_list]
-            jobs = [call.kwargs["job"] for call in submit.call_args_list]
-        else:
-            submit.assert_not_called()
-            array.assert_called_once()
-            tasks = array.call_args.kwargs["cli_args"]
-            jobs = array.call_args.kwargs["jobs"]
+        submit.assert_not_called()
+        array.assert_called_once()
+        tasks = array.call_args.kwargs["cli_args"]
+        jobs = array.call_args.kwargs["jobs"]
         assert len(tasks) == len(jobs) == 2
         for index, (args, job) in enumerate(zip(tasks, jobs)):
             assert str(args) in result.output.splitlines()
-            if program == "crest":
-                prepared = Path(args[args.index("--filename") + 1])
-                assert prepared != source and prepared.is_file()
-                assert "--index" not in args
+            # Each task reads its structure from the original file.
+            assert args[args.index("--filename") + 1] == str(source)
+            assert args[args.index("--index") + 1] == str(index + 1)
             with (
                 patch.object(Server, "current", return_value=server),
                 patch("chemsmart.cli.run.JobRunner.from_job"),
@@ -103,120 +93,6 @@ class TestMultiStructureSubmission:
             np.testing.assert_allclose(
                 replayed.molecule.positions[0], [float(index), 0, 0]
             )
-
-    def test_unsupported_multistructure_input_is_not_submitted(
-        self, tmp_path, monkeypatch
-    ):
-        source = tmp_path / "structures.trj"
-        source.write_text("1\nfirst\nHe 0 0 0\n1\nsecond\nHe 1 0 0\n")
-        server = Server(
-            "test", SCHEDULER="SLURM", NUM_CORES=8, MEM_GB=24, NUM_GPUS=0
-        )
-        monkeypatch.chdir(tmp_path)
-        with (
-            patch("chemsmart.cli.sub.Server.current", return_value=server),
-            patch.object(server, "submit") as submit,
-        ):
-            result = CliRunner().invoke(
-                sub,
-                [
-                    "--test",
-                    "crest",
-                    "-p",
-                    "test",
-                    "-f",
-                    str(source),
-                    "-i",
-                    ":",
-                    "-c",
-                    "0",
-                    "-m",
-                    "1",
-                    "conformers",
-                ],
-            )
-        assert result.exit_code != 0
-        assert "convert the input to XYZ" in result.output
-        submit.assert_not_called()
-
-    @pytest.mark.parametrize("count", [1, 2])
-    def test_batch_label_requires_one_replayed_job(self, count):
-        import click
-
-        from chemsmart.utils.cli import MyCommand
-
-        jobs = [
-            Job(molecule=None, label=f"job_{i}", jobrunner=None)
-            for i in range(count)
-        ]
-
-        @click.command("replay-test", cls=MyCommand)
-        def replay_test():
-            return jobs
-
-        run.add_command(replay_test)
-        try:
-            with (
-                patch("chemsmart.cli.run.JobRunner"),
-                patch.object(Job, "run", autospec=True) as execute,
-            ):
-                result = CliRunner().invoke(
-                    run, ["--batch-label", "selected", "replay-test"]
-                )
-            if count == 1:
-                assert result.exit_code == 0, (result.output, result.exception)
-                assert execute.call_args.args[0].label == "selected"
-            else:
-                assert isinstance(result.exception, ValueError)
-                assert "exactly one job" in str(result.exception)
-                execute.assert_not_called()
-        finally:
-            run.commands.pop("replay-test", None)
-
-    def test_batch_label_rejects_multiple_molecules(self):
-        from types import SimpleNamespace
-
-        from chemsmart.cli.utils import build_jobs
-
-        context = SimpleNamespace(
-            obj={
-                "jobrunner": None,
-                "molecules": [object(), object()],
-                "molecule_indices": [1, 2],
-                "label": "original",
-                "batch_label": "selected",
-            }
-        )
-        with pytest.raises(ValueError, match="exactly one molecule"):
-            build_jobs(context, object, None, True, {})
-
-    def test_prepared_structure_arguments_require_input_filename(self):
-        from chemsmart.cli.utils import prepared_structure_arguments
-
-        with pytest.raises(ValueError, match="input filename"):
-            prepared_structure_arguments(
-                ["xtb", "sp"], "/tmp/structure.xyz", "molecule"
-            )
-
-    def test_prepare_structure_inputs_skips_single_job(self):
-        from chemsmart.cli.utils import prepare_structure_inputs
-
-        job = Job(molecule=None, label="single", jobrunner=None)
-        result = list(
-            prepare_structure_inputs([job], "molecules.npz", [{"name": "xtb"}])
-        )
-        assert result == [(job, None)]
-
-    def test_prepared_inputs_preserve_existing_batch_entries(self):
-        from chemsmart.cli.utils import prepare_structure_inputs
-
-        first = Job(molecule=None, label="first", jobrunner=None)
-        second = Job(molecule=None, label="second", jobrunner=None)
-        set_job_batch_entry(second, {"molecule_index": 2})
-        prepared = prepare_structure_inputs(
-            [first, second], "molecules.npz", [{"name": "xtb"}]
-        )
-        assert list(prepared) == [(first, None), (second, None)]
 
     def test_print_command_uses_shared_args_for_batch_without_entries(
         self, capsys
