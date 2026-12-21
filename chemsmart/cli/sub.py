@@ -13,10 +13,15 @@ import click
 from chemsmart.cli.jobrunner import click_jobrunner_options
 from chemsmart.cli.logger import logger_options
 from chemsmart.cli.subcommands import subcommands
+from chemsmart.cli.utils import (
+    prepare_structure_inputs,
+    prepared_structure_arguments,
+)
 from chemsmart.jobs.batch import (
     BatchJob,
     get_nestable_array_children,
     prepare_nestable_batch_jobs,
+    resolve_array_cli_args,
     warn_legacy_job_list,
 )
 from chemsmart.jobs.gaussian.batch import GaussianBatchJob
@@ -180,7 +185,7 @@ def process_pipeline(ctx, *args, **kwargs):
             _clean_command_list(ctx.obj["subcommand"])
         return ctx
 
-    def _reconstruct_cli_args(ctx, job=None):
+    def _reconstruct_cli_args(ctx, job=None, prepared_file=None):
         """
         Get cli args that reconstruct the command line.
 
@@ -208,16 +213,30 @@ def process_pipeline(ctx, *args, **kwargs):
             1:
         ]  # remove the first element 'sub'
 
+        if prepared_file is not None:
+            cli_args = prepared_structure_arguments(
+                cli_args, prepared_file, job.label
+            )
+
         if kwargs.get("print_command"):
-            print(cli_args)
+            if isinstance(job, BatchJob) and job.rewrite_cli is not None:
+                commands = resolve_array_cli_args(
+                    job.jobs, cli_args, job.rewrite_cli
+                )
+                if commands and isinstance(commands[0], list):
+                    for command in commands:
+                        print(command)
+                else:
+                    print(commands)
+            else:
+                print(cli_args)
         return cli_args
 
-    def _process_single_job(job):
+    def _process_single_job(job, prepared_file=None):
         if kwargs.get("test"):
             logger.warning('Not submitting as "test" flag specified.')
 
-        cli_args = _reconstruct_cli_args(ctx, job)
-
+        cli_args = _reconstruct_cli_args(ctx, job, prepared_file)
         jobrunner.server.submit(
             job=job,
             test=kwargs.get("test"),
@@ -264,7 +283,7 @@ def process_pipeline(ctx, *args, **kwargs):
             jobrunner=jobrunner,
             rewrite_cli=rewrite_cli,
         )
-        shared_cli_args = _reconstruct_cli_args(ctx)
+        shared_cli_args = _reconstruct_cli_args(ctx, batch_job)
         logger.info(
             "Expanding nestable job %r into array of %s child task(s) "
             "(--run-in-parallel)",
@@ -285,7 +304,7 @@ def process_pipeline(ctx, *args, **kwargs):
         if kwargs.get("test"):
             logger.warning('Not submitting as "test" flag specified.')
 
-        shared_cli_args = _reconstruct_cli_args(ctx)
+        shared_cli_args = _reconstruct_cli_args(ctx, batch_job)
         # Submit through the configured server so CLI resource overrides
         # (-n/-m/-g/-t/-q) reach the array scheduler directives.
         jobrunner.server.submit_batch(
@@ -311,9 +330,12 @@ def process_pipeline(ctx, *args, **kwargs):
             "Processing %s jobs individually (legacy list path; prefer BatchJob)",
             len(job),
         )
-        for single_job in job:
+        prepared_jobs = prepare_structure_inputs(
+            job, ctx.obj.get("filename"), ctx.obj["subcommand"]
+        )
+        for single_job, prepared_file in prepared_jobs:
             single_job.jobrunner = jobrunner
-            _process_single_job(job=single_job)
+            _process_single_job(job=single_job, prepared_file=prepared_file)
     elif isinstance(job, BatchJob):
         if not job.jobs:
             raise ValueError(f"BatchJob {job} has no child jobs to submit.")
