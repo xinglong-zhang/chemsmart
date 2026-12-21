@@ -764,14 +764,13 @@ def orca(
             else {}
         ),
     )
-    label = str(
-        JobLabel.from_cli(
-            label=label,
-            append_label=append_label,
-            source=source,
-            subcommand=ctx.invoked_subcommand,
-        )
+    job_label = JobLabel.from_cli(
+        label=label,
+        append_label=append_label,
+        source=source,
+        subcommand=ctx.invoked_subcommand,
     )
+    label = str(job_label)
     logger.debug(f"Job label: {label}")
 
     # if user has specified an index to use to access particular structure
@@ -804,6 +803,7 @@ def orca(
         molecule_indices  # Store original 1-based indices
     )
     ctx.obj["label"] = label
+    ctx.obj["job_label"] = job_label
     ctx.obj["filename"] = filename
 
 

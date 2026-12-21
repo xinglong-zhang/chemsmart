@@ -397,21 +397,25 @@ def make_cli_ctx(
     Returns an object exposing ``.obj`` and ``.info_name`` (the invoked
     command's name), which is sufficient for helpers such as
     ``chemsmart.cli.utils.build_jobs`` that read state from ``ctx.obj``.
-    A ``MagicMock`` jobrunner is used when none is given.
+    A ``MagicMock`` jobrunner is used when none is given. *label* may be a
+    :class:`~chemsmart.utils.labels.JobLabel`, which is stored with its
+    text as the group commands do, so an index goes after its base.
     """
     from types import SimpleNamespace
 
+    from chemsmart.utils.labels import JobLabel
+
     if jobrunner is None:
         jobrunner = MagicMock(name="jobrunner")
-    return SimpleNamespace(
-        obj=make_cli_ctx_obj(
-            jobrunner,
-            molecules=molecules,
-            molecule_indices=molecule_indices,
-            label=label,
-        ),
-        info_name=info_name,
+    obj = make_cli_ctx_obj(
+        jobrunner,
+        molecules=molecules,
+        molecule_indices=molecule_indices,
+        label=str(label) if isinstance(label, JobLabel) else label,
     )
+    if isinstance(label, JobLabel):
+        obj["job_label"] = label
+    return SimpleNamespace(obj=obj, info_name=info_name)
 
 
 def invoke_config_server(args=None):

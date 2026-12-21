@@ -3235,7 +3235,7 @@ class TestPkaCliDirectBranchCoverage:
         ).jobs
 
         assert len(jobs) == 1
-        assert jobs[0].label == "frag_pka_idx1"
+        assert jobs[0].label == "frag_idx1_pka"
         assert jobs[0].settings.charge == 0
         assert jobs[0].settings.multiplicity == 1
 

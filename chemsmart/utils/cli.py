@@ -782,32 +782,37 @@ def update_irc_label(label, direction, flat_irc):
     return label
 
 
-def create_sp_label(label, sp_settings):
-    """Helper to create label with solvent info.
+def sp_label_qualifier(sp_settings):
+    """The solvent part of a single-point label, or None.
 
-    The suffix goes before any structure index, and a label that already
-    contains it is returned unchanged, so applying this twice, e.g. when
-    an array task replays ``mols_sp_gas_phase_idx1``, gives the same label.
+    ``smd_water`` for a solvent model and id (``,`` and ``-`` in the id
+    become ``_``, as ``,`` in a file name breaks Gaussian), ``gas_phase``
+    or ``custom_solvent`` for neither, and None when only one of the two
+    is given.
     """
-    # either supplied or not from cli, would still want label to have model
-    # and id, if both given;
-    # will not be activated when both are not given, e.g., in the gaussian
-    # calculator calling the sp job
     if (
         sp_settings.solvent_model is not None
         and sp_settings.solvent_id is not None
     ):
-        # replace , by _ if it occurs in the solvent name, as , in file will
-        # cause gaussian run error
         solvent_label = sp_settings.solvent_id.replace(",", "_")
         solvent_label = solvent_label.replace("-", "_")
-        suffix = f"{sp_settings.solvent_model}_{solvent_label}"
-    elif sp_settings.solvent_model is None and sp_settings.solvent_id is None:
-        suffix = (
+        return f"{sp_settings.solvent_model}_{solvent_label}"
+    if sp_settings.solvent_model is None and sp_settings.solvent_id is None:
+        return (
             "gas_phase"
             if sp_settings.custom_solvent is None
             else "custom_solvent"
         )
-    else:
-        return label
-    return str(JobLabel.parse(label).qualified(suffix))
+    return None
+
+
+def create_sp_label(label, sp_settings):
+    """Add the solvent qualifier to a single-point label text.
+
+    A label that already contains the qualifier is returned unchanged, so
+    applying this twice, e.g. when an array task replays
+    ``mols_idx1_sp_gas_phase``, gives the same label. The text is taken
+    whole as the base; to keep a label's parts, use
+    ``job_label.qualified(sp_label_qualifier(sp_settings))``.
+    """
+    return str(JobLabel(base=label).qualified(sp_label_qualifier(sp_settings)))

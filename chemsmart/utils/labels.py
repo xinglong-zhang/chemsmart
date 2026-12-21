@@ -3,26 +3,30 @@
 Every program (Gaussian, ORCA, xTB, PySCF, CREST, ...) assembles its labels
 with :class:`JobLabel`, so they all follow one order::
 
-    <base>_<subcommand>_<qualifiers...>_idx<N>
+    <base>_idx<N>_<subcommand>_<qualifiers...>
 
-e.g. ``acid1_sp_smd_water_idx2``: input ``acid1.xyz``, a single point in
-SMD water, for the second structure selected with ``-i``. The structure
-index always comes last.
+e.g. ``acid1_idx2_sp_smd_water``: input ``acid1.xyz``, structure 2 of
+those selected with ``-i``, a single point in SMD water. The structure
+index follows the base, so everything a job adds to its label (species,
+solvent, direction) is appended after it.
 
-Labels are also how analysis commands find the outputs a calculation wrote
-(e.g. ``pka analyze`` finds ``acid1_pka_A_opt`` from ``acid1_pka_HA_opt``),
-so changing how labels are assembled changes which files those commands
-look for.
+A label is only ever built from its parts and never parsed back: the base
+is kept as given, even when it ends in ``_idx<N>`` itself (``-l mol_idx2``
+for structure 2 gives ``mol_idx2_idx2_opt``), so two different jobs never
+share a name and no name has to be guessed.
+
+Labels are also how analysis commands find the outputs a calculation wrote:
+``pka analyze`` finds ``acid1_idx2_pka_A_opt`` by appending ``_pka_A_opt``
+to the table basename ``acid1_idx2``. Changing how labels are assembled
+changes which files those commands look for.
 """
 
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass, replace
 from typing import Optional
 
-_INDEX_SUFFIX = re.compile(r"_idx(\d+)$")
 _QMMM = "qmmm"
 
 
@@ -36,7 +40,7 @@ class JobLabel:
         subcommand: The job type, e.g. ``opt`` or ``sp``.
         qualifiers: Further parts in order, e.g. ``("smd_water",)``.
         index: 1-based structure index when ``-i`` selects several
-            structures; always last.
+            structures; placed right after *base*.
     """
 
     base: str
@@ -117,21 +121,6 @@ class JobLabel:
         return cls(base=clean_label(source), subcommand=subcommand)
 
     # ------------------------------------------------------------------
-    # Reading a label back
-    # ------------------------------------------------------------------
-
-    @classmethod
-    def parse(cls, name):
-        """Read a label as text: everything but a trailing ``_idx<N>`` is
-        the base. ``"acid1_pka_HA_opt_idx2"`` gives base
-        ``acid1_pka_HA_opt`` and index 2."""
-        name = str(name)
-        match = _INDEX_SUFFIX.search(name)
-        if match is None:
-            return cls(base=name)
-        return cls(base=name[: match.start()], index=int(match.group(1)))
-
-    # ------------------------------------------------------------------
     # Deriving labels
     # ------------------------------------------------------------------
 
@@ -145,7 +134,7 @@ class JobLabel:
         )
 
     def with_parts(self, *parts):
-        """Add *parts* before the structure index."""
+        """Add *parts* at the end of the label."""
         return replace(
             self, qualifiers=(*self.qualifiers, *(p for p in parts if p))
         )
@@ -169,10 +158,35 @@ class JobLabel:
         """Replace each whole ``_``-separated part equal to *old*.
 
         ``acid_ts`` gives ``acid_optts`` for ``("ts", "optts")``; parts
-        that merely contain *old*, like ``tests``, are kept.
+        that merely contain *old*, like ``tests``, are kept. The base,
+        subcommand, qualifiers and index stay where they are.
         """
-        parts = [new if part == old else part for part in self.stem.split("_")]
-        return JobLabel(base="_".join(parts), index=self.index)
+
+        def _replaced(text):
+            if not text:
+                return text
+            return "_".join(new if p == old else p for p in text.split("_"))
+
+        return replace(
+            self,
+            base=_replaced(self.base),
+            subcommand=_replaced(self.subcommand),
+            qualifiers=tuple(_replaced(q) for q in self.qualifiers),
+        )
+
+    def extended(self, text):
+        """Append *text* to the last part, e.g. ``"f"`` to ``mol_irc``
+        for ``mol_ircf``; with an index, ``mol_idx2_ircf``."""
+        if not text:
+            return self
+        if self.qualifiers:
+            return replace(
+                self,
+                qualifiers=(*self.qualifiers[:-1], self.qualifiers[-1] + text),
+            )
+        if self.subcommand:
+            return replace(self, subcommand=self.subcommand + text)
+        return replace(self, base=self.base + text)
 
     def indexed(self, index):
         """The label for structure *index* (1-based), or without an index
@@ -180,6 +194,9 @@ class JobLabel:
         return replace(self, index=None if index is None else int(index))
 
     def __str__(self):
-        if self.index is None:
-            return self.stem
-        return f"{self.stem}_idx{self.index}"
+        index = None if self.index is None else f"idx{self.index}"
+        return "_".join(
+            part
+            for part in (self.base, index, self.subcommand, *self.qualifiers)
+            if part
+        )

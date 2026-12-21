@@ -86,7 +86,7 @@ def sp(
 
     from chemsmart.jobs.orca.batch import ORCABatchJob
     from chemsmart.jobs.orca.singlepoint import ORCASinglePointJob
-    from chemsmart.utils.cli import create_sp_label
+    from chemsmart.utils.cli import sp_label_qualifier
 
     return build_jobs(
         ctx,
@@ -95,7 +95,9 @@ def sp(
         skip_completed,
         kwargs,
         batch_cls=ORCABatchJob,
-        finalize_label=lambda label: create_sp_label(label, sp_settings),
+        finalize_label=lambda label: label.qualified(
+            sp_label_qualifier(sp_settings)
+        ),
     )
 
 

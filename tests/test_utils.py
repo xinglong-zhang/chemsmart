@@ -21,6 +21,7 @@ from chemsmart.utils.io import (
     line_of_all_integers,
     line_of_integer_followed_by_floats,
 )
+from chemsmart.utils.labels import JobLabel
 from chemsmart.utils.utils import (
     OrderedSet,
     check_charge_and_multiplicity,
@@ -580,7 +581,10 @@ class TestBuildJobsHooks:
 
     def test_jobs_and_batch_are_named_from_the_finalized_label(self):
         ctx = make_cli_ctx(
-            [MagicMock(), MagicMock()], [1, 3], "mols_sp", info_name="sp"
+            [MagicMock(), MagicMock()],
+            [1, 3],
+            JobLabel(base="mols", subcommand="sp"),
+            info_name="sp",
         )
         job_cls = MagicMock(
             name="job_cls",
@@ -595,20 +599,20 @@ class TestBuildJobsHooks:
             True,
             {},
             batch_cls=batch_cls,
-            finalize_label=lambda label: f"{label}_gas_phase",
+            finalize_label=lambda label: label.qualified("gas_phase"),
         )
 
         batch_kwargs = batch_cls.call_args.kwargs
         assert [job.label for job in batch_kwargs["jobs"]] == [
-            "mols_sp_gas_phase_idx1",
-            "mols_sp_gas_phase_idx3",
+            "mols_idx1_sp_gas_phase",
+            "mols_idx3_sp_gas_phase",
         ]
         # Gas-phase and solvated batches from one file need distinct names.
         assert batch_kwargs["label"] == "mols_sp_gas_phase_batch"
         # Each task replays its job's final label.
         assert [job.batch_entry["label"] for job in batch_kwargs["jobs"]] == [
-            "mols_sp_gas_phase_idx1",
-            "mols_sp_gas_phase_idx3",
+            "mols_idx1_sp_gas_phase",
+            "mols_idx3_sp_gas_phase",
         ]
 
     def test_jobrunner_is_optional(self):
@@ -3034,16 +3038,15 @@ class TestPKaTableParsing:
         ("name", "suffix", "expected"),
         [
             ("mol_pka", "_HA_opt", "mol_pka_HA_opt"),
-            # the structure index stays between _pka and the species suffix
-            ("mol_pka_idx2", "_HA_opt", "mol_pka_idx2_HA_opt"),
-            ("mol_idx12", "_pka_A_sp", "mol_pka_idx12_A_sp"),
-            # "idx" without a number is part of the name
+            # a structure index is part of the name and stays where it is
+            ("mol_idx2_pka", "_HA_opt", "mol_idx2_pka_HA_opt"),
+            ("mol_idx12", "_pka_A_sp", "mol_idx12_pka_A_sp"),
             ("mol_idx", "_pka", "mol_idx_pka"),
+            # a suffix without its leading underscore gets one
+            ("mol_pka", "HA_opt", "mol_pka_HA_opt"),
         ],
     )
-    def test_pka_output_name_puts_the_index_before_the_species_suffix(
-        self, name, suffix, expected
-    ):
+    def test_pka_output_name_appends_the_suffix(self, name, suffix, expected):
         from chemsmart.utils.datasets import pka_output_name
 
         assert pka_output_name(name, suffix) == expected
@@ -3067,8 +3070,8 @@ class TestPKaTableParsing:
         assert regular_output_suffix("sp", solvent) == "sp_smd_water"
         assert regular_output_suffix("sp", bare) == "sp"
         assert (
-            pka_output_name("acids_pka_idx1", "_HA_sp_smd_water")
-            == "acids_pka_idx1_HA_sp_smd_water"
+            pka_output_name("acids_idx1_pka", "_HA_sp_smd_water")
+            == "acids_idx1_pka_HA_sp_smd_water"
         )
 
     def test_discover_pka_output_path_finds_the_solvent_suffix(self, tmp_path):
@@ -3077,44 +3080,44 @@ class TestPKaTableParsing:
             pka_output_basename_from_path,
         )
 
-        (tmp_path / "acids_pka_idx1_HA_sp_smd_water.log").touch()
-        (tmp_path / "acids_pka_idx1_A_sp_smd_water.log").touch()
+        (tmp_path / "acids_idx1_pka_HA_sp_smd_water.log").touch()
+        (tmp_path / "acids_idx1_pka_A_sp_smd_water.log").touch()
         basename = pka_output_basename_from_path(
-            "acids_pka_idx1_HA_opt.log", "ha_gas"
+            "acids_idx1_pka_HA_opt.log", "ha_gas"
         )
 
-        assert basename == "acids_pka_idx1"
+        assert basename == "acids_idx1_pka"
         assert discover_pka_output_path(
             basename, str(tmp_path), "ha_sp", program="gaussian"
-        ) == str(tmp_path / "acids_pka_idx1_HA_sp_smd_water.log")
+        ) == str(tmp_path / "acids_idx1_pka_HA_sp_smd_water.log")
         assert discover_pka_output_path(
             basename, str(tmp_path), "a_sp", program="gaussian"
-        ) == str(tmp_path / "acids_pka_idx1_A_sp_smd_water.log")
+        ) == str(tmp_path / "acids_idx1_pka_A_sp_smd_water.log")
 
     def test_discover_pka_output_path_leaves_two_solvents_unmatched(
         self, tmp_path
     ):
         from chemsmart.utils.datasets import discover_pka_output_path
 
-        (tmp_path / "acids_pka_idx1_HA_sp_smd_water.log").touch()
-        (tmp_path / "acids_pka_idx1_HA_sp_smd_toluene.log").touch()
+        (tmp_path / "acids_idx1_pka_HA_sp_smd_water.log").touch()
+        (tmp_path / "acids_idx1_pka_HA_sp_smd_toluene.log").touch()
 
         found = discover_pka_output_path(
-            "acids_pka_idx1", str(tmp_path), "ha_sp", program="gaussian"
+            "acids_idx1_pka", str(tmp_path), "ha_sp", program="gaussian"
         )
 
-        assert found == str(tmp_path / "acids_pka_idx1_HA_sp.log")
+        assert found == str(tmp_path / "acids_idx1_pka_HA_sp.log")
 
     def test_pka_output_basename_from_path_keeps_the_structure_index(self):
         from chemsmart.utils.datasets import pka_output_basename_from_path
 
         assert (
-            pka_output_basename_from_path("mol_pka_idx2_HA_opt.log", "ha_gas")
-            == "mol_pka_idx2"
+            pka_output_basename_from_path("mol_idx2_pka_HA_opt.log", "ha_gas")
+            == "mol_idx2_pka"
         )
         assert (
-            pka_output_basename_from_path("acids_pka_idx1_A_opt.log", "a_gas")
-            == "acids_pka_idx1"
+            pka_output_basename_from_path("acids_idx1_pka_A_opt.log", "a_gas")
+            == "acids_idx1_pka"
         )
 
     def test_discover_pka_output_path_finds_a_label_that_only_looks_indexed(
@@ -3146,16 +3149,16 @@ class TestPKaTableParsing:
             pka_output_basename_from_path,
         )
 
+        (tmp_path / "acids_idx1_pka_A_opt.log").touch()
         (tmp_path / "acids_pka_idx1_A_opt.log").touch()
-        (tmp_path / "acids_pka_A_opt_idx1.log").touch()
         basename = pka_output_basename_from_path(
-            "acids_pka_idx1_HA_opt.log", "ha_gas"
+            "acids_idx1_pka_HA_opt.log", "ha_gas"
         )
 
-        assert basename == "acids_pka_idx1"
+        assert basename == "acids_idx1_pka"
         assert discover_pka_output_path(
             basename, str(tmp_path), "a_gas", program="gaussian"
-        ) == str(tmp_path / "acids_pka_idx1_A_opt.log")
+        ) == str(tmp_path / "acids_idx1_pka_A_opt.log")
 
     def test_pka_output_basename_from_path_no_suffix_match(self):
         from chemsmart.utils.datasets import pka_output_basename_from_path
@@ -3174,30 +3177,24 @@ class TestPKaTableParsing:
 
         assert (
             pka_output_basename_from_path(
-                "acids_pka_idx1_HA_sp_smd_water.log", "ha_sp"
+                "acids_idx1_pka_HA_sp_smd_water.log", "ha_sp"
             )
-            == "acids_pka_idx1"
+            == "acids_idx1_pka"
         )
 
-    @pytest.mark.parametrize(
-        ("basename", "expected"),
-        [
-            # no index: the index-aware name and the literal name coincide
-            ("acids", ["acids_pka_HA_opt"]),
-            # looks indexed: try structure 1 of "acids" first, then a
-            # single-structure job the user labelled "acids_idx1"
-            (
-                "acids_idx1",
-                ["acids_pka_idx1_HA_opt", "acids_idx1_pka_HA_opt"],
-            ),
-        ],
-    )
-    def test_pka_output_name_candidates_adds_the_literal_name_when_it_differs(
-        self, basename, expected
+    def test_pka_analysis_finds_a_user_label_that_looks_indexed(
+        self, tmp_path
     ):
-        from chemsmart.utils.datasets import pka_output_name_candidates
+        """``-l acids_idx1`` on one structure and ``-l acids -i 1,2`` both
+        write ``acids_idx1_pka_*``: the name is the basename plus the
+        suffix, never a guess about where an index belongs."""
+        from chemsmart.utils.datasets import discover_pka_output_path
 
-        assert pka_output_name_candidates(basename, "_pka_HA_opt") == expected
+        (tmp_path / "acids_idx1_pka_A_opt.log").touch()
+
+        assert discover_pka_output_path(
+            "acids_idx1_pka", str(tmp_path), "a_gas", program="gaussian"
+        ) == str(tmp_path / "acids_idx1_pka_A_opt.log")
 
     def test_regular_output_suffix_keeps_sp_for_a_partial_solvent(self):
         """A solvent model without a solvent id adds no qualifier."""

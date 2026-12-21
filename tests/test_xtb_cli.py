@@ -691,8 +691,8 @@ class TestXTBMultiStructureBatch:
         batch_cls.assert_called_once()
         batch_kwargs = batch_cls.call_args.kwargs
         assert [job.label for job in batch_kwargs["jobs"]] == [
-            f"{stem}_{subcommand}{suffix}_idx1",
-            f"{stem}_{subcommand}{suffix}_idx3",
+            f"{stem}_idx1_{subcommand}{suffix}",
+            f"{stem}_idx3_{subcommand}{suffix}",
         ]
         # The batch is named like its jobs, so gas-phase and solvated
         # batches from one file get different array scripts.
@@ -752,8 +752,8 @@ class TestXTBMultiStructureBatch:
         tasks = submit_array.call_args.kwargs["cli_args"]
         stem = Path(multiple_molecules_xyz_file).stem
         assert [child.label for child in children] == [
-            f"{stem}_sp{suffix}_idx1",
-            f"{stem}_sp{suffix}_idx3",
+            f"{stem}_idx1_sp{suffix}",
+            f"{stem}_idx3_sp{suffix}",
         ]
         for task_cli, child in zip(tasks, children):
             assert replay_array_task_cli(
@@ -776,7 +776,7 @@ class TestXTBMultiStructureBatch:
                 pbs_server,
                 XTBOptJob,
             )
-        assert labels == [f"{stem}_opt_idx1", f"{stem}_opt_idx3"]
+        assert labels == [f"{stem}_idx1_opt", f"{stem}_idx3_opt"]
 
 
 class TestXTBJobClasses:

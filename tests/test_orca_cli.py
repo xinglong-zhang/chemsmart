@@ -3538,8 +3538,9 @@ class TestORCACLIMultiIndexBatch:
 
         assert result.exit_code == 0, result.output
         labels = [c.kwargs["label"] for c in job_cls.call_args_list]
-        # -l mols does not name the subcommand, so it is appended.
-        assert labels == [f"mols_{subcommand}_idx1", f"mols_{subcommand}_idx3"]
+        # -l mols does not name the subcommand, so it is appended after
+        # the structure index.
+        assert labels == [f"mols_idx1_{subcommand}", f"mols_idx3_{subcommand}"]
         batch_kwargs = batch_cls.call_args.kwargs
         assert batch_kwargs["label"] == f"mols_{subcommand}_batch"
         assert [j.label for j in batch_kwargs["jobs"]] == labels
