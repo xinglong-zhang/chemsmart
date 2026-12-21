@@ -14,6 +14,7 @@ Sample retrieved on 16 October 2026 from 12 CHEMSMART PR discussions: #391, #475
 - [Extended historical sample](#extended-historical-sample)
 - [Technical review of the guidance](#technical-review-of-the-guidance)
 - [User feedback: duplicate and redefinition checks](#user-feedback-duplicate-and-redefinition-checks)
+- [User feedback: shared framework across programs](#user-feedback-shared-framework-across-programs)
 - [PR #391](#pr-391)
 - [PR #475](#pr-475)
 - [PR #524](#pr-524)
@@ -147,6 +148,23 @@ Retrieved on 7 November 2026: all 943 inline review comments by `xinglong-zhang`
   - PR #732 at commit `d0a88b539` reports `BOHR_TO_ANG` and `EV_PER_HA` as near-copies of `ase.units.Bohr` and `ase.units.Ha`, the duplication the user had corrected; at head `541ca4283` it reports nothing.
   - On the whole codebase (about 4 s) it finds real duplicates, e.g. identical `*_process_pipeline` callbacks in the `crest`, `gaussian`, `mol` and `xtb` CLIs, `pka` in the Gaussian and ORCA CLIs, `sum_time_hours` in the CREST and xTB parsers, and the `_get_all_files_*` family in `chemsmart/analysis/dias.py`.
 - **Limits:** the script reports candidates, not defects. The 0.75 default was chosen by reading sampled hits at 0.70 to 0.90 on this repository; it is a judgement, adjustable with `--similarity`. `--head` reads code at the reviewed revision, so line numbers match the diff even when another branch is checked out.
+
+## User feedback: shared framework across programs
+
+- **Date and source:** conversation from 19 to 21 December 2026 (Asia/Singapore), while reviewing and reworking PR #711 (NPZ input, author TIntt0) and preparing PR #766 (merged as `415acf098`).
+- **Classification:** a general review principle (reuse the framework rather than add parallel mechanisms) with repository-specific conventions (the shared label, index, batch and option pieces). It extends the PR #687 decorator comment and the earlier sibling-path rule from Gaussian and ORCA to every program.
+- **User statements, in order:**
+  - On the PR #711 `--batch-label` option and prepared structure files: "why is there a need for --batch-label, can we just use job.label instead? Also the existing prepare_batch_jobs already carries filepath, can this new mechanism for reading structures from .npz file be written in the existing framework?", then "introduce CRESTBatchJob and simplify this PR, so that NPZ and XYZ uses existing prepare_batch_jobs framework".
+  - On settings for unrecognised files: "in Gaussian, all files not recoginised will use default Gaussian settings while in ORCA, only recognised files have settings but others are raised with errors, is it better to make ORCA consistent with Gaussian?", then "make ORCA fall back to default settings for unrecognised geometry files".
+  - On a hidden `--exact-label` option the assistant had added to replay array labels: "label building should be done in JobLabel.from_cli() so that all and any program will be able to use the label correctly and consistently. NCIPLOT label can also come from input file name with value supplied by -a appending word. In this case, it is probably not necessary to include --exact-label option, as the original --label and --append-label options can be used."
+  - On NCIPLOT, after the assistant had removed `-a` from its `--help` because it was unused: "-i should work consistently for choosing molecules by index for any job, inlcuding nciplot job for selecting molecule or molecules from a supplied file containing multiple geometries/structures".
+  - On the option decorators the assistant had split into one per option: "-l and -a should be wrapped as one click_label_option as both are related to label and can be used together whenever label options are needed".
+  - On Sterimol, which built its own label: "yes do consistently for sterimol too", then "“-i 3 --axis 2 4” should give chain_idx3_2_4, so the convention is {filename}_{append_label}_{index} which is built from JobLabel.from_cli(), then the additional suffixes are added e.g., “--axis 2 4” adds _2_4", and "JobLabel.from_cli() if index is None, which is the default in click_options, then idxN will not be added in the final label".
+  - Request to record it: "learn the skills, esp, the designs on reusing existing functions + ensuring consistency across programs so that new ones added will follow easily from existing framework".
+- **Corrections of the assistant:** three. Adding `--exact-label` instead of reusing `-l`/`-a`; removing NCIPLOT's `-a` instead of supporting it; splitting `-l` and `-a` into separate decorators. Each was a local fix that left one program different from the rest.
+- **Inferred principle:** the wording of the SKILL.md section is the assistant's synthesis, authorised by "learn the skills". The user stated the label convention, the single builder (`JobLabel.from_cli`), consistent `-i`, the `-l`/`-a` grouping, and reuse of `prepare_batch_jobs`. The table of shared pieces, the rule on rebuilding rather than copying finished values, and the allowed exceptions (NCIPLOT rejecting `-i` for `.wfn`, Sterimol building per-structure jobs while reusing `prepare_batch_jobs`) are the assistant's generalisation from the resulting code.
+- **Rationale:** each parallel mechanism had to be kept in step with the shared one. The hidden replay option needed special cases for `-l`, `-a` and qualifiers; Sterimol's own label used `_i<N>` where every other program used `_idx<N>`; and the duplicate-check guessed `GaussianBatchJob` for xTB and CREST. Routing them through the shared pieces removed the special cases and the label rewriting in array tasks.
+- **Scope:** the table names the pieces as of PR #766; verify them before citing. The principle does not require forcing a program into a helper whose contract it cannot meet.
 
 ## PR #391
 
