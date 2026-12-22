@@ -58,14 +58,16 @@ paths in configuration files.
       <name>_idx<N>_<job type>_<qualifiers>
 
    ``<name>`` is the input file name, the ``-l`` label, or the file name with the ``-a`` text appended (which then
-   replaces the job type). ``<qualifiers>`` are added by the job itself, e.g. the solvent of a single point
-   (``smd_water``) or ``qmmm``. ``_idx<N>`` is present only when ``-i`` selects several structures, and follows
-   ``<name>``, e.g. ``my_molecule_idx2_sp_smd_water``. Everything a job adds comes after it, so every file for one
-   structure starts with the same ``<name>_idx<N>``: structure 1 of ``acids`` writes ``acids_idx1_pka_HA_opt`` and
-   ``acids_idx1_pka_A_opt``. ``<name>`` is kept exactly as given, even when it ends in ``_idx<N>`` itself: ``-l mol_idx2
-   -i 2,3 opt`` gives ``mol_idx2_idx2_opt`` and ``mol_idx2_idx3_opt``, so it never shares a name with structure 2 of
-   ``-l mol``. The job type is added to a ``-l`` label that doesn't already contain it, before a trailing ``_qmmm``:
-   ``-l run1 sp`` gives ``run1_sp``, and ``-l run1_qmmm opt qmmm`` gives ``run1_opt_qmmm``.
+   replaces the job type): ``-f mols.xyz -a solv -i 1,2 opt`` gives ``mols_solv_idx1`` and ``mols_solv_idx2``. ``-l``
+   and ``-a`` cannot be used together. ``<qualifiers>`` are added by the job itself, e.g. the solvent of a single point
+   (``smd_water``) or ``qmmm``. ``_idx<N>`` is the structure ``-i`` selects (each one, when it selects several); without
+   ``-i`` there is none. It follows ``<name>``, e.g. ``my_molecule_idx2_sp_smd_water``. Everything a job adds comes
+   after it, so every file for one structure starts with the same ``<name>_idx<N>``: structure 1 of ``acids`` writes
+   ``acids_idx1_pka_HA_opt`` and ``acids_idx1_pka_A_opt``. ``<name>`` is kept exactly as given, even when it ends in
+   ``_idx<N>`` itself: ``-l mol_idx2 -i 2,3 opt`` gives ``mol_idx2_idx2_opt`` and ``mol_idx2_idx3_opt``, so it never
+   shares a name with structure 2 of ``-l mol``. The job type is added to a ``-l`` label that doesn't already contain
+   it, before a trailing ``_qmmm``: ``-l run1 sp`` gives ``run1_sp``, and ``-l run1_qmmm opt qmmm`` gives
+   ``run1_opt_qmmm``.
 
    Analysis commands find a calculation's outputs by these names (see :ref:`pka-file-naming-caution`), so outputs that
    were renamed, or written by an older CHEMSMART version, may have to be passed to them explicitly.
@@ -82,12 +84,20 @@ paths in configuration files.
          ``mols_opt_idx2`` are now ``mols_idx2_sp_smd_water`` and ``mols_idx2_opt``. A pKa output is
          ``acid_idx2_pka_HA_opt``.
 
-      -  ``xtb`` jobs, and ``orca td`` jobs, on several structures are submitted by ``chemsmart sub`` as one scheduler
-         array job, as other ``gaussian`` and ``orca`` jobs already were. The array is named like its jobs, without the
-         index: ``<name>_<job type>_<qualifiers>_batch``.
+      -  ``xtb`` jobs, ``crest conformers`` jobs and ``orca td`` jobs on several structures are submitted by ``chemsmart
+         sub`` as one scheduler array job, as other ``gaussian`` and ``orca`` jobs already were. The array is named like
+         its jobs, without the index: ``<name>_<job type>_<qualifiers>_batch``.
 
       -  ``gaussian pka`` jobs from a table end in ``_pka`` like other pKa jobs (``acid1_pka_HA_opt``), and an ORCA
          reference single point is ``<reference>_sp``.
+
+      -  ``nciplot`` and ``sterimol`` take ``-l``, ``-a`` and ``-i`` like the other programs: ``-i`` with several
+         structures runs one job each (one array with ``chemsmart sub``). A ``sterimol`` label is
+         ``<name>_idx<N>_<atom1>_<atom2>``, and the axis is now added to a ``-l`` label too (``chain_2_4_i3`` is now
+         ``chain_idx3_2_4``).
+
+      -  ``-i`` adds ``_idx<N>`` also when it selects a single structure, so array tasks and single runs of one
+         structure share a name: ``-f mols.xyz -i 2 opt`` gives ``mols_idx2_opt`` (was ``mols_opt``).
 
       -  Without an input file (e.g. ``-P`` / ``--pubchem``) and without ``-l``, labels start with ``output``
          (``crest_output`` for CREST), also when ``-a`` is given.

@@ -2436,6 +2436,23 @@ class TestOpenBabelReadFallback:
 
         assert mol.num_atoms == 3
 
+    def test_unknown_format_error_names_the_file_and_format(self, tmpdir):
+        """When neither Open Babel nor ASE can read a file, the error says
+        which file and format, not just the bare extension ASE reports."""
+        from ase.io.formats import UnknownFileTypeError
+
+        path = os.path.join(str(tmpdir), "structure.weird")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("nonsense\n")
+
+        with pytest.raises(UnknownFileTypeError) as excinfo:
+            Molecule.from_filepath(path)
+
+        message = str(excinfo.value)
+        assert path in message
+        assert "'.weird' format" in message
+        assert "Convert it to a supported format" in message
+
     def test_multi_molecule_mol2_index_and_return_list(self, tmpdir):
         pytest.importorskip("openbabel")
         from openbabel import pybel

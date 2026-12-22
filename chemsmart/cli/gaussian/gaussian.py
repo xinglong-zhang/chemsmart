@@ -669,9 +669,9 @@ def gaussian(
             "skipping filetype validation and using default Gaussian settings"
         )
     else:
-        logger.debug(
-            f"Falling back to default Gaussian job settings for file {filename}."
-        )
+        # Other inputs (.xyz, .npz, .sdf, ...) only provide a geometry;
+        # reading the structure rejects unsupported formats.
+        logger.info(f"Using default Gaussian settings for file {filename}.")
         job_settings = GaussianJobSettings.default()
 
     # Update keywords
@@ -736,6 +736,7 @@ def gaussian(
 
     # obtain molecule structure
     molecules = None
+    molecule_indices = None
 
     # Skip molecule loading for pKa table files (handled by pKa batch)
     if is_pka_table_input:
@@ -781,8 +782,8 @@ def gaussian(
                 f"Obtained database molecule {molecules} from {filename}"
             )
         else:
-            molecules = Molecule.from_filepath(
-                filepath=filename, index=":", return_list=True
+            molecules, molecule_indices = Molecule.from_filepath_with_indices(
+                filepath=filename, index=index
             )
             assert (
                 molecules is not None
@@ -820,9 +821,33 @@ def gaussian(
             else {}
         ),
     )
+
+    # if user has specified an index to use to access particular structure
+    # then return that structure as a list and track the original indices
+    if index is not None and not filename and not is_chemsmart_db:
+        molecules, molecule_indices = (
+            return_objects_and_indices_from_string_index(
+                list_of_objects=molecules, index=index
+            )
+        )
+
+    if molecules is not None and not isinstance(molecules, list):
+        molecules = [molecules]
+        if molecule_indices is not None and not isinstance(
+            molecule_indices, list
+        ):
+            molecule_indices = [molecule_indices]
+
     # Preserve the default base for subcommands that supply a full suffix.
     default_label_base = (
-        str(JobLabel.from_cli(label=None, append_label=None, source=source))
+        str(
+            JobLabel.from_cli(
+                label=None,
+                append_label=None,
+                source=source,
+                index=JobLabel.selected_index(molecule_indices),
+            )
+        )
         if label is None and append_label is None
         else None
     )
@@ -836,25 +861,9 @@ def gaussian(
             if ctx.invoked_subcommand == "fragment"
             else ctx.invoked_subcommand
         ),
+        index=JobLabel.selected_index(molecule_indices),
     )
     label = str(job_label)
-
-    # if user has specified an index to use to access particular structure
-    # then return that structure as a list and track the original indices
-    molecule_indices = None
-    if index is not None and not is_chemsmart_db:
-        molecules, molecule_indices = (
-            return_objects_and_indices_from_string_index(
-                list_of_objects=molecules, index=index
-            )
-        )
-
-    if molecules is not None and not isinstance(molecules, list):
-        molecules = [molecules]
-        if molecule_indices is not None and not isinstance(
-            molecule_indices, list
-        ):
-            molecule_indices = [molecule_indices]
 
     logger.debug(f"Obtained molecules: {molecules}")
     logger.debug(f"Molecule indices: {molecule_indices}")

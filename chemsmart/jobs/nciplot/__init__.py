@@ -5,6 +5,7 @@ This module provides NCIPLOT job functionality including job classes and
 runners for non-covalent interaction analysis.
 """
 
+from .batch import NCIPLOTBatchJob
 from .job import NCIPLOTJob
 from .runner import NCIPLOTJobRunner
 
@@ -12,6 +13,7 @@ from .runner import NCIPLOTJobRunner
 jobs = NCIPLOTJob.subclasses()
 
 __all__ = [
+    "NCIPLOTBatchJob",
     "NCIPLOTJob",
     "NCIPLOTJobRunner",
     "jobs",

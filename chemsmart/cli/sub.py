@@ -17,11 +17,10 @@ from chemsmart.jobs.batch import (
     BatchJob,
     get_nestable_array_children,
     prepare_nestable_batch_jobs,
+    resolve_array_cli_args,
     warn_legacy_job_list,
 )
-from chemsmart.jobs.gaussian.batch import GaussianBatchJob
 from chemsmart.jobs.job import Job
-from chemsmart.jobs.orca.batch import ORCABatchJob
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.server import SchedulerArrayPolicy, Server
 from chemsmart.utils.cli import CtxObjArguments, MyGroup
@@ -209,7 +208,17 @@ def process_pipeline(ctx, *args, **kwargs):
         ]  # remove the first element 'sub'
 
         if kwargs.get("print_command"):
-            print(cli_args)
+            if isinstance(job, BatchJob) and job.rewrite_cli is not None:
+                commands = resolve_array_cli_args(
+                    job.jobs, cli_args, job.rewrite_cli
+                )
+                if commands and isinstance(commands[0], list):
+                    for command in commands:
+                        print(command)
+                else:
+                    print(commands)
+            else:
+                print(cli_args)
         return cli_args
 
     def _process_single_job(job):
@@ -252,19 +261,19 @@ def process_pipeline(ctx, *args, **kwargs):
         if kwargs.get("test"):
             logger.warning('Not submitting as "test" flag specified.')
 
-        program = (parent_job.PROGRAM or "").lower()
-        batch_cls = ORCABatchJob if program == "orca" else GaussianBatchJob
-
         rewrite_cli = prepare_nestable_batch_jobs(
             children, job_token=_invoked_job_token(ctx)
         )
-        batch_job = batch_cls(
+        # A container for submission only: submit_batch reads its children,
+        # label and rewriter, so the engine-neutral base class serves every
+        # program.
+        batch_job = BatchJob(
             jobs=children,
             label=f"{parent_job.label}_array",
             jobrunner=jobrunner,
             rewrite_cli=rewrite_cli,
         )
-        shared_cli_args = _reconstruct_cli_args(ctx)
+        shared_cli_args = _reconstruct_cli_args(ctx, batch_job)
         logger.info(
             "Expanding nestable job %r into array of %s child task(s) "
             "(--run-in-parallel)",
@@ -285,7 +294,7 @@ def process_pipeline(ctx, *args, **kwargs):
         if kwargs.get("test"):
             logger.warning('Not submitting as "test" flag specified.')
 
-        shared_cli_args = _reconstruct_cli_args(ctx)
+        shared_cli_args = _reconstruct_cli_args(ctx, batch_job)
         # Submit through the configured server so CLI resource overrides
         # (-n/-m/-g/-t/-q) reach the array scheduler directives.
         jobrunner.server.submit_batch(

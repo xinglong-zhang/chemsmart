@@ -103,7 +103,37 @@ class TestSterimolIndex:
         assert default["B5"] == pytest.approx(second["B5"])
         assert default["B5"] != pytest.approx(first["B5"], abs=1e-3)
 
-    def test_rejects_several_structures(self, sterimol_trajectory_xyz_file):
+    def test_several_structures_write_one_report_each(
+        self, tmp_path, monkeypatch, sterimol_trajectory_xyz_file
+    ):
+        """As in every program, each selected structure is its own job,
+        labelled <name>_idx<N>_<axis>."""
+        monkeypatch.chdir(tmp_path)
+        args = ["-f", sterimol_trajectory_xyz_file, "--axis", 2, 4]
+        result = invoke_sterimol(*args, "--auto-fragment", "-i", "1,2")
+        assert result.exit_code == 0, result.output
+
+        first = json.loads(
+            (tmp_path / "traj_idx1_2_4_sterimol.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        second = json.loads(
+            (tmp_path / "traj_idx2_2_4_sterimol.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert (first["index"], second["index"]) == ("1", "2")
+        assert_sterimol_matches(first, MORFEUS_REFERENCE[(2, 4)])
+        alone = run_sterimol_to_json(
+            tmp_path, *args, "--auto-fragment", "-i", 2
+        )
+        for key in ("L", "B1", "B5"):
+            assert second[key] == pytest.approx(alone[key])
+
+    def test_one_output_file_cannot_hold_several_structures(
+        self, tmp_path, sterimol_trajectory_xyz_file
+    ):
         result = invoke_sterimol(
             "-f",
             sterimol_trajectory_xyz_file,
@@ -113,9 +143,11 @@ class TestSterimolIndex:
             "--auto-fragment",
             "-i",
             ":",
+            "-o",
+            tmp_path / "one.json",
         )
-        assert result.exit_code == 1
-        assert "Select a single structure" in result.output
+        assert result.exit_code == 2
+        assert "-o/--output names one report" in result.output
 
     def test_rejects_missing_structure(self, sterimol_trajectory_xyz_file):
         result = invoke_sterimol(
@@ -313,7 +345,8 @@ class TestSterimolOutputFile:
             1,
         )
         assert result.exit_code == 0, result.output
-        assert (tmp_path / "traj_2_4_i1_sterimol.json").exists()
+        # -i adds the structure's index, as in every program.
+        assert (tmp_path / "traj_idx1_2_4_sterimol.json").exists()
 
     def test_label_names_the_report(
         self, tmp_path, monkeypatch, sterimol_halo_chain_xyz_file
@@ -330,7 +363,22 @@ class TestSterimolOutputFile:
             "isobutyl",
         )
         assert result.exit_code == 0, result.output
-        assert (tmp_path / "isobutyl_sterimol.json").exists()
+        assert (tmp_path / "isobutyl_2_4_sterimol.json").exists()
+
+    def test_append_label_follows_the_file_name(
+        self, tmp_path, monkeypatch, sterimol_halo_chain_xyz_file
+    ):
+        monkeypatch.chdir(tmp_path)
+        args = ["-f", sterimol_halo_chain_xyz_file, "--axis", 2, 4]
+        result = invoke_sterimol(*args, "--auto-fragment", "-a", "tBu")
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / "chain_tBu_2_4_sterimol.json").exists()
+
+        both = invoke_sterimol(
+            *args, "--auto-fragment", "-a", "tBu", "-l", "x"
+        )
+        assert both.exit_code != 0
+        assert "not both" in both.output
 
     def test_rerun_replaces_an_existing_report(
         self, tmp_path, sterimol_halo_chain_xyz_file
@@ -420,12 +468,12 @@ class TestSterimolSubmission:
         )
         assert result.exit_code == 0, result.output
 
-        run_script = tmp_path / "chemsmart_run_sterimol_chain_2_4_i1.py"
+        run_script = tmp_path / "chemsmart_run_sterimol_chain_idx1_2_4.py"
         node_result = run_generated_script_command(run_script)
         assert node_result.exit_code == 0, node_result.output
 
         report = json.loads(
-            (tmp_path / "chain_2_4_i1_sterimol.json").read_text(
+            (tmp_path / "chain_idx1_2_4_sterimol.json").read_text(
                 encoding="utf-8"
             )
         )
@@ -459,3 +507,57 @@ class TestSterimolSubmission:
         assert result.exit_code == 1
         assert "is in a ring" in result.output
         assert not list(tmp_path.glob("chemsmart_*"))
+
+
+class TestSterimolArraySubmission:
+    @pytest.mark.parametrize(
+        "label_options, label_stem",
+        [
+            ([], "traj_idx{n}_2_4"),
+            (["-l", "mine"], "mine_idx{n}_2_4"),
+            (["-a", "tBu"], "traj_tBu_idx{n}_2_4"),
+        ],
+    )
+    def test_array_tasks_replay_one_structure_each(
+        self,
+        label_options,
+        label_stem,
+        sterimol_trajectory_xyz_file,
+        pbs_server,
+    ):
+        """``sub`` submits several structures as one array; each task,
+        replayed under ``run``, rebuilds its own job and label."""
+        from unittest.mock import patch
+
+        from chemsmart.cli.main import entry_point
+        from chemsmart.jobs.sterimol import SterimolJob
+        from tests.helpers import replay_array_task_cli
+
+        with (
+            patch(
+                "chemsmart.cli.sub.Server.from_servername",
+                return_value=pbs_server,
+            ),
+            patch(
+                "chemsmart.settings.server.Server.submit_array_job"
+            ) as submit_array,
+        ):
+            result = CliRunner().invoke(
+                entry_point,
+                ["sub", "-s", "PBS", "--test", "sterimol"]
+                + ["-f", sterimol_trajectory_xyz_file, "--axis", "2", "4"]
+                + ["--auto-fragment", "-i", "1,2"]
+                + label_options,
+                obj={},
+                catch_exceptions=False,
+            )
+        assert result.exit_code == 0, result.output
+        children = submit_array.call_args.kwargs["jobs"]
+        tasks = submit_array.call_args.kwargs["cli_args"]
+        assert [child.label for child in children] == [
+            label_stem.format(n=n) for n in (1, 2)
+        ]
+        for task_cli, child in zip(tasks, children):
+            assert replay_array_task_cli(
+                task_cli, pbs_server, SterimolJob
+            ) == [child.label]

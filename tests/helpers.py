@@ -415,7 +415,9 @@ def make_cli_ctx(
     )
     if isinstance(label, JobLabel):
         obj["job_label"] = label
-    return SimpleNamespace(obj=obj, info_name=info_name)
+    # An engine subcommand: its -f/-i/-l/-a belong to the group before it.
+    command = SimpleNamespace(params=[])
+    return SimpleNamespace(obj=obj, info_name=info_name, command=command)
 
 
 def invoke_config_server(args=None):
@@ -680,13 +682,19 @@ def invoke_engine_multi_index_batch(
     return result, job_cls, batch_cls
 
 
-def assert_batch_rewriter_bound_to(rewrite_cli, job_token):
+def assert_batch_rewriter_bound_to(
+    rewrite_cli, job_token, options_follow_token=False
+):
     """Assert a ``BatchJob.rewrite_cli`` is the shared batch rewriter bound
-    to the engine job-group token ``job_token`` (e.g. ``opt``/``sp``)."""
+    to the job token ``job_token`` (e.g. ``opt``/``sp``), whose options
+    come before it unless *options_follow_token* (e.g. ``nciplot``)."""
     from chemsmart.jobs.batch import rewrite_batch_cli_args
 
     assert rewrite_cli.func is rewrite_batch_cli_args
-    assert rewrite_cli.keywords == {"job_token": job_token}
+    assert rewrite_cli.keywords == {
+        "job_token": job_token,
+        "options_follow_token": options_follow_token,
+    }
 
 
 def replay_array_task_cli(task_cli, server, job_cls):
@@ -2006,6 +2014,57 @@ def assert_runner_was_configured(job, options):
     assert job.jobrunner.scratch is False
     assert job.jobrunner.fake is True
     assert not set(options) & set(job.kwargs)
+
+
+def write_revqm9_npz(path):
+    """Write a small ragged archive in the revQM9 layout."""
+    coords = np.empty(2, dtype=object)
+    numbers = np.empty(2, dtype=object)
+    elements = np.empty(2, dtype=object)
+    coords[:] = [np.zeros((1, 3)), np.array([[0, 0, 0], [0, 0, 0.74]])]
+    numbers[:] = [np.array([2]), np.array([1, 1])]
+    elements[:] = [np.array(["He"]), np.array(["H", "H"])]
+    np.savez_compressed(
+        path, coords=coords, charges=numbers, elements=elements
+    )
+    return coords
+
+
+def npz_test_flaky(fails_on, error=RuntimeError("perception failed")):
+    from chemsmart.database.assemble import NPZAssembler
+
+    original = NPZAssembler.get_molecule_info
+    calls = {"count": 0}
+
+    def get_molecule_info(assembler, molecule):
+        calls["count"] += 1
+        if calls["count"] == fails_on:
+            raise error
+        return original(assembler, molecule)
+
+    return patch.object(NPZAssembler, "get_molecule_info", get_molecule_info)
+
+
+def npz_test_record(io_test_directory, filename, dataset=None):
+    from chemsmart.database.assemble import NPZAssembler
+
+    source = os.path.join(io_test_directory, filename)
+    return next(NPZAssembler(source, index="1", dataset=dataset).assemble())
+
+
+def npz_test_stored(tmp_path, io_test_directory, filename, *options):
+    from chemsmart.cli.database.assemble import assemble
+    from chemsmart.database.database import Database
+
+    source = os.path.join(io_test_directory, filename)
+    output = tmp_path / "records.db"
+    result = CliRunner().invoke(
+        assemble,
+        ["-f", source, "-i", "1", "-o", str(output), *options],
+        obj={},
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    return Database(str(output)).get_record(record_index=1)
 
 
 def copy_pyscf_output(source_folder, destination):

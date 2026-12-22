@@ -7,39 +7,40 @@ wrong selection fails here, before any job is submitted.
 """
 
 import logging
-import os
 
 import click
 
+from chemsmart.cli.job import click_file_label_and_index_options
 from chemsmart.io.molecules.structure import Molecule
-from chemsmart.jobs.sterimol import SterimolJob
+from chemsmart.jobs.batch import prepare_batch_jobs
+from chemsmart.jobs.sterimol import SterimolBatchJob, SterimolJob
 from chemsmart.utils.cli import MyCommand
-from chemsmart.utils.io import clean_label
+from chemsmart.utils.labels import JobLabel
 from chemsmart.utils.utils import get_list_from_string_range
 
 logger = logging.getLogger(__name__)
 
 
-def _read_molecule(filename, index):
-    """Return the single molecule that ``index`` selects from ``filename``."""
+def _read_molecules(filename, index):
+    """Return the structures ``index`` selects from ``filename`` and their
+    1-based indices; without ``index``, the last structure and ``None``."""
     try:
-        # Without return_list, a slice such as ":" silently gives its first
-        # structure instead of reporting that it selects several.
-        molecules = Molecule.from_filepath(
-            filename, index=index, return_list=True
-        )
+        if index is None:
+            molecules = Molecule.from_filepath(
+                filename, index="-1", return_list=True
+            )
+            indices = None
+        else:
+            molecules, indices = Molecule.from_filepath_with_indices(
+                filepath=filename, index=index
+            )
     except IndexError as err:
         raise ValueError(
             f"--index {index} does not select a structure in {filename}."
         ) from err
-    if molecules is None:
+    if not molecules:
         raise ValueError(f"No structure could be read from {filename}.")
-    if len(molecules) != 1:
-        raise ValueError(
-            f"--index {index} selects {len(molecules)} structures. "
-            "Select a single structure."
-        )
-    return molecules[0]
+    return molecules, indices
 
 
 def _parse_explicit_atoms(molecule, atoms, atom1, atom2):
@@ -76,13 +77,11 @@ def _select_auto_fragment(molecule, atom1, atom2):
         raise ValueError(f"{err} Select the atoms with --atoms.") from err
 
 
-def _default_label(filename, index, atom1, atom2):
-    """Return a label that differs between axes and selected structures."""
-    stem = os.path.splitext(os.path.basename(filename))[0]
-    label = f"{stem}_{atom1}_{atom2}"
-    if index != "-1":
-        label = f"{label}_i{index}"
-    return clean_label(label)
+def _select_atoms(molecule, auto_fragment, atoms, atom1, atom2):
+    """Return the selection method and the substituent atoms."""
+    if auto_fragment:
+        return "auto-fragment", _select_auto_fragment(molecule, atom1, atom2)
+    return "explicit", _parse_explicit_atoms(molecule, atoms, atom1, atom2)
 
 
 @click.command(name="sterimol", cls=MyCommand)
@@ -116,29 +115,27 @@ def _default_label(filename, index, atom1, atom2):
     help="Explicit 1-based substituent atoms, including ATOM2, "
     "e.g. '6,7,12-18'. Needed when the bond is in a ring or is not detected.",
 )
-@click.option(
-    "-i",
-    "--index",
-    type=str,
-    default="-1",
-    show_default=True,
-    help="1-based index of the structure to use; -1 is the last one.",
-)
-@click.option(
-    "-l",
-    "--label",
-    type=str,
-    default=None,
-    help="Job label. Defaults to the file name, the axis, and any --index.",
-)
+@click_file_label_and_index_options
 @click.option(
     "-o",
     "--output",
     type=click.Path(dir_okay=False),
     default=None,
-    help="JSON report to write. Defaults to {label}_sterimol.json.",
+    help="JSON report to write. Defaults to {label}_sterimol.json. "
+    "Not with several -i structures, which each write their own.",
 )
-def sterimol(filename, axis, auto_fragment, atoms, index, label, output):
+@click.pass_context
+def sterimol(
+    ctx,
+    filename,
+    axis,
+    auto_fragment,
+    atoms,
+    label,
+    append_label,
+    index,
+    output,
+):
     """
     Calculate Sterimol parameters L, B1 and B5 of a substituent.
 
@@ -148,6 +145,12 @@ def sterimol(filename, axis, auto_fragment, atoms, index, label, output):
         chemsmart run sterimol -f molecule.xyz --axis 5 6 --atoms "6,7,12-18"
         chemsmart run sterimol -f traj.xyz -i 3 --axis 5 6 --auto-fragment \\
             -o sterimol.json
+
+    \b
+    Labels follow every program: <name>_idx<N>_<atom1>_<atom2>, where <name>
+    is the file name, the -l label, or the file name with the -a text, and
+    _idx<N> is the -i structure; several -i structures run one job each:
+        chemsmart run sterimol -f traj.xyz -i 1,3 --axis 5 6 --auto-fragment
 
     \b
     Submit to a compute node:
@@ -161,24 +164,52 @@ def sterimol(filename, axis, auto_fragment, atoms, index, label, output):
 
     atom1, atom2 = axis
     try:
-        molecule = _read_molecule(filename, index)
-        if auto_fragment:
-            selection = "auto-fragment"
-            selected = _select_auto_fragment(molecule, atom1, atom2)
-        else:
-            selection = "explicit"
-            selected = _parse_explicit_atoms(molecule, atoms, atom1, atom2)
+        molecules, indices = _read_molecules(filename, index)
+        selections = [
+            _select_atoms(molecule, auto_fragment, atoms, atom1, atom2)
+            for molecule in molecules
+        ]
+        job_label = JobLabel.from_cli(
+            label=label,
+            append_label=append_label,
+            source=JobLabel.source_name(filename),
+            index=JobLabel.selected_index(indices),
+        )
     except (ValueError, IndexError, TypeError) as err:
         raise click.ClickException(str(err)) from err
+    # The axis is part of every label, as a single point's solvent is.
+    job_label = job_label.qualified(f"{atom1}_{atom2}")
 
-    return SterimolJob(
-        molecule=molecule,
-        atom1=atom1,
-        atom2=atom2,
-        substituent_atoms=selected,
-        filename=filename,
-        index=index,
-        selection=selection,
-        output=output,
-        label=label or _default_label(filename, index, atom1, atom2),
+    several = len(molecules) > 1
+    if several and output is not None:
+        raise click.UsageError(
+            "-o/--output names one report; several -i structures each "
+            "write their own {label}_sterimol.json."
+        )
+    if indices is None:
+        indices = [None]
+
+    jobs = [
+        SterimolJob(
+            molecule=molecule,
+            atom1=atom1,
+            atom2=atom2,
+            substituent_atoms=selected,
+            filename=filename,
+            index="-1" if index is None else (str(idx) if several else index),
+            selection=selection,
+            output=output,
+            label=str(job_label.indexed(idx) if several else job_label),
+        )
+        for molecule, idx, (selection, selected) in zip(
+            molecules, indices, selections
+        )
+    ]
+    if not several:
+        return jobs[0]
+    rewrite_cli = prepare_batch_jobs(
+        jobs, indices, job_token=ctx.info_name, options_follow_token=True
+    )
+    return SterimolBatchJob(
+        jobs=jobs, label=f"{job_label}_batch", rewrite_cli=rewrite_cli
     )
