@@ -273,7 +273,10 @@ def read_molecular_job_yaml(
         with open(default_file, encoding="utf-8") as f:
             default_config.update(yaml.safe_load(f) or {})
     else:
-        logger.warning("Default file settings does not exist.\n")
+        logger.debug(
+            f"No defaults.yaml beside {filename}; using the built-in "
+            f"{program} defaults."
+        )
     logger.debug(f"Using the following pre-set defaults: \n{default_config}")
 
     # job types

@@ -13,6 +13,7 @@ from pathlib import Path
 import click
 import yaml
 
+from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.utils.io import (
     update_powershell_profiles,
     update_shell_config,
@@ -72,8 +73,11 @@ class Config:
 
     @property
     def chemsmart_dest(self):
-        """Destination path for the user's ``.chemsmart`` configuration."""
-        return Path.home() / ".chemsmart"
+        """The user's CHEMSMART configuration directory: ``CHEMSMART_CONFIG_DIR``
+        when set, else ``~/.chemsmart`` (see
+        :meth:`CHEMSMARTUserSettings.resolve_config_dir`), so that
+        ``chemsmart config`` and ``chemsmart update`` use the same folder."""
+        return Path(CHEMSMARTUserSettings.resolve_config_dir())
 
     @property
     def chemsmart_server(self):

@@ -26,6 +26,10 @@ from tests.helpers import (
     write_server_yaml,
 )
 
+# These tests isolate ~/.chemsmart by patching Path.home; an inherited
+# CHEMSMART_CONFIG_DIR would send Config elsewhere.
+pytestmark = pytest.mark.usefixtures("no_config_dir_override")
+
 
 class TestConfig:
     @pytest.mark.parametrize("folder_name", ["CCDC software", "O'Brien CCDC"])
@@ -1035,6 +1039,16 @@ class TestConfig:
             cfg.setup_environment()
         # Existing content should be untouched
         assert marker.read_text(encoding="utf-8") == "keep me"
+
+    def test_config_folder_follows_chemsmart_config_dir(
+        self, tmp_path, monkeypatch
+    ):
+        """`chemsmart config` uses the folder `chemsmart update` uses."""
+        from chemsmart.cli.update import ServerUpdater
+
+        monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(tmp_path / "cfg"))
+        assert Config().chemsmart_dest == tmp_path / "cfg"
+        assert Config().chemsmart_server == ServerUpdater._server_config_dir()
 
     def test_existing_config_gains_missing_packaged_projects(
         self, tmp_path, caplog
