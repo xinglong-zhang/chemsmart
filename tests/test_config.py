@@ -1135,7 +1135,7 @@ class TestConfig:
     def test_project_template_copy_failure_only_warns(self, tmp_path, caplog):
         """A failed project-template copy must not abort configuration; it
         warns and points to `chemsmart update projects`."""
-        from chemsmart.cli.update import ProjectsUpdater, ProjectUpdateError
+        from chemsmart.cli.update import ProjectUpdateError, ProjectUpdater
 
         dest = tmp_path / ".chemsmart"
         cfg = Config()
@@ -1146,7 +1146,7 @@ class TestConfig:
                 new_callable=lambda: property(lambda self: dest),
             ),
             patch.object(
-                ProjectsUpdater,
+                ProjectUpdater,
                 "update",
                 side_effect=ProjectUpdateError("Expected a directory: x"),
             ),
@@ -1596,7 +1596,7 @@ class TestServerCommands:
     def test_copied_server_files_failing_to_configure_only_warn(
         self, tmp_path, caplog
     ):
-        from chemsmart.cli.update import ConfigUpdateError, ServerUpdater
+        from chemsmart.cli.update import ServerUpdateError, ServerUpdater
 
         a, b, c = self._patch_config(tmp_path, "/opt/conda")
         with (
@@ -1606,7 +1606,7 @@ class TestServerCommands:
             patch.object(
                 ServerUpdater,
                 "update",
-                side_effect=ConfigUpdateError("bad yaml"),
+                side_effect=ServerUpdateError("bad yaml"),
             ),
             caplog.at_level("WARNING"),
         ):

@@ -123,8 +123,8 @@ def _represent_explicit_yaml_null(representer, _value):
     return representer.represent_scalar("tag:yaml.org,2002:null", "Null")
 
 
-class ConfigUpdateError(Exception):
-    """Raised when a config update cannot be planned or written safely."""
+class ServerUpdateError(Exception):
+    """Raised when a server YAML update cannot be planned or written safely."""
 
 
 class ProjectUpdateError(Exception):
@@ -132,7 +132,7 @@ class ProjectUpdateError(Exception):
 
 
 @dataclass(frozen=True)
-class ConfigUpdateReport:
+class ServerUpdateReport:
     """Result of processing one server YAML file.
 
     Attributes:
@@ -510,7 +510,7 @@ class VersionUpdater(Updater):
         logger.info(f"Version update to {version_number} completed.")
 
 
-class ProjectsUpdater(Updater):
+class ProjectUpdater(Updater):
     """Add missing project template directories and files."""
 
     def __init__(self, config_dir: str | os.PathLike | None = None):
@@ -669,7 +669,7 @@ class ServerUpdater(Updater):
         self.conda_folder = conda_folder
         self.extra_commands = tuple(extra_commands)
 
-    def update(self) -> list[ConfigUpdateReport]:
+    def update(self) -> list[ServerUpdateReport]:
         """Bring server YAML files in line with their scheduler templates.
 
         Each file is compared with the bundled template for its scheduler,
@@ -754,7 +754,7 @@ class ServerUpdater(Updater):
                     continue
                 server_path = server_dir / server_file
                 if not server_path.is_file():
-                    raise ConfigUpdateError(
+                    raise ServerUpdateError(
                         f"Server YAML not found in {server_dir}: {server_file}"
                     )
                 seen.add(server_file)
@@ -762,14 +762,14 @@ class ServerUpdater(Updater):
             return selected_files
 
         if not server_dir.is_dir():
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 f"Server config directory not found: {server_dir}"
             )
 
         try:
             return sorted(server_dir.glob("*.yaml"))
         except OSError as exc:
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 f"Could not read server config directory {server_dir}: "
                 f"{self._format_error(exc)}"
             ) from exc
@@ -778,15 +778,15 @@ class ServerUpdater(Updater):
     def _normalize_server_filename(server: str) -> str:
         """Normalize and validate a server file name."""
         if not server:
-            raise ConfigUpdateError("--server must not be empty.")
+            raise ServerUpdateError("--server must not be empty.")
         server_path = Path(server)
         if server_path.name != server:
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 "--server only accepts a YAML file name from the config "
                 "server directory, not a path."
             )
         if server_path.suffix and server_path.suffix != ".yaml":
-            raise ConfigUpdateError("--server must name a .yaml file.")
+            raise ServerUpdateError("--server must name a .yaml file.")
         return server if server.endswith(".yaml") else f"{server}.yaml"
 
     @staticmethod
@@ -844,16 +844,16 @@ class ServerUpdater(Updater):
         try:
             data = yaml_parser.load(template.read_text(encoding="utf-8"))
         except YAMLError as exc:
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 f"Bundled template {template.name} is not valid YAML: {exc}"
             ) from exc
         except (OSError, UnicodeError) as exc:
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 f"Could not read bundled template {template.name}: "
                 f"{self._format_error(exc)}"
             ) from exc
         if not isinstance(data, Mapping):
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 f"Bundled template {template.name} must contain a mapping."
             )
         return data
@@ -866,16 +866,16 @@ class ServerUpdater(Updater):
             original_text = path.read_text(encoding="utf-8")
             data = self._yaml().load(original_text)
         except YAMLError as exc:
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 f"{path.name} is not valid YAML: {exc}"
             ) from exc
         except (OSError, UnicodeError) as exc:
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 f"Could not read {path.name}: {self._format_error(exc)}"
             ) from exc
 
         if not isinstance(data, MutableMapping):
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 f"{path.name} must contain a YAML mapping at the top level."
             )
         return original_text, data
@@ -973,14 +973,14 @@ class ServerUpdater(Updater):
         self,
         prepared_configs: list[_PreparedConfig],
         program_exefolders: Mapping[str, str | _ExplicitYamlNull],
-    ) -> tuple[list[ConfigUpdateReport], dict[Path, str]]:
+    ) -> tuple[list[ServerUpdateReport], dict[Path, str]]:
         """Apply planned additions, optional paths and conda paths.
 
         Returns:
             The per-file reports, and the new text of each file that
             changed, keyed by path.
         """
-        reports: list[ConfigUpdateReport] = []
+        reports: list[ServerUpdateReport] = []
         updated_texts: dict[Path, str] = {}
         for prepared in prepared_configs:
             for program in prepared.missing_programs:
@@ -1015,13 +1015,13 @@ class ServerUpdater(Updater):
             changed = text != prepared.original_text
             if changed:
                 if prepared.path.is_symlink():
-                    raise ConfigUpdateError(
+                    raise ServerUpdateError(
                         "Refusing to update symlinked server YAML: "
                         f"{prepared.path}"
                     )
                 updated_texts[prepared.path] = text
             reports.append(
-                ConfigUpdateReport(
+                ServerUpdateReport(
                     path=prepared.path,
                     template=prepared.template,
                     added_programs=prepared.missing_programs,
@@ -1057,7 +1057,7 @@ class ServerUpdater(Updater):
         try:
             return self._dump_yaml(prepared.data)
         except (OSError, UnicodeError, YAMLError) as exc:
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 f"Could not update {prepared.path.name}: "
                 f"{self._format_error(exc)}"
             ) from exc
@@ -1071,7 +1071,7 @@ class ServerUpdater(Updater):
     def _atomic_write_text(self, path: Path, text: str) -> None:
         """Replace one file with same-directory temporary output."""
         if path.is_symlink():
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 f"Refusing to update symlinked server YAML: {path}"
             )
 
@@ -1091,7 +1091,7 @@ class ServerUpdater(Updater):
                     os.unlink(tmp_name)
                 except FileNotFoundError:
                     pass
-            raise ConfigUpdateError(
+            raise ServerUpdateError(
                 f"Could not update {path.name}: {self._format_error(exc)}"
             ) from exc
 
@@ -1143,7 +1143,7 @@ def projects():
     """Add missing project directories and files from bundled templates."""
 
     try:
-        updated_projects = ProjectsUpdater().update()
+        updated_projects = ProjectUpdater().update()
     except ProjectUpdateError as exc:
         raise click.ClickException(str(exc)) from exc
 
@@ -1170,8 +1170,8 @@ def detect_conda_folder() -> str | None:
         return None
 
 
-def run_configuration_update(updater: ServerUpdater, command: str):
-    """Run a server config update and echo one report per file.
+def run_server_update(updater: ServerUpdater, command: str):
+    """Run a server YAML update and echo one report per file.
 
     Raises:
         click.ClickException: If ruamel.yaml is missing or the update fails.
@@ -1186,7 +1186,7 @@ def run_configuration_update(updater: ServerUpdater, command: str):
                 "or rerun `make env`."
             ) from exc
         raise
-    except ConfigUpdateError as exc:
+    except ServerUpdateError as exc:
         raise click.ClickException(str(exc)) from exc
 
     for report in reports:
@@ -1221,7 +1221,7 @@ def update_server_files(server: Sequence[str] = (), command: str = ""):
     :func:`server`. Returns the per-file reports."""
     from chemsmart.cli.config import Config
 
-    return run_configuration_update(
+    return run_server_update(
         ServerUpdater(
             server,
             conda_folder=detect_conda_folder(),
