@@ -5,6 +5,7 @@ import os
 import platform
 import re
 import shutil
+import sys
 from collections.abc import MutableMapping
 from importlib import resources
 from pathlib import Path
@@ -472,32 +473,44 @@ class Config:
 
     @property
     def conda_folder(self):
-        """Root directory of the conda installation (parent of the directory containing the executable)."""
-        return os.path.dirname(os.path.dirname(self.conda_path))
-
-    def configure_conda_in_server_yaml(self) -> None:
         """
-        Auto-detect the conda installation and update the placeholder
-        ``~/miniconda3`` path in all server YAML files.
+        Root directory of the conda installation, e.g. ``~/miniconda3``,
+        ``~/anaconda3`` or ``/opt/conda``.
 
-        Conda is located via :attr:`conda_folder`, which uses
-        ``shutil.which("conda")`` and therefore works on all supported
-        platforms — Linux, macOS, Windows Git Bash and Anaconda / Miniconda
-        PowerShell Prompt.
+        Found, in order, from:
 
-        If conda cannot be found a helpful message is logged instead of
-        raising an exception.
+        1. the ``conda`` executable on ``PATH`` (:attr:`conda_path`);
+        2. ``$CONDA_EXE``, set by ``conda activate`` even where conda's
+           own directory is not on ``PATH``;
+        3. the Python running chemsmart, when it belongs to a conda
+           environment (``sys.prefix`` holds ``conda-meta``): the root is
+           ``sys.prefix`` itself for ``base``, or two levels up for
+           ``<root>/envs/<name>``.
+
+        Raises :class:`FileNotFoundError` if none of them finds conda.
         """
         try:
-            update_yaml_files(
-                self.chemsmart_server, "~/miniconda3", self.conda_folder
-            )
+            return os.path.dirname(os.path.dirname(self.conda_path))
         except FileNotFoundError:
-            logger.info(
-                "Conda not found in PATH. "
-                "Add conda to your PATH and re-run 'chemsmart config server', "
-                "or update the conda path in ~/.chemsmart/server/*.yaml manually."
+            pass
+
+        conda_exe = os.environ.get("CONDA_EXE")
+        if conda_exe and os.path.exists(conda_exe):
+            return os.path.dirname(os.path.dirname(conda_exe))
+
+        prefix = Path(sys.prefix)
+        if (prefix / "conda-meta").is_dir():
+            root = (
+                prefix.parent.parent
+                if prefix.parent.name == "envs"
+                else prefix
             )
+            return str(root)
+
+        raise FileNotFoundError(
+            "Conda not found in PATH, $CONDA_EXE or the running Python "
+            "environment."
+        )
 
     # ------------------------------------------------------------------ #
     # 3. POSIX shell management (bash / zsh / sh)                          #
@@ -837,54 +850,6 @@ def update_yaml_files(target_directory, value_in_file, user_value):
         logger.info(f"Updated YAML file: {yaml_file}")
 
 
-def add_lines_in_yaml_files(
-    target_directory, lines_in_positions, lines_to_add, prepend_string=""
-):
-    """
-    Add lines (lines_to_add) to at specific positions after given lines
-    (lines_in_positions) in all yaml files in a target directory.
-    """
-    if not target_directory.exists():
-        logger.info(f"Target directory not found: {target_directory}")
-        return
-
-    for yaml_file in target_directory.glob("*.yaml"):
-        logger.info(f"Processing YAML file: {yaml_file}")
-        try:
-            with open(yaml_file, "r", encoding="utf-8") as f:
-                yaml_content = f.readlines()  # Read file line by line
-
-            updated_content = []
-            skip_addition = (
-                False  # To ensure lines are not added multiple times
-            )
-
-            for line in yaml_content:
-                updated_content.append(line)
-
-                # Check if the current line matches any line in
-                # `lines_in_positions`
-                if any(pos_line in line for pos_line in lines_in_positions):
-                    if not skip_addition:  # Avoid duplicate additions
-                        for new_line in lines_to_add:
-                            updated_content.append(
-                                prepend_string + new_line + "\n"
-                            )
-                        skip_addition = True  # Set to true after adding lines
-
-            # Write back the updated content
-            with open(yaml_file, "w", encoding="utf-8") as f:
-                for line in updated_content:
-                    f.write(line)
-                # f.writelines(updated_content)
-            logger.info(f"Updated YAML file: {yaml_file}")
-
-        except yaml.YAMLError as e:
-            logger.info(f"Error reading {yaml_file}: {e}")
-        except Exception as e:
-            logger.error(f"Unexpected error while processing {yaml_file}: {e}")
-
-
 def set_program_exefolder(target_directory, program, folder):
     """Set one program's ``EXEFOLDER`` without rewriting the YAML document.
 
@@ -971,32 +936,45 @@ def server(ctx):
     """
     Configure server settings in ~/.chemsmart/server/*.yaml files.
 
-    Adds conda environment variables after the lines:
-    EXTRA_COMMANDS: |
-    # extra commands to activate chemsmart environment in submission script
-    in the *.yaml file.
+    Adds the chemsmart PATH/PYTHONPATH exports once after the line
+    "#extra commands to activate chemsmart environment in submission
+    script" of EXTRA_COMMANDS, replacing earlier copies.
+
+    Each file is then brought in line with its scheduler template,
+    templates/.chemsmart/server/<SCHEDULER>.yaml (PBS.yaml, SLURM.yaml, or
+    local.yaml without a scheduler): missing program sections and keys are
+    added, existing values are kept (as ``chemsmart update configs``).
 
     Conda is auto-detected via ``which conda`` (works on Linux, macOS,
-    Windows Git Bash and Anaconda / Miniconda PowerShell Prompt).  If
-    conda is not found a helpful message is logged.
+    Windows Git Bash and Anaconda / Miniconda PowerShell Prompt), and every
+    conda path in the files is pointed at it. If conda is not found a
+    helpful message is logged and conda paths are left unchanged.
 
     Examples:
         chemsmart config server
     """
-    cfg = ctx.obj["cfg"]
-    logger.info("Configuring servers in ~/.chemsmart/server/*yaml files.")
-    add_lines_in_yaml_files(
-        cfg.chemsmart_server,
-        [
-            "#extra commands to activate chemsmart environment in "
-            "submission script"
-        ],
-        cfg.env_vars,
-        prepend_string=" " * 8,
+    from chemsmart.cli.update import (
+        ServerUpdater,
+        detect_conda_folder,
+        run_configuration_update,
     )
 
-    # Auto-detect conda and update server YAML files.
-    cfg.configure_conda_in_server_yaml()
+    cfg = ctx.obj["cfg"]
+    logger.info("Configuring servers in ~/.chemsmart/server/*yaml files.")
+    if not cfg.chemsmart_server.is_dir():
+        logger.info(
+            f"Server directory not found: {cfg.chemsmart_server}. "
+            "Run 'chemsmart config' first."
+        )
+        return
+    run_configuration_update(
+        ServerUpdater(
+            server_dir=cfg.chemsmart_server,
+            conda_folder=detect_conda_folder(),
+            extra_commands=cfg.env_vars,
+        ),
+        "chemsmart config server",
+    )
 
 
 @config.command()
