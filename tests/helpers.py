@@ -1964,7 +1964,7 @@ def thermochemistry_cached_value(name, mock):
 # ── update / configuration-updater helpers ──
 class FakeYamlParser:
     """Stand-in for the real ruamel.yaml.YAML() parser instance returned
-    by ConfigurationUpdater._yaml(), for exercising load()'s error and
+    by ServerUpdater._yaml(), for exercising load()'s error and
     not-a-Mapping branches without needing malformed real files."""
 
     def __init__(self, load_result=None, load_error=None):

@@ -1264,10 +1264,18 @@ updates the server configuration file located at `~/.chemsmart/server/SLURM.yaml
 SLURM -s PBS` updates multiple server configuration files located at `~/.chemsmart/server/SLURM.yaml` and
 `~/.chemsmart/server/PBS.yaml`.
 
-The command compares each selected YAML file with the bundled ``server.yaml`` template and only adds missing top-level
-program configuration sections. It does not update fields under``SERVER``, does not recursively fill missing fields
-inside an existing program section, and does not overwrite existing program sections or existing ``EXEFOLDER`` values.
-Custom top-level fields are preserved.
+The command compares each selected YAML file with the bundled template for its scheduler,
+``chemsmart/settings/templates/.chemsmart/server/<SCHEDULER>.yaml``: ``SCHEDULER: PBS`` uses ``PBS.yaml``, ``SCHEDULER:
+SLURM`` uses ``SLURM.yaml``, and a file without a scheduler (or with one that has no template) uses ``local.yaml``.
+Missing program sections are copied from that template, and template keys missing from an existing program section are
+added to it. Values already in the file, including ``EXEFOLDER`` and everything under ``SERVER``, are kept. Custom
+top-level fields are preserved.
+
+Every conda path in the files (``source <conda>/etc/profile.d/conda.sh`` and ``conda activate <conda>/envs/<env>``) is
+then pointed at the detected conda installation, whether the file had ``~/miniconda3``, ``~/anaconda3`` or another
+folder. Conda is found from ``conda`` on ``PATH``, then ``$CONDA_EXE``, then the conda environment running CHEMSMART.
+``chemsmart config server`` performs the same update, after writing the CHEMSMART ``export`` lines once into
+``SERVER.EXTRA_COMMANDS``. Re-running either command changes nothing further.
 
 Use ``-s`` / ``--server`` to select an existing YAML file from ``~/.chemsmart/server/``; the value may be given with or
 without ``.yaml``. Repeat the option to select multiple files. Without ``-s``, all existing ``*.yaml`` files in the
