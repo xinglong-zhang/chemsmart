@@ -723,6 +723,26 @@ class Config:
         else:
             logger.info(f"Configured CCDC with folder: {folder}")
 
+    def _add_missing_project_templates(self) -> None:
+        """Copy packaged project files missing from ``~/.chemsmart``.
+
+        New packaged projects (e.g. ``gaussian/gas_solv.yaml``) reach users
+        whose config directory predates them. Existing files are never
+        overwritten; see :class:`chemsmart.cli.update.ProjectsUpdater`.
+        """
+        from chemsmart.cli.update import ProjectsUpdater, ProjectUpdateError
+
+        try:
+            added = ProjectsUpdater(config_dir=self.chemsmart_dest).update()
+        except ProjectUpdateError as exc:
+            logger.warning(f"{exc}. Run `chemsmart update projects` to retry.")
+            return
+        if added:
+            logger.info(
+                "Added missing packaged project settings to "
+                f"{self.chemsmart_dest}: {', '.join(added)}"
+            )
+
     def setup_environment(self):
         """
         Copy bundled templates to ``~/.chemsmart`` and register the
@@ -749,6 +769,7 @@ class Config:
             logger.info(
                 f"Config directory already exists: {self.chemsmart_dest}"
             )
+            self._add_missing_project_templates()
 
         # -- Register chemsmart in the active shell environment -----------
         shell_file = self.shell_config

@@ -50,7 +50,7 @@ class TestFromProject:
 
     def test_falls_back_to_packaged_project_when_user_absent(self):
         # "test" corresponds to the packaged
-        # .chemsmart/crest/test5.yaml template.
+        # .chemsmart/crest/test.yaml template.
         with patch.object(
             CRESTProjectSettings,
             "_from_user_project_name",

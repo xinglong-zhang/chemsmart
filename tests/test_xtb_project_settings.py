@@ -69,7 +69,7 @@ class TestFromProject:
             )
 
     def test_falls_back_to_packaged_project_when_user_absent(self):
-        # "test" corresponds to the packaged .chemsmart/xtb/test5.yaml
+        # "test" corresponds to the packaged .chemsmart/xtb/test.yaml
         # template.
         with patch.object(
             XTBProjectSettings, "_from_user_project_name", return_value=None

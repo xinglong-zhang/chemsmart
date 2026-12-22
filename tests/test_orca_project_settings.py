@@ -122,9 +122,9 @@ class TestFromProject:
                 "definitely_not_a_real_project_xyz"
             )
 
-    def test_falls_back_to_chemsmart_test_projects_when_user_absent(self):
-        # "orca" corresponds to tests/data/ORCATests/project_yaml/orca.yaml,
-        # a bare project name that _from_chemsmart_test_projects resolves
+    def test_falls_back_to_packaged_projects_when_user_absent(self):
+        # "orca" corresponds to the packaged templates/.chemsmart/orca/orca.yaml,
+        # a bare project name that _from_packaged_project_name resolves
         # (unlike the fixtures in test_ORCAWriter.py, which pass absolute
         # paths as the project name and so never exercise this fallback).
         with patch.object(

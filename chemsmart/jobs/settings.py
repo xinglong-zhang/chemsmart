@@ -244,40 +244,37 @@ def read_molecular_job_yaml(
     rather than inheriting the 15-entry default, which would fabricate
     configs for jobtypes it cannot run.
     """
-    # read in defaults, if exists
+    # The program's built-in defaults set which keys a project may use; a
+    # ``defaults.yaml`` beside the project file overrides their values (and
+    # may add keys). It must not narrow the keys: the packaged templates ship
+    # one, so a project using a key it omits (e.g. ORCA ``scf_tol``) would
+    # otherwise be rejected.
     file_directory = os.path.dirname(filename)
     default_file = os.path.join(file_directory, "defaults.yaml")
     default_config = {}
+    if program == "gaussian":
+        from chemsmart.settings.gaussian import GaussianJobSettings
+
+        default_config = dict(GaussianJobSettings.default().__dict__)
+    elif program == "orca":
+        from chemsmart.settings.orca import ORCAJobSettings
+
+        default_config = dict(ORCAJobSettings.default().__dict__)
+    elif program == "pyscf":
+        from chemsmart.jobs.pyscf.settings import PySCFJobSettings
+
+        default_config = dict(PySCFJobSettings.default().__dict__)
+    elif program == "xtb":
+        from chemsmart.jobs.xtb.settings import XTBJobSettings
+
+        default_config = dict(XTBJobSettings.default().__dict__)
+    # other programs may be implemented in future
     if os.path.exists(default_file):
         with open(default_file, encoding="utf-8") as f:
-            default_config = yaml.safe_load(f)
-        logger.debug(
-            f"Using the following pre-set defaults: \n{default_config}"
-        )
+            default_config.update(yaml.safe_load(f) or {})
     else:
-        logger.debug("No defaults.yaml found; using the built-in defaults.")
-        if program == "gaussian":
-            from chemsmart.settings.gaussian import GaussianJobSettings
-
-            default_config = GaussianJobSettings.default().__dict__
-        elif program == "orca":
-            from chemsmart.settings.orca import ORCAJobSettings
-
-            default_config = ORCAJobSettings.default().__dict__
-        elif program == "pyscf":
-            from chemsmart.jobs.pyscf.settings import PySCFJobSettings
-
-            default_config = PySCFJobSettings.default().__dict__
-        elif program == "xtb":
-            from chemsmart.jobs.xtb.settings import XTBJobSettings
-
-            default_config = XTBJobSettings.default().__dict__
-        else:
-            # other programs may be implemented in future
-            pass
-        logger.debug(
-            f"Using the following pre-set defaults: \n{default_config}"
-        )
+        logger.warning("Default file settings does not exist.\n")
+    logger.debug(f"Using the following pre-set defaults: \n{default_config}")
 
     # job types
     if gas_phase_jobs is None:
