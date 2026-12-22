@@ -50,6 +50,7 @@ class NCIPLOTJobRunner(JobRunner):
 
     FAKE = False
     SCRATCH = True  # default to using scratch for NCIPLOT Jobs
+    THREAD_ENV_VARS = ("OMP_NUM_THREADS",)
 
     def __init__(
         self, server, scratch=None, fake=False, scratch_dir=None, **kwargs

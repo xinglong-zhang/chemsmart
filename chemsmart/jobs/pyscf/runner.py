@@ -59,6 +59,13 @@ class PySCFJobRunner(JobRunner):
     ]
     FAKE = False
     SCRATCH = False
+    THREAD_ENV_VARS = (
+        "OMP_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+    )
 
     def __init__(
         self, server, scratch=None, fake=False, scratch_dir=None, **kwargs
@@ -90,17 +97,13 @@ class PySCFJobRunner(JobRunner):
             )
             raise
 
-    def run(self, job, **kwargs):
-        """Run the job, raising if it did not finish normally.
+    def _check_run_result(self, job, returncode):
+        """Raise ``JobFailedError`` with driver failure details if incomplete.
 
         The driver records most failures in the results file rather than
         raising them, so they would otherwise go unnoticed until something
         tried to read the result.
-
-        Raises:
-            JobFailedError: If the job has no usable result.
         """
-        super().run(job, **kwargs)
         if job.is_complete():
             return
         output = job._output()
@@ -190,15 +193,6 @@ class PySCFJobRunner(JobRunner):
         no effect. This is the substantive reason PySCF runs out-of-process.
         """
         env = super()._update_os_environ(job)
-        threads = str(self.num_cores or 1)
-        for var in (
-            "OMP_NUM_THREADS",
-            "MKL_NUM_THREADS",
-            "OPENBLAS_NUM_THREADS",
-            "NUMEXPR_NUM_THREADS",
-            "VECLIB_MAXIMUM_THREADS",
-        ):
-            env[var] = threads
 
         if job.settings.resolved_engine == "gpu":
             num_gpus = self.num_gpus or 1

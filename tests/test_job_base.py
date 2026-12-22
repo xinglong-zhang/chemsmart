@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from chemsmart.jobs.job import Job
+from chemsmart.jobs.job import Job, JobFailedError
 from tests.helpers import (
     ConcreteJob,
     make_concrete_job,
@@ -240,6 +240,31 @@ class TestJobExecutePhaseJobs:
         )
 
         assert mock_logger.info.call_count == 2
+
+    @pytest.mark.parametrize(
+        "stop_on_incomplete, expect_second_ran",
+        [(False, True), (True, False)],
+    )
+    def test_job_failed_error_respects_stop_on_incomplete(
+        self, stop_on_incomplete, expect_second_ran
+    ):
+        job1 = make_concrete_job(label="j1", complete=False)
+        job2 = make_concrete_job(label="j2", complete=False)
+        mock_logger = MagicMock()
+
+        with patch.object(
+            job1, "run", side_effect=JobFailedError("scf failed")
+        ):
+            Job._execute_phase_jobs(
+                parent_runner=None,
+                jobs=[job1, job2],
+                stop_on_incomplete=stop_on_incomplete,
+                logger_obj=mock_logger,
+                phase_label="opt",
+            )
+
+        assert job2.ran is expect_second_ran
+        mock_logger.error.assert_called_once()
 
 
 class TestJobBackup:

@@ -7,11 +7,13 @@ single Job, a list of Jobs, or None) to local execution.
 import importlib
 from unittest.mock import patch
 
+import click
 import pytest
 
 import chemsmart.cli.run as run_module
 from chemsmart.cli.run import process_pipeline
-from chemsmart.jobs.job import Job
+from chemsmart.jobs.batch import BatchExecutionError
+from chemsmart.jobs.job import Job, JobFailedError
 
 
 class TestProcessPipeline:
@@ -49,6 +51,25 @@ class TestProcessPipeline:
         )
         process_pipeline.__wrapped__(ctx, mock_job)
         mock_job.run.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            JobFailedError("ORCAJobRunner failed with exit code 1"),
+            BatchExecutionError("child 1 incomplete"),
+        ],
+    )
+    def test_single_job_failure_raises_click_exception(
+        self, mocker, run_ctx, error
+    ):
+        ctx = run_ctx
+        mock_job = mocker.MagicMock(spec=Job)
+        mock_job.run.side_effect = error
+        mocker.patch.object(
+            ctx.obj["jobrunner"], "from_job", return_value=mocker.MagicMock()
+        )
+        with pytest.raises(click.ClickException, match=str(error)):
+            process_pipeline.__wrapped__(ctx, mock_job)
 
     def test_job_list_runs_each_locally(self, mocker, run_ctx):
         ctx = run_ctx

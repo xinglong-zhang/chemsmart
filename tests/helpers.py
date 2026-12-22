@@ -2779,3 +2779,8 @@ def invoke_sub_node_batch_cli(tmp_path, project, log, *options, server=None):
     manifest = next(tmp_path.glob("*_nodes.json"))
     run_script = next(tmp_path.glob("chemsmart_run_*_nodes.py"))
     return json.loads(manifest.read_text()), run_script.read_text()
+
+
+def parse_array_task_cli(run_script: str) -> dict[int, list[str]]:
+    """Extract and parse ``TASK_CLI`` from a generated ``ArrayRunScript``."""
+    return ast.literal_eval(run_script.split("TASK_CLI = ")[1].split("\n")[0])
