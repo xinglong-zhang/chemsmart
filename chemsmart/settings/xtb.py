@@ -4,7 +4,10 @@ import os
 import yaml
 
 from chemsmart.jobs.xtb.settings import XTBJobSettings
-from chemsmart.settings.settings import ProjectSettings
+from chemsmart.settings.settings import (
+    ProjectSettings,
+    ProjectSettingsManager,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -103,13 +106,7 @@ class YamlXTBProjectSettingsBuilder:
         return os.path.basename(self.filename).removesuffix(".yaml")
 
 
-class XTBProjectSettingsManager:
-    """Manages xTB project settings from YAML files."""
+class XTBProjectSettingsManager(ProjectSettingsManager):
+    """Loads xTB project settings from a YAML file."""
 
-    def __init__(self, filename):
-        if filename is None:
-            raise ValueError("filename is not specified")
-        self.filename = os.path.abspath(filename)
-
-    def create(self):
-        return YamlXTBProjectSettings.from_yaml(self.filename)
+    YAML_SETTINGS_CLASS = YamlXTBProjectSettings

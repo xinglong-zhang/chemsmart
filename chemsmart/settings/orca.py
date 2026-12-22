@@ -8,7 +8,10 @@ from chemsmart.jobs.orca.settings import (
     ORCAQMMMJobSettings,
     ORCATSJobSettings,
 )
-from chemsmart.settings.settings import ProjectSettings
+from chemsmart.settings.settings import (
+    ProjectSettings,
+    ProjectSettingsManager,
+)
 
 logger = logging.getLogger(__name__)
 project_settings_registry: list[str] = []
@@ -531,46 +534,7 @@ class YamlORCAProjectSettingsBuilder:
         return os.path.basename(self.filename).split(".")[0]
 
 
-class ORCAProjectSettingsManager:
-    """
-    Manager for ORCA project settings from YAML configuration files.
+class ORCAProjectSettingsManager(ProjectSettingsManager):
+    """Loads ORCA project settings from a YAML file."""
 
-    Provides management interface for loading ORCA computational chemistry
-    project settings from YAML files in a specified folder structure. Handles
-    file validation and project settings creation.
-
-    Attributes:
-        filename (str): Absolute path to the YAML configuration file.
-    """
-
-    def __init__(self, filename):
-        """
-        Initialize the ORCA project settings manager.
-
-        Args:
-            filename (str): Path to YAML configuration file containing
-                ORCA project settings.
-
-        Raises:
-            ValueError: If filename is None or not specified.
-        """
-        if filename is None:
-            raise ValueError("filename is not specified")
-        self.filename = os.path.abspath(filename)
-
-    def create(self):
-        """
-        Create project settings from the specified YAML file.
-
-        Loads and parses the YAML configuration file to create a complete
-        ORCA project settings instance with all job configurations.
-
-        Returns:
-            YamlORCAProjectSettings: Configured project settings loaded
-                from the YAML file.
-
-        Raises:
-            FileNotFoundError: If the specified YAML file does not exist.
-            ValueError: If the YAML file is malformed or invalid.
-        """
-        return YamlORCAProjectSettings.from_yaml(self.filename)
+    YAML_SETTINGS_CLASS = YamlORCAProjectSettings

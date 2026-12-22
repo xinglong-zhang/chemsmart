@@ -43,7 +43,11 @@ from chemsmart.settings.pyscf import (
     PySCFProjectSettings,
     YamlPySCFProjectSettings,
 )
-from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR, ProjectSettings
+from chemsmart.settings.settings import (
+    PACKAGED_PROJECTS_DIR,
+    ProjectSettings,
+    ProjectSettingsManager,
+)
 from chemsmart.settings.xtb import (
     XTBProjectSettings,
     YamlXTBProjectSettings,
@@ -208,3 +212,26 @@ class TestProjectSettingsBase:
     def test_base_class_requires_a_manager(self):
         with pytest.raises(NotImplementedError):
             ProjectSettings._project_settings_manager("x.yaml")
+
+    @pytest.mark.parametrize("project_cls, yaml_cls", PROGRAMS)
+    def test_manager_loads_with_the_program_yaml_class(
+        self, project_cls, yaml_cls
+    ):
+        manager = project_cls._project_settings_manager(
+            os.path.join(project_cls.packaged_projects_dir(), "test.yaml")
+        )
+        assert isinstance(manager, ProjectSettingsManager)
+        assert manager.YAML_SETTINGS_CLASS is yaml_cls
+        assert isinstance(manager.create(), yaml_cls)
+
+    def test_manager_rejects_missing_filename(self):
+        with pytest.raises(ValueError, match="filename is not specified"):
+            ProjectSettingsManager(filename=None)
+
+    def test_manager_stores_absolute_path(self):
+        manager = ProjectSettingsManager(filename="project.yaml")
+        assert manager.filename == os.path.abspath("project.yaml")
+
+    def test_base_manager_requires_a_yaml_class(self):
+        with pytest.raises(NotImplementedError, match="YAML_SETTINGS_CLASS"):
+            ProjectSettingsManager(filename="project.yaml").create()

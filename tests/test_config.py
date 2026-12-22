@@ -1065,6 +1065,31 @@ class TestConfig:
         )
         assert not (dest / "server").exists()
 
+    def test_project_template_copy_failure_only_warns(self, tmp_path, caplog):
+        """A failed project-template copy must not abort configuration; it
+        warns and points to `chemsmart update projects`."""
+        from chemsmart.cli.update import ProjectsUpdater, ProjectUpdateError
+
+        dest = tmp_path / ".chemsmart"
+        cfg = Config()
+        with (
+            patch.object(
+                type(cfg),
+                "chemsmart_dest",
+                new_callable=lambda: property(lambda self: dest),
+            ),
+            patch.object(
+                ProjectsUpdater,
+                "update",
+                side_effect=ProjectUpdateError("Expected a directory: x"),
+            ),
+            caplog.at_level("WARNING"),
+        ):
+            cfg._add_missing_project_templates()
+
+        assert "Expected a directory: x" in caplog.text
+        assert "chemsmart update projects" in caplog.text
+
     def test_setup_environment_windows_calls_update_env(self, tmp_path):
         """On native Windows (no POSIX shell, no PS), setup_environment
         calls _update_windows_env."""
