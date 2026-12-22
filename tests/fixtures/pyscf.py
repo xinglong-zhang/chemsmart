@@ -27,7 +27,7 @@ def pyscf_yaml_settings_directory(pyscf_test_directory):
 
 @pytest.fixture()
 def pyscf_yaml_settings_test(pyscf_yaml_settings_directory):
-    return os.path.join(pyscf_yaml_settings_directory, "test.yaml")
+    return os.path.join(pyscf_yaml_settings_directory, "test5.yaml")
 
 
 @pytest.fixture()
