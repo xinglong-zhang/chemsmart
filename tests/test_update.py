@@ -15,12 +15,13 @@ from chemsmart.cli.update import (
     ProjectUpdater,
     ServerUpdateError,
     ServerUpdater,
+    ServerUpdateReport,
+    TemplateUpdateError,
+    TemplateUpdater,
     Updater,
     VersionUpdater,
     _PreparedConfig,
-    add_extra_commands,
     update,
-    update_conda_paths,
 )
 from tests.helpers import (
     FakeYamlParser,
@@ -849,6 +850,95 @@ class TestUpdateVersionNumber:
         assert "Sphinx version not updated" in caplog.text
 
 
+class TestTemplateUpdater:
+    def test_copies_top_level_files_but_projects_only_folders(
+        self, tmp_path, monkeypatch
+    ):
+        """TemplateUpdater copies every top-level entry but ``server``;
+        ProjectUpdater only the program folders."""
+        template_root = tmp_path / "templates" / ".chemsmart"
+        write_text_file(template_root / "gaussian" / "a.yaml", "a\n")
+        write_text_file(template_root / "usersettings.yaml", "u\n")
+        write_text_file(template_root / "server" / "PBS.yaml", "s\n")
+        monkeypatch.setattr(
+            TemplateUpdater,
+            "_template_config_dir",
+            staticmethod(lambda: template_root),
+        )
+
+        projects_only = tmp_path / "projects"
+        assert ProjectUpdater(projects_only).update() == ("gaussian",)
+        assert not (projects_only / "usersettings.yaml").exists()
+
+        everything = tmp_path / "all"
+        assert TemplateUpdater(everything).update() == (
+            "gaussian",
+            "usersettings.yaml",
+        )
+        assert (everything / "usersettings.yaml").read_text() == "u\n"
+        assert not (everything / "server").exists()
+
+    def test_errors_are_template_update_errors(self, tmp_path):
+        target = write_text_file(tmp_path / "file", "x\n")
+        with pytest.raises(TemplateUpdateError, match="Expected a directory"):
+            TemplateUpdater(target).update()
+        with pytest.raises(ProjectUpdateError):
+            ProjectUpdater(target).update()
+
+
+class TestServerUpdaterForThisMachine:
+    def test_uses_detected_conda_and_chemsmart_exports(self, tmp_path):
+        with (
+            patch(
+                "chemsmart.utils.environment.conda_folder",
+                return_value="/opt/conda",
+            ),
+            patch(
+                "chemsmart.utils.environment.chemsmart_export_lines",
+                return_value=["export X=1"],
+            ),
+        ):
+            updater = ServerUpdater.for_this_machine("PBS", tmp_path)
+
+        assert updater.conda_folder == "/opt/conda"
+        assert updater.extra_commands == ("export X=1",)
+        assert updater.server_dir == tmp_path
+
+    def test_conda_not_found_leaves_conda_paths_alone(self):
+        with patch(
+            "chemsmart.utils.environment.conda_folder",
+            side_effect=FileNotFoundError(),
+        ):
+            assert ServerUpdater.for_this_machine().conda_folder is None
+
+
+class TestServerUpdateReportSummary:
+    def test_lists_every_change(self, tmp_path):
+        report = ServerUpdateReport(
+            path=tmp_path / "PBS.yaml",
+            template="PBS",
+            added_programs=("ORCA",),
+            added_keys=(("XTB", ("EXEFOLDER", "LOCAL_RUN")),),
+            extra_commands_updated=True,
+            conda_updated=True,
+            changed=True,
+        )
+        assert report.summary_lines("/opt/conda") == [
+            "PBS.yaml (template PBS.yaml):",
+            "  added program: ORCA",
+            "  added to XTB: EXEFOLDER, LOCAL_RUN",
+            "  updated CHEMSMART exports in EXTRA_COMMANDS",
+            "  updated conda paths to /opt/conda",
+        ]
+
+    def test_unchanged_file_is_up_to_date(self, tmp_path):
+        report = ServerUpdateReport(path=tmp_path / "local.yaml")
+        assert report.summary_lines() == [
+            "local.yaml (template local.yaml):",
+            "  already up to date",
+        ]
+
+
 class TestProjectUpdaterSymlinkAndTypeErrors:
     def test_ensure_directory_rejects_symlinked_config_dir(self, tmp_path):
         real_dir = tmp_path / "real"
@@ -857,7 +947,7 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         link.symlink_to(real_dir, target_is_directory=True)
 
         with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectUpdater._ensure_directory(link)
+            ProjectUpdater()._ensure_directory(link)
 
     def test_copy_missing_rejects_symlinked_source(self, tmp_path):
         real_file = write_text_file(tmp_path / "real.yaml", "content\n")
@@ -866,7 +956,7 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         destination = tmp_path / "dest" / "source_link.yaml"
 
         with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectUpdater()._copy_missing(source_link, destination)
+            ProjectUpdater().copy_missing(source_link, destination)
 
     def test_copy_missing_rejects_symlinked_destination(self, tmp_path):
         source = write_text_file(tmp_path / "source.yaml", "content\n")
@@ -877,7 +967,7 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         destination.symlink_to(real_dest_target)
 
         with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectUpdater()._copy_missing(source, destination)
+            ProjectUpdater().copy_missing(source, destination)
 
     def test_copy_missing_rejects_unsupported_source_entry(
         self, tmp_path, monkeypatch
@@ -889,9 +979,9 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(Path, "is_file", lambda self: False)
 
         with pytest.raises(
-            ProjectUpdateError, match="Unsupported project template entry"
+            ProjectUpdateError, match="Unsupported template entry"
         ):
-            ProjectUpdater()._copy_missing(source, destination)
+            ProjectUpdater().copy_missing(source, destination)
 
     def test_copy_missing_rejects_destination_that_is_a_directory(
         self, tmp_path
@@ -901,7 +991,7 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         destination.mkdir()
 
         with pytest.raises(ProjectUpdateError, match="Expected a file"):
-            ProjectUpdater()._copy_missing(source, destination)
+            ProjectUpdater().copy_missing(source, destination)
 
     def test_copy_missing_cleans_up_partial_file_when_open_fails_early(
         self, tmp_path, monkeypatch
@@ -922,7 +1012,7 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(Path, "open", failing_open)
 
         with pytest.raises(OSError, match="cannot create destination"):
-            ProjectUpdater()._copy_missing(source, destination)
+            ProjectUpdater().copy_missing(source, destination)
         assert not destination.exists()
 
     def test_copy_missing_ignores_filenotfound_when_cleaning_up(
@@ -941,7 +1031,7 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(update_module.shutil, "copystat", failing_copystat)
 
         with pytest.raises(OSError, match="copystat failed"):
-            ProjectUpdater()._copy_missing(source, destination)
+            ProjectUpdater().copy_missing(source, destination)
         assert not destination.exists()
 
 
@@ -1052,7 +1142,9 @@ class TestLoadServerTemplate:
                 return "server.yaml"
 
         monkeypatch.setattr(
-            update_module.resources, "files", lambda pkg: _FakeTemplatePath()
+            ServerUpdater,
+            "_server_templates",
+            staticmethod(lambda: _FakeTemplatePath()),
         )
 
         updater = ServerUpdater()
@@ -1499,103 +1591,6 @@ class TestServerTemplateSync:
 
         assert prepared.missing_programs == ()
         assert prepared.missing_keys == (("XTB", ("EXEFOLDER",)),)
-
-
-class TestUpdateCondaPaths:
-    @pytest.mark.parametrize(
-        "line, expected",
-        [
-            (
-                "source ~/anaconda3/etc/profile.d/conda.sh",
-                "source /c/conda/etc/profile.d/conda.sh",
-            ),
-            (
-                "conda activate ~/miniconda3/envs/chemsmart",
-                "conda activate /c/conda/envs/chemsmart",
-            ),
-            ("conda activate chemsmart", "conda activate chemsmart"),
-            (
-                "# EXEFOLDER: ~/miniconda3/envs/pyscf-gpu/bin",
-                "# EXEFOLDER: ~/miniconda3/envs/pyscf-gpu/bin",
-            ),
-        ],
-    )
-    def test_rewrites_conda_roots_only(self, line, expected):
-        assert update_conda_paths(line, "/c/conda") == expected
-
-    def test_windows_folder_is_inserted_literally(self):
-        text = "source ~/miniconda3/etc/profile.d/conda.sh"
-        assert update_conda_paths(text, "C:\\Users\\u\\miniconda3") == (
-            "source C:\\Users\\u\\miniconda3/etc/profile.d/conda.sh"
-        )
-
-
-class TestAddExtraCommands:
-    MARKER = update_module.EXTRA_COMMANDS_MARKER
-
-    def test_adds_commands_once_with_marker_indent(self):
-        text = f"EXTRA_COMMANDS: |\n  {self.MARKER}\nother: 1\n"
-
-        result = add_extra_commands(text, ["export X=1", "export Y=2"])
-
-        assert result == (
-            f"EXTRA_COMMANDS: |\n  {self.MARKER}\n"
-            "  export X=1\n  export Y=2\nother: 1\n"
-        )
-        assert add_extra_commands(result, ["export X=1", "export Y=2"]) == (
-            result
-        )
-
-    def test_collapses_duplicated_commands(self):
-        text = (
-            f"E: |\n    {self.MARKER}\n"
-            + "    export X=1\n" * 7
-            + "    module load foo\n"
-        )
-
-        result = add_extra_commands(text, ["export X=1"])
-
-        assert result.count("export X=1") == 1
-        assert "    module load foo\n" in result
-
-    @pytest.mark.parametrize(
-        "root, quote",
-        [
-            ("~/bin/chemsmart", '"'),  # bundled template placeholder
-            ("$HOME/old/checkout", ""),  # earlier install, unquoted
-        ],
-    )
-    def test_replaces_exports_of_other_install_folders(self, root, quote):
-        stale = [
-            f"export PATH={quote}{root}:$PATH{quote}",
-            f"export PATH={quote}{root}/chemsmart/cli:$PATH{quote}",
-            f"export PATH={quote}{root}/chemsmart/scripts:$PATH{quote}",
-            f"export PYTHONPATH={quote}{root}:$PYTHONPATH{quote}",
-        ]
-        text = (
-            f"E: |\n    {self.MARKER}\n"
-            + "".join(f"    {line}\n" for line in stale)
-            + "    export PATH=/other/tool:$PATH\n"
-        )
-        commands = [
-            'export PATH="/pkg:$PATH"',
-            'export PATH="/pkg/chemsmart/cli:$PATH"',
-            'export PATH="/pkg/chemsmart/scripts:$PATH"',
-            'export PYTHONPATH="/pkg:$PYTHONPATH"',
-        ]
-
-        result = add_extra_commands(text, commands)
-
-        assert result == (
-            f"E: |\n    {self.MARKER}\n"
-            + "".join(f"    {line}\n" for line in commands)
-            + "    export PATH=/other/tool:$PATH\n"
-        )
-
-    def test_without_marker_or_commands_text_is_unchanged(self):
-        assert add_extra_commands("A: 1\n", ["export X=1"]) == "A: 1\n"
-        text = f"E: |\n  {self.MARKER}\n"
-        assert add_extra_commands(text, []) == text
 
 
 class TestUpdateCLI:

@@ -227,13 +227,16 @@ class MolecularJobSettings:
 
 
 def read_molecular_job_yaml(
-    filename, program="gaussian", gas_phase_jobs=None, sp_jobs=None
+    filename, job_settings_class=None, gas_phase_jobs=None, sp_jobs=None
 ):
     """Read a project YAML into one settings dict per jobtype.
 
     Args:
         filename: Path to the project YAML.
-        program: Program whose settings class supplies the default schema.
+        job_settings_class: The program's job-settings class (e.g.
+            ``GaussianJobSettings``); its ``default()`` supplies the
+            built-in defaults and so the keys a project may use. ``None``
+            starts from no defaults.
         gas_phase_jobs: Jobtypes fed by the ``gas:`` section. ``None`` keeps
             the historical Gaussian/ORCA list, so existing callers are
             unaffected.
@@ -251,31 +254,18 @@ def read_molecular_job_yaml(
     # otherwise be rejected.
     file_directory = os.path.dirname(filename)
     default_file = os.path.join(file_directory, "defaults.yaml")
-    default_config = {}
-    if program == "gaussian":
-        from chemsmart.settings.gaussian import GaussianJobSettings
-
-        default_config = dict(GaussianJobSettings.default().__dict__)
-    elif program == "orca":
-        from chemsmart.settings.orca import ORCAJobSettings
-
-        default_config = dict(ORCAJobSettings.default().__dict__)
-    elif program == "pyscf":
-        from chemsmart.jobs.pyscf.settings import PySCFJobSettings
-
-        default_config = dict(PySCFJobSettings.default().__dict__)
-    elif program == "xtb":
-        from chemsmart.jobs.xtb.settings import XTBJobSettings
-
-        default_config = dict(XTBJobSettings.default().__dict__)
-    # other programs may be implemented in future
+    default_config = (
+        dict(job_settings_class.default().__dict__)
+        if job_settings_class is not None
+        else {}
+    )
     if os.path.exists(default_file):
         with open(default_file, encoding="utf-8") as f:
             default_config.update(yaml.safe_load(f) or {})
     else:
         logger.debug(
             f"No defaults.yaml beside {filename}; using the built-in "
-            f"{program} defaults."
+            "defaults only."
         )
     logger.debug(f"Using the following pre-set defaults: \n{default_config}")
 

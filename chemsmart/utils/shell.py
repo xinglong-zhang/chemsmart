@@ -2,7 +2,8 @@
 
 Used for the ``export`` lines that put CHEMSMART on ``PATH``/``PYTHONPATH``
 in a shell startup file (``~/.bashrc``, ``~/.zshrc``, ...) and in the
-``SERVER.EXTRA_COMMANDS`` block of server YAML files.
+``SERVER.EXTRA_COMMANDS`` block of server YAML files, and for the conda
+paths in those files.
 """
 
 import re
@@ -11,6 +12,8 @@ from collections.abc import Sequence
 from chemsmart.utils.repattern import (
     chemsmart_export_line_pattern,
     chemsmart_tool_path_export_pattern,
+    conda_activate_env_path_pattern,
+    conda_sh_source_pattern,
 )
 
 
@@ -71,3 +74,21 @@ def stale_chemsmart_export(lines: Sequence[str]):
         for root in roots
     ]
     return lambda line: any(pattern.match(line) for pattern in patterns)
+
+
+def update_conda_paths(text: str, conda_folder: str) -> str:
+    """Point every conda path in shell text at ``conda_folder``.
+
+    Rewrites the installation folder in ``source <root>/etc/profile.d/
+    conda.sh`` and ``conda activate <root>/envs/<env>`` lines, whatever
+    ``<root>`` was (template placeholder, another user's conda, anaconda vs
+    miniconda). ``conda activate <name>`` lines are left alone, since an
+    environment name resolves against whichever conda was sourced.
+    """
+
+    def replace(match: re.Match) -> str:
+        return match.group("lead") + conda_folder + match.group("tail")
+
+    for pattern in (conda_sh_source_pattern, conda_activate_env_path_pattern):
+        text = re.sub(pattern, replace, text)
+    return text

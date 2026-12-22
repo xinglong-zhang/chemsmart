@@ -170,7 +170,7 @@ class YamlPySCFProjectSettingsBuilder:
 
         return read_molecular_job_yaml(
             self.filename,
-            program="pyscf",
+            job_settings_class=PySCFJobSettings,
             gas_phase_jobs=PYSCF_GAS_PHASE_JOBS,
             sp_jobs=PYSCF_SP_JOBS,
         )
