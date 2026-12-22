@@ -1016,3 +1016,56 @@ class TestArraySchedulerOptionBranches:
         assert '#BSUB -J "b_array[1-3]"' in content
         assert "#BSUB -P proj9" in content
         assert "#BSUB -gpu num=2" in content
+
+    @pytest.mark.parametrize(
+        "hours, expected",
+        [(1.5, "#BSUB -W 1:30\n"), (48.0, "#BSUB -W 48:00\n")],
+    )
+    def test_lsf_single_and_array_format_float_walltime(self, hours, expected):
+        server = Server(
+            "lsf-float",
+            SCHEDULER="LSF",
+            NUM_CORES=8,
+            MEM_GB=24,
+            NUM_GPUS=0,
+            NUM_HOURS=hours,
+        )
+        submitter = LSFSubmitter(
+            job=make_mock_job(label="mylabel"), server=server
+        )
+        submitter.jobs = [make_mock_job(), make_mock_job()]
+        submitter.batch_job = BatchJob(jobs=submitter.jobs, label="b")
+
+        single_buf = StringIO()
+        array_buf = StringIO()
+        with patch.object(user_settings, "data", {}):
+            submitter._write_scheduler_options(single_buf)
+            submitter._write_array_scheduler_options(
+                array_buf, array_concurrency=None
+            )
+        assert expected in single_buf.getvalue()
+        assert expected in array_buf.getvalue()
+
+    def test_lsf_single_and_array_omit_walltime_when_unset(self):
+        server = Server(
+            "lsf-no-time",
+            SCHEDULER="LSF",
+            NUM_CORES=8,
+            MEM_GB=24,
+            NUM_GPUS=0,
+        )
+        submitter = LSFSubmitter(
+            job=make_mock_job(label="mylabel"), server=server
+        )
+        submitter.jobs = [make_mock_job()]
+        submitter.batch_job = BatchJob(jobs=submitter.jobs, label="b")
+
+        single_buf = StringIO()
+        array_buf = StringIO()
+        with patch.object(user_settings, "data", {}):
+            submitter._write_scheduler_options(single_buf)
+            submitter._write_array_scheduler_options(
+                array_buf, array_concurrency=None
+            )
+        assert "#BSUB -W" not in single_buf.getvalue()
+        assert "#BSUB -W" not in array_buf.getvalue()

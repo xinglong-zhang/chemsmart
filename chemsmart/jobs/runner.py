@@ -9,7 +9,7 @@ from pathlib import Path
 from shutil import rmtree
 from typing import Callable, Optional, Sequence
 
-from chemsmart.jobs.job import Job
+from chemsmart.jobs.job import Job, JobFailedError
 from chemsmart.settings.executable import Executable
 from chemsmart.settings.server import Server
 from chemsmart.settings.user import CHEMSMARTUserSettings
@@ -212,6 +212,7 @@ class JobRunner(RegistryMixin):
     JOBTYPES: list = NotImplemented
     PROGRAM: str = NotImplemented
     FAKE: bool = False
+    THREAD_ENV_VARS: tuple[str, ...] = ()
 
     def __init__(
         self,
@@ -244,6 +245,7 @@ class JobRunner(RegistryMixin):
         self._scratch_dir = scratch_dir  # Store user-defined scratch_dir
         self.delete_scratch = delete_scratch
         self.no_run_in_parallel = no_run_in_parallel
+        self.job_errfile = None
 
         if self.scratch and type(self) is not JobRunner:
             self._set_scratch()
@@ -407,14 +409,46 @@ class JobRunner(RegistryMixin):
     def _update_os_environ(self, job):
         env = os.environ.copy()
         env_vars = self.executable.env if self.executable else None
-        if not env_vars:
-            return env
-        logger.debug(f"Environment variables to update: \n{env_vars}")
-        for k, v in env_vars.items():
-            if isinstance(v, str):
-                v = os.path.expanduser(v)
-            env[k] = str(v)
+        if env_vars:
+            logger.debug(f"Environment variables to update: \n{env_vars}")
+            for k, v in env_vars.items():
+                if isinstance(v, str):
+                    v = os.path.expanduser(v)
+                env[k] = str(v)
+        if self.THREAD_ENV_VARS:
+            # RunScript/ArrayRunScript pin OMP_NUM_THREADS=1 for the outer
+            # Python process; restore configured thread vars to this runner's
+            # core allocation for threaded backends.
+            threads = str(self.num_cores or 1)
+            for var in self.THREAD_ENV_VARS:
+                env[var] = threads
         return env
+
+    def _check_run_result(self, job, returncode):
+        """Raise ``JobFailedError`` if the executed subprocess failed.
+
+        Called after ``_postrun`` and ``_postrun_cleanup`` so diagnostic files
+        are recovered from scratch before reporting failure. Subclasses with
+        structured failure reporting (such as ``PySCFJobRunner``) override this
+        hook to surface program-specific diagnostics.
+        """
+        if not isinstance(returncode, int) or isinstance(returncode, bool):
+            return
+        if returncode == 0 and job.is_complete():
+            return
+        hint = f"\nSee {self.job_errfile}." if self.job_errfile else ""
+        if returncode != 0:
+            message = (
+                f"{self.__class__.__name__} failed for job {job.label!r} "
+                f"with exit code {returncode}.{hint}"
+            )
+        else:
+            message = (
+                f"{self.__class__.__name__} job {job.label!r} did not "
+                f"complete normally.{hint}"
+            )
+        logger.error(message)
+        raise JobFailedError(message)
 
     def run(self, job, **kwargs):
         """Main method to run a job. The run consists of
@@ -445,11 +479,12 @@ class JobRunner(RegistryMixin):
         process = self._create_process(job, command=command, env=env)
         logger.debug(f"Process created for job {job}: {process}")
         logger.debug(f"Running process for job: {job}")
-        self._run(process, **kwargs)
+        returncode = self._run(process, **kwargs)
         logger.debug(f"Postrunning job: {job}")
         self._postrun(job)
         logger.debug(f"Postrun cleanup for job: {job}")
         self._postrun_cleanup(job)
+        self._check_run_result(job, returncode)
 
     def copy(self):
         return copy.copy(self)

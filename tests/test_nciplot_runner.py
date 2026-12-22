@@ -9,6 +9,7 @@ exercised indirectly by many existing fixtures across the test suite.
 """
 
 import os
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -475,6 +476,21 @@ class TestFakeNCIPLOTJobRunner:
             content = f.read()
         assert "O   R   C   A" not in content  # sanity: not ORCA's fake output
         assert "NCIPLOT" in content
+
+    def test_update_os_environ_sets_omp_threads_from_num_cores(
+        self, monkeypatch, pbs_server
+    ):
+        monkeypatch.setenv("OMP_NUM_THREADS", "1")
+        runner = NCIPLOTJobRunner(
+            server=pbs_server, scratch=False, num_cores=4
+        )
+        monkeypatch.setattr(
+            NCIPLOTJobRunner,
+            "executable",
+            property(lambda self: SimpleNamespace(env=None)),
+        )
+        env = runner._update_os_environ(job=None)
+        assert env["OMP_NUM_THREADS"] == "4"
 
 
 class TestFakeNCIPLOT:
