@@ -7,10 +7,7 @@ from chemsmart.jobs.gaussian.settings import (
     GaussianQMMMJobSettings,
     GaussianTDDFTJobSettings,
 )
-from chemsmart.settings.user import CHEMSMARTUserSettings
-from chemsmart.utils.mixins import RegistryMixin
-
-user_settings = CHEMSMARTUserSettings()
+from chemsmart.settings.settings import ProjectSettings
 
 logger = logging.getLogger(__name__)
 project_settings_registry: list[str] = []
@@ -22,7 +19,7 @@ project_settings_registry: list[str] = []
 # like mypy or stricter typing practices.
 
 
-class GaussianProjectSettings(RegistryMixin):
+class GaussianProjectSettings(ProjectSettings):
     """
     Base class for Gaussian project settings with default configurations.
 
@@ -38,10 +35,18 @@ class GaussianProjectSettings(RegistryMixin):
         large_basis (str, optional): Basis set for high-accuracy calculations.
     """
 
+    PROGRAM = "gaussian"
+    PROGRAM_NAME = "Gaussian"
+
     PROJECT_NAME = "general"
     functional = None
     small_basis = None
     large_basis = None
+
+    @classmethod
+    def _project_settings_manager(cls, filename):
+        """Return the manager that loads one gaussian project YAML."""
+        return GaussianProjectSettingsManager(filename=filename)
 
     def main_settings(self):
         """
@@ -167,115 +172,6 @@ class GaussianProjectSettings(RegistryMixin):
         settings.jobtype = "qmmm"
         settings.freq = False
         return settings
-
-    @classmethod
-    def from_project(cls, project):
-        """
-        Create project settings instance based on project name.
-
-        Searches for project configuration in the following order:
-        1. User-defined project settings directory
-        2. CHEMSMART packaged project templates
-
-        Args:
-            project (str): Name of the project configuration to load.
-
-        Returns:
-            GaussianProjectSettings: Configured settings instance.
-
-        Raises:
-            FileNotFoundError: If no configuration
-            is found for the specified project.
-        """
-        # First try user-defined project settings
-        user_project_settings = cls._from_user_project_name(project)
-        if user_project_settings is not None:
-            return user_project_settings
-        else:
-            # Fall back to the packaged project templates
-            packaged_project_settings = cls._from_packaged_project_name(
-                project
-            )
-            if packaged_project_settings is not None:
-                return packaged_project_settings
-
-        # Generate helpful error message with available options
-        templates_path = os.path.join(os.path.dirname(__file__), "templates")
-        raise FileNotFoundError(
-            f"No project settings implemented for {project}.\n\n"
-            f"Place new gaussian project settings .yaml file in {user_settings.user_gaussian_settings_dir}.\n\n"
-            f"Templates for such settings.yaml files are available at {templates_path}\n\n "
-            f"Currently available projects: {user_settings.all_available_gaussian_projects}"
-        )
-
-    @classmethod
-    def _from_projects_manager(cls, manager):
-        """
-        Create settings from a project manager instance.
-
-        Args:
-            manager: Project settings manager instance.
-
-        Returns:
-            YamlGaussianProjectSettings or None: YAML-based
-            settings instance if successful, None if failed.
-        """
-        try:
-            return manager.create()
-        except FileNotFoundError:
-            return None
-
-    @classmethod
-    def _from_user_project_name(cls, project_name):
-        """
-        Load project settings from user directory based on project name.
-
-        Args:
-            project_name (str): Name of the project configuration file.
-
-        Returns:
-            YamlGaussianProjectSettings or None: YAML-based
-            settings instance if found, None otherwise.
-        """
-        project_name_yaml_path = os.path.join(
-            CHEMSMARTUserSettings().user_gaussian_settings_dir,
-            f"{project_name}.yaml",
-        )
-        user_settings_manager = GaussianProjectSettingsManager(
-            filename=project_name_yaml_path
-        )
-        settings = cls._from_projects_manager(user_settings_manager)
-
-        if settings is not None:
-            return settings
-
-    @classmethod
-    def _from_packaged_project_name(cls, project_name):
-        """
-        Load project settings from the packaged project templates.
-
-        Args:
-            project_name (str): Name of the packaged project (file stem).
-
-        Returns:
-            YamlGaussianProjectSettings or None: YAML-based
-            settings instance if found, None otherwise.
-        """
-        current_file_dir = os.path.dirname(os.path.abspath(__file__))
-        packaged_projects_dir = os.path.join(
-            current_file_dir, "templates", ".chemsmart", "gaussian"
-        )
-
-        project_name_yaml_path = os.path.join(
-            packaged_projects_dir, f"{project_name}.yaml"
-        )
-        project_settings_manager = GaussianProjectSettingsManager(
-            filename=project_name_yaml_path
-        )
-        settings = cls._from_projects_manager(project_settings_manager)
-
-        if settings is not None:
-            return settings
 
 
 class YamlGaussianProjectSettings(GaussianProjectSettings):

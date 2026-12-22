@@ -19,10 +19,7 @@ import os
 import yaml
 
 from chemsmart.jobs.pyscf.settings import PySCFJobSettings
-from chemsmart.settings.user import CHEMSMARTUserSettings
-from chemsmart.utils.mixins import RegistryMixin
-
-user_settings = CHEMSMARTUserSettings()
+from chemsmart.settings.settings import ProjectSettings
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +38,7 @@ PYSCF_JOBTYPES = PYSCF_GAS_PHASE_JOBS + PYSCF_SP_JOBS
 PYSCF_PROJECT_SECTIONS = ("gas", "solv")
 
 
-class PySCFProjectSettings(RegistryMixin):
+class PySCFProjectSettings(ProjectSettings):
     """Base PySCF project settings.
 
     PySCF has no defensible default functional or basis -- unlike xTB, whose
@@ -50,9 +47,17 @@ class PySCFProjectSettings(RegistryMixin):
     message when a named project is missing.
     """
 
+    PROGRAM = "pyscf"
+    PROGRAM_NAME = "PySCF"
+
     PROJECT_NAME = "general"
     functional = None
     basis = None
+
+    @classmethod
+    def _project_settings_manager(cls, filename):
+        """Return the manager that loads one pyscf project YAML."""
+        return PySCFProjectSettingsManager(filename=filename)
 
     def main_settings(self):
         """Return the base settings all jobtypes derive from."""
@@ -85,60 +90,6 @@ class PySCFProjectSettings(RegistryMixin):
         settings = self.main_settings().copy()
         settings.jobtype = "irc"
         return settings
-
-    @classmethod
-    def from_project(cls, project):
-        """Resolve a named project to settings.
-
-        Order: user config dir, then the packaged project templates, then raise
-        with the list of projects that were actually found.
-        """
-        user_project_settings = cls._from_user_project_name(project)
-        if user_project_settings is not None:
-            return user_project_settings
-
-        test_project_settings = cls._from_packaged_project_name(project)
-        if test_project_settings is not None:
-            return test_project_settings
-
-        templates_path = os.path.join(os.path.dirname(__file__), "templates")
-        raise FileNotFoundError(
-            f"No PySCF project settings implemented for {project}.\n\n"
-            f"Place new PySCF project settings .yaml file in "
-            f"{user_settings.user_pyscf_settings_dir}.\n\n"
-            f"Templates for such settings.yaml files are available at "
-            f"{templates_path}\n\n "
-            f"Currently available projects: "
-            f"{user_settings.all_available_pyscf_projects}"
-        )
-
-    @classmethod
-    def _from_projects_manager(cls, manager):
-        try:
-            return manager.create()
-        except FileNotFoundError:
-            return None
-
-    @classmethod
-    def _from_user_project_name(cls, project_name):
-        project_name_yaml_path = os.path.join(
-            CHEMSMARTUserSettings().user_pyscf_settings_dir,
-            f"{project_name}.yaml",
-        )
-        manager = PySCFProjectSettingsManager(filename=project_name_yaml_path)
-        return cls._from_projects_manager(manager)
-
-    @classmethod
-    def _from_packaged_project_name(cls, project_name):
-        current_file_dir = os.path.dirname(os.path.abspath(__file__))
-        packaged_projects_dir = os.path.join(
-            current_file_dir, "templates", ".chemsmart", "pyscf"
-        )
-        project_name_yaml_path = os.path.join(
-            packaged_projects_dir, f"{project_name}.yaml"
-        )
-        manager = PySCFProjectSettingsManager(filename=project_name_yaml_path)
-        return cls._from_projects_manager(manager)
 
 
 class YamlPySCFProjectSettings(PySCFProjectSettings):

@@ -116,7 +116,7 @@ class TestQmmmSettings:
 class TestFromProject:
     def test_raises_when_project_not_found_anywhere(self):
         with pytest.raises(
-            FileNotFoundError, match="No project settings implemented"
+            FileNotFoundError, match="No ORCA project settings implemented"
         ):
             ORCAProjectSettings.from_project(
                 "definitely_not_a_real_project_xyz"

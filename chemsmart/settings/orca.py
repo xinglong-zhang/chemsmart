@@ -8,11 +8,7 @@ from chemsmart.jobs.orca.settings import (
     ORCAQMMMJobSettings,
     ORCATSJobSettings,
 )
-from chemsmart.settings.user import CHEMSMARTUserSettings
-from chemsmart.utils.mixins import RegistryMixin
-
-user_settings = CHEMSMARTUserSettings()
-
+from chemsmart.settings.settings import ProjectSettings
 
 logger = logging.getLogger(__name__)
 project_settings_registry: list[str] = []
@@ -24,7 +20,7 @@ project_settings_registry: list[str] = []
 # like mypy or stricter typing practices.
 
 
-class ORCAProjectSettings(RegistryMixin):
+class ORCAProjectSettings(ProjectSettings):
     """
     Base class for ORCA project settings with default configurations.
 
@@ -39,10 +35,18 @@ class ORCAProjectSettings(RegistryMixin):
         large_basis (str): Large basis set for high-accuracy calculations.
     """
 
+    PROGRAM = "orca"
+    PROGRAM_NAME = "ORCA"
+
     PROJECT_NAME = "general"
     functional = None
     small_basis = None
     large_basis = None
+
+    @classmethod
+    def _project_settings_manager(cls, filename):
+        """Return the manager that loads one orca project YAML."""
+        return ORCAProjectSettingsManager(filename=filename)
 
     def main_settings(self):
         """
@@ -219,123 +223,6 @@ class ORCAProjectSettings(RegistryMixin):
         settings.jobtype = "qmmm"
         settings.freq = False
         return settings
-
-    @classmethod
-    def from_project(cls, project):
-        """
-        Get project settings based on project name.
-
-        Loads project settings from various sources including user-defined
-        settings and packaged project templates. Provides detailed error messages
-        if the requested project is not found.
-
-        Args:
-            project (str): Name of the project to load settings for.
-
-        Returns:
-            YamlORCAProjectSettings: Configured
-            YAML-based project settings instance.
-
-        Raises:
-            FileNotFoundError: If no project settings are found for the
-                specified project name, with guidance on creating new settings.
-        """
-        user_project_settings = cls._from_user_project_name(project)
-        if user_project_settings is not None:
-            return user_project_settings
-        else:
-            packaged_project_settings = cls._from_packaged_project_name(
-                project
-            )
-            if packaged_project_settings is not None:
-                return packaged_project_settings
-
-        templates_path = os.path.join(os.path.dirname(__file__), "templates")
-        raise FileNotFoundError(
-            f"No project settings implemented for {project}.\n\n"
-            f"Place new ORCA project settings .yaml file in {user_settings.user_orca_settings_dir}.\n\n"
-            f"Templates for such settings.yaml files are available at {templates_path}\n\n "
-            f"Currently available projects: {user_settings.all_available_orca_projects}"
-        )
-
-    @classmethod
-    def _from_projects_manager(cls, manager):
-        """
-        Load project settings using a project manager.
-
-        Internal method for loading project
-        settings through a manager instance.
-        Handles exceptions and provides error logging for failed operations.
-
-        Args:
-            manager: Project settings manager instance.
-
-        Returns:
-            YamlORCAProjectSettings or None: YAML-based
-            loaded settings or None if loading fails.
-        """
-        try:
-            return manager.create()
-        except FileNotFoundError:
-            return None
-
-    @classmethod
-    def _from_user_project_name(cls, project_name):
-        """
-        Load YAML project settings from user directory.
-
-        Searches for project settings files in the user's ORCA settings
-        directory based on the project name.
-
-        Args:
-            project_name (str): Name of the project to load.
-
-        Returns:
-            YamlORCAProjectSettings or None: YAML-based
-            loaded settings or None if not found.
-        """
-        project_name_yaml_path = os.path.join(
-            CHEMSMARTUserSettings().user_orca_settings_dir,
-            f"{project_name}.yaml",
-        )
-        user_settings_manager = ORCAProjectSettingsManager(
-            filename=project_name_yaml_path
-        )
-        settings = cls._from_projects_manager(user_settings_manager)
-
-        if settings is not None:
-            return settings
-
-    @classmethod
-    def _from_packaged_project_name(cls, project_name):
-        """
-        Load YAML project settings from the packaged project templates.
-
-        Searches templates/.chemsmart/orca/ in the CHEMSMART settings package,
-        typically used for built-in example configurations.
-
-        Args:
-            project_name (str): Name of the test project to load.
-
-        Returns:
-            YamlORCAProjectSettings or None: YAML-based
-            loaded settings or None if not found.
-        """
-        current_file_dir = os.path.dirname(os.path.abspath(__file__))
-        packaged_projects_dir = os.path.join(
-            current_file_dir, "templates", ".chemsmart", "orca"
-        )
-
-        project_name_yaml_path = os.path.join(
-            packaged_projects_dir, f"{project_name}.yaml"
-        )
-        project_settings_manager = ORCAProjectSettingsManager(
-            filename=project_name_yaml_path
-        )
-        settings = cls._from_projects_manager(project_settings_manager)
-
-        if settings is not None:
-            return settings
 
 
 class YamlORCAProjectSettings(ORCAProjectSettings):
