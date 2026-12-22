@@ -754,7 +754,10 @@ class TestMolCLIVisualizeCommand:
             kwargs is not None
         ), "PyMOLVisualizationJob was never instantiated"
 
-    def test_visualize_hybrid_job_creation(self, single_molecule_xyz_file):
+    @pytest.mark.parametrize("mode", [[], ["surface"]])
+    def test_visualize_hybrid_job_creation(
+        self, single_molecule_xyz_file, mode
+    ):
         result, kwargs = run_mol_and_capture_kwargs(
             "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
             [
@@ -762,6 +765,7 @@ class TestMolCLIVisualizeCommand:
                 single_molecule_xyz_file,
                 "visualize",
                 "-H",
+                *mode,
                 "-G",
                 "1,2-5",
             ],
@@ -771,6 +775,69 @@ class TestMolCLIVisualizeCommand:
             kwargs is not None
         ), "PyMOLHybridVisualizationJob was never instantiated"
         assert kwargs["groups"] == ("1,2-5",)
+        assert kwargs["hybrid_mode"] == "surface"
+
+    def test_transparent_hybrid(self, single_molecule_xyz_file):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "--hybrid",
+                "Transparent",
+                "-G",
+                "1",
+                "-G",
+                "2-3",
+                "-AT",
+                "0",
+                "-BT",
+                "1",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["hybrid_mode"] == "transparent"
+        assert kwargs["groups"] == ("1", "2-3")
+        assert kwargs["atom_transparency"] == 0
+        assert kwargs["bond_transparency"] == 1
+
+    @pytest.mark.parametrize(
+        "args, message",
+        [
+            (
+                ["-H", "surface", "-AT", "0"],
+                "requires -H/--hybrid transparent",
+            ),
+            (
+                ["-H", "surface", "-BT", "0.5"],
+                "requires -H/--hybrid transparent",
+            ),
+            (
+                ["-H", "transparent", "-SC", "red"],
+                "requires -H/--hybrid surface",
+            ),
+            (
+                ["-H", "transparent", "-ST", "0"],
+                "requires -H/--hybrid surface",
+            ),
+            (["-H", "transparent", "-C", "cbay"], "-C/--colors requires"),
+            (["-H", "transparent", "-NC", "[1,1,0]"], "-NC/--new-color"),
+            (["-H", "transparent"], "requires -G"),
+            (["-H", "transparent", "-G", "1", "-v"], "cannot use -v"),
+            (["-H", "transparent", "-G", "1", "-AT", "1.1"], "Invalid value"),
+            (["-H", "unknown"], "Invalid value"),
+            (["-G", "1"], "require -H"),
+        ],
+    )
+    def test_invalid_hybrid_options(
+        self, single_molecule_xyz_file, args, message
+    ):
+        result = invoke_mol_cli(
+            ["-f", single_molecule_xyz_file, "visualize", *args]
+        )
+        assert result.exit_code == 2
+        assert message in result.output
 
     def test_visualize_derived_style_job_creation(
         self, single_molecule_xyz_file
@@ -838,8 +905,9 @@ class TestMolCLIVisualizeCommand:
         assert result.exit_code != 0
         assert "-H/--hybrid" in result.output
 
+    @pytest.mark.parametrize("mode", [[], ["surface"]])
     def test_visualize_hybrid_only_option_with_hybrid_is_forwarded(
-        self, single_molecule_xyz_file
+        self, single_molecule_xyz_file, mode
     ):
         result, kwargs = run_mol_and_capture_kwargs(
             "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
@@ -848,12 +916,26 @@ class TestMolCLIVisualizeCommand:
                 single_molecule_xyz_file,
                 "visualize",
                 "-H",
+                *mode,
+                "-G",
+                "1-2",
+                "-C",
+                "cbay",
                 "--surface-color",
                 "blue",
+                "-ST",
+                "0.3",
+                "-NC",
+                "[0.6,0.7,0.8]",
             ],
         )
         assert result.exit_code == 0, result.output
         assert kwargs["surface_color"] == "blue"
+        assert kwargs["surface_transparency"] == "0.3"
+        assert kwargs["new_color_carbon"] == "[0.6,0.7,0.8]"
+        assert kwargs["colors"] == ("cbay",)
+        assert "atom_transparency" not in kwargs
+        assert "bond_transparency" not in kwargs
 
     def test_visualize_non_derived_style_job_creation(
         self, single_molecule_xyz_file
