@@ -1,0 +1,73 @@
+"""Edit shell text that CHEMSMART writes into user files.
+
+Used for the ``export`` lines that put CHEMSMART on ``PATH``/``PYTHONPATH``
+in a shell startup file (``~/.bashrc``, ``~/.zshrc``, ...) and in the
+``SERVER.EXTRA_COMMANDS`` block of server YAML files.
+"""
+
+import re
+from collections.abc import Sequence
+
+from chemsmart.utils.repattern import (
+    chemsmart_export_line_pattern,
+    chemsmart_tool_path_export_pattern,
+)
+
+
+def write_commands_after_marker(
+    text: str, marker: str, commands: Sequence[str]
+) -> str:
+    """Write ``commands`` once after the first line containing ``marker``.
+
+    Lines that ``commands`` supersede are removed first: earlier copies of
+    the commands (compared without surrounding whitespace), and CHEMSMART
+    PATH/PYTHONPATH exports written for any other installation folder,
+    such as a template's ``~/bin/chemsmart`` placeholder or a previous
+    checkout (see :func:`stale_chemsmart_export`). Re-running therefore
+    never piles them up, and the exports always follow the running
+    CHEMSMART. The commands take the marker line's indentation.
+
+    Text without the marker, or an empty ``commands``, is returned
+    unchanged.
+    """
+    lines = text.splitlines(keepends=True)
+    marker_index = next(
+        (i for i, line in enumerate(lines) if marker in line),
+        None,
+    )
+    if marker_index is None or not commands:
+        return text
+
+    marker_line = lines[marker_index]
+    indent = marker_line[: len(marker_line) - len(marker_line.lstrip())]
+    wanted = {command.strip() for command in commands}
+    is_stale = stale_chemsmart_export(lines)
+    updated: list[str] = []
+    for i, line in enumerate(lines):
+        if i != marker_index and (line.strip() in wanted or is_stale(line)):
+            continue  # superseded; the commands follow the marker
+        updated.append(line if line.endswith("\n") else line + "\n")
+        if i == marker_index:
+            updated.extend(f"{indent}{command}\n" for command in commands)
+    return "".join(updated)
+
+
+def stale_chemsmart_export(lines: Sequence[str]):
+    """Return a predicate matching CHEMSMART exports of any install folder.
+
+    Install folders are taken from the ``export PATH=<root>/chemsmart/cli``
+    and ``.../scripts`` lines present, so a folder whose name is not
+    ``chemsmart`` is found too; the predicate then matches all four
+    exports (PATH to the folder, its cli/ and scripts/, and PYTHONPATH)
+    for those folders.
+    """
+    roots = {
+        match.group("root")
+        for line in lines
+        if (match := re.match(chemsmart_tool_path_export_pattern, line))
+    }
+    patterns = [
+        re.compile(chemsmart_export_line_pattern.format(root=re.escape(root)))
+        for root in roots
+    ]
+    return lambda line: any(pattern.match(line) for pattern in patterns)

@@ -1,5 +1,7 @@
 """Tests for chemsmart.settings.user.CHEMSMARTUserSettings."""
 
+from pathlib import Path
+
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from tests.helpers import write_text_file
 
@@ -11,9 +13,21 @@ class TestResolveConfigDir:
 
     def test_falls_back_to_default_when_unset(self, monkeypatch):
         monkeypatch.delenv("CHEMSMART_CONFIG_DIR", raising=False)
-        assert (
-            CHEMSMARTUserSettings.resolve_config_dir()
-            == CHEMSMARTUserSettings.USER_CONFIG_DIR
+        assert CHEMSMARTUserSettings.resolve_config_dir() == str(
+            Path.home() / ".chemsmart"
+        )
+
+    def test_empty_env_override_counts_as_unset(self, monkeypatch):
+        monkeypatch.setenv("CHEMSMART_CONFIG_DIR", "")
+        assert CHEMSMARTUserSettings.resolve_config_dir() == str(
+            Path.home() / ".chemsmart"
+        )
+
+    def test_default_follows_the_current_home(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("CHEMSMART_CONFIG_DIR", raising=False)
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        assert CHEMSMARTUserSettings.resolve_config_dir() == str(
+            tmp_path / ".chemsmart"
         )
 
 

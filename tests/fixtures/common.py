@@ -99,11 +99,9 @@ def chemsmart_templates_config(mocker):
     This avoids creating a mock directory
     and instead uses the provided templates.
     """
-    # Locate templates: chemsmart/settings/templates/.chemsmart
-    package_root = Path(__file__).resolve().parents[2]
-    template_dir = (
-        package_root / "chemsmart" / "settings" / "templates" / ".chemsmart"
-    )
+    from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR
+
+    template_dir = Path(PACKAGED_PROJECTS_DIR)
 
     if not template_dir.exists():
         raise FileNotFoundError(
@@ -146,3 +144,11 @@ def make_ccdc_folder(tmp_path):
         return root
 
     return make
+
+
+@pytest.fixture()
+def no_config_dir_override(monkeypatch):
+    """Ignore any ``CHEMSMART_CONFIG_DIR`` from the environment, so that a
+    test isolating ``~/.chemsmart`` by patching ``Path.home`` really uses
+    its temporary home."""
+    monkeypatch.delenv("CHEMSMART_CONFIG_DIR", raising=False)

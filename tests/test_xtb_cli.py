@@ -14,9 +14,9 @@ from chemsmart.jobs.xtb.settings import XTBJobSettings
 from chemsmart.jobs.xtb.singlepoint import XTBSinglePointJob
 from tests.helpers import (
     assert_batch_rewriter_bound_to,
+    conda_activate_line,
     invoke_engine_multi_index_batch,
     invoke_xtb_cli,
-    read_yaml_file,
     replay_array_task_cli,
     run_xtb_and_capture_settings,
 )
@@ -872,11 +872,6 @@ class TestXTBSubmission:
         assert "'--test'" not in run_script.read_text(encoding="utf-8")
         assert "'xtb'" in run_script.read_text(encoding="utf-8")
         # The server's xTB CONDA_ENV reaches the submission script.
-        conda_activate = next(
-            line.strip()
-            for line in read_yaml_file(server_yaml_file)["XTB"][
-                "CONDA_ENV"
-            ].splitlines()
-            if line.strip().startswith("conda activate")
+        assert conda_activate_line(server_yaml_file, "XTB") in (
+            submit_script.read_text(encoding="utf-8")
         )
-        assert conda_activate in submit_script.read_text(encoding="utf-8")

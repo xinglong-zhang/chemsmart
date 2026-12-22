@@ -34,6 +34,7 @@ import glob
 import logging
 import os
 from functools import cached_property
+from pathlib import Path
 
 from chemsmart.io.yaml import YAMLFile
 
@@ -50,22 +51,31 @@ class CHEMSMARTUserSettings:
 
     Attributes:
         USER_YAML_FILE (str): Name of the main user settings YAML file.
-        USER_CONFIG_DIR (str): Path to the user configuration directory.
+        USER_CONFIG_DIR (str | None): Default configuration directory when
+            ``CHEMSMART_CONFIG_DIR`` is unset; None (the default) means
+            ``.chemsmart`` in the current home directory.
         yaml (str): Full path to the user settings YAML file.
         config_dir (str): User configuration directory path.
         data (dict): Loaded YAML configuration data.
     """
 
     USER_YAML_FILE = "usersettings.yaml"
-    USER_CONFIG_DIR = os.path.expanduser("~/.chemsmart")
+    USER_CONFIG_DIR = None
 
     @classmethod
     def resolve_config_dir(cls):
-        """Resolve user config directory with optional env override."""
-        configured_dir = os.environ.get(
-            "CHEMSMART_CONFIG_DIR", cls.USER_CONFIG_DIR
+        """Return the CHEMSMART configuration directory.
+
+        ``CHEMSMART_CONFIG_DIR`` when it is set and not empty, else
+        :attr:`USER_CONFIG_DIR`, else ``.chemsmart`` in the home directory
+        (looked up at call time, so a changed home is honoured).
+        """
+        configured_dir = (
+            os.environ.get("CHEMSMART_CONFIG_DIR") or cls.USER_CONFIG_DIR
         )
-        return os.path.expanduser(configured_dir)
+        if configured_dir:
+            return os.path.expanduser(configured_dir)
+        return str(Path.home() / ".chemsmart")
 
     def __init__(self):
         """
