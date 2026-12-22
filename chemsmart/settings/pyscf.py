@@ -90,14 +90,14 @@ class PySCFProjectSettings(RegistryMixin):
     def from_project(cls, project):
         """Resolve a named project to settings.
 
-        Order: user config dir, then the packaged test projects, then raise
+        Order: user config dir, then the packaged project templates, then raise
         with the list of projects that were actually found.
         """
         user_project_settings = cls._from_user_project_name(project)
         if user_project_settings is not None:
             return user_project_settings
 
-        test_project_settings = cls._from_chemsmart_test_projects(project)
+        test_project_settings = cls._from_packaged_project_name(project)
         if test_project_settings is not None:
             return test_project_settings
 
@@ -129,13 +129,13 @@ class PySCFProjectSettings(RegistryMixin):
         return cls._from_projects_manager(manager)
 
     @classmethod
-    def _from_chemsmart_test_projects(cls, project_name):
+    def _from_packaged_project_name(cls, project_name):
         current_file_dir = os.path.dirname(os.path.abspath(__file__))
-        test_projects_dir = os.path.join(
-            current_file_dir, "../../tests/data/PySCFTests/project_yaml"
+        packaged_projects_dir = os.path.join(
+            current_file_dir, "templates", ".chemsmart", "pyscf"
         )
         project_name_yaml_path = os.path.join(
-            test_projects_dir, f"{project_name}.yaml"
+            packaged_projects_dir, f"{project_name}.yaml"
         )
         manager = PySCFProjectSettingsManager(filename=project_name_yaml_path)
         return cls._from_projects_manager(manager)

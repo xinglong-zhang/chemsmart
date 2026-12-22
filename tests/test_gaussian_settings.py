@@ -104,6 +104,30 @@ class TestGaussianJobSettings:
         )
         assert all_project_settings["opt"]["functional"] == "m062x"
 
+    def test_defaults_file_overrides_but_does_not_narrow_keys(
+        self, write_tmp_file
+    ):
+        """A defaults.yaml beside the project changes default values, but a
+        project may still use built-in keys it omits (ORCA scf_tol)."""
+        write_tmp_file("defaults.yaml", yaml.safe_dump({"freq": False}))
+        project_yaml = write_tmp_file(
+            "project.yaml",
+            yaml.safe_dump({"gas": {"scf_tol": "tight"}, "solv": {}}),
+        )
+
+        settings = read_molecular_job_yaml(project_yaml, program="orca")
+
+        assert settings["opt"]["scf_tol"] == "tight"
+        assert settings["opt"]["freq"] is False
+
+    def test_unknown_project_key_is_still_rejected(self, write_tmp_file):
+        write_tmp_file("defaults.yaml", yaml.safe_dump({"freq": False}))
+        project_yaml = write_tmp_file(
+            "project.yaml", yaml.safe_dump({"gas": {"not_a_key": 1}})
+        )
+        with pytest.raises(ValueError, match="not_a_key"):
+            read_molecular_job_yaml(project_yaml, program="gaussian")
+
     def test_get_settings_from_yaml_no_defaults_file_xtb(self, write_tmp_file):
         project_yaml = write_tmp_file(
             "project.yaml", yaml.safe_dump({"gas": {}, "solv": {}})

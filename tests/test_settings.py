@@ -109,8 +109,8 @@ class TestFromProjectNotFound:
                 "totally_nonexistent_project_xyz"
             )
 
-    def test_from_chemsmart_test_projects_returns_none_when_missing(self):
-        result = GaussianProjectSettings._from_chemsmart_test_projects(
+    def test_from_packaged_project_name_returns_none_when_missing(self):
+        result = GaussianProjectSettings._from_packaged_project_name(
             "totally_nonexistent_project_xyz"
         )
         assert result is None
@@ -129,7 +129,10 @@ class TestYamlGaussianProjectSettingsBuilderKeyError:
         Settings.from_dict to raise KeyError on a present-but-malformed
         job config."""
         builder = YamlGaussianProjectSettingsBuilder(
-            filename="tests/data/GaussianTests/project_yaml/gas_solv.yaml"
+            filename=(
+                "chemsmart/settings/templates/.chemsmart/gaussian/"
+                "gas_solv.yaml"
+            )
         )
         with patch.object(
             GaussianJobSettings, "from_dict", side_effect=KeyError("bad")

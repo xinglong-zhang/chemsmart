@@ -1035,6 +1035,36 @@ class TestConfig:
         # Existing content should be untouched
         assert marker.read_text(encoding="utf-8") == "keep me"
 
+    def test_existing_config_gains_missing_packaged_projects(self, tmp_path):
+        """An existing ~/.chemsmart receives packaged project files it
+        lacks; files already there, and the server directory, are kept."""
+        dest = tmp_path / ".chemsmart"
+        (dest / "gaussian").mkdir(parents=True)
+        edited = dest / "gaussian" / "gas_solv.yaml"
+        edited.write_text("gas:\n  functional: mine\n", encoding="utf-8")
+
+        cfg = Config()
+        with patch.object(
+            type(cfg),
+            "chemsmart_dest",
+            new_callable=lambda: property(lambda self: dest),
+        ):
+            cfg._add_missing_project_templates()
+
+        assert edited.read_text(encoding="utf-8") == (
+            "gas:\n  functional: mine\n"
+        )
+        packaged = resources.files("chemsmart.settings").joinpath(
+            "templates", ".chemsmart"
+        )
+        for program in ("gaussian", "orca", "pyscf", "crest", "xtb"):
+            for template in packaged.joinpath(program).iterdir():
+                assert (dest / program / template.name).is_file()
+        assert (dest / "orca" / "neb.yaml").read_text(encoding="utf-8") == (
+            packaged.joinpath("orca", "neb.yaml").read_text(encoding="utf-8")
+        )
+        assert not (dest / "server").exists()
+
     def test_setup_environment_windows_calls_update_env(self, tmp_path):
         """On native Windows (no POSIX shell, no PS), setup_environment
         calls _update_windows_env."""
