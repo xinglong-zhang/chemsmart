@@ -29,13 +29,9 @@ def packaged_projects_directory():
 
 
 @pytest.fixture()
-def utils_test_directory(test_data_directory):
-    return os.path.join(test_data_directory, "YAMLTests")
-
-
-@pytest.fixture()
-def server_yaml_file(utils_test_directory):
-    return os.path.join(utils_test_directory, "server.yaml")
+def server_yaml_file(packaged_projects_directory):
+    """The packaged PBS server template."""
+    return os.path.join(packaged_projects_directory, "server", "PBS.yaml")
 
 
 @pytest.fixture()
