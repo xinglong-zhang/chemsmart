@@ -23,13 +23,9 @@ def packaged_projects_directory():
     ``chemsmart config`` copies to ``~/.chemsmart`` and that project lookup
     falls back to; tests load project YAML from here.
     """
-    import chemsmart.settings
+    from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR
 
-    return os.path.join(
-        os.path.dirname(os.path.abspath(chemsmart.settings.__file__)),
-        "templates",
-        ".chemsmart",
-    )
+    return PACKAGED_PROJECTS_DIR
 
 
 @pytest.fixture()

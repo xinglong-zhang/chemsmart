@@ -4,18 +4,24 @@ import os
 import yaml
 
 from chemsmart.jobs.xtb.settings import XTBJobSettings
-from chemsmart.settings.user import CHEMSMARTUserSettings
-from chemsmart.utils.mixins import RegistryMixin
+from chemsmart.settings.settings import ProjectSettings
 
-user_settings = CHEMSMARTUserSettings()
 logger = logging.getLogger(__name__)
 
 
-class XTBProjectSettings(RegistryMixin):
+class XTBProjectSettings(ProjectSettings):
     """Base xTB project settings."""
+
+    PROGRAM = "xtb"
+    PROGRAM_NAME = "xTB"
 
     PROJECT_NAME = "general"
     gfn_version = "gfn2"
+
+    @classmethod
+    def _project_settings_manager(cls, filename):
+        """Return the manager that loads one xtb project YAML."""
+        return XTBProjectSettingsManager(filename=filename)
 
     def main_settings(self):
         settings = XTBJobSettings.default()
@@ -39,62 +45,6 @@ class XTBProjectSettings(RegistryMixin):
         settings.jobtype = "hess"
         settings.freq = True
         return settings
-
-    @classmethod
-    def from_project(cls, project):
-        # Match Gaussian/ORCA precedence: user projects override packaged
-        # templates, and missing names fail with a discoverable config path.
-        user_project_settings = cls._from_user_project_name(project)
-        if user_project_settings is not None:
-            return user_project_settings
-
-        packaged_project_settings = cls._from_packaged_project_name(project)
-        if packaged_project_settings is not None:
-            return packaged_project_settings
-
-        templates_path = os.path.join(os.path.dirname(__file__), "templates")
-        raise FileNotFoundError(
-            f"No xTB project settings implemented for {project}.\n\n"
-            f"Place new xTB project settings .yaml file in "
-            f"{user_settings.user_xtb_settings_dir}.\n\n"
-            f"Templates for such settings.yaml files are available at "
-            f"{templates_path}\n\n "
-            f"Currently available projects: "
-            f"{user_settings.all_available_xtb_projects}"
-        )
-
-    @classmethod
-    def _from_projects_manager(cls, manager):
-        try:
-            return manager.create()
-        except FileNotFoundError:
-            return None
-
-    @classmethod
-    def _from_user_project_name(cls, project_name):
-        if project_name is None:
-            return None
-        project_name_yaml_path = os.path.join(
-            CHEMSMARTUserSettings().user_xtb_settings_dir,
-            f"{project_name}.yaml",
-        )
-        manager = XTBProjectSettingsManager(filename=project_name_yaml_path)
-        return cls._from_projects_manager(manager)
-
-    @classmethod
-    def _from_packaged_project_name(cls, project_name):
-        if project_name is None:
-            return None
-        current_file_dir = os.path.dirname(os.path.abspath(__file__))
-        project_name_yaml_path = os.path.join(
-            current_file_dir,
-            "templates",
-            ".chemsmart",
-            "xtb",
-            f"{project_name}.yaml",
-        )
-        manager = XTBProjectSettingsManager(filename=project_name_yaml_path)
-        return cls._from_projects_manager(manager)
 
 
 class YamlXTBProjectSettings(XTBProjectSettings):
