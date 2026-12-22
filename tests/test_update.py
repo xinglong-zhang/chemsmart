@@ -1481,6 +1481,25 @@ class TestServerTemplateSync:
         assert "XTB" in report.added_programs
         assert read_yaml_file(yaml_file)["XTB"]["LOCAL_RUN"] is True
 
+    def test_non_mapping_program_section_is_left_alone(self):
+        """A program section that is a scalar (``GAUSSIAN: g16``) is the
+        user's own value: it is neither replaced nor given template keys."""
+        prepared = _PreparedConfig(
+            path=Path("local.yaml"),
+            original_text="",
+            data={"GAUSSIAN": "g16", "XTB": {"LOCAL_RUN": True}},
+            template="local",
+            template_data={
+                "GAUSSIAN": {"EXEFOLDER": None},
+                "XTB": {"LOCAL_RUN": True, "EXEFOLDER": None},
+            },
+        )
+
+        ServerUpdater()._plan_missing_programs([prepared])
+
+        assert prepared.missing_programs == ()
+        assert prepared.missing_keys == (("XTB", ("EXEFOLDER",)),)
+
 
 class TestUpdateCondaPaths:
     @pytest.mark.parametrize(
