@@ -53,9 +53,9 @@ logger = logging.getLogger(__name__)
     help="Run all jobs in one scheduler allocation (SLURM, PBS or LSF) of "
     "this many nodes. -n/-m/-g "
     "then set the resources of each job (-m defaults to the node's memory "
-    "in proportion to -n), each node runs as many jobs at once as they "
-    "allow, and a job starts as soon as another finishes. Always runs jobs "
-    "in parallel; -M does not apply.",
+    "in proportion to -n; -g defaults to 0), each node runs as many jobs "
+    "at once as they allow, and a job starts as soon as another finishes. "
+    "Always runs jobs in parallel; -M does not apply.",
 )
 @click.option(
     "-v/",
@@ -121,6 +121,8 @@ def sub(
         if mem_gb is None:
             task_cores = num_cores or server.num_cores
             mem_gb = max(1, server.mem_gb * task_cores // server.num_cores)
+        if num_gpus is None:
+            num_gpus = 0
         if array_concurrency is not None:
             logger.warning(
                 "-M/--max-tasks throttles scheduler arrays; it is ignored "
@@ -201,10 +203,17 @@ def process_pipeline(ctx, *args, **kwargs):
             for keyword in keywords_not_in_run:
                 # Remove keyword if it exists
                 command["kwargs"].pop(keyword, None)
-            mem_gb = command["kwargs"].get("mem_gb")
-            if ctx.obj.get("num_nodes") is not None and mem_gb is not None:
-                # Each task must run with its share of the node's memory.
-                mem_gb["value"] = ctx.obj["jobrunner"].mem_gb
+            if ctx.obj.get("num_nodes") is not None:
+                # Each task must run with its own memory and GPU share,
+                # rather than inheriting the whole node's defaults.
+                runner = ctx.obj["jobrunner"]
+                for key, value in (
+                    ("mem_gb", runner.mem_gb),
+                    ("num_gpus", runner.num_gpus),
+                ):
+                    option = command["kwargs"].get(key)
+                    if option is not None:
+                        option["value"] = value
 
     def _clean_command(ctx):
         """
@@ -324,9 +333,14 @@ def process_pipeline(ctx, *args, **kwargs):
         # A container for submission only: submit_batch reads its children,
         # label and rewriter, so the engine-neutral base class serves every
         # program.
+        batch_label = (
+            parent_job.label
+            if ctx.obj.get("num_nodes") is not None
+            else f"{parent_job.label}_array"
+        )
         batch_job = BatchJob(
             jobs=children,
-            label=f"{parent_job.label}_array",
+            label=batch_label,
             jobrunner=jobrunner,
             rewrite_cli=rewrite_cli,
         )

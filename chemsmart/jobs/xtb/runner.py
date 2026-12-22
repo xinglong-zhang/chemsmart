@@ -157,6 +157,23 @@ class XTBJobRunner(JobRunner):
             return ["--gfnff"]
         return [f"--{gfn_version}"]
 
+    def _update_os_environ(self, job):
+        """Set OpenMP/BLAS thread counts to this runner's core allocation.
+
+        ``RunScript`` and ``ArrayRunScript`` pin ``OMP_NUM_THREADS=1`` for
+        the outer Python process; restoring it here lets xTB use ``-n``
+        cores.
+        """
+        env = super()._update_os_environ(job)
+        threads = str(self.num_cores or 1)
+        for var in (
+            "OMP_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+        ):
+            env[var] = threads
+        return env
+
     def _create_process(self, job, command, env):
         logger.info(
             f"Executing xTB command: {' '.join(command)}\n"
