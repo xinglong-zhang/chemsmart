@@ -19,7 +19,10 @@ import os
 import yaml
 
 from chemsmart.jobs.pyscf.settings import PySCFJobSettings
-from chemsmart.settings.settings import ProjectSettings
+from chemsmart.settings.settings import (
+    ProjectSettings,
+    ProjectSettingsManager,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -197,13 +200,7 @@ class YamlPySCFProjectSettingsBuilder:
         return os.path.basename(self.filename).split(".")[0]
 
 
-class PySCFProjectSettingsManager:
-    """Load PySCF project settings from a YAML file."""
+class PySCFProjectSettingsManager(ProjectSettingsManager):
+    """Loads PySCF project settings from a YAML file."""
 
-    def __init__(self, filename):
-        if filename is None:
-            raise ValueError("filename is not specified")
-        self.filename = os.path.abspath(filename)
-
-    def create(self):
-        return YamlPySCFProjectSettings.from_yaml(self.filename)
+    YAML_SETTINGS_CLASS = YamlPySCFProjectSettings

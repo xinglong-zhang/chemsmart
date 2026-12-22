@@ -7,7 +7,10 @@ from chemsmart.jobs.gaussian.settings import (
     GaussianQMMMJobSettings,
     GaussianTDDFTJobSettings,
 )
-from chemsmart.settings.settings import ProjectSettings
+from chemsmart.settings.settings import (
+    ProjectSettings,
+    ProjectSettingsManager,
+)
 
 logger = logging.getLogger(__name__)
 project_settings_registry: list[str] = []
@@ -383,46 +386,7 @@ class YamlGaussianProjectSettingsBuilder:
         return os.path.basename(self.filename).split(".")[0]
 
 
-class GaussianProjectSettingsManager:
-    """
-    Manager for Gaussian project settings from YAML configuration files.
+class GaussianProjectSettingsManager(ProjectSettingsManager):
+    """Loads Gaussian project settings from a YAML file."""
 
-    Provides management interface for loading Gaussian computational chemistry
-    project settings from YAML files in a specified folder structure. Handles
-    file validation and project settings creation.
-
-    Attributes:
-        filename (str): Absolute path to the YAML configuration file.
-    """
-
-    def __init__(self, filename):
-        """
-        Initialize the Gaussian project settings manager.
-
-        Args:
-            filename (str): Path to YAML configuration file containing
-                Gaussian project settings.
-
-        Raises:
-            ValueError: If filename is None or not specified.
-        """
-        if filename is None:
-            raise ValueError("filename is not specified")
-        self.filename = os.path.abspath(filename)
-
-    def create(self):
-        """
-        Create project settings from the specified YAML file.
-
-        Loads and parses the YAML configuration file to create a complete
-        Gaussian project settings instance with all job configurations.
-
-        Returns:
-            YamlGaussianProjectSettings: Configured project settings loaded
-                from the YAML file.
-
-        Raises:
-            FileNotFoundError: If the specified YAML file does not exist.
-            ValueError: If the YAML file is malformed or invalid.
-        """
-        return YamlGaussianProjectSettings.from_yaml(self.filename)
+    YAML_SETTINGS_CLASS = YamlGaussianProjectSettings
