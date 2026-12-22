@@ -7,7 +7,7 @@ that the extensive existing Gaussian test suite never reaches:
   (YamlGaussianProjectSettings), which overrides all of these methods,
   so the base implementation is otherwise never exercised.
 - from_project's FileNotFoundError when a project exists in neither
-  the user's nor the test-fixtures project directory.
+  the user's nor the packaged project templates.
 - GaussianProjectSettingsManager's missing-filename validation.
 - YamlGaussianProjectSettingsBuilder's KeyError -> RuntimeError
   wrapping in _project_settings_for_job (only reachable if
@@ -15,6 +15,7 @@ that the extensive existing Gaussian test suite never reaches:
   does).
 """
 
+import os
 from unittest.mock import patch
 
 import pytest
@@ -24,10 +25,28 @@ from chemsmart.jobs.gaussian.settings import (
     GaussianJobSettings,
     GaussianQMMMJobSettings,
 )
+from chemsmart.settings.crest import (
+    CRESTProjectSettings,
+    YamlCRESTProjectSettings,
+)
 from chemsmart.settings.gaussian import (
     GaussianProjectSettings,
     GaussianProjectSettingsManager,
+    YamlGaussianProjectSettings,
     YamlGaussianProjectSettingsBuilder,
+)
+from chemsmart.settings.orca import (
+    ORCAProjectSettings,
+    YamlORCAProjectSettings,
+)
+from chemsmart.settings.pyscf import (
+    PySCFProjectSettings,
+    YamlPySCFProjectSettings,
+)
+from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR, ProjectSettings
+from chemsmart.settings.xtb import (
+    XTBProjectSettings,
+    YamlXTBProjectSettings,
 )
 
 
@@ -103,7 +122,7 @@ class TestGaussianProjectSettingsDefaults:
 class TestFromProjectNotFound:
     def test_raises_filenotfounderror_when_project_missing_everywhere(self):
         with pytest.raises(
-            FileNotFoundError, match="No project settings implemented"
+            FileNotFoundError, match="No Gaussian project settings implemented"
         ):
             GaussianProjectSettings.from_project(
                 "totally_nonexistent_project_xyz"
@@ -139,3 +158,53 @@ class TestYamlGaussianProjectSettingsBuilderKeyError:
         ):
             with pytest.raises(RuntimeError, match="cannot be found"):
                 builder._project_settings_for_job("opt")
+
+
+class TestProjectSettingsBase:
+    """Project lookup shared by every program through ProjectSettings."""
+
+    PROGRAMS = [
+        (GaussianProjectSettings, YamlGaussianProjectSettings),
+        (ORCAProjectSettings, YamlORCAProjectSettings),
+        (PySCFProjectSettings, YamlPySCFProjectSettings),
+        (XTBProjectSettings, YamlXTBProjectSettings),
+        (CRESTProjectSettings, YamlCRESTProjectSettings),
+    ]
+
+    @pytest.mark.parametrize("project_cls, yaml_cls", PROGRAMS)
+    def test_packaged_project_is_found(self, project_cls, yaml_cls):
+        with patch.object(
+            project_cls, "_from_user_project_name", return_value=None
+        ):
+            settings = project_cls.from_project("test")
+        assert isinstance(settings, yaml_cls)
+        assert issubclass(project_cls, ProjectSettings)
+
+    @pytest.mark.parametrize("project_cls, _", PROGRAMS)
+    def test_packaged_projects_dir_is_the_program_template_folder(
+        self, project_cls, _
+    ):
+        assert project_cls.packaged_projects_dir() == os.path.join(
+            PACKAGED_PROJECTS_DIR, project_cls.PROGRAM
+        )
+        assert os.path.isfile(
+            os.path.join(project_cls.packaged_projects_dir(), "test.yaml")
+        )
+
+    @pytest.mark.parametrize("project_cls, _", PROGRAMS)
+    def test_missing_project_names_the_program(self, project_cls, _):
+        with pytest.raises(
+            FileNotFoundError,
+            match=f"No {project_cls.PROGRAM_NAME} project settings "
+            "implemented for no_such_project_xyz",
+        ):
+            project_cls.from_project("no_such_project_xyz")
+
+    @pytest.mark.parametrize("project_cls, _", PROGRAMS)
+    def test_no_project_name_finds_nothing(self, project_cls, _):
+        assert project_cls._from_user_project_name(None) is None
+        assert project_cls._from_packaged_project_name(None) is None
+
+    def test_base_class_requires_a_manager(self):
+        with pytest.raises(NotImplementedError):
+            ProjectSettings._project_settings_manager("x.yaml")

@@ -384,6 +384,16 @@ class CHEMSMARTUserSettings:
             for x in self.xtb_project_yaml_files
         ]
 
+    def project_settings_dir(self, program):
+        """Return the user's project folder of ``program`` (e.g. "orca"),
+        as given by its ``user_<program>_settings_dir`` property."""
+        return getattr(self, f"user_{program}_settings_dir")
+
+    def available_projects(self, program):
+        """Return the user's project names of ``program`` (e.g. "orca"),
+        as given by its ``all_available_<program>_projects`` property."""
+        return getattr(self, f"all_available_{program}_projects")
+
     @cached_property
     def all_available_crest_projects(self):
         """
