@@ -264,8 +264,8 @@ These options are only available with ``chemsmart sub``:
 
    -  -  ``-N, --num-nodes``
       -  int
-      -  Run all jobs in one SLURM allocation of this many nodes, packing as many jobs onto each node as
-         ``-n``/``-m``/``-g`` allow (see :ref:`cli-node-batch-submission`)
+      -  Run all jobs in one scheduler allocation (SLURM, PBS/Torque or LSF) of this many nodes, packing as many jobs
+         onto each node as ``-n``/``-m``/``-g`` allow (see :ref:`cli-node-batch-submission`)
 
    -  -  ``-v, --verbose/--no-verbose``
       -  bool
@@ -348,6 +348,8 @@ For example, on nodes with 128 cores and 256 GB:
 
 -  ``-m`` defaults to the job's share of node memory in proportion to its cores (here 256 GB x 2 / 128 = 4 GB). When
    ``-m`` is given, the scarcer of cores and memory sets the jobs per node.
+-  ``-g`` defaults to ``0`` with ``-N`` so CPU jobs on a GPU node do not claim whole-node GPUs; pass ``-g`` explicitly
+   to request GPUs per job (SLURM only).
 -  Jobs always run in parallel, also with ``-N 1``; nestable jobs (QRC, DIAS, CREST, traj) are expanded into one task
    per child as with ``--run-in-parallel``.
 -  ``-M`` throttles scheduler arrays only and is ignored with ``-N``.
@@ -359,7 +361,7 @@ How a job reaches a node inside the allocation depends on the scheduler:
 -  **SLURM**: every job runs as an ``srun --exact`` step that requests only its own cores and memory, and Slurm places
    it on a node with free cores (Slurm 21.08 or later). Slurm also enforces each job's memory and binds its GPUs.
 
--  **PBS/Torque and LSF**: chemsmart reads the allocated hosts (``PBS_NODEFILE`` or ``LSB_DJOB_HOSTFILE``) and starts
+-  **PBS/Torque and LSF**: CHEMSMART reads the allocated hosts (``PBS_NODEFILE`` or ``LSB_DJOB_HOSTFILE``) and starts
    each job on a host with a free slot, using the first available of ``pbs_tmrsh`` (PBS Pro), ``pbsdsh -h`` (Torque) or
    ``ssh`` on PBS, and ``blaunch`` or ``ssh`` on LSF. Set ``NODE_LAUNCHER`` in the server yaml to use another command
    (see :doc:`configuration-server-settings`).
@@ -370,7 +372,7 @@ Limits outside SLURM:
    share is not stopped, so set ``-m`` to what each job really needs.
 -  **GPU jobs are rejected.** Unlike Slurm, these launchers cannot give each job its own GPUs, so jobs on one node would
    share them; use SLURM for GPU jobs.
--  **LSF launch nodes.** On LSF systems where ``LSB_DJOB_HOSTFILE`` also lists a separate launch (batch) node, chemsmart
+-  **LSF launch nodes.** On LSF systems where ``LSB_DJOB_HOSTFILE`` also lists a separate launch (batch) node, CHEMSMART
    cannot tell it from a compute node and may start jobs on it. ``NODE_LAUNCHER`` does not change which hosts are used.
 
 Each job runs through a small task script (``chemsmart_task_<label>_nodes.sh``) that enters the submission directory and

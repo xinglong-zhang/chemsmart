@@ -11,9 +11,12 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from textwrap import dedent
 from types import SimpleNamespace
@@ -43,6 +46,7 @@ from chemsmart.io.mecp import (
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.io.pyscf.driver import write_pyscf_h5
 from chemsmart.io.pyscf.output import PySCFH5File, PySCFOutput
+from chemsmart.jobs.batch import BatchJob
 from chemsmart.jobs.crest.settings import CRESTJobSettings
 from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
 from chemsmart.jobs.gaussian.settings import (
@@ -56,6 +60,7 @@ from chemsmart.jobs.pyscf.settings import PySCFJobSettings
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.jobs.xtb.settings import XTBJobSettings
 from chemsmart.settings.gaussian import GaussianProjectSettings
+from chemsmart.settings.server import Server
 from chemsmart.settings.xtb import XTBProjectSettings
 from chemsmart.utils.mixins import RegistryMixin
 from chemsmart.utils.utils import quote_path
@@ -2626,3 +2631,151 @@ def make_orca_mecp_settings(**kwargs):
     }
     values.update(kwargs)
     return ORCAMECPJobSettings(**values)
+
+
+NODE_BATCH_DEFAULT_NODE = {"cores": 128, "mem_gb": 256, "gpus": 0}
+NODE_BATCH_DEFAULT_TASK = {"cores": 2, "mem_gb": 4, "gpus": 0}
+
+
+def make_node_server(scheduler="SLURM", **overrides):
+    """Return a :class:`Server` whose node has 128 cores and 256 GB."""
+    settings = {
+        "SCHEDULER": scheduler,
+        "NUM_CORES": 128,
+        "MEM_GB": 256,
+        "NUM_GPUS": 0,
+        "SUBMIT_COMMAND": "sbatch",
+    }
+    settings.update(overrides)
+    return Server(f"node-{scheduler.lower()}", **settings)
+
+
+def write_node_batch_manifest(
+    tmp_path, num_tasks, num_nodes=2, placement=None
+):
+    """Write a minimal node-batch manifest under ``tmp_path`` and return its path."""
+    manifest = tmp_path / "mols_nodes.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "num_nodes": num_nodes,
+                # 6 cores per node / 2 per task = 3 tasks per node.
+                "node": {"cores": 6, "mem_gb": 12, "gpus": 0},
+                "task": {"cores": 2, "mem_gb": 2, "gpus": 0},
+                "placement": placement or {"kind": "slurm"},
+                "task_script": "chemsmart_task_mols_nodes.sh",
+                "labels": [f"mol_idx{i}_opt" for i in range(num_tasks)],
+            }
+        )
+    )
+    return str(manifest)
+
+
+def make_fake_node_batch_launch(
+    *,
+    failing=(),
+    write_status=True,
+    newline=True,
+    overlap_count=0,
+    blocked_tasks=(),
+    release_on_task=None,
+):
+    """Return a deterministic fake ``subprocess.run`` and its call record.
+
+    Uses ``threading.Event`` barriers rather than wall-clock sleeps to verify
+    concurrency overlap and immediate slot reuse without timing flakiness.
+    """
+    lock = threading.Lock()
+    reached_peak = threading.Event()
+    release_blocked = threading.Event()
+    record = {
+        "running": {},
+        "peak": {},
+        "start": {},
+        "end": {},
+        "prefix": {},
+        "commands": {},
+        "env": {},
+        "stdin": {},
+    }
+
+    def _run(command, **kwargs):
+        *prefix, bash, raw_script, raw_task_id, raw_output = command
+        script = shlex.split(raw_script)[0]
+        output = shlex.split(raw_output)[0]
+        assert bash == "bash" and script.endswith(
+            "chemsmart_task_mols_nodes.sh"
+        )
+        task_id, node = int(shlex.split(raw_task_id)[0]), tuple(prefix)
+        with lock:
+            record["prefix"][task_id] = prefix
+            record["commands"][task_id] = list(command)
+            record["env"][task_id] = kwargs.get("env")
+            record["stdin"][task_id] = kwargs.get("stdin")
+            record["running"][node] = record["running"].get(node, 0) + 1
+            record["peak"][node] = max(
+                record["peak"].get(node, 0), record["running"][node]
+            )
+            record["start"][task_id] = time.monotonic()
+            if (
+                overlap_count
+                and sum(record["running"].values()) >= overlap_count
+            ):
+                reached_peak.set()
+        if overlap_count:
+            assert reached_peak.wait(timeout=5.0)
+        if task_id == release_on_task:
+            release_blocked.set()
+        if task_id in blocked_tasks:
+            assert release_blocked.wait(timeout=5.0)
+        with open(f"{output}.out", "w") as f:
+            f.write(f"out {task_id}" + ("\n" if newline else ""))
+        if write_status:
+            with open(f"{output}.status", "w") as f:
+                f.write("1\n" if task_id in failing else "0\n")
+        with lock:
+            record["running"][node] -= 1
+            record["end"][task_id] = time.monotonic()
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    return _run, record
+
+
+def write_node_batch_for_submitter(submitter_cls, server, task=None):
+    """Write a two-task node batch using ``submitter_cls`` into the cwd."""
+    jobs = [SimpleNamespace(label=f"mol_idx{i}_opt") for i in (1, 2)]
+    submitter_cls(job=jobs[0], server=server).write_node_batch_job(
+        batch_job=BatchJob(jobs=jobs, label="mol_batch"),
+        num_nodes=5,
+        task=task or NODE_BATCH_DEFAULT_TASK,
+        cli_args=[["gaussian", "-i", "1"], ["gaussian", "-i", "2"]],
+    )
+
+
+def invoke_sub_node_batch_cli(tmp_path, project, log, *options, server=None):
+    """Run ``chemsmart sub --test -N 5 -n 2 ... gaussian ... opt`` in tmp_path."""
+    active_server = server if server is not None else make_node_server()
+    with patch("chemsmart.cli.sub.Server.current", return_value=active_server):
+        result = CliRunner().invoke(
+            sub,
+            [
+                "--test",
+                "-N",
+                "5",
+                "-n",
+                "2",
+                *options,
+                "gaussian",
+                "-p",
+                project,
+                "-f",
+                log,
+                "-i",
+                "1-3",
+                "opt",
+            ],
+        )
+    assert result.exit_code == 0, (result.output, result.exception)
+    manifest = next(tmp_path.glob("*_nodes.json"))
+    run_script = next(tmp_path.glob("chemsmart_run_*_nodes.py"))
+    return json.loads(manifest.read_text()), run_script.read_text()

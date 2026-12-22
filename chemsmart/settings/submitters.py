@@ -612,7 +612,7 @@ class Submitter(RegistryMixin):
             self._write_change_to_job_directory(f)
             f.write(
                 'python -c "from chemsmart.jobs.batch import run_node_batch; '
-                f"raise SystemExit(run_node_batch('{self.node_batch_manifest}'))\"\n"
+                f'raise SystemExit(run_node_batch({self.node_batch_manifest!r}))"\n'
             )
         logger.info(
             "Wrote node batch of %s task(s): %s node(s) x %s task(s) per node",
@@ -786,6 +786,23 @@ class Submitter(RegistryMixin):
             self._write_extra_commands(f)
             self._write_change_to_job_directory(f)
             self._write_job_command(f)
+
+    @staticmethod
+    def _format_walltime(hours, *, include_seconds=True):
+        """Format an hour limit as ``H:MM:SS`` (SLURM/PBS) or ``H:MM`` (LSF).
+
+        Avoids invalid scheduler directives such as ``48.0:00:00`` when
+        ``-t/--time-hours`` supplies a float, and rounds fractional hours to
+        the nearest second or minute.
+        """
+        if include_seconds:
+            total_seconds = round(float(hours) * 3600)
+            whole_hours, remainder = divmod(total_seconds, 3600)
+            minutes, seconds = divmod(remainder, 60)
+            return f"{whole_hours}:{minutes:02d}:{seconds:02d}"
+        total_minutes = round(float(hours) * 60)
+        whole_hours, minutes = divmod(total_minutes, 60)
+        return f"{whole_hours}:{minutes:02d}"
 
     @staticmethod
     def _write_bash_header(f):
@@ -1091,7 +1108,10 @@ class PBSSubmitter(Submitter):
         if self.server.queue_name:
             f.write(f"#PBS -q {self.server.queue_name}\n")
         if self.server.num_hours:
-            f.write(f"#PBS -l walltime={self.server.num_hours}:00:00\n")
+            f.write(
+                f"#PBS -l walltime="
+                f"{self._format_walltime(self.server.num_hours)}\n"
+            )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
                 f.write(f"#PBS -P {user_settings.data['PROJECT']}\n")
@@ -1151,7 +1171,10 @@ class PBSSubmitter(Submitter):
         if self.server.queue_name:
             f.write(f"#PBS -q {self.server.queue_name}\n")
         if self.server.num_hours:
-            f.write(f"#PBS -l walltime={self.server.num_hours}:00:00\n")
+            f.write(
+                f"#PBS -l walltime="
+                f"{self._format_walltime(self.server.num_hours)}\n"
+            )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
                 f.write(f"#PBS -P {user_settings.data['PROJECT']}\n")
@@ -1188,7 +1211,10 @@ class PBSSubmitter(Submitter):
         if self.server.queue_name:
             f.write(f"#PBS -q {self.server.queue_name}\n")
         if self.server.num_hours:
-            f.write(f"#PBS -l walltime={self.server.num_hours}:00:00\n")
+            f.write(
+                f"#PBS -l walltime="
+                f"{self._format_walltime(self.server.num_hours)}\n"
+            )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
                 f.write(f"#PBS -P {user_settings.data['PROJECT']}\n")
@@ -1264,7 +1290,10 @@ class SLURMSubmitter(Submitter):
         if self.server.queue_name:
             f.write(f"#SBATCH --partition={self.server.queue_name}\n")
         if self.server.num_hours:
-            f.write(f"#SBATCH --time={self.server.num_hours}:00:00\n")
+            f.write(
+                f"#SBATCH --time="
+                f"{self._format_walltime(self.server.num_hours)}\n"
+            )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
                 f.write(f"#SBATCH --account={user_settings.data['PROJECT']}\n")
@@ -1306,7 +1335,10 @@ class SLURMSubmitter(Submitter):
         if self.server.queue_name:
             f.write(f"#SBATCH --partition={self.server.queue_name}\n")
         if self.server.num_hours:
-            f.write(f"#SBATCH --time={self.server.num_hours}:00:00\n")
+            f.write(
+                f"#SBATCH --time="
+                f"{self._format_walltime(self.server.num_hours)}\n"
+            )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
                 f.write(f"#SBATCH --account={user_settings.data['PROJECT']}\n")
@@ -1349,7 +1381,10 @@ class SLURMSubmitter(Submitter):
         if self.server.queue_name:
             f.write(f"#SBATCH --partition={self.server.queue_name}\n")
         if self.server.num_hours:
-            f.write(f"#SBATCH --time={self.server.num_hours}:00:00\n")
+            f.write(
+                f"#SBATCH --time="
+                f"{self._format_walltime(self.server.num_hours)}\n"
+            )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
                 f.write(f"#SBATCH --account={user_settings.data['PROJECT']}\n")
@@ -1480,7 +1515,10 @@ class LSFSubmitter(Submitter):
             f.write(f"#BSUB -gpu num={self.server.num_gpus}\n")
         if self.server.num_hours:
             # LSF -W is [hour:]minute; bare integers are minutes.
-            f.write(f"#BSUB -W {self.server.num_hours}:00\n")
+            walltime = self._format_walltime(
+                self.server.num_hours, include_seconds=False
+            )
+            f.write(f"#BSUB -W {walltime}\n")
         self._write_extra_scheduler_directives(f)
         f.write("\n\n")
 
