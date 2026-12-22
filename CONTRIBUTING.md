@@ -70,11 +70,18 @@ We recommend using a Conda environment to manage dependencies.
 ## Making Contributions
 
 ### 4. Create a Branch
-- Create a new branch for your contribution:
-  ```bash
-  git checkout -b my-contribution-branch
-  ```
-  Use a descriptive branch name (e.g., `feature/add-new-job-type` or `fix/bug-in-parser`).
+
+Start each pull request (PR) on a **fresh branch from `upstream/main`**. Here, `upstream` is the CHEMSMART repository
+and `origin` is your fork. Choose a descriptive name and use it in place of `feature/add-new-job-type` throughout
+this guide.
+
+```bash
+git fetch upstream
+git switch --no-track -c feature/add-new-job-type upstream/main
+```
+
+Keep your fork's `main` free of feature work. After a squash merge, start a new branch for the next PR.
+Reusing the old branch can bring previously squashed commits into the new PR.
 
 ### 5. Make Your Changes
 - Edit files using your preferred editor (PyCharm is recommended).
@@ -117,13 +124,44 @@ We recommend using a Conda environment to manage dependencies.
 - If `pre-commit` is installed, hooks will automatically format, lint, and clean your code before committing.
 
 ### 10. Push and Submit a Pull Request
-- Push your branch to your fork:
+- Push your feature branch to your fork.
   ```bash
-  git push origin my-contribution-branch
+  git push -u origin feature/add-new-job-type
   ```
-- On GitHub, create a pull request (PR) from your branch to the `main` branch of `xinglong-zhang/chemsmart`.
+- On GitHub, open a PR from your fork's feature branch to the `main` branch of `xinglong-zhang/chemsmart`.
 - Provide a clear PR description, including the purpose of your changes and any relevant details.
 - Wait for CI checks to complete and address any feedback from maintainers.
+
+### 11. Rebase Your Feature Branch
+
+To update your PR with changes from `main`, start with a clean working tree and rebase your feature branch.
+Avoid running `git merge upstream/main` on the feature branch.
+
+```bash
+git switch feature/add-new-job-type
+git fetch upstream
+git rebase upstream/main
+```
+
+If Git stops at a conflict, run `git status` to find the affected files. Resolve the conflicts in your editor,
+stage each resolved file with `git add <file>`, then run `git rebase --continue`. Repeat if Git stops again.
+To return to the state before the rebase, run `git rebase --abort`.
+
+After a successful rebase, rerun `make test`. Rebasing can rewrite commits you already pushed, so update the
+existing PR with the following command **only on your own feature branch**.
+
+```bash
+git push --force-with-lease origin feature/add-new-job-type
+```
+
+If the push is rejected, check for new commits on the remote branch before retrying. Never force-push `main`
+or a shared branch.
+
+> **Why can GitHub squash a PR but say “This branch can't be rebased”?**
+>
+> **Rebase and merge** replays commits one at a time. An early commit can conflict with `main` before GitHub
+> reaches a later commit that fixes the conflict. **Squash and merge** applies the combined changes, which may
+> already include the fix.
 
 ## Development Tools
 The project includes a `Makefile` with useful utilities. View available commands:
