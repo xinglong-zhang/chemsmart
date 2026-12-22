@@ -288,3 +288,18 @@ ccdc_live_key_line_pattern = r"^(?P<indent>[ \t]+){key}[ \t]*:"
 ccdc_commented_key_line_pattern = r"^#[ \t]*{key}[ \t]*:"
 # Any line of {key}, commented or not.
 ccdc_any_key_line_pattern = r"^#?[ \t]*{key}[ \t]*:"
+
+# CHEMSMART server YAML (~/.chemsmart/server/*.yaml), conda paths in the
+# program CONDA_ENV blocks. Both capture "lead" (text kept as it is) and
+# "root" (the conda installation folder to be replaced):
+#   "source ~/anaconda3/etc/profile.d/conda.sh" -> root "~/anaconda3"
+#   "conda activate ~/miniconda3/envs/chemsmart" -> root "~/miniconda3",
+#   tail "/envs/chemsmart"; not "conda activate chemsmart" (an env name).
+conda_sh_source_pattern = (
+    r"(?P<lead>\bsource[ \t]+)(?P<root>[^\s'\"#]+?)"
+    r"(?P<tail>[/\\]etc[/\\]profile\.d[/\\]conda\.sh)"
+)
+conda_activate_env_path_pattern = (
+    r"(?P<lead>\bconda[ \t]+activate[ \t]+)(?P<root>[^\s'\"#]+?)"
+    r"(?P<tail>[/\\]envs[/\\][^\s'\"#]+)"
+)
