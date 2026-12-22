@@ -515,3 +515,79 @@ entry = {"molecule_index": 2, "label": "acid2"}
 ```
 
 Replaying `--label acid2` for such entries is the existing, documented path; ask only that it not be applied to labels the builder can derive.
+
+## A helper kept in the module that first needed it
+
+Source: [User feedback: reusable helpers and hard-coded values](review-evidence.md#user-feedback-reusable-helpers-and-hard-coded-values).
+
+### Situation
+
+A PR adds a text helper to a CLI module because `chemsmart update server` is its first caller:
+
+```python
+# chemsmart/cli/update.py
+def add_extra_commands(text, commands):
+    """Write commands once after the marker, removing stale CHEMSMART exports."""
+```
+
+Meanwhile `chemsmart/utils/io.py:update_shell_config` writes the same export lines into `~/.bashrc` with its own logic, and `cli/update.py` imports `Config` inside functions to read the conda folder and export lines while `cli/config.py` imports `cli/update.py` the same way.
+
+### Expected behaviour
+
+Name the other files expected to need the helper (the shell rc and PowerShell profile writers) and recommend a small module under `chemsmart/utils/` that both import; keep in `cli/update.py` only the call. Point out the two-way function-level imports and propose moving the environment detection they reach for (package path, conda folder, export lines) to a neutral module, with `Config` keeping thin properties. Check whether the other copy carries a bug the new helper fixed: here the shell rc file kept exports for an old checkout because it only checked for its marker.
+
+### Counterexample: this should not be flagged
+
+A function that only formats one command's output for the terminal:
+
+```python
+def run_server_update(updater, command):
+    reports = updater.update()
+    for report in reports:
+        click.echo(f"{report.path.name} (template {report.template}.yaml):")
+```
+
+No other layer needs to print these lines; keeping it beside its command is right. (Whether the report should format itself is a separate, minor OOP question.)
+
+## Hard-coded paths in code and tests
+
+Source: [User feedback: reusable helpers and hard-coded values](review-evidence.md#user-feedback-reusable-helpers-and-hard-coded-values).
+
+### Situation
+
+```python
+# chemsmart/cli/config.py
+@property
+def chemsmart_dest(self):
+    return Path.home() / ".chemsmart"          # ignores CHEMSMART_CONFIG_DIR
+
+# chemsmart/cli/update.py, chemsmart/cli/config.py, chemsmart/settings/settings.py
+resources.files("chemsmart.settings") / "templates" / ".chemsmart"   # three more copies
+```
+
+and a test whose server file was replaced:
+
+```python
+assert "conda activate ~/anaconda3/envs/chemsmart" in submit_script.read_text()
+```
+
+### Expected behaviour
+
+Report `chemsmart_dest` as correctness: with `CHEMSMART_CONFIG_DIR` set, `chemsmart config` writes to `~/.chemsmart` while `chemsmart update` reads the variable's folder. Propose `CHEMSMARTUserSettings.resolve_config_dir()`, and check the tests' isolation before the change: tests that patch `Path.home` still reach the real home through `os.path.expanduser`. Recommend one definition of the packaged template folder that the other modules import. Ask the test to read the expected line from the server YAML it used, so it checks that the file's `CONDA_ENV` reaches the script rather than one machine's path.
+
+### Counterexample: this should not be flagged
+
+A placeholder that code replaces and a test verifies:
+
+```yaml
+# chemsmart/settings/templates/.chemsmart/server/SLURM.yaml
+CONDA_ENV: |
+    source ~/miniconda3/etc/profile.d/conda.sh
+```
+
+```python
+assert "~/miniconda3" not in configured_text
+assert "/home/user/miniconda3/etc/profile.d/conda.sh" in configured_text
+```
+
+Nor paths built on `tmp_path` in tests, which are the isolation the rule asks for.

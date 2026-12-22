@@ -33,6 +33,7 @@ For each new or materially changed function, determine its owner and suitable in
 | Shares behaviour across job/grouper subclasses | Existing base method, with specialised hooks where needed | Can each subclass expose the same public operation without duplicating logic? |
 | Performs input rendering | Appropriate input writer | Is rendering mixed into settings or job orchestration? |
 | Implements a small, genuinely object-independent operation | Focused utility module | Does it really need an object, or is a shared function the clearer API? |
+| Detects the machine or installation (package path, conda, config directory) | Neutral module under `chemsmart/utils/` or `chemsmart/settings/`, not a CLI class | Will another command, writer or runner need the same answer? |
 | Coordinates command-line inputs | CLI assembly layer | Are final settings assembled consistently before being passed to the job? |
 
 Apply these rules deliberately:
@@ -75,6 +76,9 @@ Apply these rules deliberately:
 - Prefer importing data or functionality from an existing dependency over copying it into the repository, and question new dependencies that a short, tested implementation would replace. Check that any new requirement is declared in `pyproject.toml`.
 - Keep shared recording behaviour behind a consistent public grouper operation; allow specialised recorders or hooks and supported output formats where appropriate.
 - Put file/table abstractions under the relevant I/O layer; put small reusable I/O functions in an I/O utility module. Avoid making a generic `utils.py` a dumping ground.
+- Place a function by who will need it, not by who calls it first. For each new object-independent helper, ask which other files are expected to need it: another command, an input or script writer, another program's path, the shell or PowerShell installer. If any, put it in a focused module under `chemsmart/utils/` from the start (a new small module rather than the large `utils/io.py` or `utils/utils.py`), and keep in the CLI module only what formats that command's output. Treat function-level imports between sibling modules, such as `cli/config.py` and `cli/update.py` importing each other, as a sign that shared logic sits in the wrong layer; propose the neutral module both can import.
+- Search for code with the same purpose, not only the same body. The duplicate finder misses the same job written differently, such as four ways of copying templates (`copytree`, `copy2`, a recursive copier). Compare their behaviour: when one copy is safer (refuses symlinks, never overwrites, removes a half-written file), recommend making it the one implementation, and name the class or function that should own it.
+- When several call sites build the same object with the same wiring (e.g. an updater given the detected conda folder and the CHEMSMART export lines), recommend a `@classmethod` factory on that class so the next caller cannot wire it differently.
 - Factor repeated Click option groups into reusable decorators; compose smaller coherent groups when commands need different subsets. Keep options that are read together in one decorator: `-l/--label` and `-a/--append-label` both name the job and are validated together by `JobLabel.from_cli`, so they come as `click_label_options`, while `-i/--index` is a separate `click_index_option`. A command needing label options gets both, never one without the other.
 - Preserve the repository's settings flow: merge project and command options in the established CLI assembly layer and supply final settings to jobs. Verify current architecture before applying this historical convention.
 - Apply a general fix to analogous Gaussian and ORCA paths and other affected siblings. Avoid backend-specific duplication for backend-independent analysis. See [Keep programs on the shared framework](#keep-programs-on-the-shared-framework) for the paths every program shares.
@@ -104,6 +108,33 @@ Apply these checks:
 - When a change adds or fixes shared behaviour in one program, list the other programs on the same step and ask for the same support, or for a recorded reason why one differs. Do not remove a shared option from one command because it is unused there; ask for it to be supported through the shared path (NCIPLOT gained `-a` and `-i` rather than losing them).
 - Keep genuine differences explicit. A program may reject a shared option where it cannot apply, with a clear `click.UsageError` (NCIPLOT refuses `-i` for a `.wfn` file), or build its jobs directly when each structure needs different arguments, while still reusing the rest (Sterimol selects atoms per structure but uses `prepare_batch_jobs` and `SterimolBatchJob`).
 - Check the user-facing result across programs: the same options give the same label shape, `--help` lists the same label and index options, and the docs describe one rule rather than one per program.
+
+## Hard-coded paths and values
+
+Review every changed file, code, tests and shipped templates, for values written in that should be derived, configured or defined once. Start from the added lines of Python files:
+
+```bash
+git diff <base>...<head> -U0 -- '*.py' \
+  | grep -E '^\+.*(["'"'"'](~|/Users/|/home/|[A-Za-z]:\\\\)|["'"'"']\.chemsmart\b|miniconda3|anaconda3|Path\.home\(\)|expanduser\()' \
+  | grep -v tmp_path
+```
+
+and read the added lines of changed templates under `chemsmart/settings/templates/` and of test data in full. Read each hit in context; a path built on `tmp_path` is normally correct test isolation. Report a hard-coded value as a correctness finding when a concrete setup breaks it (the override variable is ignored, conda lives elsewhere, the checkout moved, the path is Windows-style); otherwise report it as consistency.
+
+In code:
+
+- Derive machine- and install-specific paths at run time: the CHEMSMART package folder from the module's own location, the conda installation from conda itself, the configuration folder from `CHEMSMARTUserSettings.resolve_config_dir()` so that `CHEMSMART_CONFIG_DIR` is honoured everywhere. A second place writing `Path.home() / ".chemsmart"` makes `chemsmart config` and `chemsmart update` use different folders.
+- Define each packaged location once (the template folder, a program's project folder) and import it. Several modules each joining `"templates"`, `".chemsmart"` and a program name drift apart; check error messages too, which keep printing a folder after files move out of it.
+- Placeholders in shipped templates (`~/miniconda3`, `~/bin/chemsmart`) are acceptable only when code replaces them and a test shows the replacement. Ask where the real value comes from.
+- Keep personal or site values out of shipped templates and test data: user names, home paths, allocation or project numbers, e-mails, a cluster's module names. Anything under `chemsmart/settings/templates/.chemsmart/` is copied to every user's configuration.
+- A fixed mapping from program name to class or settings (an `if program == ... elif ...` chain) is a hard-coded list; see the registry rule above.
+
+In tests:
+
+- Assert values derived from the fixture or input, not literals copied from a data file: read the expected `conda activate` line from the server YAML the test used, rather than asserting `"~/anaconda3/envs/chemsmart"`. A literal breaks when the data file is replaced and hides what is being checked.
+- Use the packaged templates as test data where they serve, instead of near-copies kept under `tests/data/`. A copy drifts from what users receive; delete it once the fixture points at the template.
+- Check that the isolation a test uses covers the code path. Patching `Path.home` does not change `os.path.expanduser("~")`, `$HOME` used by a subprocess, or a module constant computed at import (`USER_CONFIG_DIR = os.path.expanduser("~/.chemsmart")`); such a test can read or write the real `~/.chemsmart`. Prefer one override the code honours (`CHEMSMART_CONFIG_DIR` set to `tmp_path`) and make tests pass without any `~/.chemsmart`, as on CI.
+- Do not depend on the reviewer's machine: absolute paths, installed programs, or a local configuration. Compare the failing set with and without a local configuration when a change touches settings resolution.
 
 ## Scientific correctness and operational behaviour
 
