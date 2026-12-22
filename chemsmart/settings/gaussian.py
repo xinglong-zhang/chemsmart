@@ -175,7 +175,7 @@ class GaussianProjectSettings(RegistryMixin):
 
         Searches for project configuration in the following order:
         1. User-defined project settings directory
-        2. CHEMSMART test project configurations
+        2. CHEMSMART packaged project templates
 
         Args:
             project (str): Name of the project configuration to load.
@@ -192,12 +192,12 @@ class GaussianProjectSettings(RegistryMixin):
         if user_project_settings is not None:
             return user_project_settings
         else:
-            # Fall back to chemsmart test project settings
-            chemsmart_test_project_settings = (
-                cls._from_chemsmart_test_projects(project)
+            # Fall back to the packaged project templates
+            packaged_project_settings = cls._from_packaged_project_name(
+                project
             )
-            if chemsmart_test_project_settings is not None:
-                return chemsmart_test_project_settings
+            if packaged_project_settings is not None:
+                return packaged_project_settings
 
         # Generate helpful error message with available options
         templates_path = os.path.join(os.path.dirname(__file__), "templates")
@@ -250,24 +250,24 @@ class GaussianProjectSettings(RegistryMixin):
             return settings
 
     @classmethod
-    def _from_chemsmart_test_projects(cls, project_name):
+    def _from_packaged_project_name(cls, project_name):
         """
-        Load project settings from chemsmart test projects directory.
+        Load project settings from the packaged project templates.
 
         Args:
-            project_name (str): Name of the test project configuration.
+            project_name (str): Name of the packaged project (file stem).
 
         Returns:
             YamlGaussianProjectSettings or None: YAML-based
             settings instance if found, None otherwise.
         """
         current_file_dir = os.path.dirname(os.path.abspath(__file__))
-        test_projects_dir = os.path.join(
-            current_file_dir, "../../tests/data/GaussianTests/project_yaml"
+        packaged_projects_dir = os.path.join(
+            current_file_dir, "templates", ".chemsmart", "gaussian"
         )
 
         project_name_yaml_path = os.path.join(
-            test_projects_dir, f"{project_name}.yaml"
+            packaged_projects_dir, f"{project_name}.yaml"
         )
         project_settings_manager = GaussianProjectSettingsManager(
             filename=project_name_yaml_path

@@ -226,7 +226,7 @@ class ORCAProjectSettings(RegistryMixin):
         Get project settings based on project name.
 
         Loads project settings from various sources including user-defined
-        settings and built-in test projects. Provides detailed error messages
+        settings and packaged project templates. Provides detailed error messages
         if the requested project is not found.
 
         Args:
@@ -244,11 +244,11 @@ class ORCAProjectSettings(RegistryMixin):
         if user_project_settings is not None:
             return user_project_settings
         else:
-            chemsmart_test_project_settings = (
-                cls._from_chemsmart_test_projects(project)
+            packaged_project_settings = cls._from_packaged_project_name(
+                project
             )
-            if chemsmart_test_project_settings is not None:
-                return chemsmart_test_project_settings
+            if packaged_project_settings is not None:
+                return packaged_project_settings
 
         templates_path = os.path.join(os.path.dirname(__file__), "templates")
         raise FileNotFoundError(
@@ -307,11 +307,11 @@ class ORCAProjectSettings(RegistryMixin):
             return settings
 
     @classmethod
-    def _from_chemsmart_test_projects(cls, project_name):
+    def _from_packaged_project_name(cls, project_name):
         """
-        Load YAML project settings from test projects directory.
+        Load YAML project settings from the packaged project templates.
 
-        Searches for project settings in the chemsmart test projects directory,
+        Searches templates/.chemsmart/orca/ in the CHEMSMART settings package,
         typically used for built-in example configurations.
 
         Args:
@@ -322,12 +322,12 @@ class ORCAProjectSettings(RegistryMixin):
             loaded settings or None if not found.
         """
         current_file_dir = os.path.dirname(os.path.abspath(__file__))
-        test_projects_dir = os.path.join(
-            current_file_dir, "../../tests/data/ORCATests/project_yaml"
+        packaged_projects_dir = os.path.join(
+            current_file_dir, "templates", ".chemsmart", "orca"
         )
 
         project_name_yaml_path = os.path.join(
-            test_projects_dir, f"{project_name}.yaml"
+            packaged_projects_dir, f"{project_name}.yaml"
         )
         project_settings_manager = ORCAProjectSettingsManager(
             filename=project_name_yaml_path

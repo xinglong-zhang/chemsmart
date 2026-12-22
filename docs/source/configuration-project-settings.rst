@@ -37,6 +37,31 @@ of your calculations:
 
 If ``gas: Null`` is set, then all job types will be run in solvent phase specified by ``solv``.
 
+Default Settings (``defaults.yaml``)
+====================================
+
+``~/.chemsmart/gaussian/defaults.yaml`` lists the job settings keys with their default values, such as ``chk``,
+``freq``, ``title``, ``dieze_tag``, ``solvent_model``, ``solvent_id`` and ``additional_route_parameters``. Every key in
+it can be customised in your own project file (e.g. ``~/.chemsmart/gaussian/project.yaml``) under ``gas``, ``solv`` or
+``td``; a value set there overrides the default for that project only:
+
+.. code:: yaml
+
+   gas:
+     functional: m062x
+     basis: def2svp
+     freq: False          # overrides "freq: True" from defaults.yaml
+     title: My project    # overrides the default title
+   solv:
+     functional: m062x
+     basis: def2tzvp
+     solvent_model: smd
+     solvent_id: toluene
+
+Editing ``defaults.yaml`` itself changes the defaults of every project in the same folder. A project may also use the
+other job settings keys CHEMSMART knows, even when ``defaults.yaml`` does not list them; an unknown key (for example a
+misspelt one) is rejected with an error naming it.
+
 Example 1: Basic Multi-Phase Settings
 =====================================
 
@@ -197,6 +222,10 @@ Similar to Gaussian, ORCA project settings support multiple job types:
 
 -  ``gas``: Used for geometry optimization and transition state searches in gas phase.
 -  ``solv``: Used for single point energy calculations, often with higher-level methods.
+
+As for Gaussian, ``~/.chemsmart/orca/defaults.yaml`` lists the ORCA job settings keys with their default values (e.g.
+``freq``, ``numfreq``, ``defgrid``, ``scf_maxiter``, ``aux_basis``); each of them can be customised in your own ORCA
+project file under ``gas`` or ``solv``, overriding the default for that project.
 
 Example: DFT Optimization with High-Level Single Points
 =======================================================
@@ -508,8 +537,9 @@ Solvent example:
      solvent_id: water
      grad: false
 
-A packaged template is available as ``template_xtb_simple.yaml`` under the CHEMSMART settings templates directory. Copy
-it into ``~/.chemsmart/xtb/`` and rename it for your project.
+The packaged ``test`` project (``chemsmart/settings/templates/.chemsmart/xtb/test.yaml``), which ``chemsmart config``
+copies to ``~/.chemsmart/xtb/test.yaml``, can be used as a starting point: copy it within ``~/.chemsmart/xtb/`` and
+rename it for your project.
 
 ************************
  CREST Project Settings
@@ -550,8 +580,9 @@ Common keys:
 -  ``quick_mode``, ``rmsd_threshold``, ``energy_threshold``, and related MD/ensemble keys: optional CREST fine-tuning
    (see :doc:`crest-cli-options`)
 
-A packaged template is available as ``template_crest_simple.yaml`` under the CHEMSMART settings templates directory.
-Copy it into ``~/.chemsmart/crest/`` and rename it for your project.
+The packaged ``test3`` project (``chemsmart/settings/templates/.chemsmart/crest/test3.yaml``), which ``chemsmart
+config`` copies to ``~/.chemsmart/crest/test3.yaml``, can be used as a starting point: copy it within
+``~/.chemsmart/crest/`` and rename it for your project.
 
 *******************
  Scratch Directory

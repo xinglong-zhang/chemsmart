@@ -21,13 +21,14 @@ def pyscf_test_directory(test_data_directory):
 
 # pyscf yaml files
 @pytest.fixture()
-def pyscf_yaml_settings_directory(pyscf_test_directory):
-    return os.path.join(pyscf_test_directory, "project_yaml")
+def pyscf_yaml_settings_directory(packaged_projects_directory):
+    """Packaged pyscf project YAMLs (``templates/.chemsmart/pyscf``)."""
+    return os.path.join(packaged_projects_directory, "pyscf")
 
 
 @pytest.fixture()
 def pyscf_yaml_settings_test(pyscf_yaml_settings_directory):
-    return os.path.join(pyscf_yaml_settings_directory, "test5.yaml")
+    return os.path.join(pyscf_yaml_settings_directory, "test.yaml")
 
 
 @pytest.fixture()

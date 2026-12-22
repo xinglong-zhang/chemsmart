@@ -513,6 +513,14 @@ class VersionUpdater(Updater):
 class ProjectsUpdater(Updater):
     """Add missing project template directories and files."""
 
+    def __init__(self, config_dir: str | os.PathLike | None = None):
+        """
+        Args:
+            config_dir: User configuration directory to update; defaults to
+                the resolved CHEMSMART config directory.
+        """
+        self.config_dir = None if config_dir is None else Path(config_dir)
+
     def update(self) -> tuple[str, ...]:
         """Copy missing project template content into the user config.
 
@@ -523,7 +531,7 @@ class ProjectsUpdater(Updater):
         Returns:
             Names of project directories that received missing content.
         """
-        config_dir = self._config_dir()
+        config_dir = self.config_dir or self._config_dir()
         updated_projects: list[str] = []
 
         try:

@@ -1215,7 +1215,7 @@ class TestGaussianCLISinglePointCommand:
             "chemsmart.jobs.gaussian.singlepoint.GaussianSinglePointJob",
             [
                 "-p",
-                "gas_solv",
+                "gas_solv2",
                 "-f",
                 single_molecule_xyz_file,
                 "-c",
@@ -5248,7 +5248,7 @@ def test_sp_batch_is_named_with_its_solvent(
         "chemsmart.jobs.gaussian.batch.GaussianBatchJob",
         [
             "-p",
-            "gas_solv",
+            "gas_solv2",
             "-f",
             multiple_molecules_xyz_file,
             "-i",

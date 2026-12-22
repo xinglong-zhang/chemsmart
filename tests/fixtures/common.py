@@ -16,6 +16,23 @@ def test_data_directory():
 
 
 @pytest.fixture()
+def packaged_projects_directory():
+    """Absolute path to the packaged ``templates/.chemsmart`` directory.
+
+    Its ``<program>/*.yaml`` files are the project settings that
+    ``chemsmart config`` copies to ``~/.chemsmart`` and that project lookup
+    falls back to; tests load project YAML from here.
+    """
+    import chemsmart.settings
+
+    return os.path.join(
+        os.path.dirname(os.path.abspath(chemsmart.settings.__file__)),
+        "templates",
+        ".chemsmart",
+    )
+
+
+@pytest.fixture()
 def utils_test_directory(test_data_directory):
     return os.path.join(test_data_directory, "YAMLTests")
 
@@ -31,7 +48,7 @@ def gaussian_project_config_dir(tmp_path):
     config_root = tmp_path / "chemsmart_cfg"
     gaussian_cfg = config_root / "gaussian"
     gaussian_cfg.mkdir(parents=True)
-    (gaussian_cfg / "test5.yaml").write_text(
+    (gaussian_cfg / "test.yaml").write_text(
         "gas:\n  functional: B3LYP\n  basis: def2-SVP\n"
         "solv:\n  functional: B3LYP\n  basis: def2-SVP\n"
         "  solvent_model: smd\n  solvent_id: water\n",
