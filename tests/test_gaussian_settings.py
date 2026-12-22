@@ -120,6 +120,18 @@ class TestGaussianJobSettings:
         assert settings["opt"]["scf_tol"] == "tight"
         assert settings["opt"]["freq"] is False
 
+    def test_missing_defaults_file_is_not_a_warning(
+        self, write_tmp_file, caplog
+    ):
+        """Built-in defaults always apply, so a project folder without
+        defaults.yaml is normal and must not log a warning."""
+        project_yaml = write_tmp_file(
+            "project.yaml", yaml.safe_dump({"gas": {}, "solv": {}})
+        )
+        with caplog.at_level("WARNING"):
+            read_molecular_job_yaml(project_yaml, program="gaussian")
+        assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
     def test_unknown_project_key_is_still_rejected(self, write_tmp_file):
         write_tmp_file("defaults.yaml", yaml.safe_dump({"freq": False}))
         project_yaml = write_tmp_file(

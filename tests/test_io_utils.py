@@ -1679,6 +1679,38 @@ class TestUpdateShellConfigBranches:
             encoding="utf-8"
         )
 
+    def test_moved_checkout_replaces_old_exports(self, tmp_path):
+        """A shell file written for an old checkout is pointed at the new
+        one; the marker stays once and the user's own lines are kept."""
+        shell_file = tmp_path / ".bashrc"
+        shell_file.write_text(
+            "alias ll='ls -l'\n"
+            "\n# Added by chemsmart installer\n"
+            'export PATH="/old/chemsmart:$PATH"\n'
+            'export PATH="/old/chemsmart/chemsmart/cli:$PATH"\n'
+            'export PATH="/old/chemsmart/chemsmart/scripts:$PATH"\n'
+            'export PYTHONPATH="/old/chemsmart:$PYTHONPATH"\n'
+            "\nexport EDITOR=vim\n",
+            encoding="utf-8",
+        )
+        new = [
+            'export PATH="/new/chemsmart:$PATH"',
+            'export PATH="/new/chemsmart/chemsmart/cli:$PATH"',
+            'export PATH="/new/chemsmart/chemsmart/scripts:$PATH"',
+            'export PYTHONPATH="/new/chemsmart:$PYTHONPATH"',
+        ]
+
+        update_shell_config(shell_file, new)
+        text = shell_file.read_text(encoding="utf-8")
+        update_shell_config(shell_file, new)
+
+        assert "/old/chemsmart" not in text
+        assert text.count("# Added by chemsmart installer") == 1
+        for line in new:
+            assert text.count(line) == 1
+        assert "alias ll='ls -l'" in text and "export EDITOR=vim" in text
+        assert shell_file.read_text(encoding="utf-8") == text
+
 
 class TestUpdatePowershellProfilesMalformedBlock:
     def test_malformed_block_missing_end_marker_is_truncated(self, tmp_path):

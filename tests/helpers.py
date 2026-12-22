@@ -477,6 +477,50 @@ def read_yaml_file(path):
     return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
 
 
+def conda_activate_line(server_yaml_file, program):
+    """The ``conda activate ...`` line of ``program``'s ``CONDA_ENV`` in a
+    server YAML::
+
+        assert conda_activate_line(server_yaml_file, "XTB") in script
+    """
+    conda_env = read_yaml_file(server_yaml_file)[program]["CONDA_ENV"]
+    return next(
+        line.strip()
+        for line in conda_env.splitlines()
+        if line.strip().startswith("conda activate")
+    )
+
+
+def expected_executable_fields(server_yaml_file, program):
+    """Executable attributes expected from ``program``'s section of a server
+    YAML: ``EXEFOLDER`` has ``~`` expanded and ``ENVARS`` lines lose their
+    trailing ``# ...`` comments; the other blocks are taken as written::
+
+        expected = expected_executable_fields(server_yaml_file, "GAUSSIAN")
+        assert executable.envars == expected["envars"]
+    """
+    section = read_yaml_file(server_yaml_file)[program]
+    folder = section.get("EXEFOLDER")
+    envars = section.get("ENVARS")
+    if envars is not None:
+        envars = (
+            "\n".join(
+                line.split("#", 1)[0].rstrip() for line in envars.splitlines()
+            )
+            + "\n"
+        )
+    return {
+        "executable_folder": (
+            None if folder is None else os.path.expanduser(folder)
+        ),
+        "local_run": section.get("LOCAL_RUN"),
+        "conda_env": section.get("CONDA_ENV"),
+        "modules": section.get("MODULES"),
+        "scripts": section.get("SCRIPTS"),
+        "envars": envars,
+    }
+
+
 def write_text_file(path, content):
     """Write ``content`` to ``path`` (creating parent directories as needed)
     and return the path as a :class:`~pathlib.Path`::
