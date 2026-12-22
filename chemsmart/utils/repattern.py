@@ -303,3 +303,22 @@ conda_activate_env_path_pattern = (
     r"(?P<lead>\bconda[ \t]+activate[ \t]+)(?P<root>[^\s'\"#]+?)"
     r"(?P<tail>[/\\]envs[/\\][^\s'\"#]+)"
 )
+
+# CHEMSMART server YAML, SERVER.EXTRA_COMMANDS: the PATH export of
+# chemsmart's cli/ or scripts/ folder, quoted or not; "root" is the
+# chemsmart installation folder it was written for:
+#   'export PATH="~/bin/chemsmart/chemsmart/cli:$PATH"' -> "~/bin/chemsmart"
+#   "export PATH=$HOME/bin/chemsmart/chemsmart/scripts:$PATH"
+#   -> "$HOME/bin/chemsmart"
+chemsmart_tool_path_export_pattern = (
+    r"^[ \t]*export[ \t]+PATH=(?P<quote>[\"']?)(?P<root>[^\s\"']+?)"
+    r"[/\\]chemsmart[/\\](?:cli|scripts):\$PATH(?P=quote)[ \t]*$"
+)
+# Any of the four chemsmart exports written for the installation folder
+# {root} (filled in with re.escape): PATH to {root}, {root}/chemsmart/cli
+# and {root}/chemsmart/scripts, and PYTHONPATH to {root}.
+chemsmart_export_line_pattern = (
+    r"^[ \t]*export[ \t]+(?:PATH|PYTHONPATH)=[\"']?{root}"
+    r"(?:[/\\]chemsmart[/\\](?:cli|scripts))?:\$(?:PATH|PYTHONPATH)"
+    r"[\"']?[ \t]*$"
+)

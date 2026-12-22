@@ -15,6 +15,10 @@ SERVER:
       #SBATCH --reservation=xlzhang_1
     EXTRA_COMMANDS: |
         #extra commands to activate chemsmart environment in submission script
+        export PATH="~/bin/chemsmart:$PATH"
+        export PATH="~/bin/chemsmart/chemsmart/cli:$PATH"
+        export PATH="~/bin/chemsmart/chemsmart/scripts:$PATH"
+        export PYTHONPATH="~/bin/chemsmart:$PYTHONPATH"
 GAUSSIAN:
     EXEFOLDER: ~/bin/g16 
     LOCAL_RUN: True  # local run True to use serial_command

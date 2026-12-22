@@ -18,6 +18,8 @@ import yaml
 
 from chemsmart.utils.logger import create_logger
 from chemsmart.utils.repattern import (
+    chemsmart_export_line_pattern,
+    chemsmart_tool_path_export_pattern,
     conda_activate_env_path_pattern,
     conda_sh_source_pattern,
 )
@@ -42,10 +44,14 @@ EXTRA_COMMANDS_MARKER = (
 def add_extra_commands(text: str, commands: Sequence[str]) -> str:
     """Write ``commands`` once after :data:`EXTRA_COMMANDS_MARKER`.
 
-    Earlier copies of the commands (compared without surrounding
-    whitespace) are removed first, so re-running never piles them up. The
-    commands take the marker line's indentation. Text without the marker is
-    returned unchanged.
+    Lines that ``commands`` supersede are removed first: earlier copies of
+    the commands (compared without surrounding whitespace), and chemsmart
+    PATH/PYTHONPATH exports written for any other installation folder,
+    such as the templates' ``~/bin/chemsmart`` placeholder or a previous
+    checkout (see :func:`_stale_chemsmart_export`). So re-running never
+    piles them up, and the exports always follow the running chemsmart.
+    The commands take the marker line's indentation. Text without the
+    marker is returned unchanged.
     """
     lines = text.splitlines(keepends=True)
     marker_index = next(
@@ -58,14 +64,36 @@ def add_extra_commands(text: str, commands: Sequence[str]) -> str:
     marker = lines[marker_index]
     indent = marker[: len(marker) - len(marker.lstrip())]
     wanted = {command.strip() for command in commands}
+    is_stale = _stale_chemsmart_export(lines)
     updated: list[str] = []
     for i, line in enumerate(lines):
-        if line.strip() in wanted:
-            continue  # earlier copy; written again after the marker
+        if i != marker_index and (line.strip() in wanted or is_stale(line)):
+            continue  # superseded; the commands follow the marker
         updated.append(line if line.endswith("\n") else line + "\n")
         if i == marker_index:
             updated.extend(f"{indent}{command}\n" for command in commands)
     return "".join(updated)
+
+
+def _stale_chemsmart_export(lines: Sequence[str]):
+    """Return a predicate matching chemsmart exports of any install folder.
+
+    Install folders are taken from the ``export PATH=<root>/chemsmart/cli``
+    and ``.../scripts`` lines present, so a folder whose name is not
+    ``chemsmart`` is found too; the predicate then matches all four
+    exports (PATH to the folder, its cli/ and scripts/, and PYTHONPATH)
+    for those folders.
+    """
+    roots = {
+        match.group("root")
+        for line in lines
+        if (match := re.match(chemsmart_tool_path_export_pattern, line))
+    }
+    patterns = [
+        re.compile(chemsmart_export_line_pattern.format(root=re.escape(root)))
+        for root in roots
+    ]
+    return lambda line: any(pattern.match(line) for pattern in patterns)
 
 
 def update_conda_paths(text: str, conda_folder: str) -> str:

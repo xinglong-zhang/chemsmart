@@ -1539,6 +1539,40 @@ class TestAddExtraCommands:
         assert result.count("export X=1") == 1
         assert "    module load foo\n" in result
 
+    @pytest.mark.parametrize(
+        "root, quote",
+        [
+            ("~/bin/chemsmart", '"'),  # bundled template placeholder
+            ("$HOME/old/checkout", ""),  # earlier install, unquoted
+        ],
+    )
+    def test_replaces_exports_of_other_install_folders(self, root, quote):
+        stale = [
+            f"export PATH={quote}{root}:$PATH{quote}",
+            f"export PATH={quote}{root}/chemsmart/cli:$PATH{quote}",
+            f"export PATH={quote}{root}/chemsmart/scripts:$PATH{quote}",
+            f"export PYTHONPATH={quote}{root}:$PYTHONPATH{quote}",
+        ]
+        text = (
+            f"E: |\n    {self.MARKER}\n"
+            + "".join(f"    {line}\n" for line in stale)
+            + "    export PATH=/other/tool:$PATH\n"
+        )
+        commands = [
+            'export PATH="/pkg:$PATH"',
+            'export PATH="/pkg/chemsmart/cli:$PATH"',
+            'export PATH="/pkg/chemsmart/scripts:$PATH"',
+            'export PYTHONPATH="/pkg:$PYTHONPATH"',
+        ]
+
+        result = add_extra_commands(text, commands)
+
+        assert result == (
+            f"E: |\n    {self.MARKER}\n"
+            + "".join(f"    {line}\n" for line in commands)
+            + "    export PATH=/other/tool:$PATH\n"
+        )
+
     def test_without_marker_or_commands_text_is_unchanged(self):
         assert add_extra_commands("A: 1\n", ["export X=1"]) == "A: 1\n"
         text = f"E: |\n  {self.MARKER}\n"
