@@ -4337,8 +4337,16 @@ class TestNPZDatabaseCoverage:
         DatabaseExporter(db_path, str(csv_out)).export()
         assert csv_out.is_file() and csv_out.read_text().strip()
 
-        # DatabaseFile builds a record without dataset_properties
-        mol = DatabaseFile(db_path).build_molecule_from_database(
-            {"chemical_symbols": ["H"], "positions": [[0.0, 0.0, 0.0]]}
-        )
-        assert mol.chemical_symbols == ["H"]
+        # DatabaseFile builds a record with missing or null dataset_properties
+        for record_dict in (
+            {"chemical_symbols": ["H"], "positions": [[0.0, 0.0, 0.0]]},
+            {
+                "chemical_symbols": ["H"],
+                "positions": [[0.0, 0.0, 0.0]],
+                "dataset_properties": None,
+            },
+        ):
+            mol = DatabaseFile(db_path).build_molecule_from_database(
+                record_dict
+            )
+            assert mol.chemical_symbols == ["H"]

@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import queue
+import shlex
 import shutil
 import subprocess
 import sys
@@ -838,6 +839,22 @@ def resolve_array_cli_args(
 # tasks with ``srun --exact``; PBS and LSF start them on named hosts.
 NODE_BATCH_TASK_ID_ENV_VAR = "CHEMSMART_TASK_ID"
 
+# Allocation-level SLURM variables that conflict with per-task ``srun --exact``
+# step flags (e.g. ``SLURM_NTASKS_PER_NODE=128`` vs ``--nodes=1 --ntasks=1``).
+_SLURM_STEP_INHERITED_ENV_VARS = frozenset(
+    {
+        "SLURM_NTASKS_PER_NODE",
+        "SLURM_NTASKS",
+        "SLURM_NPROCS",
+        "SLURM_CPUS_PER_TASK",
+        "SLURM_MEM_PER_NODE",
+        "SLURM_MEM_PER_CPU",
+    }
+)
+
+# Remote launchers that concatenate arguments into a remote shell command.
+_SHELL_LAUNCHERS = frozenset({"ssh", "pbs_tmrsh", "rsh"})
+
 
 def node_batch_tasks_per_node(
     node: Mapping[str, int], task: Mapping[str, int]
@@ -961,6 +978,9 @@ def run_node_batch(manifest_path: str) -> int:
     per_node = node_batch_tasks_per_node(manifest["node"], manifest["task"])
     task_script = str(manifest_path.parent / manifest["task_script"])
     output_dir = manifest_path.with_suffix(".tasks")
+    # Clear leftover task outputs/status from any previously killed run so a
+    # failed launch cannot read a stale exit code.
+    shutil.rmtree(output_dir, ignore_errors=True)
     output_dir.mkdir(exist_ok=True)
 
     # Spread slots round-robin so early tasks use every node.
@@ -970,16 +990,30 @@ def run_node_batch(manifest_path: str) -> int:
         for prefix in prefixes:
             slots.put(prefix)
     num_slots = per_node * len(prefixes)
+    step_env = (
+        {
+            key: value
+            for key, value in os.environ.items()
+            if key not in _SLURM_STEP_INHERITED_ENV_VARS
+        }
+        if manifest["placement"]["kind"] == "slurm"
+        else None
+    )
     lock = threading.Lock()
 
     def run_task(task_id):
         output = output_dir / f"task{task_id}"
         prefix = slots.get()
+        task_args = [task_script, str(task_id), str(output)]
+        if Path(prefix[0]).name in _SHELL_LAUNCHERS:
+            task_args = [shlex.quote(arg) for arg in task_args]
         try:
             result = subprocess.run(
-                [*prefix, "bash", task_script, str(task_id), str(output)],
+                [*prefix, "bash", *task_args],
                 capture_output=True,
                 text=True,
+                stdin=subprocess.DEVNULL,
+                env=step_env,
                 check=False,
             )
         finally:
