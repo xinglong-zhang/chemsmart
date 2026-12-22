@@ -1,0 +1,110 @@
+"""Tests for chemsmart.utils.shell."""
+
+import pytest
+
+from chemsmart.utils.shell import (
+    update_conda_paths,
+    write_commands_after_marker,
+)
+
+
+class TestUpdateCondaPaths:
+    @pytest.mark.parametrize(
+        "line, expected",
+        [
+            (
+                "source ~/anaconda3/etc/profile.d/conda.sh",
+                "source /c/conda/etc/profile.d/conda.sh",
+            ),
+            (
+                "conda activate ~/miniconda3/envs/chemsmart",
+                "conda activate /c/conda/envs/chemsmart",
+            ),
+            ("conda activate chemsmart", "conda activate chemsmart"),
+            (
+                "# EXEFOLDER: ~/miniconda3/envs/pyscf-gpu/bin",
+                "# EXEFOLDER: ~/miniconda3/envs/pyscf-gpu/bin",
+            ),
+        ],
+    )
+    def test_rewrites_conda_roots_only(self, line, expected):
+        assert update_conda_paths(line, "/c/conda") == expected
+
+    def test_windows_folder_is_inserted_literally(self):
+        text = "source ~/miniconda3/etc/profile.d/conda.sh"
+        assert update_conda_paths(text, "C:\\Users\\u\\miniconda3") == (
+            "source C:\\Users\\u\\miniconda3/etc/profile.d/conda.sh"
+        )
+
+
+class TestWriteCommandsAfterMarker:
+    MARKER = "#extra commands"
+
+    def test_adds_commands_once_with_marker_indent(self):
+        text = f"EXTRA_COMMANDS: |\n  {self.MARKER}\nother: 1\n"
+
+        result = write_commands_after_marker(
+            text, self.MARKER, ["export X=1", "export Y=2"]
+        )
+
+        assert result == (
+            f"EXTRA_COMMANDS: |\n  {self.MARKER}\n"
+            "  export X=1\n  export Y=2\nother: 1\n"
+        )
+        assert write_commands_after_marker(
+            result, self.MARKER, ["export X=1", "export Y=2"]
+        ) == (result)
+
+    def test_collapses_duplicated_commands(self):
+        text = (
+            f"E: |\n    {self.MARKER}\n"
+            + "    export X=1\n" * 7
+            + "    module load foo\n"
+        )
+
+        result = write_commands_after_marker(text, self.MARKER, ["export X=1"])
+
+        assert result.count("export X=1") == 1
+        assert "    module load foo\n" in result
+
+    @pytest.mark.parametrize(
+        "root, quote",
+        [
+            ("~/bin/chemsmart", '"'),  # bundled template placeholder
+            ("$HOME/old/checkout", ""),  # earlier install, unquoted
+        ],
+    )
+    def test_replaces_exports_of_other_install_folders(self, root, quote):
+        stale = [
+            f"export PATH={quote}{root}:$PATH{quote}",
+            f"export PATH={quote}{root}/chemsmart/cli:$PATH{quote}",
+            f"export PATH={quote}{root}/chemsmart/scripts:$PATH{quote}",
+            f"export PYTHONPATH={quote}{root}:$PYTHONPATH{quote}",
+        ]
+        text = (
+            f"E: |\n    {self.MARKER}\n"
+            + "".join(f"    {line}\n" for line in stale)
+            + "    export PATH=/other/tool:$PATH\n"
+        )
+        commands = [
+            'export PATH="/pkg:$PATH"',
+            'export PATH="/pkg/chemsmart/cli:$PATH"',
+            'export PATH="/pkg/chemsmart/scripts:$PATH"',
+            'export PYTHONPATH="/pkg:$PYTHONPATH"',
+        ]
+
+        result = write_commands_after_marker(text, self.MARKER, commands)
+
+        assert result == (
+            f"E: |\n    {self.MARKER}\n"
+            + "".join(f"    {line}\n" for line in commands)
+            + "    export PATH=/other/tool:$PATH\n"
+        )
+
+    def test_without_marker_or_commands_text_is_unchanged(self):
+        assert (
+            write_commands_after_marker("A: 1\n", self.MARKER, ["export X=1"])
+            == "A: 1\n"
+        )
+        text = f"E: |\n  {self.MARKER}\n"
+        assert write_commands_after_marker(text, self.MARKER, []) == text

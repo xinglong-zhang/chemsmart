@@ -3,6 +3,7 @@
 import platform
 import shutil
 import sys
+from contextlib import ExitStack
 from importlib import resources
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -781,7 +782,7 @@ class TestConfig:
         cfg = Config()
         with (
             patch(
-                "chemsmart.cli.config.shutil.which",
+                "chemsmart.utils.environment.shutil.which",
                 return_value="/opt/conda/bin/conda",
             ),
             patch("chemsmart.cli.config.os.path.exists", return_value=True),
@@ -790,7 +791,9 @@ class TestConfig:
 
     def test_conda_path_raises_when_not_on_path(self):
         cfg = Config()
-        with patch("chemsmart.cli.config.shutil.which", return_value=None):
+        with patch(
+            "chemsmart.utils.environment.shutil.which", return_value=None
+        ):
             with pytest.raises(FileNotFoundError, match="Conda not found"):
                 cfg.conda_path
 
@@ -799,7 +802,7 @@ class TestConfig:
         cfg = Config()
         with (
             patch(
-                "chemsmart.cli.config.shutil.which",
+                "chemsmart.utils.environment.shutil.which",
                 return_value="/no/such/conda",
             ),
             patch("chemsmart.cli.config.os.path.exists", return_value=False),
@@ -809,23 +812,17 @@ class TestConfig:
 
     def test_conda_folder_is_grandparent_of_executable(self):
         cfg = Config()
-        with patch.object(
-            Config,
-            "conda_path",
-            new_callable=lambda: property(
-                lambda self: "/home/user/miniconda3/bin/conda"
-            ),
+        with patch(
+            "chemsmart.utils.environment.conda_executable",
+            return_value="/home/user/miniconda3/bin/conda",
         ):
             assert cfg.conda_folder == "/home/user/miniconda3"
 
     @staticmethod
     def _without_conda_on_path():
-        return patch.object(
-            Config,
-            "conda_path",
-            new_callable=lambda: property(
-                lambda self: (_ for _ in ()).throw(FileNotFoundError())
-            ),
+        return patch(
+            "chemsmart.utils.environment.conda_executable",
+            side_effect=FileNotFoundError(),
         )
 
     def test_conda_folder_falls_back_to_conda_exe(self, tmp_path):
@@ -849,7 +846,7 @@ class TestConfig:
         with (
             self._without_conda_on_path(),
             patch.dict("os.environ", {"CONDA_EXE": ""}),
-            patch("chemsmart.cli.config.sys.prefix", str(prefix)),
+            patch("chemsmart.utils.environment.sys.prefix", str(prefix)),
         ):
             assert Config().conda_folder == str(tmp_path / "anaconda3")
 
@@ -857,7 +854,7 @@ class TestConfig:
         with (
             self._without_conda_on_path(),
             patch.dict("os.environ", {"CONDA_EXE": ""}),
-            patch("chemsmart.cli.config.sys.prefix", str(tmp_path)),
+            patch("chemsmart.utils.environment.sys.prefix", str(tmp_path)),
             pytest.raises(FileNotFoundError),
         ):
             Config().conda_folder
@@ -1121,55 +1118,42 @@ class TestConfig:
         assert user_yaml.read_text(encoding="utf-8") == "EMAIL: me\n"
         assert "Copied server templates" not in caplog.text
 
-    # copy2: usersettings.yaml; copytree: the server folder
-    @pytest.mark.parametrize("copier", ["copy2", "copytree"])
-    def test_top_level_template_copy_failure_only_warns(
-        self, tmp_path, caplog, copier
-    ):
+    # templates: TemplateUpdater (project folders, usersettings.yaml);
+    # server: setup_server_folder
+    @pytest.mark.parametrize("failing", ["templates", "server"])
+    def test_template_copy_failure_only_warns(self, tmp_path, caplog, failing):
+        """A failed copy must not abort configuration: it warns, points to
+        `chemsmart config`, and leaves no half-copied server folder."""
+        from chemsmart.cli.update import TemplateUpdater
+
         dest = tmp_path / ".chemsmart"
         dest.mkdir()
         cfg = Config()
-        with (
+        patches = [
             patch.object(
                 type(cfg),
                 "chemsmart_dest",
                 new_callable=lambda: property(lambda self: dest),
             ),
             patch(
-                f"chemsmart.cli.config.shutil.{copier}",
+                "chemsmart.cli.update.shutil.copyfileobj",
                 side_effect=PermissionError(13, "Permission denied"),
             ),
-            caplog.at_level("WARNING"),
-        ):
+        ]
+        if failing == "server":
+            # the other templates are already in place
+            patches.append(
+                patch.object(TemplateUpdater, "update", return_value=())
+            )
+        with ExitStack() as stack, caplog.at_level("WARNING"):
+            for patcher in patches:
+                stack.enter_context(patcher)
             cfg._add_missing_templates()
 
         assert "Could not copy missing templates" in caplog.text
         assert "Permission denied" in caplog.text
-
-    def test_project_template_copy_failure_only_warns(self, tmp_path, caplog):
-        """A failed project-template copy must not abort configuration; it
-        warns and points to `chemsmart update projects`."""
-        from chemsmart.cli.update import ProjectUpdateError, ProjectUpdater
-
-        dest = tmp_path / ".chemsmart"
-        cfg = Config()
-        with (
-            patch.object(
-                type(cfg),
-                "chemsmart_dest",
-                new_callable=lambda: property(lambda self: dest),
-            ),
-            patch.object(
-                ProjectUpdater,
-                "update",
-                side_effect=ProjectUpdateError("Expected a directory: x"),
-            ),
-            caplog.at_level("WARNING"),
-        ):
-            cfg._add_missing_templates()
-
-        assert "Expected a directory: x" in caplog.text
-        assert "chemsmart update projects" in caplog.text
+        assert "chemsmart config" in caplog.text
+        assert not (dest / "server").exists()
 
     def test_setup_environment_windows_calls_update_env(self, tmp_path):
         """On native Windows (no POSIX shell, no PS), setup_environment
@@ -1516,13 +1500,8 @@ class TestServerCommands:
 
     @staticmethod
     def _patch_config(tmp_path, conda_folder):
-        """Point Config at ``tmp_path/.chemsmart`` with a fixed conda."""
-
-        def conda(self):
-            if conda_folder is None:
-                raise FileNotFoundError("Conda not found in PATH.")
-            return conda_folder
-
+        """Point Config at ``tmp_path/.chemsmart`` with a fixed conda and
+        CHEMSMART export lines."""
         return (
             patch.object(
                 Config,
@@ -1531,15 +1510,17 @@ class TestServerCommands:
                     lambda self: tmp_path / ".chemsmart"
                 ),
             ),
-            patch.object(
-                Config, "conda_folder", new_callable=lambda: property(conda)
-            ),
-            patch.object(
-                Config,
-                "env_vars",
-                new_callable=lambda: property(
-                    lambda self: ['export PATH="/pkg:$PATH"']
+            patch(
+                "chemsmart.utils.environment.conda_folder",
+                **(
+                    {"side_effect": FileNotFoundError("Conda not found.")}
+                    if conda_folder is None
+                    else {"return_value": conda_folder}
                 ),
+            ),
+            patch(
+                "chemsmart.utils.environment.chemsmart_export_lines",
+                return_value=['export PATH="/pkg:$PATH"'],
             ),
         )
 
@@ -1597,7 +1578,7 @@ class TestServerCommands:
             b,
             c,
             patch(
-                "chemsmart.cli.config.shutil.copytree",
+                "chemsmart.cli.update.shutil.copyfileobj",
                 side_effect=PermissionError(13, "Permission denied"),
             ),
         ):
