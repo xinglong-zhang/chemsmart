@@ -15,7 +15,8 @@ To add project directories and files introduced in newer CHEMSMART version, run:
    chemsmart update projects
 
 The command only adds missing project directories and files. Existing project files and user-created files are
-preserved. Running ``make configure`` performs this update automatically.
+preserved. Running ``chemsmart config`` (or ``make configure``) performs this update automatically, and also copies the
+``server`` folder and ``usersettings.yaml`` from the templates when they are missing from ``~/.chemsmart``.
 
 ***************************
  Gaussian Project Settings
