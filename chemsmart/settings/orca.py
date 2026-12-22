@@ -478,7 +478,9 @@ class YamlORCAProjectSettingsBuilder:
         """
         from chemsmart.jobs.settings import read_molecular_job_yaml
 
-        return read_molecular_job_yaml(self.filename, program="orca")
+        return read_molecular_job_yaml(
+            self.filename, job_settings_class=ORCAJobSettings
+        )
 
     def _project_settings_for_job(self, jobtype):
         """

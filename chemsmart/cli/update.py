@@ -9,19 +9,19 @@ import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
-from importlib import resources
 from pathlib import Path
 
 import click
 import tomlkit
 import yaml
 
+from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR
+from chemsmart.utils import environment
 from chemsmart.utils.logger import create_logger
-from chemsmart.utils.repattern import (
-    conda_activate_env_path_pattern,
-    conda_sh_source_pattern,
+from chemsmart.utils.shell import (
+    update_conda_paths,
+    write_commands_after_marker,
 )
-from chemsmart.utils.shell import write_commands_after_marker
 
 # Initialize logger
 logger = logging.getLogger(__name__)
@@ -33,37 +33,11 @@ RESERVED_TOP_LEVEL_FIELDS = {"SERVER"}
 DEFAULT_SERVER_TEMPLATE = "local"
 
 
-# Line of a server template's SERVER.EXTRA_COMMANDS after which the chemsmart
+# Line of a server template's SERVER.EXTRA_COMMANDS after which the CHEMSMART
 # PATH/PYTHONPATH exports are written.
 EXTRA_COMMANDS_MARKER = (
     "#extra commands to activate chemsmart environment in submission script"
 )
-
-
-def add_extra_commands(text: str, commands: Sequence[str]) -> str:
-    """Write ``commands`` once after :data:`EXTRA_COMMANDS_MARKER`,
-    replacing earlier copies and CHEMSMART exports for other install
-    folders; see :func:`chemsmart.utils.shell.write_commands_after_marker`.
-    """
-    return write_commands_after_marker(text, EXTRA_COMMANDS_MARKER, commands)
-
-
-def update_conda_paths(text: str, conda_folder: str) -> str:
-    """Point every conda path in server YAML text at ``conda_folder``.
-
-    Rewrites the installation folder in ``source <root>/etc/profile.d/
-    conda.sh`` and ``conda activate <root>/envs/<env>`` lines, whatever
-    ``<root>`` was (template placeholder, another user's conda, anaconda vs
-    miniconda). ``conda activate <name>`` lines are left alone, since an
-    environment name resolves against whichever conda was sourced.
-    """
-
-    def replace(match: re.Match) -> str:
-        return match.group("lead") + conda_folder + match.group("tail")
-
-    for pattern in (conda_sh_source_pattern, conda_activate_env_path_pattern):
-        text = re.sub(pattern, replace, text)
-    return text
 
 
 class _ExplicitYamlNull:
@@ -79,7 +53,11 @@ class ServerUpdateError(Exception):
     """Raised when a server YAML update cannot be planned or written safely."""
 
 
-class ProjectUpdateError(Exception):
+class TemplateUpdateError(Exception):
+    """Raised when packaged templates cannot be copied safely."""
+
+
+class ProjectUpdateError(TemplateUpdateError):
     """Raised when project templates cannot be added safely."""
 
 
@@ -93,7 +71,7 @@ class ServerUpdateReport:
         added_programs: Top-level program sections copied from the template.
         added_keys: ``(program, keys)`` pairs of template keys added to
             program sections the file already had.
-        extra_commands_updated: Whether the chemsmart exports in
+        extra_commands_updated: Whether the CHEMSMART exports in
             SERVER.EXTRA_COMMANDS were added or de-duplicated.
         conda_updated: Whether conda paths were pointed at the detected
             conda installation.
@@ -112,6 +90,27 @@ class ServerUpdateReport:
     def is_up_to_date(self) -> bool:
         """Return True when the file needed no update."""
         return not self.changed
+
+    def summary_lines(self, conda_folder: str | None = None) -> list[str]:
+        """Lines describing what the update did to this file.
+
+        Args:
+            conda_folder: Conda folder the paths were pointed at, named in
+                the conda line when :attr:`conda_updated`.
+        """
+        lines = [f"{self.path.name} (template {self.template}.yaml):"]
+        lines += [f"  added program: {p}" for p in self.added_programs]
+        lines += [
+            f"  added to {program}: {', '.join(keys)}"
+            for program, keys in self.added_keys
+        ]
+        if self.extra_commands_updated:
+            lines.append("  updated CHEMSMART exports in EXTRA_COMMANDS")
+        if self.conda_updated:
+            lines.append(f"  updated conda paths to {conda_folder}")
+        if self.is_up_to_date:
+            lines.append("  already up to date")
+        return lines
 
 
 @dataclass
@@ -462,54 +461,65 @@ class VersionUpdater(Updater):
         logger.info(f"Version update to {version_number} completed.")
 
 
-class ProjectUpdater(Updater):
-    """Add missing project template directories and files."""
+class TemplateUpdater(Updater):
+    """Copy packaged ``.chemsmart`` templates missing from a configuration
+    folder.
+
+    Every top-level template file and folder except ``server`` is copied
+    where it is missing (the server folder is set up by ``chemsmart config
+    server`` and updated by :class:`ServerUpdater`). Existing files are
+    never overwritten, symlinks are refused, and a file whose copy fails is
+    removed rather than left half-written.
+    """
+
+    ERROR = TemplateUpdateError
+    # What the copied entries are, for error messages.
+    DESCRIPTION = "templates"
+    # Top-level template entries left to other commands.
+    EXCLUDE = ("server",)
 
     def __init__(self, config_dir: str | os.PathLike | None = None):
         """
         Args:
-            config_dir: User configuration directory to update; defaults to
-                the resolved CHEMSMART config directory.
+            config_dir: Configuration folder to update; defaults to the
+                resolved CHEMSMART configuration folder.
         """
         self.config_dir = None if config_dir is None else Path(config_dir)
 
     def update(self) -> tuple[str, ...]:
-        """Copy missing project template content into the user config.
-
-        Existing files are never overwritten. Top-level template directories
-        are discovered automatically, except ``server``, which is managed by
-        :class:`ServerUpdater`.
+        """Copy missing template content into the configuration folder.
 
         Returns:
-            Names of project directories that received missing content.
+            Names of the top-level entries that received missing content.
         """
         config_dir = self.config_dir or self._config_dir()
-        updated_projects: list[str] = []
+        updated: list[str] = []
 
         try:
             self._ensure_directory(config_dir)
-            with resources.as_file(
-                self._template_config_dir()
-            ) as template_dir:
-                project_templates = sorted(
-                    (
-                        path
-                        for path in template_dir.iterdir()
-                        if path.name != "server" and path.is_dir()
-                    ),
-                    key=lambda path: path.name.casefold(),
-                )
-                for project_template in project_templates:
-                    destination = config_dir / project_template.name
-                    if self._copy_missing(project_template, destination):
-                        updated_projects.append(project_template.name)
+            template_dir = Path(self._template_config_dir())
+            templates = sorted(
+                (
+                    path
+                    for path in template_dir.iterdir()
+                    if self._includes(path)
+                ),
+                key=lambda path: path.name.casefold(),
+            )
+            for template in templates:
+                if self.copy_missing(template, config_dir / template.name):
+                    updated.append(template.name)
         except OSError as exc:
             message = exc.strerror or str(exc)
-            raise ProjectUpdateError(
-                f"Could not update project templates: {message}"
+            raise self.ERROR(
+                f"Could not update {self.DESCRIPTION}: {message}"
             ) from exc
 
-        return tuple(updated_projects)
+        return tuple(updated)
+
+    def _includes(self, template: Path) -> bool:
+        """Whether a top-level template entry is copied by :meth:`update`."""
+        return template.name not in self.EXCLUDE
 
     @staticmethod
     def _config_dir() -> Path:
@@ -520,27 +530,32 @@ class ProjectUpdater(Updater):
         return Path(os.path.abspath(configured_dir))
 
     @staticmethod
-    def _template_config_dir():
-        """Return the bundled ``.chemsmart`` template directory."""
-        return (
-            resources.files("chemsmart.settings") / "templates" / ".chemsmart"
-        )
+    def _template_config_dir() -> Path:
+        """Return the packaged ``.chemsmart`` template directory."""
+        return Path(PACKAGED_PROJECTS_DIR)
 
-    @staticmethod
-    def _ensure_directory(path: Path) -> None:
+    def _ensure_directory(self, path: Path) -> None:
         """Create a missing directory and reject unsafe path conflicts."""
         if path.is_symlink():
-            raise ProjectUpdateError(f"Refusing to update symlink: {path}")
+            raise self.ERROR(f"Refusing to update symlink: {path}")
         if path.exists() and not path.is_dir():
-            raise ProjectUpdateError(f"Expected a directory: {path}")
+            raise self.ERROR(f"Expected a directory: {path}")
         path.mkdir(parents=True, exist_ok=True)
 
-    def _copy_missing(self, source: Path, destination: Path) -> bool:
-        """Recursively copy missing content without replacing destinations."""
+    def copy_missing(self, source: Path, destination: Path) -> bool:
+        """Copy ``source`` (a file or folder, recursively) to
+        ``destination`` where content is missing, never replacing what is
+        there.
+
+        Returns:
+            Whether anything was created.
+
+        Raises:
+            TemplateUpdateError: (``self.ERROR``) on a symlink, a file where
+                a folder is expected or the reverse, or an unsupported entry.
+        """
         if source.is_symlink() or destination.is_symlink():
-            raise ProjectUpdateError(
-                f"Refusing to update symlink: {destination}"
-            )
+            raise self.ERROR(f"Refusing to update symlink: {destination}")
 
         if source.is_dir():
             changed = not destination.exists()
@@ -549,18 +564,16 @@ class ProjectUpdater(Updater):
                 source.iterdir(), key=lambda path: path.name.casefold()
             ):
                 changed = (
-                    self._copy_missing(child, destination / child.name)
+                    self.copy_missing(child, destination / child.name)
                     or changed
                 )
             return changed
 
         if not source.is_file():
-            raise ProjectUpdateError(
-                f"Unsupported project template entry: {source}"
-            )
+            raise self.ERROR(f"Unsupported template entry: {source}")
         if destination.exists():
             if not destination.is_file():
-                raise ProjectUpdateError(f"Expected a file: {destination}")
+                raise self.ERROR(f"Expected a file: {destination}")
             return False
 
         created = False
@@ -582,13 +595,28 @@ class ProjectUpdater(Updater):
         return True
 
 
+class ProjectUpdater(TemplateUpdater):
+    """Add missing project template directories and files.
+
+    Copies the program folders (``gaussian/``, ``orca/``, ...) only; the
+    ``server`` folder and top-level files such as ``usersettings.yaml`` are
+    left to ``chemsmart config``.
+    """
+
+    ERROR = ProjectUpdateError
+    DESCRIPTION = "project templates"
+
+    def _includes(self, template: Path) -> bool:
+        return template.is_dir() and super()._includes(template)
+
+
 class ServerUpdater(Updater):
     """Bring ``~/.chemsmart/server/*.yaml`` in line with bundled templates.
 
     Used by ``chemsmart update server`` on existing files, and by
     ``chemsmart config`` / ``chemsmart config server`` on freshly copied
     ones. Each file is updated in one pass: template sections and keys
-    are merged in, the chemsmart exports are written into
+    are merged in, the CHEMSMART exports are written into
     ``SERVER.EXTRA_COMMANDS`` and conda paths are pointed at the active
     conda; the file is then written once.
     """
@@ -608,7 +636,9 @@ class ServerUpdater(Updater):
             conda_folder: Conda installation folder to point all conda paths
                 at; conda paths are left unchanged when omitted.
             extra_commands: Lines written once into ``SERVER.EXTRA_COMMANDS``
-                (see :func:`add_extra_commands`), e.g. the chemsmart
+                after :data:`EXTRA_COMMANDS_MARKER` (see
+                :func:`chemsmart.utils.shell.write_commands_after_marker`),
+                e.g. the CHEMSMART
                 PATH/PYTHONPATH exports.
         """
         if server is None:
@@ -620,6 +650,28 @@ class ServerUpdater(Updater):
         self.server_dir = None if server_dir is None else Path(server_dir)
         self.conda_folder = conda_folder
         self.extra_commands = tuple(extra_commands)
+
+    @classmethod
+    def for_this_machine(
+        cls,
+        server: str | Sequence[str] | None = None,
+        server_dir: str | os.PathLike | None = None,
+    ) -> "ServerUpdater":
+        """An updater pointing the files at this machine: the detected conda
+        folder (conda paths unchanged when none is found) and the export
+        lines of the running CHEMSMART.
+
+        Args:
+            server: Server YAML name(s) to update; all files when omitted.
+            server_dir: Server config directory; defaults to ``server`` in
+                the resolved CHEMSMART config directory.
+        """
+        return cls(
+            server,
+            server_dir=server_dir,
+            conda_folder=environment.find_conda_folder(),
+            extra_commands=environment.chemsmart_export_lines(),
+        )
 
     def update(self) -> list[ServerUpdateReport]:
         """Bring server YAML files in line with their scheduler templates.
@@ -756,14 +808,9 @@ class ServerUpdater(Updater):
         return yaml_parser
 
     @staticmethod
-    def _server_templates():
-        """Return the bundled ``templates/.chemsmart/server`` directory."""
-        return (
-            resources.files("chemsmart.settings")
-            / "templates"
-            / ".chemsmart"
-            / "server"
-        )
+    def _server_templates() -> Path:
+        """Return the packaged ``templates/.chemsmart/server`` directory."""
+        return Path(PACKAGED_PROJECTS_DIR) / "server"
 
     def _template_name(self, data: Mapping) -> str:
         """Return the template name matching a file's SERVER.SCHEDULER.
@@ -956,7 +1003,9 @@ class ServerUpdater(Updater):
             text = prepared.original_text
             if prepared.missing_programs or prepared.missing_keys:
                 text = self._render(prepared)
-            extra_text = add_extra_commands(text, self.extra_commands)
+            extra_text = write_commands_after_marker(
+                text, EXTRA_COMMANDS_MARKER, self.extra_commands
+            )
             extra_commands_updated = extra_text != text
             text = extra_text
             conda_updated = False
@@ -1107,21 +1156,6 @@ def projects():
         click.echo("Project templates are already up to date.")
 
 
-def detect_conda_folder() -> str | None:
-    """Return the active conda installation folder, or None if not found."""
-    from chemsmart.cli.config import Config
-
-    try:
-        return Config().conda_folder
-    except FileNotFoundError:
-        logger.info(
-            "Conda not found in PATH; conda paths in server YAML files are "
-            "left unchanged. Add conda to your PATH and re-run, or edit the "
-            "conda paths in the server YAML files manually."
-        )
-        return None
-
-
 def run_server_update(updater: ServerUpdater, command: str):
     """Run a server YAML update and echo one report per file.
 
@@ -1142,17 +1176,8 @@ def run_server_update(updater: ServerUpdater, command: str):
         raise click.ClickException(str(exc)) from exc
 
     for report in reports:
-        click.echo(f"{report.path.name} (template {report.template}.yaml):")
-        for program in report.added_programs:
-            click.echo(f"  added program: {program}")
-        for program, keys in report.added_keys:
-            click.echo(f"  added to {program}: {', '.join(keys)}")
-        if report.extra_commands_updated:
-            click.echo("  updated chemsmart exports in EXTRA_COMMANDS")
-        if report.conda_updated:
-            click.echo(f"  updated conda paths to {updater.conda_folder}")
-        if report.is_up_to_date:
-            click.echo("  already up to date")
+        for line in report.summary_lines(updater.conda_folder):
+            click.echo(line)
     return reports
 
 
@@ -1171,14 +1196,8 @@ _SERVER_OPTION = click.option(
 def update_server_files(server: Sequence[str] = (), command: str = ""):
     """Update existing server YAML files for this machine; see
     :func:`server`. Returns the per-file reports."""
-    from chemsmart.cli.config import Config
-
     return run_server_update(
-        ServerUpdater(
-            server,
-            conda_folder=detect_conda_folder(),
-            extra_commands=Config().env_vars,
-        ),
+        ServerUpdater.for_this_machine(server),
         command or "chemsmart update server",
     )
 
@@ -1193,7 +1212,7 @@ def server(server: tuple[str, ...]):
     template, templates/.chemsmart/server/<SCHEDULER>.yaml (PBS.yaml,
     SLURM.yaml, or local.yaml without a scheduler):
     - missing program sections and keys are added; existing values are kept;
-    - the chemsmart PATH/PYTHONPATH exports are written once into
+    - the CHEMSMART PATH/PYTHONPATH exports are written once into
       SERVER.EXTRA_COMMANDS, replacing earlier copies;
     - conda paths are pointed at the active conda installation (left
       unchanged, with a message, when conda is not found).
