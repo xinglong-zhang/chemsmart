@@ -15,6 +15,7 @@ Sample retrieved on 16 October 2026 from 12 CHEMSMART PR discussions: #391, #475
 - [Technical review of the guidance](#technical-review-of-the-guidance)
 - [User feedback: duplicate and redefinition checks](#user-feedback-duplicate-and-redefinition-checks)
 - [User feedback: shared framework across programs](#user-feedback-shared-framework-across-programs)
+- [User feedback: reusable helpers and hard-coded values](#user-feedback-reusable-helpers-and-hard-coded-values)
 - [PR #391](#pr-391)
 - [PR #475](#pr-475)
 - [PR #524](#pr-524)
@@ -165,6 +166,24 @@ Retrieved on 7 November 2026: all 943 inline review comments by `xinglong-zhang`
 - **Inferred principle:** the wording of the SKILL.md section is the assistant's synthesis, authorised by "learn the skills". The user stated the label convention, the single builder (`JobLabel.from_cli`), consistent `-i`, the `-l`/`-a` grouping, and reuse of `prepare_batch_jobs`. The table of shared pieces, the rule on rebuilding rather than copying finished values, and the allowed exceptions (NCIPLOT rejecting `-i` for `.wfn`, Sterimol building per-structure jobs while reusing `prepare_batch_jobs`) are the assistant's generalisation from the resulting code.
 - **Rationale:** each parallel mechanism had to be kept in step with the shared one. The hidden replay option needed special cases for `-l`, `-a` and qualifiers; Sterimol's own label used `_i<N>` where every other program used `_idx<N>`; and the duplicate-check guessed `GaussianBatchJob` for xTB and CREST. Routing them through the shared pieces removed the special cases and the label rewriting in array tasks.
 - **Scope:** the table names the pieces as of PR #766; verify them before citing. The principle does not require forcing a program into a helper whose contract it cannot meet.
+
+## User feedback: reusable helpers and hard-coded values
+
+- **Date and source:** conversation on 22 December 2026 (Asia/Singapore), while building PR #771 (`chemsmart config server`, `chemsmart update server`, packaged project templates) on the `config` branch.
+- **Classification:** two general review principles: place a helper where its expected users can reach it, and derive or centralise values instead of writing them in. Repository-specific parts: the neutral `chemsmart/utils/` modules, `CHEMSMARTUserSettings.resolve_config_dir()` and `CHEMSMART_CONFIG_DIR`, and the packaged templates under `chemsmart/settings/templates/.chemsmart/`.
+- **User statements, in order:**
+  - On the server templates: "in the template, it uses ~/miniconda3, but the user may be using ~/anaconda3 or other conda path, this should be figured out by the code automatically", then, after adding `export PATH="~/bin/chemsmart:$PATH"` lines to the templates, "also the paths to chemsmart should be figured out automatically by code and updated".
+  - On test data: "for pytest fixtures, use the yaml files in chemsmart/settings/.chemsmart/<program>/*yaml consistently", and later, on two files left in `tests/data/`, choosing to point the server fixture at the packaged `PBS.yaml` and delete the copy, which carried a PBS project number and personal program paths.
+  - On a repeated path: "the packaged_projects_directory can be used consistently across settings.gaussian.py, settings.orca.py and settings.pyscf.py, should we introduce a ProjectSettings class ... where ... future programs commonly inherit from?"
+  - Requesting the review: "apply reviewer skills to review the code changes, especially regarding design of where functions can be util functions that are reuseable, if it is anticipated to not only be used in a file but future usage in other files, also OOP design".
+  - After the review: "let's fix C1 to C4 first", accepting its four correctness findings (below), then "checkout a skills branch and learn this, especially need to also review codes for any hard-coded paths or anything hard-coded in codes/tests".
+- **Findings the review produced** (assistant's, at `config` head `2ea8dd88b`):
+  - Placement: shell-text helpers (`add_extra_commands`, `update_conda_paths`) in `chemsmart/cli/update.py` although the shell rc writer in `utils/io.py` needed them; environment detection (package path, conda folder, export lines) on the CLI `Config` class, reached from `cli/update.py` through function-level imports while `cli/config.py` imported `cli/update.py` the same way; the same `ServerUpdater` wiring in two places; four template copiers with different safety.
+  - Hard-coding: `Config.chemsmart_dest = Path.home() / ".chemsmart"` ignoring `CHEMSMART_CONFIG_DIR`, which the updaters honour; the packaged template folder joined from `"templates"` and `".chemsmart"` in four modules; an error message still printing `chemsmart/settings/templates` after its server templates moved; a test asserting the literal `"conda activate ~/anaconda3/envs/chemsmart"` copied from a test data file; tests isolated by patching `Path.home` while the configuration folder is resolved through `os.path.expanduser`.
+  - Correctness findings the user chose to fix (C1 to C4): the shell rc file keeps exports for an old checkout; the stale template path in the server error message; a "defaults file does not exist" warning that no longer means anything; `chemsmart config` ignoring `CHEMSMART_CONFIG_DIR`.
+- **Inferred principle:** the wording of the SKILL.md rules is the assistant's synthesis, authorised by "learn this". The user stated the criterion for placement (expected use in other files) and asked for hard-coded paths and values to be reviewed in code and tests. The search command, the `Path.home` isolation pitfall, and the rule on test assertions derived from fixtures come from what this PR exposed. The duplicate finder reported nothing on this PR; the duplicated copiers and paths were found by searching for purpose and literals.
+- **Rationale:** each case had a concrete cost here. Machine values written into templates had to be replaced by code anyway; a helper kept in the CLI could not be reused by the shell rc writer, which therefore kept a stale-export bug the server path had fixed; repeated template paths left one error message pointing at an empty folder.
+- **Scope:** placeholders in templates are acceptable when code replaces them and tests show it. The placement rule concerns expected reuse that can be named; it is not a request to move every private helper into `utils`.
 
 ## PR #391
 
