@@ -93,8 +93,10 @@ What ``make configure`` does on Git Bash:
 
 #. **Copies templates** — copies the bundled ``.chemsmart`` configuration templates to ``~/.chemsmart``.
 
-#. **Updates project templates** — adds missing project directories and files from newer bundled templates without
-   overwriting existing or user-created files.
+#. **Updates project templates** — adds missing project directories and files from newer bundled templates, and copies
+   the ``server`` folder and ``usersettings.yaml`` if they are missing, without overwriting existing or user-created
+   files. A newly copied ``server`` folder is configured for your machine (CHEMSMART exports and conda paths), as
+   ``chemsmart config server`` does.
 
 #. **Updates** ``~/.bashrc`` — appends ``export PATH=...`` and ``export PYTHONPATH=...`` lines so that the ``chemsmart``
    command is available in new Git Bash sessions.
@@ -117,9 +119,10 @@ What ``make configure`` does on Git Bash:
    ``C:\Program Files\g16``). The SCRATCH folder in particular must not contain spaces, because it is also written into
    ``export SCRATCH=...`` shell lines. See :ref:`config-paths` for editing paths in the YAML files by hand.
 
-#. **Configures the conda path** — auto-detects your conda installation via ``which conda`` and updates the
-   ``~/.chemsmart/server/*.yaml`` files with the correct conda path for your remote HPC cluster. If conda is not found
-   in PATH, a message is logged — add conda to your PATH and re-run ``chemsmart config server``.
+#. **Configures the conda path** — auto-detects your conda installation via ``which conda`` and, when ``chemsmart config
+   server`` sets up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the conda
+   paths of existing server YAML files, run ``chemsmart update server``. If conda is not found in PATH, a message is
+   logged — add conda to your PATH and re-run ``chemsmart update server``.
 
 #. **Automatically sources** ``~/.bashrc`` — after writing to ``~/.bashrc``, ``make configure`` automatically runs ``.
    ~/.bashrc`` so that ``chemsmart`` is active for the rest of the current make session.

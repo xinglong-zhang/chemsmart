@@ -21,6 +21,7 @@ from chemsmart.cli.config import (
 from chemsmart.utils.io import update_powershell_profiles, update_windows_env
 from tests.helpers import (
     invoke_config_server,
+    invoke_update_server,
     read_yaml_file,
     write_server_yaml,
 )
@@ -1035,21 +1036,27 @@ class TestConfig:
         # Existing content should be untouched
         assert marker.read_text(encoding="utf-8") == "keep me"
 
-    def test_existing_config_gains_missing_packaged_projects(self, tmp_path):
+    def test_existing_config_gains_missing_packaged_projects(
+        self, tmp_path, caplog
+    ):
         """An existing ~/.chemsmart receives packaged project files it
-        lacks; files already there, and the server directory, are kept."""
+        lacks, and the server folder and usersettings.yaml when absent;
+        files already there are kept."""
         dest = tmp_path / ".chemsmart"
         (dest / "gaussian").mkdir(parents=True)
         edited = dest / "gaussian" / "gas_solv.yaml"
         edited.write_text("gas:\n  functional: mine\n", encoding="utf-8")
 
         cfg = Config()
-        with patch.object(
-            type(cfg),
-            "chemsmart_dest",
-            new_callable=lambda: property(lambda self: dest),
+        with (
+            patch.object(
+                type(cfg),
+                "chemsmart_dest",
+                new_callable=lambda: property(lambda self: dest),
+            ),
+            caplog.at_level("INFO"),
         ):
-            cfg._add_missing_project_templates()
+            cfg._add_missing_templates()
 
         assert edited.read_text(encoding="utf-8") == (
             "gas:\n  functional: mine\n"
@@ -1063,7 +1070,67 @@ class TestConfig:
         assert (dest / "orca" / "neb.yaml").read_text(encoding="utf-8") == (
             packaged.joinpath("orca", "neb.yaml").read_text(encoding="utf-8")
         )
-        assert not (dest / "server").exists()
+        assert sorted(p.name for p in (dest / "server").iterdir()) == sorted(
+            t.name for t in packaged.joinpath("server").iterdir()
+        )
+        assert (dest / "usersettings.yaml").is_file()
+        assert "Added missing templates" in caplog.text
+        assert "server" in caplog.text
+
+    def test_existing_server_folder_and_user_settings_are_kept(
+        self, tmp_path, caplog
+    ):
+        """An existing server folder is not filled with the scheduler
+        templates, and an existing usersettings.yaml is not replaced."""
+        dest = tmp_path / ".chemsmart"
+        (dest / "server").mkdir(parents=True)
+        mine = dest / "server" / "mine.yaml"
+        mine.write_text("SERVER:\n  SCHEDULER: SLURM\n", encoding="utf-8")
+        user_yaml = dest / "usersettings.yaml"
+        user_yaml.write_text("EMAIL: me\n", encoding="utf-8")
+
+        cfg = Config()
+        with (
+            patch.object(
+                type(cfg),
+                "chemsmart_dest",
+                new_callable=lambda: property(lambda self: dest),
+            ),
+            caplog.at_level("INFO"),
+        ):
+            cfg._add_missing_templates()
+
+        assert [p.name for p in (dest / "server").iterdir()] == ["mine.yaml"]
+        assert mine.read_text(encoding="utf-8") == (
+            "SERVER:\n  SCHEDULER: SLURM\n"
+        )
+        assert user_yaml.read_text(encoding="utf-8") == "EMAIL: me\n"
+        assert "Copied server templates" not in caplog.text
+
+    # copy2: usersettings.yaml; copytree: the server folder
+    @pytest.mark.parametrize("copier", ["copy2", "copytree"])
+    def test_top_level_template_copy_failure_only_warns(
+        self, tmp_path, caplog, copier
+    ):
+        dest = tmp_path / ".chemsmart"
+        dest.mkdir()
+        cfg = Config()
+        with (
+            patch.object(
+                type(cfg),
+                "chemsmart_dest",
+                new_callable=lambda: property(lambda self: dest),
+            ),
+            patch(
+                f"chemsmart.cli.config.shutil.{copier}",
+                side_effect=PermissionError(13, "Permission denied"),
+            ),
+            caplog.at_level("WARNING"),
+        ):
+            cfg._add_missing_templates()
+
+        assert "Could not copy missing templates" in caplog.text
+        assert "Permission denied" in caplog.text
 
     def test_project_template_copy_failure_only_warns(self, tmp_path, caplog):
         """A failed project-template copy must not abort configuration; it
@@ -1085,7 +1152,7 @@ class TestConfig:
             ),
             caplog.at_level("WARNING"),
         ):
-            cfg._add_missing_project_templates()
+            cfg._add_missing_templates()
 
         assert "Expected a directory: x" in caplog.text
         assert "chemsmart update projects" in caplog.text
@@ -1429,8 +1496,9 @@ class TestConfigSetupEnvironment:
         assert content.count("Added by chemsmart installer") == 1
 
 
-class TestConfigServerCommand:
-    """``chemsmart config server`` syncs files with scheduler templates."""
+class TestServerCommands:
+    """``chemsmart config server`` sets up the server folder;
+    ``chemsmart update server`` updates the files in it."""
 
     @staticmethod
     def _patch_config(tmp_path, conda_folder):
@@ -1461,7 +1529,97 @@ class TestConfigServerCommand:
             ),
         )
 
-    def test_server_syncs_with_scheduler_template_and_conda(self, tmp_path):
+    def test_config_server_sets_up_missing_folder(self, tmp_path):
+        a, b, c = self._patch_config(tmp_path, "/home/user/miniconda3")
+        with a, b, c:
+            result = invoke_config_server()
+
+        assert result.exit_code == 0, result.output
+        server_dir = tmp_path / ".chemsmart" / "server"
+        packaged = resources.files("chemsmart.settings").joinpath(
+            "templates", ".chemsmart", "server"
+        )
+        assert sorted(p.name for p in server_dir.iterdir()) == sorted(
+            t.name for t in packaged.iterdir()
+        )
+        for yaml_file in server_dir.glob("*.yaml"):
+            text = yaml_file.read_text(encoding="utf-8")
+            assert text.count('export PATH="/pkg:$PATH"') == 1, yaml_file
+            active = [
+                line
+                for line in text.splitlines()
+                if not line.lstrip().startswith("#")
+            ]
+            # comments (e.g. an example EXEFOLDER) keep the placeholder
+            assert not any("~/miniconda3" in line for line in active)
+            assert "/home/user/miniconda3/etc/profile.d/conda.sh" in text
+
+    def test_config_server_leaves_existing_folder_alone(
+        self, tmp_path, caplog
+    ):
+        yaml_file = write_server_yaml(
+            tmp_path / ".chemsmart",
+            "mine.yaml",
+            """
+            XTB:
+                CONDA_ENV: |
+                    source ~/anaconda3/etc/profile.d/conda.sh
+            """,
+        )
+        before = yaml_file.read_text(encoding="utf-8")
+        a, b, c = self._patch_config(tmp_path, "/opt/conda")
+        with a, b, c, caplog.at_level("INFO"):
+            result = invoke_config_server()
+
+        assert result.exit_code == 0, result.output
+        assert yaml_file.read_text(encoding="utf-8") == before
+        assert [p.name for p in yaml_file.parent.iterdir()] == ["mine.yaml"]
+        assert "chemsmart update server" in caplog.text
+
+    def test_config_server_copy_failure_is_a_cli_error(self, tmp_path):
+        a, b, c = self._patch_config(tmp_path, "/opt/conda")
+        with (
+            a,
+            b,
+            c,
+            patch(
+                "chemsmart.cli.config.shutil.copytree",
+                side_effect=PermissionError(13, "Permission denied"),
+            ),
+        ):
+            result = invoke_config_server()
+
+        assert result.exit_code != 0
+        assert "Could not set up" in result.output
+        assert "Permission denied" in result.output
+
+    def test_copied_server_files_failing_to_configure_only_warn(
+        self, tmp_path, caplog
+    ):
+        from chemsmart.cli.update import ConfigUpdateError, ServerUpdater
+
+        a, b, c = self._patch_config(tmp_path, "/opt/conda")
+        with (
+            a,
+            b,
+            c,
+            patch.object(
+                ServerUpdater,
+                "update",
+                side_effect=ConfigUpdateError("bad yaml"),
+            ),
+            caplog.at_level("WARNING"),
+        ):
+            result = invoke_config_server()
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / ".chemsmart" / "server" / "SLURM.yaml").is_file()
+        assert "bad yaml" in caplog.text
+        assert "chemsmart update server" in caplog.text
+
+    def test_update_server_syncs_with_scheduler_template_and_conda(
+        self, tmp_path
+    ):
         yaml_file = write_server_yaml(
             tmp_path / ".chemsmart",
             "SLURM.yaml",
@@ -1483,9 +1641,9 @@ class TestConfigServerCommand:
         )
         a, b, c = self._patch_config(tmp_path, "/home/user/miniconda3")
         with a, b, c:
-            result = invoke_config_server()
+            result = invoke_update_server(tmp_path / ".chemsmart")
             text = yaml_file.read_text(encoding="utf-8")
-            rerun = invoke_config_server()
+            rerun = invoke_update_server(tmp_path / ".chemsmart")
 
         assert result.exit_code == 0, result.output
         assert "SLURM.yaml (template SLURM.yaml):" in result.output
@@ -1500,7 +1658,9 @@ class TestConfigServerCommand:
         assert "already up to date" in rerun.output
         assert yaml_file.read_text(encoding="utf-8") == text
 
-    def test_server_keeps_conda_paths_when_conda_not_found(self, tmp_path):
+    def test_update_server_keeps_conda_paths_when_conda_not_found(
+        self, tmp_path
+    ):
         yaml_file = write_server_yaml(
             tmp_path / ".chemsmart",
             "local.yaml",
@@ -1512,20 +1672,29 @@ class TestConfigServerCommand:
         )
         a, b, c = self._patch_config(tmp_path, None)
         with a, b, c:
-            result = invoke_config_server()
+            result = invoke_update_server(tmp_path / ".chemsmart")
 
         assert result.exit_code == 0, result.output
         assert "source ~/anaconda3/etc/profile.d/conda.sh" in (
             yaml_file.read_text(encoding="utf-8")
         )
 
-    def test_server_without_server_directory_is_a_no_op(self, tmp_path):
+    def test_update_configs_is_a_deprecated_alias(self, tmp_path, caplog):
+        yaml_file = write_server_yaml(
+            tmp_path / ".chemsmart",
+            "local.yaml",
+            "SERVER:\n    SCHEDULER: null\nXTB:\n",
+        )
         a, b, c = self._patch_config(tmp_path, "/opt/conda")
-        with a, b, c:
-            result = invoke_config_server()
+        with a, b, c, caplog.at_level("WARNING"):
+            result = invoke_update_server(
+                tmp_path / ".chemsmart", command="configs"
+            )
 
         assert result.exit_code == 0, result.output
-        assert not (tmp_path / ".chemsmart").exists()
+        assert "deprecated" in caplog.text
+        assert "chemsmart update server" in caplog.text
+        assert read_yaml_file(yaml_file)["XTB"]["LOCAL_RUN"] is True
 
 
 class TestConfigurePathsInteractively:

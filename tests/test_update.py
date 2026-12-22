@@ -24,8 +24,8 @@ from chemsmart.cli.update import (
 )
 from tests.helpers import (
     FakeYamlParser,
-    invoke_update_configs,
     invoke_update_projects,
+    invoke_update_server,
     read_yaml_file,
     write_server_yaml,
     write_text_file,
@@ -326,7 +326,7 @@ class TestConfigsUpdater:
 
         monkeypatch.setattr(update_module.click, "prompt", prompt_for_program)
 
-        result = invoke_update_configs(
+        result = invoke_update_server(
             tmp_path, ["-s", "A", "-s", "B.yaml", "-s", "C"]
         )
 
@@ -405,7 +405,7 @@ class TestConfigsUpdater:
 
         monkeypatch.setattr(builtins, "__import__", fake_import)
 
-        result = invoke_update_configs(tmp_path)
+        result = invoke_update_server(tmp_path)
 
         assert result.exit_code != 0
         assert "ruamel.yaml is required" in result.output
@@ -1310,7 +1310,7 @@ class TestConfigsCliConfigUpdateError:
         # missing server config directory, which the CLI must catch and
         # convert to a ClickException rather than letting it propagate
         # as a raw traceback.
-        result = invoke_update_configs(tmp_path)
+        result = invoke_update_server(tmp_path)
 
         assert result.exit_code != 0
         assert "Traceback" not in result.output
@@ -1328,7 +1328,7 @@ class TestConfigsCliModuleNotFoundError:
             update_module.ServerUpdater, "update", raise_unrelated
         )
 
-        result = invoke_update_configs(tmp_path)
+        result = invoke_update_server(tmp_path)
 
         assert result.exit_code != 0
         assert isinstance(result.exception, ModuleNotFoundError)
@@ -1358,7 +1358,7 @@ class TestConfigsCliUpToDateReport:
             """,
         )
 
-        result = invoke_update_configs(tmp_path, ["-s", "A"])
+        result = invoke_update_server(tmp_path, ["-s", "A"])
 
         assert result.exit_code == 0, result.output
         assert "A.yaml (template local.yaml):" in result.output

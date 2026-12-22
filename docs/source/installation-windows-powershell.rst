@@ -92,8 +92,10 @@ What ``make configure`` does on Anaconda / Miniconda PowerShell:
 #. **Copies templates** — copies the bundled ``.chemsmart`` configuration templates to ``~\.chemsmart``
    (``%USERPROFILE%\.chemsmart``).
 
-#. **Updates project templates** — adds missing project directories and files from newer bundled templates without
-   overwriting existing or user-created files.
+#. **Updates project templates** — adds missing project directories and files from newer bundled templates, and copies
+   the ``server`` folder and ``usersettings.yaml`` if they are missing, without overwriting existing or user-created
+   files. A newly copied ``server`` folder is configured for your machine (CHEMSMART exports and conda paths), as
+   ``chemsmart config server`` does.
 
 #. **Updates PowerShell profiles** — writes a ``$env:PYTHONPATH`` entry and a ``Set-Alias -Name chemsmart -Value
    chemsmart.exe`` declaration to:
@@ -132,9 +134,10 @@ What ``make configure`` does on Anaconda / Miniconda PowerShell:
    ``C:\Program Files\g16``). The SCRATCH folder in particular must not contain spaces, because it is also written into
    ``export SCRATCH=...`` shell lines. See :ref:`config-paths` for editing paths in the YAML files by hand.
 
-#. **Configures the conda path** — auto-detects your conda installation via ``conda`` in PATH and updates the
-   ``~/.chemsmart/server/*.yaml`` files with the correct conda path for your remote HPC cluster. If conda is not found
-   in PATH, a message is logged — add conda to your PATH and re-run ``chemsmart config server``.
+#. **Configures the conda path** — auto-detects your conda installation via ``conda`` in PATH and, when ``chemsmart
+   config server`` sets up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the
+   conda paths of existing server YAML files, run ``chemsmart update server``. If conda is not found in PATH, a message
+   is logged — add conda to your PATH and re-run ``chemsmart update server``.
 
 #. **Outputs activation instructions** — at the end of ``make configure``, the Makefile prints a reminder to run ``.
    $PROFILE`` so that ``chemsmart`` is immediately available in the current session.
@@ -184,12 +187,12 @@ local scripts to run. Open PowerShell **as Administrator** and run:
 
 **conda not found after make configure**
 
-If ``conda`` is not in your PATH when ``make configure`` runs, the server YAML files will not be updated automatically.
-Add conda to your PATH (or activate the conda base environment) and then re-run:
+If ``conda`` is not in your PATH when ``make configure`` runs, the conda paths in the server YAML files are not set. Add
+conda to your PATH (or activate the conda base environment) and then re-run:
 
 .. code:: powershell
 
-   chemsmart config server
+   chemsmart update server
 
 **chemsmart command not found after make configure**
 
