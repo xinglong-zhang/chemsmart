@@ -1483,7 +1483,7 @@ def write_test_backend_project(tmp_path, backend):
     config_root = tmp_path / "chemsmart_cfg"
     backend_cfg_dir = config_root / backend
     backend_cfg_dir.mkdir(parents=True)
-    (backend_cfg_dir / "test.yaml").write_text(
+    (backend_cfg_dir / "test5.yaml").write_text(
         "gas:\n"
         "  functional: B3LYP\n"
         "  basis: def2-SVP\n"
