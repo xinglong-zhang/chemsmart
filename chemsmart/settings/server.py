@@ -756,20 +756,7 @@ class Server(RegistryMixin):
             ValueError: If no submission command is defined for this server.
         """
         submitter = self.get_submitter(job)
-        command = self.submit_command
-        if command is None:
-            raise ValueError(
-                f"Cannot submit job on {self} "
-                f"since no submit command is defined."
-            )
-        command += f" {submitter.submit_script}"
-        logger.info(f"Submitting job with command: {command}")
-        if "<" in command or ">" in command or "|" in command:
-            # Use shell=True if the command has shell operators
-            p = subprocess.Popen(command, shell=True)
-        else:
-            p = subprocess.Popen(shlex.split(command))
-        return p.wait()
+        return self._queue_script(submitter.submit_script)
 
     def submit_array_job(
         self,

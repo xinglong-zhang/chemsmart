@@ -37,6 +37,7 @@ from tests.helpers import (
     invoke_sub_process_pipeline_directly,
     make_fake_node_batch_launch,
     make_node_server,
+    parse_array_task_cli,
     write_node_batch_for_submitter,
     write_node_batch_manifest,
 )
@@ -206,11 +207,13 @@ class TestRunNodeBatch:
         fake, record = make_fake_node_batch_launch(overlap_count=6)
 
         # Only Torque's pbsdsh is installed, so the first launcher is skipped.
-        def which(name):
-            return "/usr/bin/pbsdsh" if name == "pbsdsh" else None
-
         with (
-            patch("chemsmart.jobs.batch.shutil.which", side_effect=which),
+            patch(
+                "chemsmart.jobs.batch.shutil.which",
+                side_effect=lambda name: (
+                    "/usr/bin/pbsdsh" if name == "pbsdsh" else None
+                ),
+            ),
             patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake),
         ):
             assert run_node_batch(manifest) == 0
@@ -387,6 +390,24 @@ class TestNodeBatchSubmitter:
             '>"$2.out" 2>"$2.err"\n'
             'echo $? >"$2.status"\n'
         )
+
+    def test_task_script_quotes_run_script_with_spaces(
+        self, node_batch_scripts
+    ):
+        jobs = [SimpleNamespace(label="mol 1")]
+        SLURMSubmitter(
+            job=jobs[0], server=make_node_server()
+        ).write_node_batch_job(
+            batch_job=BatchJob(jobs=jobs, label="mol batch"),
+            num_nodes=1,
+            task=NODE_BATCH_DEFAULT_TASK,
+            cli_args=[["gaussian", "-i", "1"]],
+        )
+        script = node_batch_scripts / "chemsmart_task_mol batch_nodes.sh"
+        assert (
+            "python 'chemsmart_run_mol batch_nodes.py' "
+            '>"$2.out" 2>"$2.err"\n'
+        ) in script.read_text()
 
     def test_pbs_places_tasks_on_nodefile_hosts(self, node_batch_scripts):
         write_node_batch_for_submitter(
@@ -781,7 +802,7 @@ class TestSubNodeBatchCli:
             f"5PQ_Me_ts1_no_pd_opt_idx{i}_opt" for i in (1, 2, 3)
         ]
         # Each task replays the source with its own index, as arrays do.
-        task_cli = eval(run_script.split("TASK_CLI = ")[1].split("\n")[0])
+        task_cli = parse_array_task_cli(run_script)
         for task_id in (1, 2, 3):
             args = task_cli[task_id]
             assert args[args.index("--index") + 1] == str(task_id)
@@ -841,7 +862,7 @@ class TestSubNodeBatchCli:
         assert (
             node_batch_tasks_per_node(manifest["node"], manifest["task"]) == 64
         )
-        task_cli = eval(run_script.split("TASK_CLI = ")[1].split("\n")[0])
+        task_cli = parse_array_task_cli(run_script)
         assert task_cli[1][task_cli[1].index("--num-gpus") + 1] == "0"
 
     def test_explicit_gpu_flag_is_preserved_on_slurm_node_batch(
@@ -867,5 +888,5 @@ class TestSubNodeBatchCli:
         assert (
             node_batch_tasks_per_node(manifest["node"], manifest["task"]) == 4
         )
-        task_cli = eval(run_script.split("TASK_CLI = ")[1].split("\n")[0])
+        task_cli = parse_array_task_cli(run_script)
         assert task_cli[1][task_cli[1].index("--num-gpus") + 1] == "1"

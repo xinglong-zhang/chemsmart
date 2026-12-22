@@ -636,7 +636,7 @@ class Submitter(RegistryMixin):
             self._write_extra_commands(f)
             f.write('export CHEMSMART_TASK_ID="$1"\n')
             f.write(
-                f"python {self.node_batch_run_script} "
+                f"python {shlex.quote(self.node_batch_run_script)} "
                 '>"$2.out" 2>"$2.err"\n'
             )
             f.write('echo $? >"$2.status"\n')
@@ -1471,8 +1471,12 @@ class LSFSubmitter(Submitter):
         f.write(f"#BSUB -nnodes {self.server.num_nodes}\n")
         if self.server.num_gpus:
             f.write(f"#BSUB -gpu num={self.server.num_gpus}\n")
-        # LSF -W is [hour:]minute; bare integers are minutes.
-        f.write(f"#BSUB -W {self.server.num_hours}:00\n")
+        if self.server.num_hours:
+            # LSF -W is [hour:]minute; bare integers are minutes.
+            walltime = self._format_walltime(
+                self.server.num_hours, include_seconds=False
+            )
+            f.write(f"#BSUB -W {walltime}\n")
         f.write("#BSUB -alloc_flags gpumps\n")
         f.write("\n")
         f.write("\n")
@@ -1549,8 +1553,12 @@ class LSFSubmitter(Submitter):
         f.write(f"#BSUB -nnodes {self.server.num_nodes}\n")
         if self.server.num_gpus:
             f.write(f"#BSUB -gpu num={self.server.num_gpus}\n")
-        # LSF -W is [hour:]minute; bare integers are minutes.
-        f.write(f"#BSUB -W {self.server.num_hours}:00\n")
+        if self.server.num_hours:
+            # LSF -W is [hour:]minute; bare integers are minutes.
+            walltime = self._format_walltime(
+                self.server.num_hours, include_seconds=False
+            )
+            f.write(f"#BSUB -W {walltime}\n")
         f.write("#BSUB -alloc_flags gpumps\n")
         f.write("\n")
         f.write("\n")

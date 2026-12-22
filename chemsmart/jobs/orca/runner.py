@@ -18,7 +18,7 @@ from glob import glob
 from shutil import copy
 
 from chemsmart.io.orca.input import ORCAInput
-from chemsmart.jobs.runner import JobRunner
+from chemsmart.jobs.runner import JobRunner, _positive_int_or_none
 from chemsmart.settings.executable import ORCAExecutable
 from chemsmart.utils.repattern import (
     allxyz_filename_pattern,
@@ -411,6 +411,50 @@ class ORCAJobRunner(JobRunner):
         # shlex.split in _create_process.
         command = f"{quote_path(exe)} {quote_path(self.job_inputfile)}"
         return command
+
+    def _update_os_environ(self, job):
+        """Build the child environment for ORCA execution.
+
+        Inside a single-task multi-core SLURM step or allocation (such as
+        ``srun --exact --nodes=1 --ntasks=1 --cpus-per-task=N`` used by
+        ``chemsmart sub -N``), SLURM enforces core isolation via cgroups but
+        exports ``SLURM_NTASKS=1``. Slurm-aware OpenMPI treats that as a
+        single MPI slot and aborts ``%pal nprocs N`` runs unless inherited
+        ``SLURM_*`` variables are stripped from the ORCA subprocess.
+        """
+        env = super()._update_os_environ(job)
+        if self._has_conflicting_slurm_mpi_env(env):
+            configured = (
+                set(self.executable.env)
+                if self.executable and self.executable.env
+                else set()
+            )
+            stripped = [
+                key
+                for key in list(env)
+                if key.startswith("SLURM_") and key not in configured
+            ]
+            for key in stripped:
+                env.pop(key)
+            logger.debug(
+                "Stripped %s inherited SLURM_* variable(s) for multi-core "
+                "ORCA subprocess inside single-task SLURM allocation "
+                "(num_cores=%s).",
+                len(stripped),
+                self.num_cores,
+            )
+        return env
+
+    def _has_conflicting_slurm_mpi_env(self, env):
+        """Return True when SLURM allocates one task with multiple CPUs."""
+        cores = self.num_cores or 1
+        if cores <= 1:
+            return False
+        ntasks = _positive_int_or_none(
+            env.get("SLURM_NTASKS") or env.get("SLURM_NPROCS")
+        )
+        cpus_per_task = _positive_int_or_none(env.get("SLURM_CPUS_PER_TASK"))
+        return ntasks == 1 and (cpus_per_task or 0) >= cores
 
     def _create_process(self, job, command, env):
         """

@@ -2779,16 +2779,3 @@ def invoke_sub_node_batch_cli(tmp_path, project, log, *options, server=None):
     manifest = next(tmp_path.glob("*_nodes.json"))
     run_script = next(tmp_path.glob("chemsmart_run_*_nodes.py"))
     return json.loads(manifest.read_text()), run_script.read_text()
-
-
-class DummyThermochemistryOutput(ThermochemistryMixin):
-    """Minimal output class supplying only what ThermochemistryMixin needs."""
-
-    def __init__(self, entropy_in_si, temperature_in_K=298.15):
-        self.electronic_entropy_in_si_units = entropy_in_si
-        self.vibrational_entropy_in_si_units = entropy_in_si
-        self.rotational_entropy_in_si_units = entropy_in_si
-        self.translational_entropy_in_si_units = entropy_in_si
-        self.entropy_in_J_per_mol_per_K = entropy_in_si
-        self.temperature_in_K = temperature_in_K
-

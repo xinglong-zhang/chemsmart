@@ -184,7 +184,7 @@ def process_pipeline(ctx, *args, **kwargs):
         job.jobrunner = _prepare_runner(job)
         try:
             job.run()
-        except JobFailedError as e:
+        except (BatchExecutionError, JobFailedError) as e:
             raise click.ClickException(str(e)) from e
     else:
         raise ValueError(f"Invalid job type: {type(job)}.")

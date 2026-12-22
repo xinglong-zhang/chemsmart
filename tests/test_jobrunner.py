@@ -16,7 +16,7 @@ from chemsmart.jobs.gaussian.runner import (
     GaussianJobRunner,
 )
 from chemsmart.jobs.iterate.runner import IterateJobRunner
-from chemsmart.jobs.job import Job
+from chemsmart.jobs.job import Job, JobFailedError
 from chemsmart.jobs.orca.runner import FakeORCAJobRunner, ORCAJobRunner
 from chemsmart.jobs.runner import (
     JobRunner,
@@ -1349,6 +1349,50 @@ class TestJobRunnerRunOrchestration:
         assert concrete_jobrunner._prerun(job) is None
         assert concrete_jobrunner._write_input(job) is None
         assert concrete_jobrunner._postrun(job) is None
+
+    def test_run_raises_job_failed_error_after_postrun_on_nonzero_exit(
+        self, concrete_jobrunner
+    ):
+        job = MagicMock(label="orca_sp")
+        job.is_complete.return_value = False
+        calls = []
+        concrete_jobrunner.job_errfile = "/tmp/orca_sp.err"
+        concrete_jobrunner._run = MagicMock(return_value=1)
+        concrete_jobrunner._postrun = MagicMock(
+            side_effect=lambda j: calls.append("postrun")
+        )
+        concrete_jobrunner._postrun_cleanup = MagicMock(
+            side_effect=lambda j: calls.append("cleanup")
+        )
+
+        with pytest.raises(
+            JobFailedError,
+            match="failed for job 'orca_sp' with exit code 1",
+        ):
+            concrete_jobrunner.run(job)
+
+        assert calls == ["postrun", "cleanup"]
+
+    def test_run_raises_job_failed_error_when_exit_zero_but_incomplete(
+        self, concrete_jobrunner
+    ):
+        job = MagicMock(label="g16_opt")
+        job.is_complete.return_value = False
+        concrete_jobrunner._run = MagicMock(return_value=0)
+
+        with pytest.raises(
+            JobFailedError, match="job 'g16_opt' did not complete normally"
+        ):
+            concrete_jobrunner.run(job)
+
+    def test_run_succeeds_when_exit_zero_and_complete(
+        self, concrete_jobrunner
+    ):
+        job = MagicMock(label="xtb_sp")
+        job.is_complete.return_value = True
+        concrete_jobrunner._run = MagicMock(return_value=0)
+
+        concrete_jobrunner.run(job)
 
 
 class TestUpdateOsEnviron:
