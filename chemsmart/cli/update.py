@@ -633,8 +633,9 @@ class ProjectsUpdater(Updater):
 class ServerUpdater(Updater):
     """Bring ``~/.chemsmart/server/*.yaml`` in line with bundled templates.
 
-    Used by both ``chemsmart update configs`` and ``chemsmart config
-    server``. Each file is updated in one pass: template sections and keys
+    Used by ``chemsmart update server`` on existing files, and by
+    ``chemsmart config`` / ``chemsmart config server`` on freshly copied
+    ones. Each file is updated in one pass: template sections and keys
     are merged in, the chemsmart exports are written into
     ``SERVER.EXTRA_COMMANDS`` and conda paths are pointed at the active
     conda; the file is then written once.
@@ -1203,8 +1204,7 @@ def run_configuration_update(updater: ServerUpdater, command: str):
     return reports
 
 
-@update.command(name="configs")
-@click.option(
+_SERVER_OPTION = click.option(
     "-s",
     "--server",
     type=str,
@@ -1214,18 +1214,55 @@ def run_configuration_update(updater: ServerUpdater, command: str):
         "Repeat to select multiple files."
     ),
 )
-def configs(server: tuple[str, ...]):
-    """Update server YAML files from their scheduler templates.
 
-    Each ~/.chemsmart/server/*.yaml file gains the program sections and keys
-    of templates/.chemsmart/server/<SCHEDULER>.yaml (local.yaml without a
-    scheduler) that it lacks, and its conda paths are pointed at the active
-    conda installation.
-    """
-    run_configuration_update(
-        ServerUpdater(server, conda_folder=detect_conda_folder()),
-        "chemsmart update configs",
+
+def update_server_files(server: Sequence[str] = (), command: str = ""):
+    """Update existing server YAML files for this machine; see
+    :func:`server`. Returns the per-file reports."""
+    from chemsmart.cli.config import Config
+
+    return run_configuration_update(
+        ServerUpdater(
+            server,
+            conda_folder=detect_conda_folder(),
+            extra_commands=Config().env_vars,
+        ),
+        command or "chemsmart update server",
     )
+
+
+@update.command(name="server")
+@_SERVER_OPTION
+def server(server: tuple[str, ...]):
+    """Update the server YAML files in ~/.chemsmart/server.
+
+    \b
+    Each file is brought in line with this machine and with its scheduler
+    template, templates/.chemsmart/server/<SCHEDULER>.yaml (PBS.yaml,
+    SLURM.yaml, or local.yaml without a scheduler):
+    - missing program sections and keys are added; existing values are kept;
+    - the chemsmart PATH/PYTHONPATH exports are written once into
+      SERVER.EXTRA_COMMANDS, replacing earlier copies;
+    - conda paths are pointed at the active conda installation (left
+      unchanged, with a message, when conda is not found).
+
+    \b
+    Examples:
+        chemsmart update server
+        chemsmart update server -s SLURM -s PBS
+    """
+    update_server_files(server, "chemsmart update server")
+
+
+@update.command(name="configs", hidden=True)
+@_SERVER_OPTION
+def configs(server: tuple[str, ...]):
+    """Deprecated alias of `chemsmart update server`."""
+    logger.warning(
+        "`chemsmart update configs` is deprecated; use "
+        "`chemsmart update server`."
+    )
+    update_server_files(server, "chemsmart update configs")
 
 
 if __name__ == "__main__":

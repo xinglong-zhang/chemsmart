@@ -83,8 +83,10 @@ What ``make configure`` does on Linux and macOS:
 
 #. **Copies templates** — copies the bundled ``.chemsmart`` configuration templates to ``~/.chemsmart``.
 
-#. **Updates project templates** — adds missing project directories and files from newer bundled templates without
-   overwriting existing or user-created files.
+#. **Updates project templates** — adds missing project directories and files from newer bundled templates, and copies
+   the ``server`` folder and ``usersettings.yaml`` if they are missing, without overwriting existing or user-created
+   files. A newly copied ``server`` folder is configured for your machine (CHEMSMART exports and conda paths), as
+   ``chemsmart config server`` does.
 
 #. **Updates your shell rc file** — appends ``export PATH=...`` and ``export PYTHONPATH=...`` lines to ``~/.bashrc``
    (bash) or ``~/.zshrc`` (zsh) so that the ``chemsmart`` command is available in new terminal sessions.
@@ -102,9 +104,10 @@ What ``make configure`` does on Linux and macOS:
    config ccdc --folder <CCDC_FOLDER>`` does. A CCDC folder that does not exist or has no ``ccdc-software`` is reported
    and skipped. These prompts use Python's ``click.prompt()`` and work correctly on all platforms.
 
-#. **Configures the conda path** — auto-detects your conda installation via ``which conda`` and updates the
-   ``~/.chemsmart/server/*.yaml`` files with the correct conda path for your remote HPC cluster. If conda is not found
-   in PATH, a message is logged — add conda to your PATH and re-run ``chemsmart config server``.
+#. **Configures the conda path** — auto-detects your conda installation via ``which conda`` and, when ``chemsmart config
+   server`` sets up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the conda
+   paths of existing server YAML files, run ``chemsmart update server``. If conda is not found in PATH, a message is
+   logged — add conda to your PATH and re-run ``chemsmart update server``.
 
 #. **Automatically sources your shell config** — after writing the ``export`` lines, ``make configure`` sources every
    shell rc file that exists (``~/.bashrc``, ``~/.zshrc``, ``~/.profile``) so that ``chemsmart`` is active for the rest

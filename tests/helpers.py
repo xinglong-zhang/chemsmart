@@ -456,18 +456,18 @@ def write_server_yaml(config_root, name, content):
     return path
 
 
-def invoke_update_configs(config_root, args=None):
-    """Invoke ``chemsmart update configs`` against ``config_root`` via
-    Click's CliRunner::
+def invoke_update_server(config_root, args=None, command="server"):
+    """Invoke ``chemsmart update server`` against ``config_root`` via
+    Click's CliRunner; ``command="configs"`` runs the deprecated alias::
 
-        result = invoke_update_configs(tmp_path, ["-s", "A"])
+        result = invoke_update_server(tmp_path, ["-s", "A"])
         assert result.exit_code == 0
     """
     from chemsmart.cli.update import update
 
     return CliRunner().invoke(
         update,
-        ["configs"] + (args or []),
+        [command] + (args or []),
         env={"CHEMSMART_CONFIG_DIR": str(config_root)},
     )
 

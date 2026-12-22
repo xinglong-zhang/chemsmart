@@ -723,12 +723,15 @@ class Config:
         else:
             logger.info(f"Configured CCDC with folder: {folder}")
 
-    def _add_missing_project_templates(self) -> None:
-        """Copy packaged project files missing from ``~/.chemsmart``.
+    def _add_missing_templates(self) -> None:
+        """Copy packaged templates missing from an existing ``~/.chemsmart``.
 
-        New packaged projects (e.g. ``gaussian/gas_solv.yaml``) reach users
-        whose config directory predates them. Existing files are never
-        overwritten; see :class:`chemsmart.cli.update.ProjectsUpdater`.
+        Program project folders gain the packaged project files they lack
+        (see :class:`chemsmart.cli.update.ProjectsUpdater`). A missing
+        ``server`` folder is set up by :meth:`setup_server_folder`. Every
+        other top-level template entry still absent -- ``usersettings.yaml``,
+        or a folder added in a later release -- is copied whole. Existing
+        files are never overwritten.
         """
         from chemsmart.cli.update import ProjectsUpdater, ProjectUpdateError
 
@@ -736,12 +739,94 @@ class Config:
             added = ProjectsUpdater(config_dir=self.chemsmart_dest).update()
         except ProjectUpdateError as exc:
             logger.warning(f"{exc}. Run `chemsmart update projects` to retry.")
-            return
-        if added:
-            logger.info(
-                "Added missing packaged project settings to "
-                f"{self.chemsmart_dest}: {', '.join(added)}"
+        else:
+            if added:
+                logger.info(
+                    "Added missing packaged project settings to "
+                    f"{self.chemsmart_dest}: {', '.join(added)}"
+                )
+
+        try:
+            copied = self._copy_missing_top_level_templates()
+            if self.setup_server_folder():
+                copied += ("server",)
+        except OSError as exc:
+            logger.warning(
+                f"Could not copy missing templates to {self.chemsmart_dest}: "
+                f"{exc.strerror or exc}"
             )
+            return
+        if copied:
+            logger.info(
+                f"Added missing templates to {self.chemsmart_dest}: "
+                f"{', '.join(copied)}"
+            )
+
+    def setup_server_folder(self) -> tuple[str, ...]:
+        """Set up ``~/.chemsmart/server`` when it is missing.
+
+        Copies the packaged scheduler templates (PBS, SLURM, local, ...) and
+        configures the copies for this machine: the chemsmart exports in
+        ``SERVER.EXTRA_COMMANDS`` and the conda paths (see
+        :class:`chemsmart.cli.update.ServerUpdater`). An existing server
+        folder is left untouched; ``chemsmart update server`` updates it.
+
+        Returns:
+            Names of the server YAML files copied; empty when the folder
+            already existed.
+        """
+        server_dir = Path(self.chemsmart_server)
+        if os.path.lexists(server_dir):
+            return ()
+        with resources.as_file(
+            self.chemsmart_template.joinpath("server")
+        ) as src_dir:
+            shutil.copytree(src_dir, server_dir)
+        copied = tuple(sorted(p.name for p in server_dir.glob("*.yaml")))
+        logger.info(f"Copied server templates to {server_dir}")
+        self._configure_server_files(server_dir)
+        return copied
+
+    def _configure_server_files(self, server_dir: Path) -> None:
+        """Point freshly copied server YAML files at this machine; on
+        failure warn and leave them as copied."""
+        from chemsmart.cli.update import (
+            ConfigUpdateError,
+            ServerUpdater,
+            detect_conda_folder,
+        )
+
+        try:
+            ServerUpdater(
+                server_dir=server_dir,
+                conda_folder=detect_conda_folder(),
+                extra_commands=self.env_vars,
+            ).update()
+        except (ConfigUpdateError, ModuleNotFoundError) as exc:
+            logger.warning(
+                f"Could not configure the server files in {server_dir}: "
+                f"{exc}. Run `chemsmart update server` to retry."
+            )
+
+    def _copy_missing_top_level_templates(self) -> tuple[str, ...]:
+        """Copy each top-level template file or folder absent from
+        ``~/.chemsmart``, except ``server`` (see :meth:`setup_server_folder`);
+        return the names copied."""
+        copied = []
+        with resources.as_file(self.chemsmart_template) as src_dir:
+            for source in sorted(
+                Path(src_dir).iterdir(), key=lambda p: p.name.casefold()
+            ):
+                destination = Path(self.chemsmart_dest) / source.name
+                # lexists: a dangling symlink is the user's, not missing.
+                if source.name == "server" or os.path.lexists(destination):
+                    continue
+                if source.is_dir():
+                    shutil.copytree(source, destination)
+                else:
+                    shutil.copy2(source, destination)
+                copied.append(source.name)
+        return tuple(copied)
 
     def setup_environment(self):
         """
@@ -763,13 +848,21 @@ class Config:
         # -- Copy templates -----------------------------------------------
         if not self.chemsmart_dest.exists():
             with resources.as_file(self.chemsmart_template) as src_dir:
-                shutil.copytree(src_dir, self.chemsmart_dest)
+                shutil.copytree(
+                    src_dir,
+                    self.chemsmart_dest,
+                    # server is set up (copied and configured) below
+                    ignore=lambda folder, names: (
+                        ["server"] if Path(folder) == Path(src_dir) else []
+                    ),
+                )
             logger.info(f"Copied templates to {self.chemsmart_dest}")
+            self.setup_server_folder()
         else:
             logger.info(
                 f"Config directory already exists: {self.chemsmart_dest}"
             )
-            self._add_missing_project_templates()
+            self._add_missing_templates()
 
         # -- Register chemsmart in the active shell environment -----------
         shell_file = self.shell_config
@@ -955,47 +1048,35 @@ def config(ctx):
 @click.pass_context
 def server(ctx):
     """
-    Configure server settings in ~/.chemsmart/server/*.yaml files.
+    Set up the server folder ~/.chemsmart/server.
 
-    Adds the chemsmart PATH/PYTHONPATH exports once after the line
-    "#extra commands to activate chemsmart environment in submission
-    script" of EXTRA_COMMANDS, replacing earlier copies.
-
-    Each file is then brought in line with its scheduler template,
-    templates/.chemsmart/server/<SCHEDULER>.yaml (PBS.yaml, SLURM.yaml, or
-    local.yaml without a scheduler): missing program sections and keys are
-    added, existing values are kept (as ``chemsmart update configs``).
-
-    Conda is auto-detected via ``which conda`` (works on Linux, macOS,
-    Windows Git Bash and Anaconda / Miniconda PowerShell Prompt), and every
-    conda path in the files is pointed at it. If conda is not found a
-    helpful message is logged and conda paths are left unchanged.
+    When the folder is missing, the packaged scheduler templates (PBS.yaml,
+    SLURM.yaml, local.yaml, ...) are copied into it and configured for this
+    machine: the chemsmart PATH/PYTHONPATH exports are written into
+    SERVER.EXTRA_COMMANDS and conda paths are pointed at the conda found
+    via ``which conda``. An existing server folder is left as it is; use
+    ``chemsmart update server`` to update its YAML files.
 
     Examples:
         chemsmart config server
     """
-    from chemsmart.cli.update import (
-        ServerUpdater,
-        detect_conda_folder,
-        run_configuration_update,
-    )
-
     cfg = ctx.obj["cfg"]
-    logger.info("Configuring servers in ~/.chemsmart/server/*yaml files.")
-    if not cfg.chemsmart_server.is_dir():
+    try:
+        copied = cfg.setup_server_folder()
+    except OSError as exc:
+        raise click.ClickException(
+            f"Could not set up {cfg.chemsmart_server}: {exc.strerror or exc}"
+        ) from exc
+    if copied:
         logger.info(
-            f"Server directory not found: {cfg.chemsmart_server}. "
-            "Run 'chemsmart config' first."
+            f"Set up server folder {cfg.chemsmart_server}: "
+            f"{', '.join(copied)}"
         )
-        return
-    run_configuration_update(
-        ServerUpdater(
-            server_dir=cfg.chemsmart_server,
-            conda_folder=detect_conda_folder(),
-            extra_commands=cfg.env_vars,
-        ),
-        "chemsmart config server",
-    )
+    else:
+        logger.info(
+            f"Server folder already set up: {cfg.chemsmart_server}. "
+            "Run `chemsmart update server` to update its YAML files."
+        )
 
 
 @config.command()
