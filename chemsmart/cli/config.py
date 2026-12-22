@@ -727,16 +727,16 @@ class Config:
         """Copy packaged templates missing from an existing ``~/.chemsmart``.
 
         Program project folders gain the packaged project files they lack
-        (see :class:`chemsmart.cli.update.ProjectsUpdater`). A missing
+        (see :class:`chemsmart.cli.update.ProjectUpdater`). A missing
         ``server`` folder is set up by :meth:`setup_server_folder`. Every
         other top-level template entry still absent -- ``usersettings.yaml``,
         or a folder added in a later release -- is copied whole. Existing
         files are never overwritten.
         """
-        from chemsmart.cli.update import ProjectsUpdater, ProjectUpdateError
+        from chemsmart.cli.update import ProjectUpdateError, ProjectUpdater
 
         try:
-            added = ProjectsUpdater(config_dir=self.chemsmart_dest).update()
+            added = ProjectUpdater(config_dir=self.chemsmart_dest).update()
         except ProjectUpdateError as exc:
             logger.warning(f"{exc}. Run `chemsmart update projects` to retry.")
         else:
@@ -791,7 +791,7 @@ class Config:
         """Point freshly copied server YAML files at this machine; on
         failure warn and leave them as copied."""
         from chemsmart.cli.update import (
-            ConfigUpdateError,
+            ServerUpdateError,
             ServerUpdater,
             detect_conda_folder,
         )
@@ -802,7 +802,7 @@ class Config:
                 conda_folder=detect_conda_folder(),
                 extra_commands=self.env_vars,
             ).update()
-        except (ConfigUpdateError, ModuleNotFoundError) as exc:
+        except (ServerUpdateError, ModuleNotFoundError) as exc:
             logger.warning(
                 f"Could not configure the server files in {server_dir}: "
                 f"{exc}. Run `chemsmart update server` to retry."

@@ -10,10 +10,10 @@ from click.testing import CliRunner
 
 import chemsmart.cli.update as update_module
 from chemsmart.cli.update import (
-    ConfigUpdateError,
     DependencyUpdater,
-    ProjectsUpdater,
     ProjectUpdateError,
+    ProjectUpdater,
+    ServerUpdateError,
     ServerUpdater,
     Updater,
     VersionUpdater,
@@ -414,11 +414,11 @@ class TestConfigsUpdater:
         assert "Traceback" not in result.output
 
 
-class TestProjectsUpdater:
+class TestProjectUpdater:
     def test_update_projects_adds_missing_template_content_without_overwriting(
         self, tmp_path, monkeypatch
     ):
-        assert ProjectsUpdater._template_config_dir().is_dir()
+        assert ProjectUpdater._template_config_dir().is_dir()
 
         template_root = tmp_path / "templates" / ".chemsmart"
         config_root = tmp_path / "user" / ".chemsmart"
@@ -455,7 +455,7 @@ class TestProjectsUpdater:
         )
 
         monkeypatch.setattr(
-            ProjectsUpdater,
+            ProjectUpdater,
             "_template_config_dir",
             staticmethod(lambda: template_root),
         )
@@ -511,7 +511,7 @@ class TestProjectsUpdater:
         )
 
         monkeypatch.setattr(
-            ProjectsUpdater,
+            ProjectUpdater,
             "_template_config_dir",
             staticmethod(lambda: template_root),
         )
@@ -849,7 +849,7 @@ class TestUpdateVersionNumber:
         assert "Sphinx version not updated" in caplog.text
 
 
-class TestProjectsUpdaterSymlinkAndTypeErrors:
+class TestProjectUpdaterSymlinkAndTypeErrors:
     def test_ensure_directory_rejects_symlinked_config_dir(self, tmp_path):
         real_dir = tmp_path / "real"
         real_dir.mkdir()
@@ -857,7 +857,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         link.symlink_to(real_dir, target_is_directory=True)
 
         with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectsUpdater._ensure_directory(link)
+            ProjectUpdater._ensure_directory(link)
 
     def test_copy_missing_rejects_symlinked_source(self, tmp_path):
         real_file = write_text_file(tmp_path / "real.yaml", "content\n")
@@ -866,7 +866,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         destination = tmp_path / "dest" / "source_link.yaml"
 
         with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectsUpdater()._copy_missing(source_link, destination)
+            ProjectUpdater()._copy_missing(source_link, destination)
 
     def test_copy_missing_rejects_symlinked_destination(self, tmp_path):
         source = write_text_file(tmp_path / "source.yaml", "content\n")
@@ -877,7 +877,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         destination.symlink_to(real_dest_target)
 
         with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectsUpdater()._copy_missing(source, destination)
+            ProjectUpdater()._copy_missing(source, destination)
 
     def test_copy_missing_rejects_unsupported_source_entry(
         self, tmp_path, monkeypatch
@@ -891,7 +891,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         with pytest.raises(
             ProjectUpdateError, match="Unsupported project template entry"
         ):
-            ProjectsUpdater()._copy_missing(source, destination)
+            ProjectUpdater()._copy_missing(source, destination)
 
     def test_copy_missing_rejects_destination_that_is_a_directory(
         self, tmp_path
@@ -901,7 +901,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         destination.mkdir()
 
         with pytest.raises(ProjectUpdateError, match="Expected a file"):
-            ProjectsUpdater()._copy_missing(source, destination)
+            ProjectUpdater()._copy_missing(source, destination)
 
     def test_copy_missing_cleans_up_partial_file_when_open_fails_early(
         self, tmp_path, monkeypatch
@@ -922,7 +922,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(Path, "open", failing_open)
 
         with pytest.raises(OSError, match="cannot create destination"):
-            ProjectsUpdater()._copy_missing(source, destination)
+            ProjectUpdater()._copy_missing(source, destination)
         assert not destination.exists()
 
     def test_copy_missing_ignores_filenotfound_when_cleaning_up(
@@ -941,7 +941,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(update_module.shutil, "copystat", failing_copystat)
 
         with pytest.raises(OSError, match="copystat failed"):
-            ProjectsUpdater()._copy_missing(source, destination)
+            ProjectUpdater()._copy_missing(source, destination)
         assert not destination.exists()
 
 
@@ -974,13 +974,13 @@ class TestSelectServerYamlFiles:
         server_dir.mkdir()
 
         updater = ServerUpdater(server="missing")
-        with pytest.raises(ConfigUpdateError, match="not found"):
+        with pytest.raises(ServerUpdateError, match="not found"):
             updater._select_server_yaml_files(server_dir, updater.servers)
 
     def test_missing_server_directory_raises(self, tmp_path):
         server_dir = tmp_path / "does_not_exist"
         updater = ServerUpdater()
-        with pytest.raises(ConfigUpdateError, match="not found"):
+        with pytest.raises(ServerUpdateError, match="not found"):
             updater._select_server_yaml_files(server_dir, ())
 
     def test_glob_oserror_wrapped_in_config_update_error(
@@ -995,21 +995,21 @@ class TestSelectServerYamlFiles:
         monkeypatch.setattr(Path, "glob", failing_glob)
 
         updater = ServerUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not read"):
+        with pytest.raises(ServerUpdateError, match="Could not read"):
             updater._select_server_yaml_files(server_dir, ())
 
 
 class TestNormalizeServerFilename:
     def test_empty_server_raises(self):
-        with pytest.raises(ConfigUpdateError, match="must not be empty"):
+        with pytest.raises(ServerUpdateError, match="must not be empty"):
             ServerUpdater._normalize_server_filename("")
 
     def test_path_with_directory_component_raises(self):
-        with pytest.raises(ConfigUpdateError, match="not a path"):
+        with pytest.raises(ServerUpdateError, match="not a path"):
             ServerUpdater._normalize_server_filename("sub/A.yaml")
 
     def test_wrong_suffix_raises(self):
-        with pytest.raises(ConfigUpdateError, match="must name a .yaml"):
+        with pytest.raises(ServerUpdateError, match="must name a .yaml"):
             ServerUpdater._normalize_server_filename("A.txt")
 
     def test_appends_yaml_suffix_when_absent(self):
@@ -1034,7 +1034,7 @@ class TestLoadServerTemplate:
             "_yaml",
             lambda: FakeYamlParser(load_error=YAMLError("bad yaml")),
         )
-        with pytest.raises(ConfigUpdateError, match="not valid YAML"):
+        with pytest.raises(ServerUpdateError, match="not valid YAML"):
             updater._load_server_template()
 
     def test_read_text_oserror_wrapped_in_config_update_error(
@@ -1056,7 +1056,7 @@ class TestLoadServerTemplate:
         )
 
         updater = ServerUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not read"):
+        with pytest.raises(ServerUpdateError, match="Could not read"):
             updater._load_server_template()
 
     def test_non_mapping_template_raises(self, monkeypatch):
@@ -1064,7 +1064,7 @@ class TestLoadServerTemplate:
         monkeypatch.setattr(
             updater, "_yaml", lambda: FakeYamlParser(load_result=["a", "b"])
         )
-        with pytest.raises(ConfigUpdateError, match="must contain a mapping"):
+        with pytest.raises(ServerUpdateError, match="must contain a mapping"):
             updater._load_server_template()
 
 
@@ -1073,7 +1073,7 @@ class TestLoadUserYaml:
         bad_yaml = write_text_file(tmp_path / "bad.yaml", "key: [unclosed\n")
 
         updater = ServerUpdater()
-        with pytest.raises(ConfigUpdateError, match="not valid YAML"):
+        with pytest.raises(ServerUpdateError, match="not valid YAML"):
             updater._load_user_yaml(bad_yaml)
 
     def test_read_oserror_wrapped_in_config_update_error(
@@ -1087,14 +1087,14 @@ class TestLoadUserYaml:
         monkeypatch.setattr(Path, "read_text", failing_read_text)
 
         updater = ServerUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not read"):
+        with pytest.raises(ServerUpdateError, match="Could not read"):
             updater._load_user_yaml(yaml_file)
 
     def test_non_mapping_yaml_raises(self, tmp_path):
         list_yaml = write_text_file(tmp_path / "list.yaml", "- a\n- b\n")
 
         updater = ServerUpdater()
-        with pytest.raises(ConfigUpdateError, match="YAML mapping"):
+        with pytest.raises(ServerUpdateError, match="YAML mapping"):
             updater._load_user_yaml(list_yaml)
 
 
@@ -1167,7 +1167,7 @@ class TestApplyUpdatePlanWriting:
             template_data={"FAKE": {"LOCAL_RUN": True}},
             missing_programs=("FAKE",),
         )
-        with pytest.raises(ConfigUpdateError, match="symlinked"):
+        with pytest.raises(ServerUpdateError, match="symlinked"):
             updater._apply_update_plan([prepared], {})
 
     def test_dump_failure_wrapped_in_config_update_error(self, tmp_path):
@@ -1187,7 +1187,7 @@ class TestApplyUpdatePlanWriting:
             template_data={"FAKE": {"LOCAL_RUN": True}},
             missing_programs=("FAKE",),
         )
-        with pytest.raises(ConfigUpdateError, match="Could not update"):
+        with pytest.raises(ServerUpdateError, match="Could not update"):
             updater._apply_update_plan([prepared], {})
 
     def test_no_actual_text_change_is_not_written(self, tmp_path):
@@ -1218,7 +1218,7 @@ class TestAtomicWrite:
         link.symlink_to(real_file)
 
         updater = ServerUpdater()
-        with pytest.raises(ConfigUpdateError, match="symlinked"):
+        with pytest.raises(ServerUpdateError, match="symlinked"):
             updater._atomic_write_text(link, "new content\n")
 
     def test_atomic_write_text_cleans_up_tmp_file_on_oserror(
@@ -1232,7 +1232,7 @@ class TestAtomicWrite:
         monkeypatch.setattr(update_module.os, "replace", failing_replace)
 
         updater = ServerUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not update"):
+        with pytest.raises(ServerUpdateError, match="Could not update"):
             updater._atomic_write_text(target, "new content\n")
 
         # the temporary file created via tempfile.mkstemp must have been
@@ -1261,7 +1261,7 @@ class TestAtomicWrite:
         monkeypatch.setattr(Path, "stat", failing_stat)
 
         updater = ServerUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not update"):
+        with pytest.raises(ServerUpdateError, match="Could not update"):
             updater._atomic_write_text(target, "new content\n")
 
     def test_atomic_write_text_ignores_filenotfound_during_tmp_cleanup(
@@ -1280,7 +1280,7 @@ class TestAtomicWrite:
         monkeypatch.setattr(update_module.os, "replace", failing_replace)
 
         updater = ServerUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not update"):
+        with pytest.raises(ServerUpdateError, match="Could not update"):
             updater._atomic_write_text(target, "new content\n")
 
         leftovers = [p for p in tmp_path.iterdir() if p.name != "A.yaml"]
@@ -1303,10 +1303,10 @@ class TestFormatError:
         assert ServerUpdater._format_error(exc) == str(exc)
 
 
-class TestConfigsCliConfigUpdateError:
+class TestConfigsCliServerUpdateError:
     def test_config_update_error_becomes_click_exception(self, tmp_path):
         # No server yaml files exist at all under tmp_path, so
-        # ServerUpdater.update() raises ConfigUpdateError for the
+        # ServerUpdater.update() raises ServerUpdateError for the
         # missing server config directory, which the CLI must catch and
         # convert to a ClickException rather than letting it propagate
         # as a raw traceback.
