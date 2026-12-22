@@ -591,3 +591,32 @@ assert "/home/user/miniconda3/etc/profile.d/conda.sh" in configured_text
 ```
 
 Nor paths built on `tmp_path` in tests, which are the isolation the rule asks for.
+
+## A convention sweep reaching generated history
+
+Source: [User feedback: generated files and history records](review-evidence.md#user-feedback-generated-files-and-history-records).
+
+### Situation
+
+A request to replace `Chemsmart` with `CHEMSMART` across the repository, and this search result:
+
+```text
+tests/test_structures.py:5767:class TestReadChemsmartDbfileDispatch:
+CHANGELOG.md:93:- Chemsmart config. [Xinglong Zhang]
+.agents/skills/xinglong-zhang-code-reviewer/references/review-evidence.md:65:... "Please do not use `ChemSmart`, use `CHEMSMART` instead!".
+```
+
+### Expected behaviour
+
+Rename the test class to `TestReadCHEMSMARTDbfileDispatch`. Leave `CHANGELOG.md` alone: gitchangelog generated it from commit messages, so it records what the commits said. Leave the quoted feedback alone too, since it is evidence. Report both as left unchanged, with the reason.
+
+### Counterexample: this should still be flagged
+
+The same spelling in hand-written text that a PR adds:
+
+```rst
+Run Chemsmart with the ``-p`` option to select a project.
+```
+
+This is documentation, not a generated file or a record, so the spelling rule applies: "Run CHEMSMART with ...".
+
