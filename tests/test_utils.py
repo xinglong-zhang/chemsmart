@@ -46,6 +46,7 @@ from chemsmart.utils.utils import (
     kabsch_align2,
     naturally_sorted,
     parse_qmmm_scale_factors,
+    positive_int_or_none,
     prune_list_of_elements,
     return_objects_and_indices_from_string_index,
     return_objects_from_string_index,
@@ -5147,6 +5148,27 @@ class TestConvertStringToSlices:
         from chemsmart.utils.utils import convert_string_to_slices
 
         assert convert_string_to_slices("5") == [4]
+
+
+class TestPositiveIntOrNone:
+    @pytest.mark.parametrize(
+        "value,expected",
+        [
+            (4, 4),
+            ("4", 4),
+            (" 4 ", 4),
+            (0, None),
+            ("0", None),
+            (-1, None),
+            ("-1", None),
+            (None, None),
+            ("", None),
+            ("abc", None),
+            ("2.7", None),
+        ],
+    )
+    def test_returns_positive_int_or_none(self, value, expected):
+        assert positive_int_or_none(value) == expected
 
 
 class TestFormatWalltime:
