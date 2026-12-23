@@ -17,7 +17,7 @@ from chemsmart.cli.update import (
     TemplateUpdateError,
     TemplateUpdater,
 )
-from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR
+from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.utils import environment
 from chemsmart.utils.io import (
@@ -67,8 +67,8 @@ class Config:
     @property
     def chemsmart_template(self) -> Path:
         """The packaged ``.chemsmart`` template directory
-        (:data:`chemsmart.settings.settings.PACKAGED_PROJECTS_DIR`)."""
-        return Path(PACKAGED_PROJECTS_DIR)
+        (:data:`chemsmart.settings.settings.PACKAGED_CONFIG_DIR`)."""
+        return Path(PACKAGED_CONFIG_DIR)
 
     @property
     def chemsmart_dest(self):

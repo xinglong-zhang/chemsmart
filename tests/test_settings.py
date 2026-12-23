@@ -44,7 +44,7 @@ from chemsmart.settings.pyscf import (
     YamlPySCFProjectSettings,
 )
 from chemsmart.settings.settings import (
-    PACKAGED_PROJECTS_DIR,
+    PACKAGED_CONFIG_DIR,
     ProjectSettings,
     ProjectSettingsManager,
 )
@@ -189,7 +189,7 @@ class TestProjectSettingsBase:
         self, project_cls, _
     ):
         assert project_cls.packaged_projects_dir() == os.path.join(
-            PACKAGED_PROJECTS_DIR, project_cls.PROGRAM
+            PACKAGED_CONFIG_DIR, project_cls.PROGRAM
         )
         assert os.path.isfile(
             os.path.join(project_cls.packaged_projects_dir(), "test.yaml")

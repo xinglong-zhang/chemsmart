@@ -15,6 +15,7 @@ solvent_model : Null  # default value
 solvent_id : Null  # default value
 additional_opt_options_in_route : Null
 additional_route_parameters : Null
+route_to_be_written: Null  # user-defined route
 modred: Null
 gen_genecp: Null
 heavy_elements: Null
