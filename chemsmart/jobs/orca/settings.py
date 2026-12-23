@@ -304,11 +304,11 @@ class ORCAJobSettings(MolecularJobSettings):
             return NotImplemented
 
         # Exclude append_additional_info from the comparison
-        self_dict = self.__dict__
-        self_dict.pop("append_additional_info")
+        self_dict = self.__dict__.copy()
+        self_dict.pop("append_additional_info", None)
 
-        other_dict = other.__dict__
-        other_dict.pop("append_additional_info")
+        other_dict = other.__dict__.copy()
+        other_dict.pop("append_additional_info", None)
 
         return self_dict == other_dict
 
