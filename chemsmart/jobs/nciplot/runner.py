@@ -16,6 +16,7 @@ from glob import glob
 from shutil import SameFileError, copy
 
 from chemsmart.io.converter import FileConverter
+from chemsmart.jobs import OPENMP_THREAD_ENV_VARS
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import NCIPLOTExecutable
 from chemsmart.utils.utils import quote_path
@@ -50,7 +51,7 @@ class NCIPLOTJobRunner(JobRunner):
 
     FAKE = False
     SCRATCH = True  # default to using scratch for NCIPLOT Jobs
-    THREAD_ENV_VARS = ("OMP_NUM_THREADS",)
+    THREAD_ENV_VARS = OPENMP_THREAD_ENV_VARS
 
     def __init__(
         self, server, scratch=None, fake=False, scratch_dir=None, **kwargs

@@ -23,7 +23,7 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from enum import Enum
 from functools import partial
 from pathlib import Path
@@ -39,6 +39,7 @@ from typing import (
     TypeVar,
 )
 
+from chemsmart.jobs import SLURM_STEP_INHERITED_ENV_VARS
 from chemsmart.jobs.job import Job
 
 logger = logging.getLogger(__name__)
@@ -839,19 +840,6 @@ def resolve_array_cli_args(
 # tasks with ``srun --exact``; PBS and LSF start them on named hosts.
 NODE_BATCH_TASK_ID_ENV_VAR = "CHEMSMART_TASK_ID"
 
-# Allocation-level SLURM variables that conflict with per-task ``srun --exact``
-# step flags (e.g. ``SLURM_NTASKS_PER_NODE=128`` vs ``--nodes=1 --ntasks=1``).
-_SLURM_STEP_INHERITED_ENV_VARS = frozenset(
-    {
-        "SLURM_NTASKS_PER_NODE",
-        "SLURM_NTASKS",
-        "SLURM_NPROCS",
-        "SLURM_CPUS_PER_TASK",
-        "SLURM_MEM_PER_NODE",
-        "SLURM_MEM_PER_CPU",
-    }
-)
-
 # Remote launchers that concatenate arguments into a remote shell command.
 _SHELL_LAUNCHERS = frozenset({"ssh", "pbs_tmrsh", "rsh"})
 
@@ -978,9 +966,6 @@ def run_node_batch(manifest_path: str) -> int:
     per_node = node_batch_tasks_per_node(manifest["node"], manifest["task"])
     task_script = str(manifest_path.parent / manifest["task_script"])
     output_dir = manifest_path.with_suffix(".tasks")
-    # Clear leftover task outputs/status from any previously killed run so a
-    # failed launch cannot read a stale exit code.
-    shutil.rmtree(output_dir, ignore_errors=True)
     output_dir.mkdir(exist_ok=True)
 
     # Spread slots round-robin so early tasks use every node.
@@ -994,7 +979,7 @@ def run_node_batch(manifest_path: str) -> int:
         {
             key: value
             for key, value in os.environ.items()
-            if key not in _SLURM_STEP_INHERITED_ENV_VARS
+            if key not in SLURM_STEP_INHERITED_ENV_VARS
         }
         if manifest["placement"]["kind"] == "slurm"
         else None
@@ -1003,6 +988,10 @@ def run_node_batch(manifest_path: str) -> int:
 
     def run_task(task_id):
         output = output_dir / f"task{task_id}"
+        # Clear leftover capture files for this task from any previously
+        # killed run so a failed launch cannot read a stale exit code.
+        for suffix in (".out", ".err", ".status"):
+            Path(f"{output}{suffix}").unlink(missing_ok=True)
         prefix = slots.get()
         task_args = [task_script, str(task_id), str(output)]
         if Path(prefix[0]).name in _SHELL_LAUNCHERS:
@@ -1050,7 +1039,8 @@ def run_node_batch(manifest_path: str) -> int:
         max_workers=max(1, min(num_slots, len(labels)))
     ) as pool:
         codes = list(pool.map(run_task, range(1, len(labels) + 1)))
-    shutil.rmtree(output_dir, ignore_errors=True)
+    with suppress(OSError):
+        output_dir.rmdir()
     failed = [label for label, code in zip(labels, codes, strict=True) if code]
     print(
         f"Node batch finished: {len(labels) - len(failed)} succeeded, "

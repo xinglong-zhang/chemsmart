@@ -5147,3 +5147,27 @@ class TestConvertStringToSlices:
         from chemsmart.utils.utils import convert_string_to_slices
 
         assert convert_string_to_slices("5") == [4]
+
+
+class TestFormatWalltime:
+    @pytest.mark.parametrize(
+        "hours,include_seconds,expected",
+        [
+            (48, True, "48:00:00"),
+            (48.0, True, "48:00:00"),
+            (1.5, True, "1:30:00"),
+            (0.25, True, "0:15:00"),
+            (48, False, "48:00"),
+            (48.0, False, "48:00"),
+            (1.5, False, "1:30"),
+            (0.5, False, "0:30"),
+        ],
+    )
+    def test_formats_hours_for_schedulers(
+        self, hours, include_seconds, expected
+    ):
+        from chemsmart.utils.utils import format_walltime
+
+        assert (
+            format_walltime(hours, include_seconds=include_seconds) == expected
+        )

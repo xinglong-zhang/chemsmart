@@ -24,6 +24,7 @@ from functools import lru_cache
 from glob import glob
 from shutil import copy
 
+from chemsmart.jobs import PYSCF_THREAD_ENV_VARS
 from chemsmart.jobs.job import JobFailedError
 from chemsmart.jobs.pyscf.writer import (
     PySCFScriptWriter,
@@ -59,13 +60,7 @@ class PySCFJobRunner(JobRunner):
     ]
     FAKE = False
     SCRATCH = False
-    THREAD_ENV_VARS = (
-        "OMP_NUM_THREADS",
-        "MKL_NUM_THREADS",
-        "OPENBLAS_NUM_THREADS",
-        "NUMEXPR_NUM_THREADS",
-        "VECLIB_MAXIMUM_THREADS",
-    )
+    THREAD_ENV_VARS = PYSCF_THREAD_ENV_VARS
 
     def __init__(
         self, server, scratch=None, fake=False, scratch_dir=None, **kwargs
