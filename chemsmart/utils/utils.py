@@ -20,7 +20,7 @@ import time
 from functools import lru_cache, wraps
 from itertools import groupby
 from pathlib import Path
-from typing import Tuple, Union
+from typing import Optional, Tuple, Union
 
 import numpy as np
 
@@ -227,6 +227,29 @@ def is_float(string):
         return True
     except ValueError:
         return False
+
+
+def positive_int_or_none(value) -> Optional[int]:
+    """
+    Convert a value to a positive integer, or None if that is not possible.
+
+    Intended for optional settings such as environment variables, where
+    missing, malformed and non-positive values all mean "unset". Invalid
+    input is not reported, so do not use this to validate user input.
+
+    Args:
+        value: Value to convert using ``int()``; may be None.
+
+    Returns:
+        int or None: The integer if it is greater than zero, None otherwise.
+    """
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed <= 0:
+        return None
+    return parsed
 
 
 def strip_out_comments(string):

@@ -14,6 +14,7 @@ from chemsmart.settings.executable import Executable
 from chemsmart.settings.server import Server
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.utils.mixins import RegistryMixin
+from chemsmart.utils.utils import positive_int_or_none
 
 user_settings = CHEMSMARTUserSettings()
 
@@ -101,16 +102,6 @@ class PhaseTransitionDecision:
     message: Optional[str] = None
 
 
-def _positive_int_or_none(value) -> Optional[int]:
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return None
-    if parsed <= 0:
-        return None
-    return parsed
-
-
 def get_configured_array_concurrency_limit(
     jobrunner=None,
 ) -> Optional[int]:
@@ -127,7 +118,7 @@ def get_configured_array_concurrency_limit(
 
     Returns ``None`` when unset (caller may run all array tasks at once).
     """
-    env_value = _positive_int_or_none(
+    env_value = positive_int_or_none(
         os.environ.get("CHEMSMART_MAX_SUBMITTERS")
     )
     if env_value is not None:
@@ -137,7 +128,7 @@ def get_configured_array_concurrency_limit(
         return None
 
     try:
-        runner_value = _positive_int_or_none(jobrunner.max_submitters)
+        runner_value = positive_int_or_none(jobrunner.max_submitters)
     except AttributeError:
         runner_value = None
     if runner_value is not None:
@@ -145,7 +136,7 @@ def get_configured_array_concurrency_limit(
 
     if isinstance(jobrunner, JobRunner):
         try:
-            server_value = _positive_int_or_none(
+            server_value = positive_int_or_none(
                 jobrunner.server.max_submitters
             )
         except AttributeError:

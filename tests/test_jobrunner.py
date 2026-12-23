@@ -1659,7 +1659,7 @@ class TestModuleLevelHelpers:
 
     def test_array_concurrency_limit_zero_env_falls_through(self, monkeypatch):
         """A non-positive env value is treated as unset (covers
-        _positive_int_or_none's `parsed <= 0` branch), falling through
+        positive_int_or_none's `parsed <= 0` branch), falling through
         to the next resolution step instead of returning 0."""
         monkeypatch.setenv("CHEMSMART_MAX_SUBMITTERS", "0")
         runner = MagicMock(spec=["max_submitters"])

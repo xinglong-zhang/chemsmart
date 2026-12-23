@@ -18,13 +18,13 @@ from glob import glob
 from shutil import copy
 
 from chemsmart.io.orca.input import ORCAInput
-from chemsmart.jobs.runner import JobRunner, _positive_int_or_none
+from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import ORCAExecutable
 from chemsmart.utils.repattern import (
     allxyz_filename_pattern,
     solventfilename_block_pattern,
 )
-from chemsmart.utils.utils import quote_path
+from chemsmart.utils.utils import positive_int_or_none, quote_path
 
 logger = logging.getLogger(__name__)
 
@@ -450,10 +450,10 @@ class ORCAJobRunner(JobRunner):
         cores = self.num_cores or 1
         if cores <= 1:
             return False
-        ntasks = _positive_int_or_none(
+        ntasks = positive_int_or_none(
             env.get("SLURM_NTASKS") or env.get("SLURM_NPROCS")
         )
-        cpus_per_task = _positive_int_or_none(env.get("SLURM_CPUS_PER_TASK"))
+        cpus_per_task = positive_int_or_none(env.get("SLURM_CPUS_PER_TASK"))
         return ntasks == 1 and (cpus_per_task or 0) >= cores
 
     def _create_process(self, job, command, env):
