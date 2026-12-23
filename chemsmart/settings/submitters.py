@@ -18,7 +18,7 @@ from chemsmart.settings.executable import (  # noqa: F401
 )
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.utils.mixins import RegistryMixin
-from chemsmart.utils.utils import quote_path
+from chemsmart.utils.utils import format_walltime, quote_path
 
 user_settings = CHEMSMARTUserSettings()
 
@@ -788,23 +788,6 @@ class Submitter(RegistryMixin):
             self._write_job_command(f)
 
     @staticmethod
-    def _format_walltime(hours, *, include_seconds=True):
-        """Format an hour limit as ``H:MM:SS`` (SLURM/PBS) or ``H:MM`` (LSF).
-
-        Avoids invalid scheduler directives such as ``48.0:00:00`` when
-        ``-t/--time-hours`` supplies a float, and rounds fractional hours to
-        the nearest second or minute.
-        """
-        if include_seconds:
-            total_seconds = round(float(hours) * 3600)
-            whole_hours, remainder = divmod(total_seconds, 3600)
-            minutes, seconds = divmod(remainder, 60)
-            return f"{whole_hours}:{minutes:02d}:{seconds:02d}"
-        total_minutes = round(float(hours) * 60)
-        whole_hours, minutes = divmod(total_minutes, 60)
-        return f"{whole_hours}:{minutes:02d}"
-
-    @staticmethod
     def _write_bash_header(f):
         """
         Write the bash shebang header to the script.
@@ -1110,7 +1093,7 @@ class PBSSubmitter(Submitter):
         if self.server.num_hours:
             f.write(
                 f"#PBS -l walltime="
-                f"{self._format_walltime(self.server.num_hours)}\n"
+                f"{format_walltime(self.server.num_hours)}\n"
             )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
@@ -1173,7 +1156,7 @@ class PBSSubmitter(Submitter):
         if self.server.num_hours:
             f.write(
                 f"#PBS -l walltime="
-                f"{self._format_walltime(self.server.num_hours)}\n"
+                f"{format_walltime(self.server.num_hours)}\n"
             )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
@@ -1213,7 +1196,7 @@ class PBSSubmitter(Submitter):
         if self.server.num_hours:
             f.write(
                 f"#PBS -l walltime="
-                f"{self._format_walltime(self.server.num_hours)}\n"
+                f"{format_walltime(self.server.num_hours)}\n"
             )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
@@ -1292,7 +1275,7 @@ class SLURMSubmitter(Submitter):
         if self.server.num_hours:
             f.write(
                 f"#SBATCH --time="
-                f"{self._format_walltime(self.server.num_hours)}\n"
+                f"{format_walltime(self.server.num_hours)}\n"
             )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
@@ -1337,7 +1320,7 @@ class SLURMSubmitter(Submitter):
         if self.server.num_hours:
             f.write(
                 f"#SBATCH --time="
-                f"{self._format_walltime(self.server.num_hours)}\n"
+                f"{format_walltime(self.server.num_hours)}\n"
             )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
@@ -1383,7 +1366,7 @@ class SLURMSubmitter(Submitter):
         if self.server.num_hours:
             f.write(
                 f"#SBATCH --time="
-                f"{self._format_walltime(self.server.num_hours)}\n"
+                f"{format_walltime(self.server.num_hours)}\n"
             )
         if user_settings is not None:
             if user_settings.data.get("PROJECT"):
@@ -1473,7 +1456,7 @@ class LSFSubmitter(Submitter):
             f.write(f"#BSUB -gpu num={self.server.num_gpus}\n")
         if self.server.num_hours:
             # LSF -W is [hour:]minute; bare integers are minutes.
-            walltime = self._format_walltime(
+            walltime = format_walltime(
                 self.server.num_hours, include_seconds=False
             )
             f.write(f"#BSUB -W {walltime}\n")
@@ -1519,7 +1502,7 @@ class LSFSubmitter(Submitter):
             f.write(f"#BSUB -gpu num={self.server.num_gpus}\n")
         if self.server.num_hours:
             # LSF -W is [hour:]minute; bare integers are minutes.
-            walltime = self._format_walltime(
+            walltime = format_walltime(
                 self.server.num_hours, include_seconds=False
             )
             f.write(f"#BSUB -W {walltime}\n")
@@ -1555,7 +1538,7 @@ class LSFSubmitter(Submitter):
             f.write(f"#BSUB -gpu num={self.server.num_gpus}\n")
         if self.server.num_hours:
             # LSF -W is [hour:]minute; bare integers are minutes.
-            walltime = self._format_walltime(
+            walltime = format_walltime(
                 self.server.num_hours, include_seconds=False
             )
             f.write(f"#BSUB -W {walltime}\n")

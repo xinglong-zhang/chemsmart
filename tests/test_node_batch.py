@@ -158,16 +158,19 @@ class TestRunNodeBatch:
         self, tmp_path, capsys
     ):
         # A previously killed allocation may leave task1.status=0 behind; a
-        # rerun whose launcher fails to write a new status must not read 0.
+        # rerun whose launcher fails to write a new status must not read 0,
+        # while unrelated files already in .tasks/ are preserved.
         manifest = write_node_batch_manifest(tmp_path, num_tasks=1)
         stale_dir = tmp_path / "mols_nodes.tasks"
         stale_dir.mkdir()
         (stale_dir / "task1.status").write_text("0\n")
+        (stale_dir / "earlier_run.txt").write_text("keep\n")
         fake, _ = make_fake_node_batch_launch(write_status=False)
 
         with patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake):
             assert run_node_batch(manifest) == 1
         assert "(exit=1)" in capsys.readouterr().out
+        assert (stale_dir / "earlier_run.txt").read_text() == "keep\n"
 
     def test_slurm_sanitizes_inherited_allocation_env_vars(
         self, tmp_path, monkeypatch

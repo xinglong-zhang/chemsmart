@@ -6,6 +6,7 @@ from functools import lru_cache
 from glob import glob
 from shutil import copy
 
+from chemsmart.jobs import BLAS_THREAD_ENV_VARS
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import CRESTExecutable
 
@@ -19,11 +20,7 @@ class CRESTJobRunner(JobRunner):
     PROGRAM = "crest"
     FAKE = False
     SCRATCH = False
-    THREAD_ENV_VARS = (
-        "OMP_NUM_THREADS",
-        "MKL_NUM_THREADS",
-        "OPENBLAS_NUM_THREADS",
-    )
+    THREAD_ENV_VARS = BLAS_THREAD_ENV_VARS
 
     def __init__(
         self, server, scratch=None, fake=False, scratch_dir=None, **kwargs
