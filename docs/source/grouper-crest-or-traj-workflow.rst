@@ -22,7 +22,8 @@ optional pre-grouping to reduce redundant calculations.
 ****************
 
 The ``crest`` subcommand processes CREST conformer ensembles (multi-structure xyz files), optionally groups them, and
-generates Gaussian input files for each unique conformer.
+generates Gaussian input files for each unique conformer. Use ``-j`` to choose the type of job to run on them, e.g.
+``opt``, ``ts`` or ``sp``; it is required for both ``crest`` and ``traj``.
 
 Basic Usage
 ===========
@@ -30,13 +31,13 @@ Basic Usage
 .. code:: bash
 
    # Submit all conformers without grouping, using project setting in proj.yaml
-   chemsmart sub -s server gaussian -p proj -f crest_conformers.xyz -c 0 -m 1 crest
+   chemsmart sub -s server gaussian -p proj -f crest_conformers.xyz -c 0 -m 1 crest -j opt
 
    # Group conformers first, then submit unique ones
-   chemsmart sub -s server gaussian -p proj -f crest_conformers.xyz -c 0 -m 1 crest -g irmsd -N 10
+   chemsmart sub -s server gaussian -p proj -f crest_conformers.xyz -c 0 -m 1 crest -j opt -g irmsd -N 10
 
    # Use threshold-based grouping
-   chemsmart sub -s server gaussian -p proj -f crest_conformers.xyz -c 1 -m 3 crest -g irmsd -T 0.3
+   chemsmart sub -s server gaussian -p proj -f crest_conformers.xyz -c 1 -m 3 crest -j opt -g irmsd -T 0.3
 
 Grouping Options
 ================
@@ -46,13 +47,13 @@ Use ``-g`` to specify grouping strategy before submission:
 .. code:: bash
 
    # iRMSD grouping (recommended for symmetric molecules)
-   chemsmart sub -s server gaussian -p proj -f conformers.xyz -c 0 -m 1 crest -g irmsd -N 15
+   chemsmart sub -s server gaussian -p proj -f conformers.xyz -c 0 -m 1 crest -j opt -g irmsd -N 15
 
    # Torsion Fingerprint Deviation (TFD) grouping (good for flexible molecules)
-   chemsmart sub -s server gaussian -p proj -f conformers.xyz -c 0 -m 1 crest -g tfd -T 0.1
+   chemsmart sub -s server gaussian -p proj -f conformers.xyz -c 0 -m 1 crest -j opt -g tfd -T 0.1
 
    # Tanimoto similarity
-   chemsmart sub -s server gaussian -p proj -f conformers.xyz -c 0 -m 1 crest -g tanimoto -T 0.9
+   chemsmart sub -s server gaussian -p proj -f conformers.xyz -c 0 -m 1 crest -j opt -g tanimoto -T 0.9
 
 Available strategies: ``rmsd``, ``hrmsd``, ``spyrmsd``, ``irmsd``, ``pymolrmsd``, ``tanimoto``, ``tfd``,
 ``isomorphism``, ``formula``, ``connectivity``, ``energy``
@@ -103,13 +104,13 @@ Basic Usage
 .. code:: bash
 
    # Use last 10% of trajectory (default)
-   chemsmart sub -s server gaussian -p proj -f trajectory.xyz -c 0 -m 1 traj
+   chemsmart sub -s server gaussian -p proj -f trajectory.xyz -c 0 -m 1 traj -j opt
 
    # Use last 50% of trajectory
-   chemsmart sub -s server gaussian -p proj -f trajectory.xyz -c 0 -m 1 traj -x 0.5
+   chemsmart sub -s server gaussian -p proj -f trajectory.xyz -c 0 -m 1 traj -j opt -x 0.5
 
    # Group selected structures before submission
-   chemsmart sub -s server gaussian -p proj -f trajectory.xyz -c 0 -m 1 traj -x 0.3 -g spyrmsd -N 5
+   chemsmart sub -s server gaussian -p proj -f trajectory.xyz -c 0 -m 1 traj -j opt -x 0.3 -g spyrmsd -N 5
 
 Trajectory Options
 ==================
@@ -155,7 +156,7 @@ Process CREST output, group to 15 conformers, and submit for DFT optimization:
 
 .. code:: bash
 
-   chemsmart sub -s server gaussian -p proj -f crest_conformers.xyz -c 0 -m 1 crest -g irmsd -N 15 -np 4
+   chemsmart sub -s server gaussian -p proj -f crest_conformers.xyz -c 0 -m 1 crest -j opt -g irmsd -N 15 -np 4
 
 Example 2: Trajectory Analysis
 ==============================
@@ -164,4 +165,4 @@ Select last 30% of MD trajectory, group, and submit for single-point calculation
 
 .. code:: bash
 
-   chemsmart sub -s server gaussian -p proj -f md_trajectory.xyz -c 0 -m 1 traj -x 0.3 -g tfd -T 0.5 --no-use-weights
+   chemsmart sub -s server gaussian -p proj -f md_trajectory.xyz -c 0 -m 1 traj -j sp -x 0.3 -g tfd -T 0.5 --no-use-weights

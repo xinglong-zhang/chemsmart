@@ -196,7 +196,7 @@ NEB Options
 
    -  -  ``-n, --nimages``
       -  int
-      -  Number of images used for NEB calculation.
+      -  Number of images used for NEB calculation (required)
 
 Basic Usage
 ===========
@@ -205,36 +205,36 @@ Standard NEB calculation:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-TS -e product.xyz -s XTB2
+   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-TS -e product.xyz -s XTB2 -n 8
 
 NEB with climbing image:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-CI -e product.xyz -s XTB1
+   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-CI -e product.xyz -s XTB1 -n 8
 
 NEB with intermediate guess:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-CI -e product.xyz -i ts_guess.xyz
+   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-CI -e product.xyz -i ts_guess.xyz -n 8
 
-Restart from previous calculation:
+Restart from previous calculation, with the same number of images:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB -r restart.allxyz
+   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB -r restart.allxyz -n 8
 
 NEB with geometry pre-optimization:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-TS -e product.xyz -o -s XTB2
+   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-TS -e product.xyz -o -s XTB2 -n 8
 
 Advanced Usage
 ==============
 
-With custom number of images:
+With more images:
 
 .. code:: bash
 
@@ -259,7 +259,7 @@ Running on specific server with scratch:
 .. code:: bash
 
    chemsmart sub -s my_server orca -p project -f reactant.xyz -c 0 -m 1 neb \
-     -j NEB-CI -e product.xyz -s XTB1
+     -j NEB-CI -e product.xyz -s XTB1 -n 8
 
 Job Types
 =========
