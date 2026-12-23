@@ -1379,9 +1379,8 @@ def reposition_rings_and_metal(
     After ETKDG embedding with a single anchor bond per ring the metal and
     all ring atoms end up **coplanar** because the embedding engine treats the
     metal–carbon bond as an ordinary σ-bond and optimises bond angles
-    accordingly.  Simply moving the metal to the ring centroid (the previous
-    :func:`_adjust_metal_above_rings` approach) does not fix this because the
-    ring plane still contains the metal.
+    accordingly.  Simply moving the metal to the ring centroid does not fix
+    this because the ring plane still contains the metal.
 
     This function corrects the geometry by treating each η5/η6 ring as a
     **rigid body** and performing:
