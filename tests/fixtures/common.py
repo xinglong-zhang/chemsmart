@@ -1,6 +1,7 @@
 """Shared paths and server/user-config fixtures."""
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,40 @@ def test_data_directory():
         os.path.dirname(os.path.abspath(__file__))
     )
     return os.path.join(tests_directory, "data")
+
+
+@pytest.fixture(scope="session")
+def test_config_dir(tmp_path_factory):
+    """A CHEMSMART config folder with only the packaged server files, so that
+    ``Server.current()`` finds ``local`` as after ``chemsmart config``."""
+    from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR
+
+    config_dir = tmp_path_factory.mktemp("chemsmart_config")
+    shutil.copytree(
+        os.path.join(PACKAGED_PROJECTS_DIR, "server"), config_dir / "server"
+    )
+    return config_dir
+
+
+@pytest.fixture(autouse=True)
+def no_personal_server_settings(monkeypatch, test_config_dir):
+    """Keep the developer's servers and ``usersettings.yaml`` out of tests.
+
+    These modules read ``~/.chemsmart`` into a ``user_settings`` object when
+    they are imported. Its contents are replaced, rather than the object, as
+    some tests import it and patch its ``data``.
+    """
+    from chemsmart.jobs import runner
+    from chemsmart.settings import executable, server, submitters
+    from chemsmart.settings.user import CHEMSMARTUserSettings
+
+    with monkeypatch.context() as context:
+        context.setenv("CHEMSMART_CONFIG_DIR", str(test_config_dir))
+        for module in (runner, executable, server, submitters):
+            settings = CHEMSMARTUserSettings()
+            monkeypatch.setattr(
+                module.user_settings, "__dict__", vars(settings)
+            )
 
 
 @pytest.fixture(autouse=True)
