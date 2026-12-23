@@ -4426,13 +4426,13 @@ class TestGaussian16OutputAdditionalCoverage:
         assert g16.thermal_gibbs_free_energy_correction is None
         assert g16.internal_energy is None
         assert g16.enthalpy is None
-        assert g16.electronic_entropy_no_temperature_in_SI is None
+        assert g16.electronic_entropy_in_si_units is None
         assert g16.electronic_entropy is None
-        assert g16.vibrational_entropy_no_temperature_in_SI is None
+        assert g16.vibrational_entropy_in_si_units is None
         assert g16.vibrational_entropy is None
-        assert g16.rotational_entropy_no_temperature_in_SI is None
+        assert g16.rotational_entropy_in_si_units is None
         assert g16.rotational_entropy is None
-        assert g16.translational_entropy_no_temperature_in_SI is None
+        assert g16.translational_entropy_in_si_units is None
         assert g16.translational_entropy is None
         assert g16.entropy_in_J_per_mol_per_K is None
         assert g16.entropy is None
@@ -4691,10 +4691,10 @@ class TestGaussian16OutputAdditionalCoverage:
         assert g16.thermal_vibration_correction is None
         assert g16.thermal_rotation_correction is None
         assert g16.thermal_translation_correction is None
-        assert g16.electronic_entropy_no_temperature_in_SI is None
-        assert g16.vibrational_entropy_no_temperature_in_SI is None
-        assert g16.rotational_entropy_no_temperature_in_SI is None
-        assert g16.translational_entropy_no_temperature_in_SI is None
+        assert g16.electronic_entropy_in_si_units is None
+        assert g16.vibrational_entropy_in_si_units is None
+        assert g16.rotational_entropy_in_si_units is None
+        assert g16.translational_entropy_in_si_units is None
         assert g16.entropy_in_J_per_mol_per_K is None
 
     def test_hirshfeld_heavy_atoms_three_token_line_and_eof_no_terminator(

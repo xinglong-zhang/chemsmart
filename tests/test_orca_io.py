@@ -1280,19 +1280,19 @@ class TestORCAOutput:
             0.00094421 + 0.02441621,
             rel_tol=1e-8,
         )
-        assert orca_out.electronic_entropy_no_temperature_in_SI == 0.0
+        assert orca_out.electronic_entropy_in_si_units == 0.0
         assert math.isclose(
-            orca_out.vibrational_entropy_no_temperature_in_SI,
+            orca_out.vibrational_entropy_in_si_units,
             0.028883578,
             rel_tol=1e-4,
         )
         assert math.isclose(
-            orca_out.rotational_entropy_no_temperature_in_SI,
+            orca_out.rotational_entropy_in_si_units,
             43.887276051,
             rel_tol=1e-4,
         )
         assert math.isclose(
-            orca_out.translational_entropy_no_temperature_in_SI,
+            orca_out.translational_entropy_in_si_units,
             144.8035920,
             rel_tol=1e-4,
         )
@@ -2898,19 +2898,19 @@ class TestORCAOutput:
             0.00094421 + 0.04160714,
             rel_tol=1e-8,
         )
-        assert orca_out.electronic_entropy_no_temperature_in_SI == 0.0
+        assert orca_out.electronic_entropy_in_si_units == 0.0
         assert math.isclose(
-            orca_out.vibrational_entropy_no_temperature_in_SI,
+            orca_out.vibrational_entropy_in_si_units,
             0.00276525 * units.Hartree / (units.J / units.mol) / 298.15,
             rel_tol=1e-4,
         )
         assert math.isclose(
-            orca_out.rotational_entropy_no_temperature_in_SI,
+            orca_out.rotational_entropy_in_si_units,
             0.01116917 * units.Hartree / (units.J / units.mol),
             rel_tol=1,
         )
         assert math.isclose(
-            orca_out.translational_entropy_no_temperature_in_SI,
+            orca_out.translational_entropy_in_si_units,
             0.01835566 * units.Hartree / (units.J / units.mol),
             rel_tol=1,
         )
@@ -3215,13 +3215,13 @@ class TestORCAOutputDirectPropertyCoverage:
         assert oo.thermal_energy_correction is None
         assert oo.enthalpy is None
         assert oo.thermal_enthalpy_correction is None
-        assert oo.electronic_entropy_no_temperature_in_SI is None
+        assert oo.electronic_entropy_in_si_units is None
         assert oo.electronic_entropy is None
-        assert oo.vibrational_entropy_no_temperature_in_SI is None
+        assert oo.vibrational_entropy_in_si_units is None
         assert oo.vibrational_entropy is None
-        assert oo.rotational_entropy_no_temperature_in_SI is None
+        assert oo.rotational_entropy_in_si_units is None
         assert oo.rotational_entropy is None
-        assert oo.translational_entropy_no_temperature_in_SI is None
+        assert oo.translational_entropy_in_si_units is None
         assert oo.translational_entropy is None
         assert oo.entropy_in_J_per_mol_per_K is None
         assert oo.entropy is None
@@ -4436,10 +4436,10 @@ class TestORCAOutputDirectPropertyCoverage:
         content = "ENTROPY\n" + "filler\n" * 10
         path = write_tmp_file("entropy_no_labels.out", content)
         oo = ORCAOutput(filename=path)
-        assert oo.electronic_entropy_no_temperature_in_SI is None
-        assert oo.vibrational_entropy_no_temperature_in_SI is None
-        assert oo.rotational_entropy_no_temperature_in_SI is None
-        assert oo.translational_entropy_no_temperature_in_SI is None
+        assert oo.electronic_entropy_in_si_units is None
+        assert oo.vibrational_entropy_in_si_units is None
+        assert oo.rotational_entropy_in_si_units is None
+        assert oo.translational_entropy_in_si_units is None
         assert oo.entropy_times_temperature is None
         assert oo.electronic_entropy is None
         assert oo.vibrational_entropy is None

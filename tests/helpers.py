@@ -57,7 +57,7 @@ from chemsmart.jobs.runner import JobRunner
 from chemsmart.jobs.xtb.settings import XTBJobSettings
 from chemsmart.settings.gaussian import GaussianProjectSettings
 from chemsmart.settings.xtb import XTBProjectSettings
-from chemsmart.utils.mixins import RegistryMixin
+from chemsmart.utils.mixins import RegistryMixin, ThermochemistryMixin
 from chemsmart.utils.utils import quote_path
 
 _UNSET = object()
@@ -2618,3 +2618,15 @@ def make_orca_mecp_settings(**kwargs):
     }
     values.update(kwargs)
     return ORCAMECPJobSettings(**values)
+
+
+class DummyThermochemistryOutput(ThermochemistryMixin):
+    """Minimal output class supplying only what ThermochemistryMixin needs."""
+
+    def __init__(self, entropy_in_si, temperature_in_K=298.15):
+        self.electronic_entropy_in_si_units = entropy_in_si
+        self.vibrational_entropy_in_si_units = entropy_in_si
+        self.rotational_entropy_in_si_units = entropy_in_si
+        self.translational_entropy_in_si_units = entropy_in_si
+        self.entropy_in_J_per_mol_per_K = entropy_in_si
+        self.temperature_in_K = temperature_in_K

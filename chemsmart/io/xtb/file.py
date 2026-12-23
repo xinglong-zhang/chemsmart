@@ -4,8 +4,12 @@ from functools import cached_property
 
 import numpy as np
 
-from chemsmart.utils.constants import cal_to_joules, joule_per_mol_to_hartree
-from chemsmart.utils.mixins import FileMixin, XTBFileMixin
+from chemsmart.utils.constants import cal_to_joules
+from chemsmart.utils.mixins import (
+    FileMixin,
+    ThermochemistryMixin,
+    XTBFileMixin,
+)
 from chemsmart.utils.periodictable import PeriodicTable as pt
 from chemsmart.utils.repattern import normal_mode_pattern
 
@@ -14,7 +18,7 @@ p = pt()
 logger = logging.getLogger(__name__)
 
 
-class XTBMainOut(XTBFileMixin):
+class XTBMainOut(ThermochemistryMixin, XTBFileMixin):
     """
     Parse xTB main output file (*.out) containing calculation results.
 
@@ -1099,7 +1103,7 @@ class XTBMainOut(XTBFileMixin):
         return None
 
     @cached_property
-    def electronic_entropy_no_temperature_in_SI(self):
+    def electronic_entropy_in_si_units(self):
         """
         Electronic entropy in J/mol/K.
 
@@ -1107,33 +1111,21 @@ class XTBMainOut(XTBFileMixin):
         total minus vibrational, rotational and translational contributions.
         """
         if (
-            self.entropy_no_temperature_in_SI is not None
-            and self.vibrational_entropy_no_temperature_in_SI is not None
-            and self.rotational_entropy_no_temperature_in_SI is not None
-            and self.translational_entropy_no_temperature_in_SI is not None
+            self.entropy_in_J_per_mol_per_K is not None
+            and self.vibrational_entropy_in_si_units is not None
+            and self.rotational_entropy_in_si_units is not None
+            and self.translational_entropy_in_si_units is not None
         ):
             return (
-                self.entropy_no_temperature_in_SI
-                - self.vibrational_entropy_no_temperature_in_SI
-                - self.rotational_entropy_no_temperature_in_SI
-                - self.translational_entropy_no_temperature_in_SI
+                self.entropy_in_J_per_mol_per_K
+                - self.vibrational_entropy_in_si_units
+                - self.rotational_entropy_in_si_units
+                - self.translational_entropy_in_si_units
             )
         return None
 
     @cached_property
-    def electronic_entropy(self):
-        """
-        Electronic entropy in Hartree/K.
-        """
-        if self.electronic_entropy_no_temperature_in_SI is not None:
-            return (
-                self.electronic_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-        return None
-
-    @cached_property
-    def vibrational_entropy_no_temperature_in_SI(self):
+    def vibrational_entropy_in_si_units(self):
         """
         Vibrational entropy in J/mol/K.
         """
@@ -1147,19 +1139,7 @@ class XTBMainOut(XTBFileMixin):
         return None
 
     @cached_property
-    def vibrational_entropy(self):
-        """
-        Vibrational entropy in Hartree/K.
-        """
-        if self.vibrational_entropy_no_temperature_in_SI is not None:
-            return (
-                self.vibrational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-        return None
-
-    @cached_property
-    def rotational_entropy_no_temperature_in_SI(self):
+    def rotational_entropy_in_si_units(self):
         """
         Rotational entropy in J/mol/K.
         """
@@ -1173,19 +1153,7 @@ class XTBMainOut(XTBFileMixin):
         return None
 
     @cached_property
-    def rotational_entropy(self):
-        """
-        Rotational entropy in Hartree/K.
-        """
-        if self.rotational_entropy_no_temperature_in_SI is not None:
-            return (
-                self.rotational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-        return None
-
-    @cached_property
-    def translational_entropy_no_temperature_in_SI(self):
+    def translational_entropy_in_si_units(self):
         """
         Translational entropy in J/mol/K.
         """
@@ -1199,19 +1167,7 @@ class XTBMainOut(XTBFileMixin):
         return None
 
     @cached_property
-    def translational_entropy(self):
-        """
-        Translational entropy in Hartree/K.
-        """
-        if self.translational_entropy_no_temperature_in_SI is not None:
-            return (
-                self.translational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-        return None
-
-    @cached_property
-    def entropy_no_temperature_in_SI(self):
+    def entropy_in_J_per_mol_per_K(self):
         """
         Total entropy in J/mol/K.
         """
@@ -1222,32 +1178,6 @@ class XTBMainOut(XTBFileMixin):
                         break
                     if "TOT" in line_j.split():
                         return float(line_j.split()[-2]) * cal_to_joules
-        return None
-
-    @cached_property
-    def entropy(self):
-        """
-        Total entropy in Hartree/K.
-        """
-        if self.entropy_no_temperature_in_SI is not None:
-            return self.entropy_no_temperature_in_SI * joule_per_mol_to_hartree
-        return None
-
-    @cached_property
-    def entropy_times_temperature(self):
-        """
-        The entropy contributions are T*S = T*(S(el)+S(vib)+S(rot)+S(trans)).
-        Return value in Hartree.
-        """
-        if (
-            self.temperature_in_K
-            and self.entropy_no_temperature_in_SI is not None
-        ):
-            return (
-                self.entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-                * self.temperature_in_K
-            )
         return None
 
     @property
