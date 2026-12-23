@@ -1081,7 +1081,7 @@ def attach_eta_bonds_for_cp_rings(
     plus an external hydrogen or substituent), and choosing a non-junction
     carbon keeps their implicit-H count intact.
 
-    After embedding, :func:`_reposition_rings_and_metal` rotates and
+    After embedding, :func:`reposition_rings_and_metal` rotates and
     translates all ring atoms and repositions the metal to achieve the correct
     η5 sandwich/half-sandwich coordination geometry.
 
@@ -1208,7 +1208,7 @@ def attach_eta_bonds_for_arene_rings(
     * Position 5: two S bonds from ring = 2 bonds → by default 2H, but we
       explicitly set NumExplicitHs=1 to enforce the correct sp2 value.
 
-    After embedding, :func:`_reposition_rings_and_metal` rotates and
+    After embedding, :func:`reposition_rings_and_metal` rotates and
     translates all ring atoms and repositions the metal to achieve the correct
     η6 sandwich/half-sandwich coordination geometry.
 
@@ -1370,7 +1370,7 @@ def _rotation_matrix_between_vectors(
     return np.eye(3) + K * cross_norm + K @ K * (1.0 - dot)
 
 
-def _reposition_rings_and_metal(
+def reposition_rings_and_metal(
     mol: Chem.Mol, metal_idxs: set[int]
 ) -> Chem.Mol:
     """
