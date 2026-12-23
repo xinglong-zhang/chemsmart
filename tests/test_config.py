@@ -1055,7 +1055,7 @@ class TestConfig:
         files already there are kept."""
         dest = tmp_path / ".chemsmart"
         (dest / "gaussian").mkdir(parents=True)
-        edited = dest / "gaussian" / "gas_solv.yaml"
+        edited = dest / "gaussian" / "test.yaml"
         edited.write_text("gas:\n  functional: mine\n", encoding="utf-8")
 
         cfg = Config()
@@ -1078,8 +1078,8 @@ class TestConfig:
         for program in ("gaussian", "orca", "pyscf", "crest", "xtb"):
             for template in packaged.joinpath(program).iterdir():
                 assert (dest / program / template.name).is_file()
-        assert (dest / "orca" / "neb.yaml").read_text(encoding="utf-8") == (
-            packaged.joinpath("orca", "neb.yaml").read_text(encoding="utf-8")
+        assert (dest / "orca" / "test2.yaml").read_text(encoding="utf-8") == (
+            packaged.joinpath("orca", "test2.yaml").read_text(encoding="utf-8")
         )
         assert sorted(p.name for p in (dest / "server").iterdir()) == sorted(
             t.name for t in packaged.joinpath("server").iterdir()

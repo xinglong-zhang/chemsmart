@@ -494,9 +494,8 @@ def orca_written_neb_file(orca_written_files_directory):
 
 # orca yaml files
 @pytest.fixture()
-def orca_yaml_settings_directory(packaged_projects_directory):
-    """Packaged orca project YAMLs (``templates/.chemsmart/orca``)."""
-    return os.path.join(packaged_projects_directory, "orca")
+def orca_yaml_settings_directory(orca_test_directory):
+    return os.path.join(orca_test_directory, "project_yaml")
 
 
 @pytest.fixture()

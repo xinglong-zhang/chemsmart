@@ -526,8 +526,7 @@ class TemplateUpdater(Updater):
         """Return the resolved user configuration directory."""
         from chemsmart.settings.user import CHEMSMARTUserSettings
 
-        configured_dir = CHEMSMARTUserSettings.resolve_config_dir()
-        return Path(os.path.abspath(configured_dir))
+        return Path(CHEMSMARTUserSettings.resolve_config_dir())
 
     @staticmethod
     def _template_config_dir() -> Path:
@@ -742,8 +741,7 @@ class ServerUpdater(Updater):
         """Return the resolved ``server`` config directory."""
         from chemsmart.settings.user import CHEMSMARTUserSettings
 
-        configured_dir = CHEMSMARTUserSettings.resolve_config_dir()
-        return Path(os.path.abspath(configured_dir)) / "server"
+        return Path(CHEMSMARTUserSettings.resolve_config_dir()) / "server"
 
     def _select_server_yaml_files(
         self, server_dir: Path, servers: Sequence[str]

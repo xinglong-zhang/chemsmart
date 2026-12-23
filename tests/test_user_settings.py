@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from tests.helpers import write_text_file
 
@@ -16,6 +18,14 @@ class TestResolveConfigDir:
         assert CHEMSMARTUserSettings.resolve_config_dir() == str(
             Path.home() / ".chemsmart"
         )
+
+    def test_relative_env_override_becomes_absolute(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("CHEMSMART_CONFIG_DIR", "test_cfg")
+        settings = CHEMSMARTUserSettings()
+        assert settings.config_dir == str(Path.cwd() / "test_cfg")
 
     def test_empty_env_override_counts_as_unset(self, monkeypatch):
         monkeypatch.setenv("CHEMSMART_CONFIG_DIR", "")
@@ -175,6 +185,25 @@ class TestGlobBasedLists:
         write_text_file(gaussian_dir / "m062x.yaml", "")
 
         assert user_settings.all_available_gaussian_projects == ["m062x"]
+
+    @pytest.mark.parametrize(
+        "program, expected",
+        [
+            ("gaussian", ["mine"]),
+            ("orca", ["mine"]),
+            ("pyscf", ["mine"]),
+            ("xtb", ["defaults", "mine"]),
+            ("crest", ["defaults", "mine"]),
+        ],
+    )
+    def test_defaults_file_is_not_listed_as_a_project(
+        self, user_settings, tmp_path, program, expected
+    ):
+        """Only Gaussian, ORCA and PySCF read ``defaults.yaml``; elsewhere it
+        is an ordinary project."""
+        for name in ("defaults", "mine"):
+            write_text_file(tmp_path / program / f"{name}.yaml", "")
+        assert sorted(user_settings.available_projects(program)) == expected
 
     def test_all_available_orca_projects(self, user_settings, tmp_path):
         orca_dir = tmp_path / "orca"

@@ -822,9 +822,8 @@ def esp_cube_file(cube_test_directory):
 
 # gaussian yaml files
 @pytest.fixture()
-def gaussian_yaml_settings_directory(packaged_projects_directory):
-    """Packaged gaussian project YAMLs (``templates/.chemsmart/gaussian``)."""
-    return os.path.join(packaged_projects_directory, "gaussian")
+def gaussian_yaml_settings_directory(gaussian_test_directory):
+    return os.path.join(gaussian_test_directory, "project_yaml")
 
 
 @pytest.fixture()
@@ -834,14 +833,14 @@ def gaussian_yaml_settings_defaults(gaussian_yaml_settings_directory):
 
 @pytest.fixture()
 def gaussian_yaml_settings_gas_solv(gaussian_yaml_settings_directory):
-    return os.path.join(gaussian_yaml_settings_directory, "gas_solv2.yaml")
+    return os.path.join(gaussian_yaml_settings_directory, "gas_solv.yaml")
 
 
 @pytest.fixture()
 def gaussian_yaml_settings_gas_solv_project_name(
     gaussian_yaml_settings_directory,
 ):
-    return os.path.join(gaussian_yaml_settings_directory, "gas_solv2")
+    return os.path.join(gaussian_yaml_settings_directory, "gas_solv")
 
 
 @pytest.fixture()

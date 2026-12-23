@@ -12,7 +12,10 @@ loaded.
 import logging
 import os
 
-from chemsmart.settings.user import CHEMSMARTUserSettings
+from chemsmart.settings.user import (
+    CHEMSMARTUserSettings,
+    is_project_defaults,
+)
 from chemsmart.utils.mixins import RegistryMixin
 
 logger = logging.getLogger(__name__)
@@ -57,7 +60,15 @@ class ProjectSettings(RegistryMixin):
         Raises:
             FileNotFoundError: If neither folder has the project; the
                 message lists where to put one and the projects available.
+            ValueError: If ``project`` names the program's ``defaults.yaml``,
+                which is not a project.
         """
+        if is_project_defaults(cls.PROGRAM, project):
+            raise ValueError(
+                f"'{project}' is not a {cls.PROGRAM_NAME} project: "
+                "defaults.yaml holds the default job settings of the "
+                "projects beside it. Choose another project."
+            )
         settings = cls._from_user_project_name(project)
         if settings is None:
             settings = cls._from_packaged_project_name(project)
