@@ -1,8 +1,8 @@
 # Bugs found while adding test coverage
 
-Every entry was checked against `main` (`731c9f2c0`) on 2026-12-23, and updated for the fixes in #777 and #778. **91 are open** and **21 are fixed or no longer apply**.
+Every entry was checked against `main` (`731c9f2c0`) on 2026-12-23, and updated for the fixes in #777, #778 and #779. **91 are open** and **22 are fixed or no longer apply**.
 
-- Entries 1-108 date from August 2026. Entries 109-112 were added in this check.
+- Entries 1-108 date from August 2026. Entries 109-112 were added in this check, and 113 with its fix.
 - Keep the numbers when editing: test docstrings refer to them.
 - The **Location** lines are current. Other line numbers in the text of an entry date from August.
 - When a bug is fixed, move its entry to [Fixed](#fixed-or-no-longer-applicable) and remove the reference from its test.
@@ -140,6 +140,7 @@ These do not affect results.
 | 79 | ORCA `qmmm -h ""` crashed (extends 28) | Same fix as 28; an empty value raises `SyntaxError`. `test_orca_cli.py::test_high_level_h_bond_length_empty_string_raises_syntax_error` |
 | 104 | ORCA core hours were not multiplied by the number of processors | Fixed in #777, which also stops rounding the run time first. `test_orca_io.py::test_core_hours_of_a_real_parallel_output`, `::test_cpu_runtime_with_parallel_mpi_processes_line` |
 | 109 | Comparing job settings with `==` deleted `append_additional_info` (Gaussian) or crashed (ORCA) | Fixed in #777. The settings are copied before comparing. `test_gaussian_settings.py::test_eq_ignores_and_keeps_append_additional_info`, `test_orca_settings.py::TestEquality` |
+| 113 | Gaussian `crest` and `traj` jobs and `structure_filter.py` ran nothing, with no error, when grouping could not process any structure | Fixed in #779. They now raise `ValueError` through `check_groups_found`, as `run grouper` already did. `test_gaussian_jobs.py::TestGroupingWithoutUsableStructures`, `test_scripts_analysis.py::test_stops_when_grouping_finds_no_groups` |
 
 ---
 
@@ -513,7 +514,7 @@ message's stated intent.
 
 ## 13. `GaussianCrestJob` empty/non-list `molecules` bypasses its own validation
 
-**Location:** `chemsmart/jobs/gaussian/crest.py:48-146` (`__init__`)
+**Location:** `chemsmart/jobs/gaussian/crest.py:49-149` (`__init__`)
 
 **Test:** `tests/test_gaussian_jobs.py::TestGaussianCrestJobConstruction::test_empty_molecules_list_bypasses_validation_and_crashes`
 
