@@ -5,8 +5,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from chemsmart.jobs.batch import BatchJob
+from chemsmart.jobs import runner
 from chemsmart.jobs.gaussian.batch import GaussianBatchJob
 from chemsmart.jobs.job import Job
+from chemsmart.settings import executable
+from chemsmart.settings import server as server_module
+from chemsmart.settings import submitters
 from chemsmart.settings.executable import (
     CRESTExecutable,
     Executable,
@@ -32,6 +36,7 @@ from chemsmart.settings.submitters import (
     SLURMSubmitter,
     _without_mail_directives,
 )
+from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.utils.cluster import normalize_scheduler_job_label
 
 
@@ -475,6 +480,21 @@ class TestFromServername:
             result = Server.from_servername(None)
         mock_current.assert_called_once()
         assert result == "current-sentinel"
+
+    @pytest.mark.parametrize(
+        "module", [executable, runner, server_module, submitters]
+    )
+    def test_tests_never_read_personal_settings(self, module):
+        """See the ``no_personal_server_settings`` fixture."""
+        personal = CHEMSMARTUserSettings().user_server_dir
+        assert module.user_settings.user_server_dir != personal
+        assert sorted(module.user_settings.all_available_servers) == sorted(
+            name.removesuffix(".yaml")
+            for name in os.listdir(
+                os.path.join(PACKAGED_PROJECTS_DIR, "server")
+            )
+        )
+        assert module.user_settings.data == {}
 
     def test_missing_server_raises_with_helpful_message(self):
         with pytest.raises(ValueError, match="No server implemented") as err:
