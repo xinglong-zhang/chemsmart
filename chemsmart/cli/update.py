@@ -1038,11 +1038,22 @@ class ServerUpdater(Updater):
     def _add_template_keys(
         section: MutableMapping, template_section: Mapping, keys
     ) -> None:
-        """Copy template ``keys``, with their end-of-line comments."""
+        """Copy template ``keys``, with their end-of-line comments.
+
+        ruamel keeps the lines that follow a section (blank lines, a comment
+        introducing the next section) with the section's last value. They
+        are moved to the new last key, so they stay after the section
+        instead of ending up above the added keys.
+        """
         template_comments = getattr(
             getattr(template_section, "ca", None), "items", {}
         )
         section_comments = getattr(getattr(section, "ca", None), "items", None)
+        trailing = (
+            ServerUpdater._detach_trailing_lines(section, section_comments)
+            if keys
+            else None
+        )
         for key in keys:
             value = copy.deepcopy(template_section[key])
             if key == "EXEFOLDER" and value is None:
@@ -1050,6 +1061,66 @@ class ServerUpdater(Updater):
             section[key] = value
             if section_comments is not None and key in template_comments:
                 section_comments[key] = copy.deepcopy(template_comments[key])
+        if trailing is not None:
+            ServerUpdater._attach_trailing_lines(
+                section, section_comments, trailing
+            )
+
+    @staticmethod
+    def _detach_trailing_lines(section, section_comments):
+        """Remove and return the comment token's lines after the line of
+        ``section``'s last value, or None when there are none."""
+        if not section_comments or not section:
+            return None
+        last = list(section)[-1]
+        slots = section_comments.get(last)
+        token = slots[2] if slots and len(slots) > 2 else None
+        if token is None or "\n" not in token.value:
+            return None
+        if ServerUpdater._is_block_scalar(section[last]):
+            # the block's own line break ends the value; every comment
+            # line follows it
+            same_line, after = "", token.value
+        else:
+            same_line, after = token.value.split("\n", 1)
+        if not after:
+            return None
+        trailing = copy.copy(token)
+        trailing.value = after
+        if same_line:
+            token.value = same_line + "\n"
+        else:
+            slots[2] = None
+        return trailing
+
+    @staticmethod
+    def _is_block_scalar(value) -> bool:
+        """Whether ruamel writes ``value`` as a ``|`` or ``>`` block."""
+        from ruamel.yaml.scalarstring import (
+            FoldedScalarString,
+            LiteralScalarString,
+        )
+
+        return isinstance(value, (LiteralScalarString, FoldedScalarString))
+
+    @staticmethod
+    def _attach_trailing_lines(section, section_comments, trailing) -> None:
+        """Put ``trailing`` lines after ``section``'s (new) last value."""
+        last = list(section)[-1]
+        slots = section_comments.setdefault(last, [None, None, None, None])
+        token = slots[2]
+        if token is None:
+            if not ServerUpdater._is_block_scalar(section[last]):
+                trailing.value = "\n" + trailing.value
+            slots[2] = trailing
+        else:
+            token = slots[2] = copy.copy(token)
+            line = (
+                token.value
+                if token.value.endswith("\n")
+                else (token.value + "\n")
+            )
+            token.value = line + trailing.value
 
     def _render(self, prepared: _PreparedConfig) -> str:
         """Serialize a prepared config, wrapping emitter errors."""

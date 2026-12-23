@@ -1,4 +1,5 @@
 import builtins
+import copy
 import os
 import tempfile
 from collections.abc import Mapping
@@ -848,6 +849,80 @@ class TestUpdateVersionNumber:
         with caplog.at_level("WARNING"):
             version_updater.update_version_number("2.0.0")
         assert "Sphinx version not updated" in caplog.text
+
+
+class TestServerUpdaterTrailingComments:
+    @pytest.mark.parametrize(
+        "last_value",
+        [
+            "EXEFOLDER: Null",
+            "EXEFOLDER: Null  # mine",
+            "ENVARS: |\n        export A=1",
+        ],
+    )
+    def test_comment_before_next_section_stays_there_when_keys_are_added(
+        self, tmp_path, last_value
+    ):
+        """Template keys added to XTB go above the comment introducing
+        CREST, whether XTB's last value is plain, commented or a block."""
+        yaml_file = write_server_yaml(
+            tmp_path,
+            "local.yaml",
+            "SERVER:\n    SCHEDULER: null\n"
+            f"XTB:\n    {last_value}\n"
+            "# my CREST build\nCREST:\n    EXEFOLDER: Null\n",
+        )
+
+        ServerUpdater(server_dir=tmp_path / "server").update()
+
+        lines = yaml_file.read_text(encoding="utf-8").splitlines()
+        comment = lines.index("# my CREST build")
+        assert lines[comment + 1] == "CREST:"
+        assert lines.index("    LOCAL_RUN: true") < comment
+        data = read_yaml_file(yaml_file)
+        assert data["XTB"]["LOCAL_RUN"] is True
+        if "ENVARS" in last_value:
+            assert data["XTB"]["ENVARS"] == "export A=1\n"
+        if "# mine" in last_value:
+            assert "    EXEFOLDER: Null  # mine" in lines
+
+
+class TestServerUpdaterTrailingCommentHelpers:
+    @staticmethod
+    def _section(text, name="XTB"):
+        from ruamel.yaml import YAML
+
+        return YAML().load(text)[name]
+
+    def _move(self, section, add):
+        comments = section.ca.items
+        trailing = ServerUpdater._detach_trailing_lines(section, comments)
+        section.update(add)
+        if trailing is not None:
+            ServerUpdater._attach_trailing_lines(section, comments, trailing)
+        return trailing
+
+    def test_end_of_line_comment_alone_is_not_moved(self):
+        section = self._section("XTB:\n    A: 1  # mine\nCREST:\n    B: 2\n")
+        assert self._move(section, {"C": 3}) is None
+        assert section.ca.items["A"][2].value == "# mine\n"
+
+    def test_lines_join_the_new_last_keys_own_comment(self):
+        section = self._section("XTB:\n    A: 1\n# next\nCREST:\n    B: 2\n")
+        comments = section.ca.items
+        trailing = ServerUpdater._detach_trailing_lines(section, comments)
+        section["C"] = 3
+        comments["C"] = [None, None, copy.copy(trailing), None]
+        comments["C"][2].value = "# template note\n"
+        ServerUpdater._attach_trailing_lines(section, comments, trailing)
+        assert comments["C"][2].value == "# template note\n# next\n"
+
+    def test_new_last_block_value_takes_the_lines_as_they_are(self):
+        from ruamel.yaml.scalarstring import LiteralScalarString
+
+        section = self._section("XTB:\n    A: 1\n# next\nCREST:\n    B: 2\n")
+        self._move(section, {"C": LiteralScalarString("x\n")})
+        assert section.ca.items["C"][2].value == "# next\n"
 
 
 class TestTemplateUpdater:
