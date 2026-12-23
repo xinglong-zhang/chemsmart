@@ -2088,3 +2088,20 @@ def deduplicate_string_keywords(route_string, keywords):
         new_tokens.append(token)
 
     return " ".join(new_tokens)
+
+
+def format_walltime(hours, *, include_seconds=True):
+    """Format an hour limit as ``H:MM:SS`` (SLURM/PBS) or ``H:MM`` (LSF).
+
+    Avoids invalid scheduler directives such as ``48.0:00:00`` when
+    ``-t/--time-hours`` supplies a float, and rounds fractional hours to
+    the nearest second or minute.
+    """
+    if include_seconds:
+        total_seconds = round(float(hours) * 3600)
+        whole_hours, remainder = divmod(total_seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return f"{whole_hours}:{minutes:02d}:{seconds:02d}"
+    total_minutes = round(float(hours) * 60)
+    whole_hours, minutes = divmod(total_minutes, 60)
+    return f"{whole_hours}:{minutes:02d}"
