@@ -61,16 +61,50 @@ default for that project only:
 
 An unknown key (for example a misspelt one) is rejected with an error naming it.
 
-To change the defaults of every project in a folder, create an optional ``defaults.yaml`` there, listing only the keys
-to change, without ``gas`` or ``solv`` sections:
+Changing the Defaults of Every Project (defaults.yaml)
+------------------------------------------------------
+
+To change the defaults of every project of a program at once, add an optional ``defaults.yaml`` to its project folder,
+``~/.chemsmart/<program>/``, where ``<program>`` is ``gaussian``, ``orca`` or ``pyscf``. ``chemsmart config`` does not
+create this file; without it, the built-in defaults are used.
+
+Example files that list the job settings keys with their default values are in the CHEMSMART repository:
+
+-  Gaussian: `tests/data/GaussianTests/project_yaml/defaults.yaml
+   <https://github.com/xinglong-zhang/chemsmart/blob/main/tests/data/GaussianTests/project_yaml/defaults.yaml>`__
+-  ORCA: `tests/data/ORCATests/project_yaml/defaults.yaml
+   <https://github.com/xinglong-zhang/chemsmart/blob/main/tests/data/ORCATests/project_yaml/defaults.yaml>`__
+
+To use them, run the following from the root of your CHEMSMART clone (``-n`` keeps a ``defaults.yaml`` you already
+have):
+
+.. code:: bash
+
+   cp -n tests/data/GaussianTests/project_yaml/defaults.yaml ~/.chemsmart/gaussian/
+   cp -n tests/data/ORCATests/project_yaml/defaults.yaml ~/.chemsmart/orca/
+
+Then edit the copy. You may also write the file yourself and list only the keys to change; the keys left out keep their
+built-in defaults. The keys are written directly, without ``gas``, ``solv`` or ``td`` sections, and each key only once:
 
 .. code:: yaml
 
    # ~/.chemsmart/gaussian/defaults.yaml
-   freq: False
+   dieze_tag: p              # write "#p" in the route
    title: My calculations
 
-``defaults.yaml`` is not a project itself, so ``-p defaults`` is rejected.
+A value is taken from the first of these places that sets it:
+
+#. the command-line option, if there is one;
+#. the ``gas``, ``solv`` or ``td`` section of the project file;
+#. ``defaults.yaml`` in the same folder as the project file;
+#. the built-in defaults.
+
+.. note::
+
+   -  The example Gaussian file sets ``dieze_tag: p``, so copying it changes the route from ``#`` to ``#p`` for projects
+      that set no ``dieze_tag`` themselves. Remove that line if you do not want this.
+   -  ``defaults.yaml`` is not a project itself, so ``-p defaults`` is rejected.
+   -  xTB and CREST do not read ``defaults.yaml``.
 
 Example 1: Basic Multi-Phase Settings
 =====================================
@@ -235,7 +269,8 @@ Similar to Gaussian, ORCA project settings support multiple job types:
 
 As for Gaussian, the built-in defaults of the ORCA job settings keys (e.g. ``freq``, ``numfreq``, ``defgrid``,
 ``scf_maxiter``, ``aux_basis``) can be customised in your own ORCA project file under ``gas`` or ``solv``, or for every
-ORCA project in an optional ``~/.chemsmart/orca/defaults.yaml``.
+ORCA project in an optional ``~/.chemsmart/orca/defaults.yaml`` (see `Changing the Defaults of Every Project
+(defaults.yaml)`_ above).
 
 Example: DFT Optimization with High-Level Single Points
 =======================================================
