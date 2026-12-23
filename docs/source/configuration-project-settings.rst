@@ -38,20 +38,20 @@ of your calculations:
 
 If ``gas: Null`` is set, then all job types will be run in solvent phase specified by ``solv``.
 
-Default Settings (``defaults.yaml``)
-====================================
+Default Settings
+================
 
-``~/.chemsmart/gaussian/defaults.yaml`` lists the job settings keys with their default values, such as ``chk``,
-``freq``, ``title``, ``dieze_tag``, ``solvent_model``, ``solvent_id`` and ``additional_route_parameters``. Every key in
-it can be customised in your own project file (e.g. ``~/.chemsmart/gaussian/project.yaml``) under ``gas``, ``solv`` or
-``td``; a value set there overrides the default for that project only:
+CHEMSMART has built-in default values for the job settings keys, such as ``chk``, ``freq``, ``title``, ``dieze_tag``,
+``solvent_model``, ``solvent_id`` and ``additional_route_parameters``. Every key can be customised in your own project
+file (e.g. ``~/.chemsmart/gaussian/project.yaml``) under ``gas``, ``solv`` or ``td``; a value set there overrides the
+default for that project only:
 
 .. code:: yaml
 
    gas:
      functional: m062x
      basis: def2svp
-     freq: False          # overrides "freq: True" from defaults.yaml
+     freq: False          # overrides the default "freq: True"
      title: My project    # overrides the default title
    solv:
      functional: m062x
@@ -59,9 +59,18 @@ it can be customised in your own project file (e.g. ``~/.chemsmart/gaussian/proj
      solvent_model: smd
      solvent_id: toluene
 
-Editing ``defaults.yaml`` itself changes the defaults of every project in the same folder. A project may also use the
-other job settings keys CHEMSMART knows, even when ``defaults.yaml`` does not list them; an unknown key (for example a
-misspelt one) is rejected with an error naming it.
+An unknown key (for example a misspelt one) is rejected with an error naming it.
+
+To change the defaults of every project in a folder, create an optional ``defaults.yaml`` there, listing only the keys
+to change, without ``gas`` or ``solv`` sections:
+
+.. code:: yaml
+
+   # ~/.chemsmart/gaussian/defaults.yaml
+   freq: False
+   title: My calculations
+
+``defaults.yaml`` is not a project itself, so ``-p defaults`` is rejected.
 
 Example 1: Basic Multi-Phase Settings
 =====================================
@@ -224,9 +233,9 @@ Similar to Gaussian, ORCA project settings support multiple job types:
 -  ``gas``: Used for geometry optimization and transition state searches in gas phase.
 -  ``solv``: Used for single point energy calculations, often with higher-level methods.
 
-As for Gaussian, ``~/.chemsmart/orca/defaults.yaml`` lists the ORCA job settings keys with their default values (e.g.
-``freq``, ``numfreq``, ``defgrid``, ``scf_maxiter``, ``aux_basis``); each of them can be customised in your own ORCA
-project file under ``gas`` or ``solv``, overriding the default for that project.
+As for Gaussian, the built-in defaults of the ORCA job settings keys (e.g. ``freq``, ``numfreq``, ``defgrid``,
+``scf_maxiter``, ``aux_basis``) can be customised in your own ORCA project file under ``gas`` or ``solv``, or for every
+ORCA project in an optional ``~/.chemsmart/orca/defaults.yaml``.
 
 Example: DFT Optimization with High-Level Single Points
 =======================================================

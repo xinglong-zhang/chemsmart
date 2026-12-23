@@ -123,7 +123,7 @@ class TestFromProject:
             )
 
     def test_falls_back_to_packaged_projects_when_user_absent(self):
-        # "orca" corresponds to the packaged templates/.chemsmart/orca/orca.yaml,
+        # "test2" is the packaged templates/.chemsmart/orca/test2.yaml,
         # a bare project name that _from_packaged_project_name resolves
         # (unlike the fixtures in test_ORCAWriter.py, which pass absolute
         # paths as the project name and so never exercise this fallback).
@@ -132,7 +132,7 @@ class TestFromProject:
             "_from_user_project_name",
             return_value=None,
         ):
-            settings = ORCAProjectSettings.from_project("orca")
+            settings = ORCAProjectSettings.from_project("test2")
         assert isinstance(settings, YamlORCAProjectSettings)
 
     def test_uses_user_project_when_present(self):
