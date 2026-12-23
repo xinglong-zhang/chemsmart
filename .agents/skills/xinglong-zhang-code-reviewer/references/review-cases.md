@@ -620,3 +620,117 @@ Run Chemsmart with the ``-p`` option to select a project.
 
 This is documentation, not a generated file or a record, so the spelling rule applies: "Run CHEMSMART with ...".
 
+## A generic private helper used outside its module
+
+Source: [User feedback: public helpers, shared mixins and naming](review-evidence.md#user-feedback-public-helpers-shared-mixins-and-naming).
+
+### Situation
+
+```python
+# chemsmart/jobs/runner.py
+def _positive_int_or_none(value): ...
+
+# chemsmart/jobs/orca/runner.py
+from chemsmart.jobs.runner import JobRunner, _positive_int_or_none
+
+# chemsmart/jobs/pyscf/settings.py, used only in this file
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+```
+
+### Expected behaviour
+
+Recommend making both public in `chemsmart/utils/utils.py`: the first is already shared, and the second is generic, so one caller is no reason to keep it private. First check for an existing equivalent and say what was found: `is_float` parses strings, so it does not replace `is_int`. Point out inline copies of the same check. Report this as an OOP/API recommendation, not a defect.
+
+### Counterexample: this should not be flagged
+
+```python
+# chemsmart/utils/io.py, used only by reposition_rings_and_metal
+def _rotation_matrix_between_vectors(...): ...
+
+# chemsmart/analysis/soap.py accepts NumPy integers on purpose
+if isinstance(raw, bool) or not isinstance(raw, (int, np.integer)):
+```
+
+The first is an internal step of one public function. The second accepts more than `is_int`, so replacing it would reject valid NumPy indices.
+
+## The same conversion in several output parsers
+
+Source: [User feedback: public helpers, shared mixins and naming](review-evidence.md#user-feedback-public-helpers-shared-mixins-and-naming).
+
+### Situation
+
+`Gaussian16Output` and `ORCAOutput` each define this property, and `XTBMainOut` has it without the intermediate variable:
+
+```python
+@cached_property
+def electronic_entropy(self):
+    if self.electronic_entropy_no_temperature_in_SI is not None:
+        electronic_entropy_hartree = (
+            self.electronic_entropy_no_temperature_in_SI * joule_per_mol_to_hartree
+        )
+        return electronic_entropy_hartree
+    return None
+```
+
+### Expected behaviour
+
+Ask for one `ThermochemistryMixin` that converts the values, with each parser supplying `electronic_entropy_in_si_units` and its siblings from its own format. List every program on the step (Gaussian, ORCA, xTB, PySCF), not only the two whose code is identical. Ask for the required properties to be listed in the mixin's docstring, and for values on committed outputs to be compared before and after.
+
+### Counterexample: this should not be flagged
+
+ORCA reads `entropy_times_temperature` from its output and so overrides the mixin's product; that is a deliberate difference. CREST's `entropy_ensemble` is a conformational entropy of an ensemble, not the entropy of one structure, so it does not belong in the mixin.
+
+## Acronyms and unit symbols in names
+
+Source: [User feedback: public helpers, shared mixins and naming](review-evidence.md#user-feedback-public-helpers-shared-mixins-and-naming).
+
+### Situation
+
+A PR adds a method and a local variable:
+
+```python
+def _thermo_in_SI_units(self, attribute): ...
+
+moi_in_SI_units = [...]
+```
+
+### Expected behaviour
+
+As a style preference, suggest `_thermo_in_si_units` and `moi_in_si_units`, with "SI units" kept in the docstring and the exact unit stated where it matters (J/mol/K). If a public name is renamed, check callers, tests, docstrings and Read the Docs for the old one.
+
+### Counterexample: this should not be flagged
+
+```python
+class GaussianIRCJob(GaussianJob): ...
+
+def temperature_in_K(self): ...
+def rotational_constants_in_MHz(self): ...
+```
+
+Class names keep uppercase acronyms, and the case of a unit symbol carries meaning (`mHz` is not `MHz`). Do not ask an unrelated PR to rename existing public properties.
+
+## A test fake that does not follow the real contract
+
+Source: [User feedback: public helpers, shared mixins and naming](review-evidence.md#user-feedback-public-helpers-shared-mixins-and-naming).
+
+### Situation
+
+The code quotes arguments only for launchers in `SHELL_LAUNCHERS`, but the fake `subprocess.run` unquotes them always:
+
+```python
+output = shlex.split(raw_output)[0]     # C:\Users\x\task1 -> C:Usersxtask1
+```
+
+### Expected behaviour
+
+Report it as a correctness finding in the test support: on Windows the fake writes to the wrong path and every task appears to fail, and on any platform it would hide code that quoted for `srun` by mistake. Ask for the fake to unquote under the same condition as the code, importing the same constant.
+
+### Counterexample: this should not be flagged
+
+```python
+if os.path.basename(prefix[0]) in SHELL_LAUNCHERS:
+    output = shlex.split(output)[0]
+```
+
+The fake undoes exactly what the code did for a remote shell.
