@@ -7,20 +7,19 @@ including OptTS and ScanTS approaches with comprehensive Hessian handling
 options.
 """
 
-import ast
 import logging
 
 import click
 
 from chemsmart.cli.job import click_job_options
 from chemsmart.cli.orca.orca import (
-    click_orca_jobtype_options,
+    click_orca_scan_coordinate_options,
     click_orca_solvent_options,
     orca,
 )
 from chemsmart.cli.orca.qmmm import create_orca_qmmm_subcommand
 from chemsmart.cli.utils import build_jobs
-from chemsmart.utils.cli import MyGroup, check_scan_coordinates_orca
+from chemsmart.utils.cli import MyGroup, parse_scan_coordinates_orca
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
 logger = logging.getLogger(__name__)
@@ -29,7 +28,7 @@ logger = logging.getLogger(__name__)
 @orca.group("ts", cls=MyGroup, invoke_without_command=True)
 @click_job_options
 @click_orca_solvent_options
-@click_orca_jobtype_options
+@click_orca_scan_coordinate_options
 @click.option(
     "-i/",
     "--inhess/--no-inhess",
@@ -79,11 +78,13 @@ logger = logging.getLogger(__name__)
     help="Trust radius for TS optimization.",
 )
 @click.option(
-    "-ts",
-    "--tssearch-type",
-    type=str,
+    "-m",
+    "--mode",
+    type=click.Choice(["optts", "scants"], case_sensitive=False),
     default="optts",
-    help='Type of TS search to perform. Options are ["optts", "scants"]',
+    show_default=True,
+    help="Type of TS search: OptTS, or ScanTS, which also needs scan "
+    "coordinates (-c, -x, -y and -n).",
 )
 @click.option(
     "-fs/",
@@ -100,7 +101,6 @@ def ts(
     solvent_id=None,
     solvent_options=None,
     solventfilename=None,
-    jobtype=None,
     coordinates=None,
     dist_start=None,
     dist_end=None,
@@ -112,7 +112,7 @@ def ts(
     numhess=False,
     recalc_hess=5,
     trust_radius=None,
-    tssearch_type=None,
+    mode="optts",
     full_scan=False,
     skip_completed=True,
     **kwargs,
@@ -179,19 +179,10 @@ def ts(
         ts_settings.trust_radius = trust_radius
         logger.debug(f"Set trust radius: {trust_radius}")
 
-    jobtype_normalized = (jobtype or "").lower()
-    cli_tssearch_type = tssearch_type.lower() if tssearch_type else None
-    effective_tssearch_type = ts_settings.tssearch_type or "optts"
-
-    if jobtype_normalized == "scants":
-        effective_tssearch_type = "scants"
-    if cli_tssearch_type is not None:
-        effective_tssearch_type = cli_tssearch_type
-
-    ts_settings.tssearch_type = effective_tssearch_type
+    ts_settings.tssearch_type = mode.lower()
     logger.debug(f"Using TS search type: {ts_settings.tssearch_type}")
 
-    is_scants = ts_settings.tssearch_type.lower() == "scants"
+    is_scants = ts_settings.tssearch_type == "scants"
 
     # the job label names the TS search type: a "ts" part of the label
     # becomes "scants" or "optts". Renaming whole parts only leaves a
@@ -211,19 +202,12 @@ def ts(
             ]
             if missing:
                 raise click.BadParameter(
-                    "ScanTS (--tssearch-type scants or -j scants) requires "
+                    "ScanTS (-m/--mode scants) requires "
                     "--coordinates, --dist-start, --dist-end, and --num-steps."
                 )
-            check_scan_coordinates_orca(
+            scan_info = parse_scan_coordinates_orca(
                 coordinates, dist_start, dist_end, num_steps
             )
-            coordinates = ast.literal_eval(coordinates)
-            scan_info = {
-                "coordinates": coordinates,
-                "dist_start": dist_start,
-                "dist_end": dist_end,
-                "num_steps": num_steps,
-            }
             ts_settings.scants_modred = scan_info
             logger.info(f"Configured ScanTS with scan info: {scan_info}")
         elif ts_settings.scants_modred is None:

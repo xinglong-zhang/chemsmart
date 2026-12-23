@@ -147,12 +147,12 @@ geometry, reading either file reports the recorded failure.
 
 .. code:: bash
 
-   chemsmart run --fake pyscf -p test -f molecule.xyz opt
+   chemsmart run --fake pyscf -p test -f molecule.xyz -c 0 -m 1 opt
 
 Preview a GPU job on a machine with no device:
 
 .. code:: bash
 
-   chemsmart run --fake pyscf -p test -f molecule.xyz --gpu sp
+   chemsmart run --fake pyscf -p test -f molecule.xyz -c 0 -m 1 --gpu sp
 
 The results file reports a PySCF version of ``0.0.0-fake``, so a preview is never mistaken for a calculation.

@@ -366,22 +366,14 @@ def click_orca_solvent_group_options(f):
     return wrapper_common_options
 
 
-def click_orca_jobtype_options(f):
+def click_orca_scan_coordinate_options(f):
     """
-    Common click options decorator for ORCA job type specifications.
+    Common click options decorator for ORCA coordinates and scan ranges.
 
-    This decorator adds command-line options for specifying ORCA job types
-    and related parameters for geometry optimizations, transition state
-    searches, scans, and coordinate constraints.
+    This decorator adds the options for the coordinates to constrain or
+    scan and for the range and number of steps of a scan.
     """
 
-    @click.option(
-        "-j",
-        "--jobtype",
-        type=str,
-        default=None,
-        help='ORCA job type. Options: ["opt", "ts", "modred", "scan", "sp"].',
-    )
     @click.option(
         "-c",
         "--coordinates",
@@ -407,6 +399,30 @@ def click_orca_jobtype_options(f):
         default=None,
         help="Number of intermediate points for coordinate scans.",
     )
+    @functools.wraps(f)
+    def wrapper_common_options(*args, **kwargs):
+        return f(*args, **kwargs)
+
+    return wrapper_common_options
+
+
+def click_orca_jobtype_options(f):
+    """
+    Common click options decorator for ORCA job type specifications.
+
+    This decorator adds the ``-j/--jobtype`` option and the options of
+    ``click_orca_scan_coordinate_options`` for geometry optimizations,
+    transition state searches, scans, and coordinate constraints.
+    """
+
+    @click.option(
+        "-j",
+        "--jobtype",
+        type=str,
+        default=None,
+        help='ORCA job type. Options: ["opt", "ts", "modred", "scan", "sp"].',
+    )
+    @click_orca_scan_coordinate_options
     @functools.wraps(f)
     def wrapper_common_options(*args, **kwargs):
         return f(*args, **kwargs)

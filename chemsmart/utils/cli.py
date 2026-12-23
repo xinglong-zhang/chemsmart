@@ -17,7 +17,8 @@ Public API:
 - `MyGroup`, `MyCommand`
 - `CtxObjArguments`
 - `get_setting_from_jobtype_for_gaussian`, `check_scan_coordinates_gaussian`
-- `get_setting_from_jobtype_for_orca`, `check_scan_coordinates_orca`
+- `get_setting_from_jobtype_for_orca`, `check_scan_coordinates_orca`,
+  `parse_scan_coordinates_orca`
 """
 
 import ast
@@ -621,42 +622,9 @@ def get_setting_from_jobtype_for_orca(
         if jobtype == "modred":
             settings.modred = modred_info
         elif jobtype == "scan":
-            dist_start_info = ast.literal_eval(dist_start)
-            dist_end_info = ast.literal_eval(dist_end)
-            num_steps_info = ast.literal_eval(num_steps)
-            if not isinstance(dist_start_info, list):
-                dist_start_info = [dist_start_info]
-            if not isinstance(dist_end_info, list):
-                dist_end_info = [dist_end_info]
-            if not isinstance(num_steps_info, list):
-                num_steps_info = [num_steps_info]
-
-            # explicit type conversion
-            dist_start_info = [float(dist) for dist in dist_start_info]
-            dist_end_info = [float(dist) for dist in dist_end_info]
-            num_steps_info = [int(num) for num in num_steps_info]
-
-            # broadcast single dist_start/dist_end/num_steps to all coordinates
-            coords_num = (
-                len(modred_info) if isinstance(modred_info[0], list) else 1
+            settings.modred = parse_scan_coordinates_orca(
+                coordinates, dist_start, dist_end, num_steps
             )
-            if len(dist_start_info) == 1 and coords_num > 1:
-                dist_start_info = dist_start_info * coords_num
-            if len(dist_end_info) == 1 and coords_num > 1:
-                dist_end_info = dist_end_info * coords_num
-            if len(num_steps_info) == 1 and coords_num > 1:
-                num_steps_info = num_steps_info * coords_num
-
-            check_scan_parameters_consistency_orca(
-                modred_info, dist_start_info, dist_end_info, num_steps_info
-            )
-            scan_info = {
-                "coords": modred_info,
-                "dist_start": dist_start_info,
-                "dist_end": dist_end_info,
-                "num_steps": num_steps_info,
-            }
-            settings.modred = scan_info
 
     return settings
 
@@ -689,6 +657,47 @@ def check_scan_coordinates_orca(coordinates, dist_start, dist_end, num_steps):
         "Note: all indices should be 1-indexed. CHEMSMART has already taken care of converting 0-indexed "
         "(used in ORCA) to 1-indexed (used in visualization software such as PyMOL, Gaussview, etc)."
     )
+
+
+def parse_scan_coordinates_orca(coordinates, dist_start, dist_end, num_steps):
+    """
+    Parse command-line scan options into the form the ORCA writer expects.
+
+    Args:
+        coordinates (str): One coordinate, e.g. ``"[1,2]"``, or a list of
+            them, e.g. ``"[[1,2],[3,4]]"`` (1-indexed).
+        dist_start (str): Starting value(s) of the scan.
+        dist_end (str): Ending value(s) of the scan.
+        num_steps (str): Number(s) of scan steps.
+
+    A single starting value, ending value or number of steps applies to
+    every coordinate.
+
+    Returns:
+        dict: ``coords``, ``dist_start``, ``dist_end`` and ``num_steps``,
+            the last three as lists with one item per coordinate.
+
+    Raises:
+        ValueError: If the numbers of coordinates and values do not match.
+    """
+    coords = ast.literal_eval(coordinates)
+    coords_num = len(coords) if isinstance(coords[0], list) else 1
+
+    def parse_values(text, value_type):
+        values = ast.literal_eval(text)
+        if not isinstance(values, list):
+            values = [values]
+        values = [value_type(value) for value in values]
+        return values * coords_num if len(values) == 1 else values
+
+    scan_info = {
+        "coords": coords,
+        "dist_start": parse_values(dist_start, float),
+        "dist_end": parse_values(dist_end, float),
+        "num_steps": parse_values(num_steps, int),
+    }
+    check_scan_parameters_consistency_orca(**scan_info)
+    return scan_info
 
 
 def check_scan_parameters_consistency_orca(
