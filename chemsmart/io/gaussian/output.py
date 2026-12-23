@@ -9,11 +9,10 @@ from chemsmart.io.molecules.structure import CoordinateBlock
 from chemsmart.utils.constants import (
     cal_to_joules,
     energy_conversion,
-    joule_per_mol_to_hartree,
     kcal_per_mol_to_hartree,
 )
 from chemsmart.utils.io import clean_duplicate_structure, create_molecule_list
-from chemsmart.utils.mixins import GaussianFileMixin
+from chemsmart.utils.mixins import GaussianFileMixin, ThermochemistryMixin
 from chemsmart.utils.periodictable import PeriodicTable
 from chemsmart.utils.repattern import (
     basis_primitive_line_pattern,
@@ -43,7 +42,7 @@ p = PeriodicTable()
 logger = logging.getLogger(__name__)
 
 
-class Gaussian16Output(GaussianFileMixin):
+class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
     """Comprehensive parser for Gaussian 16 output files.
 
     This class provides extensive parsing capabilities for Gaussian output
@@ -1813,7 +1812,7 @@ class Gaussian16Output(GaussianFileMixin):
         return None
 
     @cached_property
-    def electronic_entropy_no_temperature_in_SI(self):
+    def electronic_entropy_in_si_units(self):
         """
         Electronic entropy in J/mol/K.
         """
@@ -1825,20 +1824,7 @@ class Gaussian16Output(GaussianFileMixin):
         return None
 
     @cached_property
-    def electronic_entropy(self):
-        """
-        Electronic entropy in Hartree/K.
-        """
-        if self.electronic_entropy_no_temperature_in_SI is not None:
-            electronic_entropy_hartree = (
-                self.electronic_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-            return electronic_entropy_hartree
-        return None
-
-    @cached_property
-    def vibrational_entropy_no_temperature_in_SI(self):
+    def vibrational_entropy_in_si_units(self):
         """
         Vibrational entropy in J/mol/K.
         """
@@ -1850,20 +1836,7 @@ class Gaussian16Output(GaussianFileMixin):
         return None
 
     @cached_property
-    def vibrational_entropy(self):
-        """
-        Vibrational entropy in Hartree/K.
-        """
-        if self.vibrational_entropy_no_temperature_in_SI is not None:
-            vibrational_entropy_hartree = (
-                self.vibrational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-            return vibrational_entropy_hartree
-        return None
-
-    @cached_property
-    def rotational_entropy_no_temperature_in_SI(self):
+    def rotational_entropy_in_si_units(self):
         """
         Rotational entropy in J/mol/K.
         """
@@ -1875,20 +1848,7 @@ class Gaussian16Output(GaussianFileMixin):
         return None
 
     @cached_property
-    def rotational_entropy(self):
-        """
-        Rotational entropy in Hartree/K.
-        """
-        if self.rotational_entropy_no_temperature_in_SI is not None:
-            rotational_entropy_hartree = (
-                self.rotational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-            return rotational_entropy_hartree
-        return None
-
-    @cached_property
-    def translational_entropy_no_temperature_in_SI(self):
+    def translational_entropy_in_si_units(self):
         """
         Translational entropy in J/mol/K.
         """
@@ -1897,19 +1857,6 @@ class Gaussian16Output(GaussianFileMixin):
                 for line_j in self.contents[i + 1 :]:
                     if "Translational" in line_j:
                         return float(line_j.split()[-1]) * cal_to_joules
-        return None
-
-    @cached_property
-    def translational_entropy(self):
-        """
-        Translational entropy in Hartree/K.
-        """
-        if self.translational_entropy_no_temperature_in_SI is not None:
-            translational_entropy_hartree = (
-                self.translational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-            return translational_entropy_hartree
         return None
 
     @cached_property
@@ -1922,36 +1869,6 @@ class Gaussian16Output(GaussianFileMixin):
                 for line_j in self.contents[i + 1 :]:
                     if "Total" in line_j:
                         return float(line_j.split()[-1]) * cal_to_joules
-        return None
-
-    @cached_property
-    def entropy(self):
-        """
-        Total entropy in Hartree/K.
-        """
-        if self.entropy_in_J_per_mol_per_K is not None:
-            total_entropy_hartree = (
-                self.entropy_in_J_per_mol_per_K * joule_per_mol_to_hartree
-            )
-            return total_entropy_hartree
-        return None
-
-    @cached_property
-    def entropy_times_temperature(self):
-        """
-        The entropy contributions are T*S = T*(S(el)+S(vib)+S(rot)+S(trans)).
-        Return value in Hartree.
-        """
-        if (
-            self.temperature_in_K
-            and self.entropy_in_J_per_mol_per_K is not None
-        ):
-            entropy_ts_hartree = (
-                self.entropy_in_J_per_mol_per_K
-                * joule_per_mol_to_hartree
-                * self.temperature_in_K
-            )
-            return entropy_ts_hartree
         return None
 
     @cached_property

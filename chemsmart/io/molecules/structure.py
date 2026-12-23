@@ -994,12 +994,12 @@ class Molecule:
         For linear molecules this property returns only the finite
         perpendicular-axis value.
         """
-        moi_in_SI_units = [
+        moi_in_si_units = [
             float(i) * units._amu * (1 / units.m) ** 2
             for i in self.moments_of_inertia
         ]
         result = []
-        for moi in moi_in_SI_units:
+        for moi in moi_in_si_units:
             if moi == 0.0:
                 result.append(np.inf)
             else:

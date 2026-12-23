@@ -29,7 +29,7 @@ from chemsmart.io.pyscf.driver import (
     require_h5py,
 )
 from chemsmart.utils.constants import joule_per_mol_to_hartree
-from chemsmart.utils.mixins import FileMixin
+from chemsmart.utils.mixins import FileMixin, ThermochemistryMixin
 from chemsmart.utils.utils import parse_index_specification
 
 logger = logging.getLogger(__name__)
@@ -67,7 +67,7 @@ ROUTE_IDENTITY_EXCLUDED = frozenset(
 ROUTE_IDENTITY_DERIVED = ("ecp_core_electrons",)
 
 
-class PySCFOutput(FileMixin):
+class PySCFOutput(ThermochemistryMixin, FileMixin):
     """Typed reader for a completed (or failed) PySCF job.
 
     Constructed with the path to ``label.out`` so that ``FileMixin`` supplies
@@ -770,7 +770,7 @@ class PySCFOutput(FileMixin):
             pressure=STANDARD_PRESSURE_ATM,
         )
 
-    def _thermo(self, attribute):
+    def _thermo_in_si_units(self, attribute):
         """Return a raw engine value in the engine's SI units."""
         engine = self._thermochemistry
         return getattr(engine, attribute) if engine else None
@@ -784,24 +784,16 @@ class PySCFOutput(FileMixin):
         is what keeps a PySCF record numerically comparable with a Gaussian
         or ORCA record instead of silently off by a factor of 2.6e6.
         """
-        value = self._thermo(attribute)
-        return value * joule_per_mol_to_hartree if value is not None else None
-
-    def _thermo_entropy(self, attribute):
-        """Return an engine entropy converted from J/mol/K to Hartree/K.
-
-        Matches ``ORCAOutput.entropy``, which is documented as Hartree/K.
-        """
-        value = self._thermo(attribute)
+        value = self._thermo_in_si_units(attribute)
         return value * joule_per_mol_to_hartree if value is not None else None
 
     @property
     def temperature_in_K(self):
-        return self._thermo("temperature")
+        return self._thermo_in_si_units("temperature")
 
     @property
     def pressure_in_atm(self):
-        return self._thermo("pressure")
+        return self._thermo_in_si_units("pressure")
 
     @property
     def zero_point_energy(self):
@@ -826,12 +818,36 @@ class PySCFOutput(FileMixin):
     def enthalpy(self):
         return self._thermo_energy("enthalpy")
 
+    # ThermochemistryMixin converts these entropies to Hartree/K.
+
     @property
-    def entropy(self):
-        return self._thermo_entropy("total_entropy")
+    def entropy_in_J_per_mol_per_K(self):
+        """Return total entropy in J/mol/K."""
+        return self._thermo_in_si_units("total_entropy")
+
+    @property
+    def electronic_entropy_in_si_units(self):
+        """Return electronic entropy in J/mol/K."""
+        return self._thermo_in_si_units("electronic_entropy")
+
+    @property
+    def vibrational_entropy_in_si_units(self):
+        """Return vibrational entropy in J/mol/K."""
+        return self._thermo_in_si_units("vibrational_entropy")
+
+    @property
+    def rotational_entropy_in_si_units(self):
+        """Return rotational entropy in J/mol/K."""
+        return self._thermo_in_si_units("rotational_entropy")
+
+    @property
+    def translational_entropy_in_si_units(self):
+        """Return translational entropy in J/mol/K."""
+        return self._thermo_in_si_units("translational_entropy")
 
     @property
     def entropy_times_temperature(self):
+        """Return T*S in Hartree, as evaluated by the engine."""
         return self._thermo_energy("entropy_times_temperature")
 
     @property
@@ -839,28 +855,12 @@ class PySCFOutput(FileMixin):
         return self._thermo_energy("gibbs_free_energy")
 
     @property
-    def electronic_entropy(self):
-        return self._thermo_entropy("electronic_entropy")
-
-    @property
-    def vibrational_entropy(self):
-        return self._thermo_entropy("vibrational_entropy")
-
-    @property
-    def rotational_entropy(self):
-        return self._thermo_entropy("rotational_entropy")
-
-    @property
-    def translational_entropy(self):
-        return self._thermo_entropy("translational_entropy")
-
-    @property
     def rotational_temperatures(self):
-        return self._thermo("effective_rotational_temperatures")
+        return self._thermo_in_si_units("effective_rotational_temperatures")
 
     @property
     def rotational_constants_in_Hz(self):
-        return self._thermo("effective_rotational_constants_in_Hz")
+        return self._thermo_in_si_units("effective_rotational_constants_in_Hz")
 
     # The "thermal correction to ..." quantities are Gaussian's naming. The
     # engine exposes the absolute terms, so the corrections are derived the
