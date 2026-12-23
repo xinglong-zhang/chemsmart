@@ -3777,7 +3777,7 @@ class TestORCAOutputDirectPropertyCoverage:
         called by any live code path -- input_coordinates_block (its
         only plausible caller, by name) actually calls
         _get_first_structure_coordinates_block_in_output instead. See
-        BUGS_FOUND.md #99. Call it directly to cover the otherwise
+        BUGS_FOUND.md #74. Call it directly to cover the otherwise
         dead lines."""
         content = (
             "INPUT FILE\n"
@@ -4138,7 +4138,7 @@ class TestORCAOutputDirectPropertyCoverage:
         which all_structures actually uses) has no callers anywhere in
         the codebase or tests -- unreferenced dead code, like
         _get_input_structure_coordinates_block_in_output (BUGS_FOUND.md
-        #99). Call it directly to cover it."""
+        #74). Call it directly to cover it."""
         content = (
             "CARTESIAN COORDINATES (ANGSTROEM)\n"
             "----------------------------------\n"

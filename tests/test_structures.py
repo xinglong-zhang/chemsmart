@@ -5921,7 +5921,7 @@ class TestMoleculeConstructorsExtra:
         ``_positions``/``_energy`` attribute names (set by the property
         setters in ``__init__``), which ``__init__`` does not accept as
         keyword arguments. This always raises for any real Molecule.
-        See BUGS_FOUND.md."""
+        See BUGS_FOUND.md #110."""
         with pytest.raises(TypeError, match="_positions"):
             Molecule.from_molecule(water_molecule)
 

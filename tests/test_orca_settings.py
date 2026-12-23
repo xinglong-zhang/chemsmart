@@ -87,7 +87,7 @@ class TestEqualityBug:
     "append_additional_info" from both operands' __dict__, but that
     attribute is a Gaussian-only field that's never set on ORCA
     settings objects -- so equality comparisons crash. See
-    BUGS_FOUND.md (bug #11)."""
+    BUGS_FOUND.md #109."""
 
     def test_equality_crashes_with_key_error(self):
         a = ORCAJobSettings.default()
@@ -1343,7 +1343,7 @@ class TestQMMMIntermediateValidation:
     def test_intermediate_params_for_non_qm2_jobtype_without_low_level_is_silently_accepted(
         self,
     ):
-        """Documents a validation gap (see BUGS_FOUND.md #11): the
+        """Documents a validation gap (see BUGS_FOUND.md #12): the
         "does not require QM2 but intermediate params were provided"
         check is only reached when ``low_level_method`` is also set, so a
         plain ``QMMM`` job can carry a fully-specified (and meaningless)

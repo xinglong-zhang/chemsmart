@@ -1357,13 +1357,10 @@ class TestORCACLIGroupValidation:
     def test_pubchem_only_without_label_falls_back_to_output(
         self, label_options, expected
     ):
-        """Previously BUG (see BUGS_FOUND.md #30): the "output" label
-        fallback for a filename-less (PubChem-only) job with no -l/-a
-        was unreachable because os.path.basename(filename) was called
-        unconditionally on filename (None here) before the
-        `if filename:` guard that would skip it, crashing with a
-        TypeError. Fixed upstream: the unconditional call was removed,
-        so this now falls back to "output" as intended."""
+        """Regression test: a filename-less (PubChem-only) job with no
+        -l/-a falls back to the "output" label. It used to crash with a
+        TypeError because os.path.basename(filename) was called on
+        filename (None here) before the `if filename:` guard."""
 
         pubchem_molecule = MagicMock(name="pubchem_molecule")
         mock_job_cls = MagicMock()
@@ -1433,12 +1430,8 @@ class TestORCACLIGroupValidation:
     def test_default_label_appends_subcommand_once(
         self, single_molecule_xyz_file
     ):
-        """Previously BUG (see BUGS_FOUND.md #30): the default label
-        ended up with the subcommand name appended twice (e.g.
-        "mol_opt_opt") because an unconditional final append
-        duplicated a conditional one just above it. Fixed upstream:
-        the duplicate conditional append was removed, so the
-        subcommand suffix is now appended exactly once."""
+        """Regression test: the default label has the subcommand name
+        once. It used to be appended twice (e.g. "mol_opt_opt")."""
 
         mock_job_cls = MagicMock()
         result, _ = run_orca_and_capture_settings(
@@ -2948,15 +2941,11 @@ class TestOrcaQmmmSubcommand:
         self,
         single_molecule_xyz_file,
     ):
-        """Previously BUG (see BUGS_FOUND.md #28): -h/--high-level-h-bond-length
-        was declared with click's type=dict, which converts the raw CLI
-        string via Python's dict(value) constructor -- not a literal
-        dict parser. Any non-empty value therefore failed at the click
-        parsing layer itself, before ast.literal_eval (used later on
-        this same value) was ever reached, making the option unusable
-        for its documented purpose. Fixed upstream: the option is now
-        declared with type=str, so the raw string reaches the callback
-        unchanged and ast.literal_eval parses it into the expected dict."""
+        """Regression test: -h/--high-level-h-bond-length is declared
+        with type=str, so the raw string reaches the callback and
+        ast.literal_eval parses it into the expected dict. With click's
+        type=dict, every non-empty value used to be rejected before the
+        callback ran."""
         mock_job_cls = MagicMock()
         result, _ = run_orca_and_capture_settings(
             "chemsmart.jobs.orca.qmmm.ORCAQMMMJob",
@@ -2980,14 +2969,9 @@ class TestOrcaQmmmSubcommand:
         self,
         single_molecule_xyz_file,
     ):
-        """Previously BUG (see BUGS_FOUND.md #28): with click's broken
-        type=dict conversion, the only value that survived was the
-        empty string ("" -> {}), which then crashed downstream because
-        ast.literal_eval expects a string, not a dict. Fixed upstream:
-        type=str now passes "" through unchanged, so ast.literal_eval("")
-        is reached directly -- but "" still isn't valid Python literal
-        syntax, so it now raises SyntaxError instead (an inherent
-        limitation of passing an empty value, not a bug)."""
+        """An empty -h/--high-level-h-bond-length value reaches
+        ast.literal_eval unchanged. "" is not valid Python literal
+        syntax, so it raises SyntaxError."""
         result = invoke_orca_cli(
             [
                 "-p",
