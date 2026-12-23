@@ -1,19 +1,18 @@
 # Bugs found while adding test coverage
 
-Every entry was checked against `main` (`731c9f2c0`) on 2026-12-23, and updated for the fixes in #777. **92 are open** and **20 are fixed or no longer apply**.
+Every entry was checked against `main` (`731c9f2c0`) on 2026-12-23, and updated for the fixes in #777 and #778. **91 are open** and **21 are fixed or no longer apply**.
 
 - Entries 1-108 date from August 2026. Entries 109-112 were added in this check.
 - Keep the numbers when editing: test docstrings refer to them.
 - The **Location** lines are current. Other line numbers in the text of an entry date from August.
 - When a bug is fixed, move its entry to [Fixed](#fixed-or-no-longer-applicable) and remove the reference from its test.
 
-## Open: wrong result or ignored input, usually with no error (12)
+## Open: wrong result or ignored input, usually with no error (11)
 
 | Entry | Problem |
 |---|---|
 | 12 | `ORCAQMMMJobSettings` intermediate-layer validation has a silent gap |
 | 16 | `GaussianNCIJob.__init__` ignores its `jobrunner` argument |
-| 29 | ORCA `ts` subcommand: `-j scants` (job type) is silently overridden back to "optts" |
 | 35 | `update_irc_label` always appends `_flat` even when `direction is None`, contradicting its own docstring and causing a double `_flat` suffix downstream |
 | 39 | `boltzmann` CLI command's `outputfile` parameter is vestigial — always `None` |
 | 51 | `chemsmart`'s top-level `--verbose` flag can never actually be turned off |
@@ -130,6 +129,7 @@ These do not affect results.
 | 25 | `gaussian` crashed on a PubChem job with no label, and dropped database suffixes | Labels come from `JobLabel`. `test_gaussian_cli.py::test_pubchem_only_without_label_falls_back_to_output` |
 | 27 | Unused `_populate_charge_and_multiplicity_on_settings` (Gaussian) | Function removed |
 | 28 | ORCA `qmmm -h/--high-level-h-bond-length` rejected every value | The option is a string parsed by `ast.literal_eval`. `test_orca_cli.py::test_high_level_h_bond_length_option_parses_dict_literal` |
+| 29 | ORCA `ts -j scants` was ignored, and `ts -ts scants` crashed with `KeyError: 'coords'` when writing the input | Fixed in #778. `-m/--mode optts\|scants` replaces both options, and `ts` reads the scan options with the same code as `scan`. `test_orca_cli.py::test_mode_sets_tssearch_type`, `::test_scants_options_write_a_scan_block`, `::test_invalid_mode_and_removed_options_are_rejected` |
 | 30 | `orca` labels repeated the subcommand, and PubChem jobs with no label crashed | Labels come from `JobLabel`. `test_orca_cli.py::test_default_label_appends_subcommand_once`, `::test_pubchem_only_without_label_falls_back_to_output` |
 | 34 | Unreachable QM/MM branch in `GaussianInputWriter._write_route_section` | Branch and separate QM/MM method removed |
 | 44 | `Gaussian16Input.oniom_charge` crashed on non-QM/MM input | Properties exist only on `Gaussian16QMMMInput`. `test_gaussian_io.py::test_base_class_has_no_oniom_charge_or_multiplicity` |
@@ -1051,57 +1051,6 @@ never execute.
 
 ---
 
-## 29. ORCA `ts` subcommand: `-j scants` (job type) is silently overridden back to "optts"
-
-**Location:** `chemsmart/cli/orca/ts.py:183`
-
-
-```python
-jobtype_normalized = (jobtype or "").lower()
-cli_tssearch_type = tssearch_type.lower() if tssearch_type else None
-effective_tssearch_type = ts_settings.tssearch_type or "optts"
-
-if jobtype_normalized == "scants":
-    effective_tssearch_type = "scants"
-if cli_tssearch_type is not None:
-    effective_tssearch_type = cli_tssearch_type
-
-ts_settings.tssearch_type = effective_tssearch_type
-```
-
-The `-ts`/`--tssearch-type` click option is declared with
-`default="optts"` (never `None` unless something very unusual
-happens), so `cli_tssearch_type` is **never** `None` for any real CLI
-invocation. That means the second `if` (line 190) always fires and
-always overwrites whatever the first `if` (line 188-189, the
-`-j scants` jobtype-inference branch) just set — `-j scants` alone
-(without also explicitly passing `-ts scants`) has no effect at all;
-`tssearch_type` silently stays `"optts"`.
-
-**Reproduce:**
-```
-chemsmart run orca -p <project> -f mol.xyz ts -j scants
-# tssearch_type ends up "optts", not "scants" -- the "-j scants" is ignored.
-```
-(also reproduced via
-`tests/test_orca_cli.py::TestORCACLITsSubcommand::test_jobtype_scants_alone_is_overridden_by_tssearch_type_default`)
-
-**Impact:** The documented convenience of triggering ScanTS mode via
-`-j scants` (mentioned in the `ScanTS (--tssearch-type scants or
--j scants) requires ...` error message elsewhere in this same file)
-doesn't actually work — users must always use the explicit
-`-ts/--tssearch-type scants` flag; `-j scants` on its own silently
-does nothing, which will confuse anyone following the error message's
-own suggestion.
-
-**Suggested direction:** give `-ts/--tssearch-type` a `default=None`
-(matching the "only override if explicitly given" pattern used for
-every other option in this same function) and apply the "optts"
-fallback separately, so `-j scants` isn't unconditionally overridden
-when the user hasn't explicitly set `-ts`.
-
----
-
 ## 31. `chemsmart/cli/gaussian/link.py`'s `jobtype is None` label branch is unreachable dead code
 
 **Location:** `chemsmart/cli/gaussian/link.py:284`
@@ -1256,7 +1205,7 @@ with a newline) rather than comparing against the literal `"\n"`.
 
 ## 35. `update_irc_label` always appends `_flat` even when `direction is None`, contradicting its own docstring and causing a double `_flat` suffix downstream
 
-**Location:** `chemsmart/utils/cli.py:749-782` (`update_irc_label`)
+**Location:** `chemsmart/utils/cli.py:758-791` (`update_irc_label`)
 
 
 ```python
