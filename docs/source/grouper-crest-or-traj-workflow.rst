@@ -62,7 +62,15 @@ Available strategies: ``rmsd``, ``hrmsd``, ``spyrmsd``, ``irmsd``, ``pymolrmsd``
 
    The default ``tanimoto`` fingerprint compares which atoms are bonded, not the 3D shape, so conformers of the same
    molecule usually end up in one group. To group conformers by shape, use ``irmsd``, ``tfd`` or another RMSD-based
-   strategy, or ``tanimoto`` with a shape fingerprint (``-ft usr`` or ``-ft usrcat``).
+   strategy, or ``tanimoto`` with a shape fingerprint (``-ft usr`` or ``-ft usrcat``):
+
+   .. code:: bash
+
+      # Shape only (USR)
+      chemsmart sub -s server gaussian -p proj -f conformers.xyz -c 0 -m 1 crest -j opt -g tanimoto -ft usr -T 0.9
+
+      # Shape and atom types (USRCAT)
+      chemsmart sub -s server gaussian -p proj -f conformers.xyz -c 0 -m 1 crest -j opt -g tanimoto -ft usrcat -T 0.9
 
    Structures that a strategy cannot process are left out. If none are left, the command stops with an error and no jobs
    are submitted.
