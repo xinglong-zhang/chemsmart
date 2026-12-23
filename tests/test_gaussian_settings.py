@@ -22,6 +22,7 @@ from chemsmart.jobs.settings import (
     read_molecular_job_yaml,
 )
 from chemsmart.jobs.xtb.settings import XTBJobSettings
+from chemsmart.settings.gaussian import GaussianProjectSettings
 
 
 class TestGaussianJobSettings:
@@ -124,6 +125,36 @@ class TestGaussianJobSettings:
 
         assert settings["opt"]["scf_tol"] == "tight"
         assert settings["opt"]["freq"] is False
+
+    def test_dieze_tag_in_defaults_file_reaches_the_route(
+        self, gaussian_yaml_settings_gas_solv_project_name
+    ):
+        """``dieze_tag: p`` in ``defaults.yaml`` applies to every job of a
+        project that sets no tag of its own."""
+        project = GaussianProjectSettings.from_project(
+            gaussian_yaml_settings_gas_solv_project_name
+        )
+        for settings in (
+            project.opt_settings(),
+            project.ts_settings(),
+            project.sp_settings(),
+        ):
+            assert settings.dieze_tag == "p"
+            assert settings.route_string.startswith("#p ")
+
+    def test_project_dieze_tag_overrides_the_defaults_file(
+        self, write_tmp_file
+    ):
+        write_tmp_file("defaults.yaml", yaml.safe_dump({"dieze_tag": "p"}))
+        project_yaml = write_tmp_file(
+            "project.yaml",
+            yaml.safe_dump({"gas": {"dieze_tag": "t"}, "solv": {}}),
+        )
+        settings = read_molecular_job_yaml(
+            project_yaml, job_settings_class=GaussianJobSettings
+        )
+        assert settings["opt"]["dieze_tag"] == "t"
+        assert settings["sp"]["dieze_tag"] == "p"
 
     def test_missing_defaults_file_is_not_a_warning(
         self, write_tmp_file, caplog
@@ -1001,8 +1032,6 @@ class TestGaussianJobFromComFile:
         where the solvent options live on the *group* command and are merged
         into the subcommand settings via :meth:`GaussianJobSettings.merge`.
         """
-        from chemsmart.settings.gaussian import GaussianProjectSettings
-
         project_settings = GaussianProjectSettings.from_project(
             gaussian_yaml_settings_gas_solv_project_name
         )
@@ -1080,8 +1109,6 @@ class TestGaussianJobFromComFile:
         This simulates: ``gaussian --remove-solvent sp`` when the project's
         solvent-phase sp settings carry a solvent model.
         """
-        from chemsmart.settings.gaussian import GaussianProjectSettings
-
         project_settings = GaussianProjectSettings.from_project(
             gaussian_yaml_settings_gas_solv_project_name
         )
