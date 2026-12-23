@@ -6,7 +6,7 @@ import click
 
 from chemsmart.cli.jobrunner import click_jobrunner_options
 from chemsmart.cli.logger import logger_options
-from chemsmart.cli.subcommands import subcommands
+from chemsmart.cli.subcommands import subcommand_help, subcommands
 from chemsmart.jobs.batch import (
     BatchExecutionError,
     BatchJob,
@@ -37,7 +37,12 @@ else:
     pass
 
 
-@click.group(name="run", cls=LazyGroup, lazy_subcommands=subcommands)
+@click.group(
+    name="run",
+    cls=LazyGroup,
+    lazy_subcommands=subcommands,
+    lazy_help=subcommand_help,
+)
 @click.pass_context
 @click_jobrunner_options(entry_point="run")
 @logger_options

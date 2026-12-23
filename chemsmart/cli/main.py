@@ -11,13 +11,20 @@ import click
 from chemsmart import __version__
 from chemsmart.utils.cli import LazyMyGroup
 
-_COMMANDS = {
-    name: f"chemsmart.cli.{name}:{name}"
-    for name in ("config", "run", "sub", "update")
+# Descriptions shown by ``chemsmart --help``; see
+# ``chemsmart.cli.subcommands.subcommand_help``.
+_COMMAND_HELP = {
+    "config": "Set up configuration files and environment variables.",
+    "run": "Main command for running chemsmart jobs.",
+    "sub": "Main command for submitting chemsmart jobs to queuing systems.",
+    "update": "Manage updates in the chemsmart package.",
 }
+_COMMANDS = {name: f"chemsmart.cli.{name}:{name}" for name in _COMMAND_HELP}
 
 
-@click.group(cls=LazyMyGroup, lazy_subcommands=_COMMANDS)
+@click.group(
+    cls=LazyMyGroup, lazy_subcommands=_COMMANDS, lazy_help=_COMMAND_HELP
+)
 @click.pass_context
 @click.version_option(version=__version__, prog_name="CHEMSMART")
 @click.option("--verbose", is_flag=True, default=True)

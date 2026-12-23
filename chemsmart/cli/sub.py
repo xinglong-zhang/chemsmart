@@ -12,7 +12,7 @@ import click
 
 from chemsmart.cli.jobrunner import click_jobrunner_options
 from chemsmart.cli.logger import logger_options
-from chemsmart.cli.subcommands import subcommands
+from chemsmart.cli.subcommands import subcommand_help, subcommands
 from chemsmart.jobs.batch import (
     BatchJob,
     get_nestable_array_children,
@@ -33,7 +33,12 @@ from chemsmart.utils.logger import create_logger
 logger = logging.getLogger(__name__)
 
 
-@click.group(name="sub", cls=LazyMyGroup, lazy_subcommands=subcommands)
+@click.group(
+    name="sub",
+    cls=LazyMyGroup,
+    lazy_subcommands=subcommands,
+    lazy_help=subcommand_help,
+)
 @click.pass_context
 @click_jobrunner_options(entry_point="sub")
 @logger_options

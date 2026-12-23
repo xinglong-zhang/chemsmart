@@ -34,6 +34,22 @@ class TestLazyGroup:
         assert group.list_commands(click.Context(group)) == ["update"]
         assert group.commands == {}
 
+    def test_help_lists_lazy_help_without_loading(self):
+        group = LazyGroup(
+            name="g",
+            lazy_subcommands={"broken": "no.such.module:cmd"},
+            lazy_help={"broken": "Shown without importing."},
+        )
+        result = CliRunner().invoke(group, ["--help"])
+        assert result.exit_code == 0, result.output
+        assert "broken  Shown without importing." in result.output
+
+    def test_help_loads_a_command_without_lazy_help(self):
+        group = LazyGroup(name="g", lazy_subcommands=self.LAZY)
+        result = CliRunner().invoke(group, ["--help"])
+        assert "Manage updates in the chemsmart package." in result.output
+        assert list(group.commands) == ["update"]
+
     def test_dispatch_resolves_and_caches_the_command(self):
         from chemsmart.cli.update import update
 

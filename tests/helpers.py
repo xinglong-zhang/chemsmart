@@ -2820,3 +2820,33 @@ class DummyThermochemistryOutput(ThermochemistryMixin):
         self.translational_entropy_in_si_units = entropy_in_si
         self.entropy_in_J_per_mol_per_K = entropy_in_si
         self.temperature_in_K = temperature_in_K
+
+
+def modules_loaded_by_cli(args, modules, config_dir):
+    """Run ``chemsmart <args>`` in a fresh interpreter, where nothing is
+    imported yet, and return which of ``modules`` it imported::
+
+        assert modules_loaded_by_cli(["--help"], {"numpy"}, tmp_path) == []
+
+    ``config_dir`` is its ``CHEMSMART_CONFIG_DIR``; ``chemsmart run`` needs
+    one with ``server/local.yaml`` (the ``local_server_config_dir`` fixture).
+    """
+    script = (
+        "import sys\n"
+        "from chemsmart.cli.main import main\n"
+        f"sys.argv = {['chemsmart', *args]!r}\n"
+        "try:\n"
+        "    main()\n"
+        "except SystemExit:\n"
+        "    pass\n"
+        f"print(*sorted(set(sys.modules) & {set(modules)!r}), "
+        "file=sys.stderr)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "CHEMSMART_CONFIG_DIR": str(config_dir)},
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stderr.splitlines()[-1].split()

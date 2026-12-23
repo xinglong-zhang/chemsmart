@@ -136,13 +136,17 @@ class LazyGroup(click.Group):
     Resolving a name imports that module and caches the command in
     ``self.commands``, so a CLI call loads only the subcommand chain it uses
     instead of every program's job modules and their dependencies.
-    Listing commands (``--help``) still imports all of them, because Click
-    reads each command's short help.
+
+    ``lazy_help`` maps a command name to the one-line description shown when
+    this group lists its commands (``--help``), so that listing them imports
+    nothing either. It must match the command's own; a command without an
+    entry is imported to read it.
     """
 
-    def __init__(self, *args, lazy_subcommands=None, **kwargs):
+    def __init__(self, *args, lazy_subcommands=None, lazy_help=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.lazy_subcommands = dict(lazy_subcommands or {})
+        self.lazy_help = dict(lazy_help or {})
 
     def list_commands(self, ctx: Context) -> list[str]:
         return sorted({*super().list_commands(ctx), *self.lazy_subcommands})
@@ -151,6 +155,16 @@ class LazyGroup(click.Group):
         if cmd_name not in self.commands and cmd_name in self.lazy_subcommands:
             self.add_command(self._load(cmd_name), cmd_name)
         return super().get_command(ctx, cmd_name)
+
+    def format_commands(self, ctx: Context, formatter) -> None:
+        """List the commands, with stand-ins for those not imported yet."""
+        listed = {}
+        for name in self.list_commands(ctx):
+            if name not in self.commands and name in self.lazy_help:
+                listed[name] = click.Command(name, help=self.lazy_help[name])
+            else:
+                listed[name] = self.get_command(ctx, name)
+        click.Group(commands=listed).format_commands(ctx, formatter)
 
     def _load(self, cmd_name: str) -> click.Command:
         import importlib
