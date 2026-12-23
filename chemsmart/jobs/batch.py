@@ -39,7 +39,7 @@ from typing import (
     TypeVar,
 )
 
-from chemsmart.jobs import SLURM_STEP_INHERITED_ENV_VARS
+from chemsmart.jobs import SHELL_LAUNCHERS, SLURM_STEP_INHERITED_ENV_VARS
 from chemsmart.jobs.job import Job
 
 logger = logging.getLogger(__name__)
@@ -840,9 +840,6 @@ def resolve_array_cli_args(
 # tasks with ``srun --exact``; PBS and LSF start them on named hosts.
 NODE_BATCH_TASK_ID_ENV_VAR = "CHEMSMART_TASK_ID"
 
-# Remote launchers that concatenate arguments into a remote shell command.
-_SHELL_LAUNCHERS = frozenset({"ssh", "pbs_tmrsh", "rsh"})
-
 
 def node_batch_tasks_per_node(
     node: Mapping[str, int], task: Mapping[str, int]
@@ -994,7 +991,7 @@ def run_node_batch(manifest_path: str) -> int:
             Path(f"{output}{suffix}").unlink(missing_ok=True)
         prefix = slots.get()
         task_args = [task_script, str(task_id), str(output)]
-        if Path(prefix[0]).name in _SHELL_LAUNCHERS:
+        if Path(prefix[0]).name in SHELL_LAUNCHERS:
             task_args = [shlex.quote(arg) for arg in task_args]
         try:
             result = subprocess.run(
