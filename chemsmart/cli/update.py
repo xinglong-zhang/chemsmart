@@ -1250,16 +1250,21 @@ def run_server_update(updater: ServerUpdater, command: str):
     return reports
 
 
-_SERVER_OPTION = click.option(
-    "-s",
-    "--server",
-    type=str,
-    multiple=True,
-    help=(
-        "Existing server YAML to update, with or without .yaml. "
-        "Repeat to select multiple files."
-    ),
-)
+def click_server_files_option(f):
+    """Click option ``-s/--server``, repeatable: the server YAML files to
+    update.
+
+    Unlike ``-s/--server`` of ``click_jobrunner_options``, which names the
+    one server a job runs on.
+    """
+    return click.option(
+        "-s",
+        "--server",
+        type=str,
+        multiple=True,
+        help="Existing server YAML to update, with or without .yaml. "
+        "Repeat to select multiple files.",
+    )(f)
 
 
 def update_server_files(server: Sequence[str] = (), command: str = ""):
@@ -1272,7 +1277,7 @@ def update_server_files(server: Sequence[str] = (), command: str = ""):
 
 
 @update.command(name="server")
-@_SERVER_OPTION
+@click_server_files_option
 def server(server: tuple[str, ...]):
     """Update the server YAML files in ~/.chemsmart/server.
 
@@ -1295,7 +1300,7 @@ def server(server: tuple[str, ...]):
 
 
 @update.command(name="configs", hidden=True)
-@_SERVER_OPTION
+@click_server_files_option
 def configs(server: tuple[str, ...]):
     """Deprecated alias of `chemsmart update server`."""
     logger.warning(
