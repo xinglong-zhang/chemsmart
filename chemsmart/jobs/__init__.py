@@ -26,3 +26,7 @@ SLURM_STEP_INHERITED_ENV_VARS = frozenset(
         "SLURM_MEM_PER_CPU",
     }
 )
+
+# Remote launchers that concatenate arguments into a remote shell command,
+# so those arguments must be shell-quoted.
+SHELL_LAUNCHERS = frozenset({"ssh", "pbs_tmrsh", "rsh"})

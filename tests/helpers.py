@@ -7,6 +7,7 @@ Fixtures live in ``tests/fixtures/`` (loaded by ``tests/conftest.py``).
 
 import ast
 import importlib
+import itertools
 import json
 import logging
 import os
@@ -16,7 +17,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 from textwrap import dedent
 from types import SimpleNamespace
@@ -46,6 +46,7 @@ from chemsmart.io.mecp import (
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.io.pyscf.driver import write_pyscf_h5
 from chemsmart.io.pyscf.output import PySCFH5File, PySCFOutput
+from chemsmart.jobs import SHELL_LAUNCHERS
 from chemsmart.jobs.batch import BatchJob
 from chemsmart.jobs.crest.settings import CRESTJobSettings
 from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
@@ -2684,8 +2685,11 @@ def make_fake_node_batch_launch(
 
     Uses ``threading.Event`` barriers rather than wall-clock sleeps to verify
     concurrency overlap and immediate slot reuse without timing flakiness.
+    ``record["start"]`` and ``record["end"]`` hold positions in one shared
+    sequence of events, not times, so two events never tie.
     """
     lock = threading.Lock()
+    event_order = itertools.count()
     reached_peak = threading.Event()
     release_blocked = threading.Event()
     record = {
@@ -2700,13 +2704,17 @@ def make_fake_node_batch_launch(
     }
 
     def _run(command, **kwargs):
-        *prefix, bash, raw_script, raw_task_id, raw_output = command
-        script = shlex.split(raw_script)[0]
-        output = shlex.split(raw_output)[0]
+        *prefix, bash, script, raw_task_id, output = command
+        # Only remote-shell launchers receive quoted arguments. Unquoting a
+        # plain Windows path would strip its backslashes.
+        if os.path.basename(prefix[0]) in SHELL_LAUNCHERS:
+            script, raw_task_id, output = (
+                shlex.split(arg)[0] for arg in (script, raw_task_id, output)
+            )
         assert bash == "bash" and script.endswith(
             "chemsmart_task_mols_nodes.sh"
         )
-        task_id, node = int(shlex.split(raw_task_id)[0]), tuple(prefix)
+        task_id, node = int(raw_task_id), tuple(prefix)
         with lock:
             record["prefix"][task_id] = prefix
             record["commands"][task_id] = list(command)
@@ -2716,7 +2724,7 @@ def make_fake_node_batch_launch(
             record["peak"][node] = max(
                 record["peak"].get(node, 0), record["running"][node]
             )
-            record["start"][task_id] = time.monotonic()
+            record["start"][task_id] = next(event_order)
             if (
                 overlap_count
                 and sum(record["running"].values()) >= overlap_count
@@ -2735,7 +2743,7 @@ def make_fake_node_batch_launch(
                 f.write("1\n" if task_id in failing else "0\n")
         with lock:
             record["running"][node] -= 1
-            record["end"][task_id] = time.monotonic()
+            record["end"][task_id] = next(event_order)
         return subprocess.CompletedProcess(command, 0, "", "")
 
     return _run, record
