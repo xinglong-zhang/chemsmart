@@ -13,6 +13,7 @@ group and :mod:`unittest.mock` to intercept the job constructor so that
 the merged settings can be inspected without running an actual calculation.
 """
 
+import io
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -26,6 +27,7 @@ from tests.helpers import (
     assert_batch_rewriter_bound_to,
     invoke_engine_multi_index_batch,
     invoke_orca_cli,
+    make_orca_writer,
     run_orca_and_capture_settings,
 )
 
@@ -620,36 +622,17 @@ class TestORCACLITsSubcommand:
         assert settings.recalc_hess == 10
         assert settings.trust_radius == 0.3
 
-    def test_jobtype_scants_alone_is_overridden_by_tssearch_type_default(
-        self,
-        single_molecule_xyz_file,
-    ):
-        """BUG (see BUGS_FOUND.md #29): -j scants alone is silently
-        overridden right back to "optts" because -ts/--tssearch-type
-        always has a non-None default ("optts"), so the
-        jobtype-inference branch's effect is immediately undone."""
-        result, settings = run_orca_and_capture_settings(
-            "chemsmart.jobs.orca.ts.ORCATSJob",
-            [
-                "-p",
-                "gas_solv",
-                "-f",
-                single_molecule_xyz_file,
-                "-c",
-                "0",
-                "-m",
-                "1",
-                "ts",
-                "-j",
-                "scants",
-            ],
-        )
-        assert result.exit_code == 0, result.output
-        assert settings.tssearch_type == "optts"
-
-    def test_explicit_tssearch_type_scants_works(
-        self,
-        single_molecule_xyz_file,
+    @pytest.mark.parametrize(
+        "mode_args, expected",
+        [
+            ([], "optts"),
+            (["-m", "optts"], "optts"),
+            (["-m", "scants"], "scants"),
+            (["--mode", "ScanTS"], "scants"),
+        ],
+    )
+    def test_mode_sets_tssearch_type(
+        self, single_molecule_xyz_file, mode_args, expected
     ):
         result, settings = run_orca_and_capture_settings(
             "chemsmart.jobs.orca.ts.ORCATSJob",
@@ -663,8 +646,7 @@ class TestORCACLITsSubcommand:
                 "-m",
                 "1",
                 "ts",
-                "-ts",
-                "scants",
+                *mode_args,
                 "-c",
                 "[[1,2]]",
                 "-x",
@@ -676,7 +658,67 @@ class TestORCACLITsSubcommand:
             ],
         )
         assert result.exit_code == 0, result.output
-        assert settings.tssearch_type == "scants"
+        assert settings.tssearch_type == expected
+
+    @pytest.mark.parametrize(
+        "bad_args",
+        [["-m", "scnts"], ["-m", "1"], ["-j", "scants"], ["-ts", "scants"]],
+    )
+    def test_invalid_mode_and_removed_options_are_rejected(
+        self, single_molecule_xyz_file, bad_args
+    ):
+        """An unknown mode, or the former ``-j`` and ``-ts`` options, must
+        not silently run OptTS."""
+        result, _ = run_orca_and_capture_settings(
+            "chemsmart.jobs.orca.ts.ORCATSJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "ts",
+                *bad_args,
+            ],
+        )
+        assert result.exit_code == 2, result.output
+
+    def test_scants_options_write_a_scan_block(self, single_molecule_xyz_file):
+        """Regression test: the scan options used to be stored in a form
+        the writer could not read, so writing the input crashed."""
+        result, settings = run_orca_and_capture_settings(
+            "chemsmart.jobs.orca.ts.ORCATSJob",
+            [
+                "-p",
+                "gas_solv",
+                "-f",
+                single_molecule_xyz_file,
+                "-c",
+                "0",
+                "-m",
+                "1",
+                "ts",
+                "-m",
+                "scants",
+                "-c",
+                "[[1,2],[1,3]]",
+                "-x",
+                "3.0",
+                "-y",
+                "[1.2,1.3]",
+                "-n",
+                "15",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert "ScanTS" in settings.route_string
+        f = io.StringIO()
+        make_orca_writer(settings)._write_hessian_block_for_ts(f)
+        assert "B 0 1 = 3.0, 1.2, 15 " in f.getvalue()
+        assert "B 0 2 = 3.0, 1.3, 15 " in f.getvalue()
 
     def test_scants_requires_all_scan_parameters(
         self,
@@ -694,7 +736,7 @@ class TestORCACLITsSubcommand:
                 "-m",
                 "1",
                 "ts",
-                "-ts",
+                "-m",
                 "scants",
                 "-c",
                 "[[1,2]]",
@@ -723,7 +765,7 @@ class TestORCACLITsSubcommand:
                 "-m",
                 "1",
                 "ts",
-                "-ts",
+                "-m",
                 "scants",
             ],
         )
@@ -3583,14 +3625,14 @@ class TestORCACLIMultiIndexBatch:
             (
                 "ts",
                 "chemsmart.jobs.orca.ts.ORCATSJob",
-                ["-ts", "optts"],
+                ["-m", "optts"],
                 "mols_optts_batch",
             ),
             (
                 "ts",
                 "chemsmart.jobs.orca.ts.ORCATSJob",
                 [
-                    "-ts",
+                    "-m",
                     "scants",
                     "-c",
                     "[[1,2]]",
@@ -3666,7 +3708,7 @@ class TestORCACLIMultiIndexBatch:
                 "-l",
                 label,
                 "ts",
-                "-ts",
+                "-m",
                 "optts",
             ],
             {"jobrunner": None},

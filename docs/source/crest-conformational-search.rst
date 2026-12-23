@@ -7,6 +7,11 @@ This page covers conformational sampling workflows using `CREST <https://crest-l
 
 For a complete list of CLI options, see :doc:`crest-cli-options`.
 
+.. note::
+
+   Quote option values that contain brackets, parentheses or ``*``, as in the examples below. See
+   :ref:`quoting-special-characters`.
+
 ****************************
  Free Conformational Search
 ****************************
@@ -65,14 +70,14 @@ Constrained search:
 .. code:: bash
 
    chemsmart sub -s server crest -p project -f molecule.log conformers \
-      --constraints [[1,2],[5,7,8],[3,4,1,7]]
+      --constraints "[[1,2],[5,7,8],[3,4,1,7]]"
 
 With explicit force constant:
 
 .. code:: bash
 
    chemsmart sub -s server crest -p project -f molecule.log conformers \
-     --constraints [[1,2],[2,3]] \
+     --constraints "[[1,2],[2,3]]" \
      --force-constant 0.25
 
 How Constraints Work

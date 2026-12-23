@@ -52,7 +52,7 @@ Link job with optimization:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f molecule.xyz link -j opt
+   chemsmart sub gaussian -p project -f molecule.xyz -c 0 -m 1 link -j opt
 
 Link job with single point:
 
@@ -140,9 +140,9 @@ For two separated hydrogen atoms in an open-shell singlet, use total multiplicit
 .. code:: bash
 
    chemsmart sub gaussian -p project -f h2.xyz -c 0 -m 1 fragment -j sp \
-       -fi '[[1],[2]]' -fc '[0,0]' -fm '[2,-2]'
+       -fi "[[1],[2]]" -fc "[0,0]" -fm "[2,-2]"
 
-For the triplet, use ``-m 3`` and ``-fm '[2,2]'``.
+For the triplet, use ``-m 3`` and ``-fm "[2,2]"``.
 
 For ``.com`` and ``.gjf`` files, ``fragment`` reads the ``Element(Fragment=N)`` labels and charge/multiplicity pairs
 from the first geometry block. Each explicit fragment option overrides its corresponding field.
@@ -194,7 +194,7 @@ Basic Usage
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f molecule.com -l custom_job userjob -r 'opt freq b3lyp/6-31g*' -a 'B 1 2 F'
+   chemsmart sub gaussian -p project -f molecule.com -l custom_job userjob -r "opt freq b3lyp/6-31g*" -a "B 1 2 F"
 
 *****************************
  Direct Input File Execution

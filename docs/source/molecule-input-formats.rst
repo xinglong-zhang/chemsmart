@@ -221,8 +221,8 @@ geometry input.
    chemsmart sub -s server orca -p project -f crest_rotamers.xyz -i 3 -c 0 -m 1 opt
 
    # Visualize an ensemble
-   chemsmart run mol -f crest_conformers.xyz -i ':' visualize
-   chemsmart run mol -f crest_rotamers.xyz -i ':' visualize
+   chemsmart run mol -f crest_conformers.xyz -i ":" visualize
+   chemsmart run mol -f crest_rotamers.xyz -i ":" visualize
 
 CREST Dynamics Trajectory File
 ------------------------------
@@ -231,7 +231,7 @@ CREST MD trajectories are saved as ``crest_dynamics.trj``. The trajectory can be
 
 .. code:: bash
 
-   chemsmart run mol -f crest_dynamics.trj -i ':' visualize
+   chemsmart run mol -f crest_dynamics.trj -i ":" visualize
 
 CREST Optimization Log File
 ---------------------------
@@ -241,7 +241,7 @@ with:
 
 .. code:: bash
 
-   chemsmart run mol -f crestopt.log -i ':' visualize
+   chemsmart run mol -f crestopt.log -i ":" visualize
 
 ChemDraw Files
 ==============

@@ -5,6 +5,11 @@
 This page covers molecular visualization capabilities using PyMOL for creating high-quality graphics and interactive
 session files.
 
+.. note::
+
+   Quote option values that contain brackets, parentheses or ``*``, as in the examples below. See
+   :ref:`quoting-special-characters`.
+
 ********************
  Visualization Jobs
 ********************
@@ -73,7 +78,7 @@ With coordinate labeling:
 
 .. code:: bash
 
-   chemsmart run mol -f structure.xyz visualize -c [[1,2,3]]
+   chemsmart run mol -f structure.xyz visualize -c "[[1,2,3]]"
 
 Custom style:
 
@@ -189,7 +194,7 @@ Use ``-H`` or ``-H surface`` to color each group and display a molecular surface
 
 .. code:: bash
 
-   chemsmart run mol -f molecule.xyz visualize -H -G '417-418,422-424' -G '336,397-412'
+   chemsmart run mol -f molecule.xyz visualize -H -G "417-418,422-424" -G "336,397-412"
 
 .. image:: _static/B_in_R.png
    :width: 60%
@@ -200,8 +205,8 @@ To customize group colors or the background, use the surface options together wi
 
 .. code:: bash
 
-   chemsmart run mol -f molecule.log visualize -H surface -G '1,2,3' -G '4,5,6' -C cbay -C cbak
-   chemsmart run mol -f structure.xyz visualize -H surface -G '1,2,3' -ST 0.8 -NC '[0.8, 0.8, 0.9]'
+   chemsmart run mol -f molecule.log visualize -H surface -G "1,2,3" -G "4,5,6" -C cbay -C cbak
+   chemsmart run mol -f structure.xyz visualize -H surface -G "1,2,3" -ST 0.8 -NC "[0.8, 0.8, 0.9]"
 
 Transparent
 ===========
@@ -230,7 +235,7 @@ Both transparency values range from 0 (opaque) to 1 (invisible).
 
 .. code:: bash
 
-   chemsmart run mol -f case7_opt_c1.log visualize -H transparent -G '1-4,69,71,94,97,103,109' -AT 0.4 -BT 0.8
+   chemsmart run mol -f case7_opt_c1.log visualize -H transparent -G "1-4,69,71,94,97,103,109" -AT 0.4 -BT 0.8
 
 .. image:: _static/pymol_hybrid_transparent.png
    :width: 80%
@@ -331,7 +336,7 @@ labels are hidden so element labels remain visible. Other scientific styles keep
 .. code:: bash
 
    chemsmart run mol -f complex.xyz visualize -s comic \\
-       -c '[[1,2],[1,5],[1,36],[1,3],[1,15],[1,8]]'
+       -c "[[1,2],[1,5],[1,36],[1,3],[1,15],[1,8]]"
 
 .. note::
 
@@ -360,7 +365,7 @@ Comic
    :align: center
    :width: 70%
 
-   ``chemsmart run mol -f complex.xyz visualize -s comic -c '[[1,2],[1,5],[1,36],[1,3],[1,15],[1,8]]'``
+   ``chemsmart run mol -f complex.xyz visualize -s comic -c "[[1,2],[1,5],[1,36],[1,3],[1,15],[1,8]]"``
 
 Soft cartoon
 ------------

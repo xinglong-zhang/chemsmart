@@ -53,20 +53,20 @@ Override the project optimization level:
 
 .. code:: bash
 
-   chemsmart run xtb -p project -f molecule.xyz opt -O loose
+   chemsmart run xtb -p project -f molecule.xyz -c 0 -m 1 opt -O loose
 
 Constrained optimization (writes ``{label}.inp`` and passes ``--input``):
 
 .. code:: bash
 
-   chemsmart run xtb -p project -f molecule.xyz opt \
-     --constrain '[[1,2],[5,7,8],[3,4,1,7]]' --force-constant 0.5
+   chemsmart run xtb -p project -f molecule.xyz -c 0 -m 1 opt \
+     --constrain "[[1,2],[5,7,8],[3,4,1,7]]" --force-constant 0.5
 
 HPC job submission:
 
 .. code:: bash
 
-   chemsmart sub -s server xtb -p project -f molecule.xyz opt
+   chemsmart sub -s server xtb -p project -f molecule.xyz -c 0 -m 1 opt
 
 Solvated Optimization
 =====================
@@ -77,10 +77,10 @@ option reference.
 .. code:: bash
 
    # ALPB(toluene)
-   chemsmart run xtb -p project -f molecule.xyz -sm alpb -si toluene -a solv opt
+   chemsmart run xtb -p project -f molecule.xyz -c 0 -m 1 -sm alpb -si toluene -a solv opt
 
    # Gas phase when the project YAML already sets a solvent
-   chemsmart run xtb -p solv_project -f molecule.xyz --remove-solvent -a gas opt
+   chemsmart run xtb -p solv_project -f molecule.xyz -c 0 -m 1 --remove-solvent -a gas opt
 
 Examples
 ========
@@ -89,7 +89,7 @@ Examples
 
 .. code:: bash
 
-   chemsmart run xtb -p project -f molecule.xyz -g gfn1 --grad opt
+   chemsmart run xtb -p project -f molecule.xyz -c 0 -m 1 -g gfn1 --grad opt
 
 **Optimization from a Gaussian or ORCA output:**
 
@@ -112,19 +112,19 @@ Basic Usage
 
 .. code:: bash
 
-   chemsmart run xtb -p project -f input.xyz sp
+   chemsmart run xtb -p project -f input.xyz -c 0 -m 1 sp
 
 Single point with gradient output and extra xTB flags:
 
 .. code:: bash
 
-   chemsmart run xtb -p project -f molecule.xyz --grad -r "--json" sp
+   chemsmart run xtb -p project -f molecule.xyz -c 0 -m 1 --grad -r "--json" sp
 
 Solvated single point:
 
 .. code:: bash
 
-   chemsmart run xtb -p project -f molecule.xyz -sm alpb -si water sp
+   chemsmart run xtb -p project -f molecule.xyz -c 0 -m 1 -sm alpb -si water sp
 
 **********************************
  Hessian / Frequency Calculations
@@ -141,7 +141,7 @@ Basic Usage
 
 .. code:: bash
 
-   chemsmart run xtb -p project -f molecule.xyz hess
+   chemsmart run xtb -p project -f molecule.xyz -c 0 -m 1 hess
 
 ***************
  Output Layout

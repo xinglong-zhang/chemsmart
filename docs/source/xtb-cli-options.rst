@@ -77,7 +77,7 @@ Use ``-l`` to set a custom label:
 
 .. code:: bash
 
-   chemsmart run xtb -p test -f water.xyz -l custom_name opt
+   chemsmart run xtb -p test -f water.xyz -c 0 -m 1 -l custom_name opt
 
 This creates a job folder/label ``custom_name`` instead of the default ``water_opt``.
 
@@ -85,7 +85,7 @@ Use ``-a`` to append a string to the base filename:
 
 .. code:: bash
 
-   chemsmart run xtb -p test -f water.xyz -a solv opt
+   chemsmart run xtb -p test -f water.xyz -c 0 -m 1 -a solv opt
 
 This creates ``water_solv`` instead of ``water_opt``.
 
@@ -172,10 +172,10 @@ Examples:
 .. code:: bash
 
    # GFN1-xTB optimization
-   chemsmart run xtb -p test -f molecule.xyz -g gfn1 opt
+   chemsmart run xtb -p test -f molecule.xyz -c 0 -m 1 -g gfn1 opt
 
    # GFN-FF single point
-   chemsmart run xtb -p test -f molecule.xyz -g gfnff sp
+   chemsmart run xtb -p test -f molecule.xyz -c 0 -m 1 -g gfnff sp
 
 Calculation Options
 ===================
@@ -202,10 +202,10 @@ Examples:
 .. code:: bash
 
    # Append extra xTB flags (whitespace-separated)
-   chemsmart run xtb -p test -f molecule.xyz -r "--copy --json" sp
+   chemsmart run xtb -p test -f molecule.xyz -c 0 -m 1 -r "--copy --json" sp
 
    # Write gradient information
-   chemsmart run xtb -p test -f molecule.xyz --grad opt
+   chemsmart run xtb -p test -f molecule.xyz -c 0 -m 1 --grad opt
 
 Solvent Options
 ===============
@@ -252,10 +252,10 @@ Examples:
 .. code:: bash
 
    # ALPB(water) optimization
-   chemsmart run xtb -p test -f molecule.xyz -sm alpb -si water opt
+   chemsmart run xtb -p test -f molecule.xyz -c 0 -m 1 -sm alpb -si water opt
 
    # Override a solvated project to gas phase
-   chemsmart run xtb -p solv_project -f molecule.xyz --remove-solvent opt
+   chemsmart run xtb -p solv_project -f molecule.xyz -c 0 -m 1 --remove-solvent opt
 
 Database Input
 ==============
