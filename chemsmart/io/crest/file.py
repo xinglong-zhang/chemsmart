@@ -2,6 +2,7 @@ from functools import cached_property
 
 from chemsmart.utils.constants import kcal_per_mol_to_hartree
 from chemsmart.utils.mixins import CRESTFileMixin, FileMixin
+from chemsmart.utils.utils import sum_time_hours
 
 
 class CRESTMainOut(CRESTFileMixin):
@@ -245,28 +246,12 @@ class CRESTMainOut(CRESTFileMixin):
                     continue
         return None
 
-    @staticmethod
-    def sum_time_hours(line):
-        """Parse a time string from CREST output and return the total time in hours."""
-        n_days = float(line.split(" d,")[0].split()[-1])
-        n_hours = float(line.split(" h,")[0].split()[-1])
-        n_minutes = float(line.split(" min,")[0].split()[-1])
-        n_seconds = float(line.split(" sec")[0].split()[-1])
-        total_seconds = (
-            n_days * 24 * 60 * 60
-            + n_hours * 60 * 60
-            + n_minutes * 60
-            + n_seconds
-        )
-        total_hours = total_seconds / 3600
-        return total_hours
-
     @cached_property
     def wall_time(self):
         """Total wall time in hours."""
         for line in reversed(self.contents):
             if "wall-time:" in line:
-                return self.sum_time_hours(line)
+                return sum_time_hours(line)
         return None
 
     @cached_property
@@ -274,7 +259,7 @@ class CRESTMainOut(CRESTFileMixin):
         """Total CPU time in hours."""
         for line in reversed(self.contents):
             if "cpu-time:" in line:
-                return self.sum_time_hours(line)
+                return sum_time_hours(line)
         return None
 
 

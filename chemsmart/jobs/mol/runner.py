@@ -1705,26 +1705,6 @@ class PyMOLSpinJobRunner(PyMOLVisualizationJobRunner):
 
     JOBTYPES = ["pymol_spin"]
 
-    def _get_gaussian_executable(self, job):
-        """
-        Get the Gaussian executable for the job.
-
-        Retrieves the Gaussian executable path from the server
-        configuration for generating spin density cube files.
-
-        Args:
-            job: PyMOL spin job instance.
-
-        Returns:
-            str: Path to Gaussian executable folder.
-        """
-        logger.info(
-            f"Obtaining Gaussian executable from server: {self.server.name}"
-        )
-        gaussian_exe = GaussianExecutable.from_servername(self.server.name)
-        gaussian_exe_path = gaussian_exe.executable_folder
-        return gaussian_exe_path
-
     def _prerun(self, job):
         """
         Execute pre-run setup for spin density visualization.

@@ -41,6 +41,8 @@ from chemsmart.utils.utils import (
     get_range_from_list,
     get_value_by_number,
     is_float,
+    is_int,
+    is_number,
     iterative_compare,
     kabsch_align,
     kabsch_align2,
@@ -55,6 +57,7 @@ from chemsmart.utils.utils import (
     str_indices_range_to_list,
     string2index_1based,
     strip_out_comments,
+    sum_time_hours,
     two_files_have_similar_contents,
     two_lists_have_similar_contents,
     update_dict_with_existing_keys,
@@ -5150,6 +5153,32 @@ class TestConvertStringToSlices:
         assert convert_string_to_slices("5") == [4]
 
 
+class TestIsIntAndIsNumber:
+    @pytest.mark.parametrize(
+        "value,expected_int,expected_number",
+        [
+            (4, True, True),
+            (0, True, True),
+            (-1, True, True),
+            (4.0, False, True),
+            (4.5, False, True),
+            (float("nan"), False, True),
+            (np.int64(4), False, False),
+            (True, False, False),
+            (False, False, False),
+            ("4", False, False),
+            ("4.5", False, False),
+            (None, False, False),
+            ([4], False, False),
+        ],
+    )
+    def test_checks_type_and_rejects_booleans(
+        self, value, expected_int, expected_number
+    ):
+        assert is_int(value) is expected_int
+        assert is_number(value) is expected_number
+
+
 class TestPositiveIntOrNone:
     @pytest.mark.parametrize(
         "value,expected",
@@ -5169,6 +5198,19 @@ class TestPositiveIntOrNone:
     )
     def test_returns_positive_int_or_none(self, value, expected):
         assert positive_int_or_none(value) == expected
+
+
+class TestSumTimeHours:
+    @pytest.mark.parametrize(
+        "line,expected",
+        [
+            (" * wall-time:     0 d,  0 h,  1 min, 30.000 sec", 0.025),
+            (" *  cpu-time:     1 d,  2 h,  30 min, 0.000 sec", 26.5),
+            ("wall-time: 0 d, 0 h, 0 min, 0.000 sec", 0.0),
+        ],
+    )
+    def test_converts_timing_line_to_hours(self, line, expected):
+        assert sum_time_hours(line) == pytest.approx(expected)
 
 
 class TestFormatWalltime:
