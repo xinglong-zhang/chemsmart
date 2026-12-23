@@ -4,6 +4,11 @@
 
 This page covers CREST conformational searches and trajectory analysis using Gaussian.
 
+.. note::
+
+   Quote option values that contain brackets, parentheses or ``*``, as in the examples below. See
+   :ref:`quoting-special-characters`.
+
 ************
  CREST Jobs
 ************
@@ -57,7 +62,7 @@ Run modred optimization with constraints:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f crest_conformers.xyz -c 0 -m 2 crest -j modred -c [1,4]
+   chemsmart sub gaussian -p project -f crest_conformers.xyz -c 0 -m 2 crest -j modred -c "[1,4]"
 
 .. note::
 

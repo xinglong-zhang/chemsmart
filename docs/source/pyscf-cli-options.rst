@@ -223,13 +223,13 @@ Examples:
 .. code:: bash
 
    # Use a different functional
-   chemsmart sub pyscf -p test -f molecule.xyz -x m062x opt
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 -x m062x opt
 
    # Use a Hartree-Fock reference
-   chemsmart sub pyscf -p test -f molecule.xyz -A hf -b def2-svp sp
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 -A hf -b def2-svp sp
 
    # Add a dispersion correction
-   chemsmart sub pyscf -p test -f molecule.xyz -x b3lyp -d d3bj opt
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 -x b3lyp -d d3bj opt
 
 SCF and Grid Options
 ====================
@@ -361,13 +361,13 @@ Examples:
 .. code:: bash
 
    # SMD water on a gas-phase project
-   chemsmart sub pyscf -p test -f molecule.xyz -sm smd -si water sp
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 -sm smd -si water sp
 
    # C-PCM toluene
-   chemsmart sub pyscf -p test -f molecule.xyz -sm cpcm -si toluene sp
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 -sm cpcm -si toluene sp
 
    # Drop the solvent the project specifies
-   chemsmart sub pyscf -p test -f molecule.xyz --remove-solvent sp
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 --remove-solvent sp
 
 ***********************
  Project YAML Contract

@@ -61,7 +61,7 @@ Standard geometry optimization:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f molecule.xyz opt
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 opt
 
 Results are written to ``molecule_opt_gas_phase.h5``, alongside the PySCF log ``molecule_opt_gas_phase.out``.
 
@@ -69,13 +69,13 @@ Change the optimizer for a single run without editing the project:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f molecule.xyz --opt-solver berny opt
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 --opt-solver berny opt
 
 Raise the step ceiling for a shallow or awkward potential energy surface:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f molecule.xyz --opt-maxsteps 300 opt
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 --opt-maxsteps 300 opt
 
 With ``freq: True`` in the ``gas`` section, the optimization is followed by a Hessian in the same process, so one
 command gives both the optimized geometry and its frequencies. See :doc:`pyscf-frequency-calculations`.
@@ -111,7 +111,7 @@ Standard single point calculation:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f molecule.xyz sp
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 sp
 
 Because the ``solv`` section requests C-PCM water, the results file is named ``molecule_sp_cpcm_water.h5``. A section
 with no solvent produces ``_gas_phase`` instead.
@@ -120,13 +120,13 @@ Single point on one structure of a multi-structure file, using 1-based indexing:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f trajectory.xyz -i 3 sp
+   chemsmart sub pyscf -p test -f trajectory.xyz -c 0 -m 1 -i 3 sp
 
 Single point on a structure fetched from PubChem, naming the job explicitly:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -P 962 -l water sp
+   chemsmart sub pyscf -p test -P 962 -c 0 -m 1 -l water sp
 
 This fetches water (CID 962) and writes ``water_sp_cpcm_water.h5``.
 
@@ -149,13 +149,13 @@ Optimize with a different functional and basis set:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f molecule.xyz -x m062x -b def2-tzvp opt
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 -x m062x -b def2-tzvp opt
 
 Run a Hartree-Fock single point instead:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f molecule.xyz -A hf -b def2-svp sp
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 -A hf -b def2-svp sp
 
 .. warning::
 
@@ -176,13 +176,13 @@ Add SMD water to a gas phase optimization:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f molecule.xyz -sm smd -si water opt
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 -sm smd -si water opt
 
 Drop the solvent that the project specifies:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f molecule.xyz --remove-solvent sp
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 --remove-solvent sp
 
 *************************
  Charge and Multiplicity

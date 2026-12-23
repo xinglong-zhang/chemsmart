@@ -42,7 +42,7 @@ Standard transition state search:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f guess.xyz ts
+   chemsmart sub pyscf -p test -f guess.xyz -c 0 -m 1 ts
 
 Results are written to ``guess_ts_gas_phase.h5``.
 
@@ -50,7 +50,7 @@ Transition state search with a finer DFT grid:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f guess.xyz --defgrid defgrid3 ts
+   chemsmart sub pyscf -p test -f guess.xyz -c 0 -m 1 --defgrid defgrid3 ts
 
 *******************************
  Intrinsic Reaction Coordinate

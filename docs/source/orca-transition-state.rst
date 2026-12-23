@@ -4,6 +4,11 @@
 
 This page covers transition state optimization, NEB calculations, IRC calculations, and coordinate scanning using ORCA.
 
+.. note::
+
+   Quote option values that contain brackets, parentheses or ``*``, as in the examples below. See
+   :ref:`quoting-special-characters`.
+
 *************************
  Transition State Search
 *************************
@@ -61,9 +66,25 @@ TS Options
       -  float
       -  Trust radius for optimization
 
-   -  -  ``-ts, --tssearch-type``
+   -  -  ``-m, --mode``
       -  string
       -  Search type: optts or scants (default: optts)
+
+   -  -  ``-c, --coordinates``
+      -  string
+      -  ScanTS coordinates to scan (1-indexed), e.g. ``[[1,2]]``
+
+   -  -  ``-x, --dist-start``
+      -  string
+      -  ScanTS starting value
+
+   -  -  ``-y, --dist-end``
+      -  string
+      -  ScanTS ending value
+
+   -  -  ``-n, --num-steps``
+      -  string
+      -  ScanTS number of steps
 
    -  -  ``-fs, --full-scan/--no-full-scan``
       -  flag
@@ -76,25 +97,27 @@ Standard TS search:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f ts_guess.xyz ts
+   chemsmart sub orca -p project -f ts_guess.xyz -c 0 -m 1 ts
 
 TS search with existing Hessian:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f molecule.xyz ts -i -f hessian.hess
+   chemsmart sub orca -p project -f molecule.xyz -c 0 -m 1 ts -i -f hessian.hess
 
 TS search with numerical Hessian:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f molecule.xyz ts --numhess
+   chemsmart sub orca -p project -f molecule.xyz -c 0 -m 1 ts --numhess
 
-ScanTS mode with full scan:
+ScanTS mode, scanning the distance between atoms 1 and 2 from 3.0 to 1.2 Angstrom in 15 steps:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f molecule.xyz ts -ts scants -fs
+   chemsmart sub orca -p project -f molecule.xyz -c 0 -m 1 ts -m scants -c "[[1,2]]" -x 3.0 -y 1.2 -n 15
+
+Add ``-fs`` to finish the full scan instead of stopping after the highest point.
 
 ***************************
  Nudged Elastic Band (NEB)
@@ -173,7 +196,7 @@ NEB Options
 
    -  -  ``-n, --nimages``
       -  int
-      -  Number of images used for NEB calculation.
+      -  Number of images used for NEB calculation (required)
 
 Basic Usage
 ===========
@@ -182,36 +205,36 @@ Standard NEB calculation:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-TS -e product.xyz -s XTB2
+   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-TS -e product.xyz -s XTB2 -n 8
 
 NEB with climbing image:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-CI -e product.xyz -s XTB1
+   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-CI -e product.xyz -s XTB1 -n 8
 
 NEB with intermediate guess:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-CI -e product.xyz -i ts_guess.xyz
+   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-CI -e product.xyz -i ts_guess.xyz -n 8
 
-Restart from previous calculation:
+Restart from previous calculation, with the same number of images:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB -r restart.allxyz
+   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB -r restart.allxyz -n 8
 
 NEB with geometry pre-optimization:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-TS -e product.xyz -o -s XTB2
+   chemsmart sub orca -p project -f reactant.xyz -c 0 -m 1 neb -j NEB-TS -e product.xyz -o -s XTB2 -n 8
 
 Advanced Usage
 ==============
 
-With custom number of images:
+With more images:
 
 .. code:: bash
 
@@ -236,7 +259,7 @@ Running on specific server with scratch:
 .. code:: bash
 
    chemsmart sub -s my_server orca -p project -f reactant.xyz -c 0 -m 1 neb \
-     -j NEB-CI -e product.xyz -s XTB1
+     -j NEB-CI -e product.xyz -s XTB1 -n 8
 
 Job Types
 =========
@@ -416,19 +439,19 @@ Standard IRC calculation:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f ts.xyz irc
+   chemsmart sub orca -p project -f ts.xyz -c 0 -m 1 irc
 
 IRC in both directions:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f ts.xyz irc -d both
+   chemsmart sub orca -p project -f ts.xyz -c 0 -m 1 irc -d both
 
 IRC with existing Hessian:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f ts.xyz irc -i read -f hessian.hess
+   chemsmart sub orca -p project -f ts.xyz -c 0 -m 1 irc -i read -f hessian.hess
 
 *********************
  Coordinate Scanning
@@ -482,16 +505,16 @@ Scan a bond distance:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f molecule.xyz scan -j scan -c [[1,2]] -x 1.0 -y 3.0 -n 20
+   chemsmart sub orca -p project -f molecule.xyz -c 0 -m 1 scan -j scan -c "[[1,2]]" -x 1.0 -y 3.0 -n 20
 
 Scan with constraints:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f molecule.xyz scan -j scan -c [[1,2]] -x 1.0 -y 3.0 -n 20 -cc [[5,8]]
+   chemsmart sub orca -p project -f molecule.xyz -c 0 -m 1 scan -j scan -c "[[1,2]]" -x 1.0 -y 3.0 -n 20 -cc "[[5,8]]"
 
 Multi-coordinate scan:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f molecule.xyz scan -j scan -c [[1,2],[3,4,5]] -x [1.5,70.0] -y [3.5,85.0] -n [10,15]
+   chemsmart sub orca -p project -f molecule.xyz -c 0 -m 1 scan -j scan -c "[[1,2],[3,4,5]]" -x "[1.5,70.0]" -y "[3.5,85.0]" -n "[10,15]"
