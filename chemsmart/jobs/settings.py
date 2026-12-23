@@ -3,6 +3,7 @@ import os
 
 import yaml
 
+from chemsmart.settings.user import PROJECT_DEFAULTS_NAME
 from chemsmart.utils.utils import update_dict_with_existing_keys
 
 logger = logging.getLogger(__name__)
@@ -249,11 +250,12 @@ def read_molecular_job_yaml(
     """
     # The program's built-in defaults set which keys a project may use; a
     # ``defaults.yaml`` beside the project file overrides their values (and
-    # may add keys). It must not narrow the keys: the packaged templates ship
-    # one, so a project using a key it omits (e.g. ORCA ``scf_tol``) would
-    # otherwise be rejected.
+    # may add keys). It must not narrow the keys: a project using a key it
+    # omits (e.g. ORCA ``scf_tol``) would otherwise be rejected.
     file_directory = os.path.dirname(filename)
-    default_file = os.path.join(file_directory, "defaults.yaml")
+    default_file = os.path.join(
+        file_directory, f"{PROJECT_DEFAULTS_NAME}.yaml"
+    )
     default_config = (
         dict(job_settings_class.default().__dict__)
         if job_settings_class is not None

@@ -1,4 +1,5 @@
-# Default Gaussian settings for calculations 
+# Default Gaussian settings for calculations
+dieze_tag: p
 chk: True
 freq: True
 jobtype: Null

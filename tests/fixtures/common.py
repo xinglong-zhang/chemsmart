@@ -21,11 +21,47 @@ def packaged_projects_directory():
 
     Its ``<program>/*.yaml`` files are the project settings that
     ``chemsmart config`` copies to ``~/.chemsmart`` and that project lookup
-    falls back to; tests load project YAML from here.
+    falls back to. Test-only projects are in ``tests/data`` instead (see
+    :func:`find_test_projects_by_name`).
     """
     from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR
 
     return PACKAGED_PROJECTS_DIR
+
+
+@pytest.fixture(autouse=True)
+def find_test_projects_by_name(monkeypatch, test_data_directory):
+    """Let tests name the projects in ``tests/data/*/project_yaml``, e.g.
+    ``-p gas_solv``.
+
+    They are looked up before the user's ``~/.chemsmart``, so a personal
+    project of the same name cannot change a test's result.
+    """
+    from chemsmart.settings.settings import ProjectSettings
+
+    folders = {
+        "crest": "CRESTTests",
+        "gaussian": "GaussianTests",
+        "orca": "ORCATests",
+    }
+    find_user_project = ProjectSettings._from_user_project_name.__func__
+
+    def find_project(cls, project_name):
+        settings = None
+        if cls.PROGRAM in folders:
+            settings = cls._from_project_folder(
+                os.path.join(
+                    test_data_directory, folders[cls.PROGRAM], "project_yaml"
+                ),
+                project_name,
+            )
+        if settings is None:
+            settings = find_user_project(cls, project_name)
+        return settings
+
+    monkeypatch.setattr(
+        ProjectSettings, "_from_user_project_name", classmethod(find_project)
+    )
 
 
 @pytest.fixture()

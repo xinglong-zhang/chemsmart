@@ -146,16 +146,15 @@ class TestGaussianProjectSettingsManager:
 
 
 class TestYamlGaussianProjectSettingsBuilderKeyError:
-    def test_from_dict_keyerror_wrapped_as_runtime_error(self):
+    def test_from_dict_keyerror_wrapped_as_runtime_error(
+        self, gaussian_yaml_settings_gas_solv
+    ):
         """dict.get() itself never raises KeyError for a missing
         jobtype, so the only way to reach this wrapping is for
         Settings.from_dict to raise KeyError on a present-but-malformed
         job config."""
         builder = YamlGaussianProjectSettingsBuilder(
-            filename=(
-                "chemsmart/settings/templates/.chemsmart/gaussian/"
-                "gas_solv.yaml"
-            )
+            filename=gaussian_yaml_settings_gas_solv
         )
         with patch.object(
             GaussianJobSettings, "from_dict", side_effect=KeyError("bad")
@@ -208,6 +207,31 @@ class TestProjectSettingsBase:
     def test_no_project_name_finds_nothing(self, project_cls, _):
         assert project_cls._from_user_project_name(None) is None
         assert project_cls._from_packaged_project_name(None) is None
+
+    @pytest.mark.parametrize(
+        "project_cls",
+        [GaussianProjectSettings, ORCAProjectSettings, PySCFProjectSettings],
+    )
+    @pytest.mark.parametrize("project", ["defaults", "some/folder/defaults"])
+    def test_defaults_file_is_not_a_project(self, project_cls, project):
+        with pytest.raises(ValueError, match="is not a .* project"):
+            project_cls.from_project(project)
+
+    @pytest.mark.parametrize("project_cls, _", PROGRAMS)
+    def test_every_packaged_yaml_loads_as_a_project(self, project_cls, _):
+        """``chemsmart config`` copies these to the user's folder, where each
+        one is offered as a project."""
+        names = [
+            name.removesuffix(".yaml")
+            for name in os.listdir(project_cls.packaged_projects_dir())
+            if name.endswith(".yaml")
+        ]
+        assert names
+        for name in names:
+            assert (
+                project_cls._from_packaged_project_name(name) is not None
+            ), name
+            assert project_cls.from_project(name) is not None, name
 
     def test_base_class_requires_a_manager(self):
         with pytest.raises(NotImplementedError):

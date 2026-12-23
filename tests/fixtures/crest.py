@@ -13,9 +13,8 @@ def crest_test_directory(test_data_directory):
 
 # crest yaml files
 @pytest.fixture()
-def crest_yaml_settings_directory(packaged_projects_directory):
-    """Packaged crest project YAMLs (``templates/.chemsmart/crest``)."""
-    return os.path.join(packaged_projects_directory, "crest")
+def crest_yaml_settings_directory(crest_test_directory):
+    return os.path.join(crest_test_directory, "project_yaml")
 
 
 @pytest.fixture()
