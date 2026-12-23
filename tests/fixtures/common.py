@@ -20,11 +20,11 @@ def test_data_directory():
 def test_config_dir(tmp_path_factory):
     """A CHEMSMART config folder with only the packaged server files, so that
     ``Server.current()`` finds ``local`` as after ``chemsmart config``."""
-    from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR
+    from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 
     config_dir = tmp_path_factory.mktemp("chemsmart_config")
     shutil.copytree(
-        os.path.join(PACKAGED_PROJECTS_DIR, "server"), config_dir / "server"
+        os.path.join(PACKAGED_CONFIG_DIR, "server"), config_dir / "server"
     )
     return config_dir
 
@@ -170,9 +170,9 @@ def chemsmart_templates_config(mocker):
     This avoids creating a mock directory
     and instead uses the provided templates.
     """
-    from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR
+    from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 
-    template_dir = Path(PACKAGED_PROJECTS_DIR)
+    template_dir = Path(PACKAGED_CONFIG_DIR)
 
     if not template_dir.exists():
         raise FileNotFoundError(
