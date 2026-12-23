@@ -600,7 +600,7 @@ class TestGaussianCrestGroupingForwarding:
         )
 
         mock_grouper = MagicMock()
-        mock_grouper.group.return_value = None
+        mock_grouper.group.return_value = ([molecules], [[0]])
         mock_grouper.unique.return_value = molecules[:1]
 
         with patch(
@@ -692,7 +692,7 @@ class TestGaussianTrajJobs:
         )
 
         mock_grouper = MagicMock()
-        mock_grouper.group.return_value = None
+        mock_grouper.group.return_value = ([molecules], [[0]])
 
         with patch(
             "chemsmart.jobs.gaussian.traj.StructureGrouperFactory.create",
@@ -2071,6 +2071,7 @@ class TestGaussianCrestJobGrouping:
     ):
         unique_subset = ethanol_conformers[:2]
         mock_grouper = MagicMock()
+        mock_grouper.group.return_value = ([unique_subset], [[0]])
         mock_grouper.unique.return_value = unique_subset
 
         with patch(
@@ -2099,6 +2100,7 @@ class TestGaussianCrestJobGrouping:
     ):
         unique_subset = ethanol_conformers[:3]
         mock_grouper = MagicMock()
+        mock_grouper.group.return_value = ([unique_subset], [[0]])
         mock_grouper.unique.return_value = unique_subset
         with patch(
             "chemsmart.utils.grouper.StructureGrouperFactory.create",
@@ -2114,6 +2116,35 @@ class TestGaussianCrestJobGrouping:
         _, kwargs = mock_create.call_args
         assert kwargs["num_groups"] is None
         assert job.all_conformers == unique_subset
+
+
+class TestGroupingWithoutUsableStructures:
+    """A job must not look successful when grouping leaves nothing to run."""
+
+    @pytest.mark.parametrize("job_class", (GaussianCrestJob, GaussianTrajJob))
+    def test_raises_when_no_structure_can_be_grouped(
+        self,
+        job_class,
+        ethanol_conformers,
+        gaussian_settings,
+        tmp_path,
+        monkeypatch,
+    ):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            "chemsmart.jobs.grouper.tanimoto.TanimotoSimilarityGrouper"
+            "._molecule_to_rdkit",
+            lambda self, molecule: None,
+        )
+
+        with pytest.raises(ValueError, match="tanimoto grouping produced no"):
+            job_class(
+                molecules=ethanol_conformers,
+                settings=gaussian_settings,
+                label="ensemble",
+                jobrunner=None,
+                grouping_strategy="tanimoto",
+            )
 
 
 class TestGaussianTrajJobValidation:
@@ -2259,6 +2290,7 @@ class TestGaussianTrajJobUniqueStructures:
     ):
         unique_subset = ethanol_traj_molecules[-2:][:1]
         mock_grouper = MagicMock()
+        mock_grouper.group.return_value = ([unique_subset], [[0]])
         mock_grouper.unique.return_value = unique_subset
 
         with patch(

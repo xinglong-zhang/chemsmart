@@ -15,6 +15,7 @@ All grouper algorithm implementations have been split into separate files:
 import logging
 import os
 
+from chemsmart.jobs.grouper.base import check_groups_found
 from chemsmart.jobs.runner import JobRunner
 
 logger = logging.getLogger(__name__)
@@ -66,12 +67,9 @@ class GrouperJobRunner(JobRunner):
         try:
             grouper = self._create_grouper(job)
             groups, group_indices = grouper.group()
-            if not groups:
-                raise ValueError(
-                    f"{job.grouping_strategy} grouping produced no groups: "
-                    f"none of the {job.num_molecules} structures could be "
-                    "processed. See the log for the reason."
-                )
+            check_groups_found(
+                groups, job.grouping_strategy, job.num_molecules
+            )
             job._grouper = grouper
             job._groups = groups
             job._group_indices = group_indices
