@@ -9,9 +9,9 @@ import numpy as np
 
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.io import (
-    _reposition_rings_and_metal,
     attach_eta_bonds_for_arene_rings,
     attach_eta_bonds_for_cp_rings,
+    reposition_rings_and_metal,
 )
 from chemsmart.utils.mixins import FileMixin
 from chemsmart.utils.utils import string2index_1based
@@ -610,7 +610,7 @@ class CDXFile(FileMixin):
         # achieve proper η5/η6 sandwich/half-sandwich coordination geometry.
         if has_metals:
             logger.debug(f"Reposition rings and metal in {rdkit_mol}.")
-            rdkit_mol = _reposition_rings_and_metal(rdkit_mol, metal_idxs)
+            rdkit_mol = reposition_rings_and_metal(rdkit_mol, metal_idxs)
 
         # Optimize the geometry (may fail for exotic atom types)
         try:
