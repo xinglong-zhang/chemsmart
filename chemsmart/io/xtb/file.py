@@ -12,6 +12,7 @@ from chemsmart.utils.mixins import (
 )
 from chemsmart.utils.periodictable import PeriodicTable as pt
 from chemsmart.utils.repattern import normal_mode_pattern
+from chemsmart.utils.utils import sum_time_hours
 
 p = pt()
 
@@ -1184,28 +1185,12 @@ class XTBMainOut(ThermochemistryMixin, XTBFileMixin):
     def pressure_in_atm(self):
         return None
 
-    @staticmethod
-    def sum_time_hours(line):
-        """Parse a time string from xTB output and return the total time in hours."""
-        n_days = float(line.split(" d,")[0].split()[-1])
-        n_hours = float(line.split(" h,")[0].split()[-1])
-        n_minutes = float(line.split(" min,")[0].split()[-1])
-        n_seconds = float(line.split(" sec")[0].split()[-1])
-        total_seconds = (
-            n_days * 24 * 60 * 60
-            + n_hours * 60 * 60
-            + n_minutes * 60
-            + n_seconds
-        )
-        total_hours = total_seconds / 3600
-        return total_hours
-
     def elapsed_walltime_by_jobs(self, task_name):
         """Returns a list of wall times (in hours) for each job matching the given task name."""
         elapsed_walltime = []
         for i, line in enumerate(self.contents):
             if task_name in self.contents[i - 1] and "wall-time:" in line:
-                total_hours = self.sum_time_hours(line)
+                total_hours = sum_time_hours(line)
                 elapsed_walltime.append(total_hours)
         if elapsed_walltime:
             return elapsed_walltime
@@ -1216,7 +1201,7 @@ class XTBMainOut(ThermochemistryMixin, XTBFileMixin):
         cpu_runtime = []
         for i, line in enumerate(self.contents):
             if task_name in self.contents[i - 2] and "cpu-time:" in line:
-                total_hours = self.sum_time_hours(line)
+                total_hours = sum_time_hours(line)
                 cpu_runtime.append(total_hours)
         if cpu_runtime:
             return cpu_runtime

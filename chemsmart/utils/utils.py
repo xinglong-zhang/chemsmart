@@ -229,6 +229,38 @@ def is_float(string):
         return False
 
 
+def is_int(value):
+    """
+    Test if a value is an integer and not a boolean.
+
+    Checks the type only: unlike :func:`is_float`, strings are not parsed,
+    so ``"4"`` is not an integer. NumPy integers are not accepted either.
+
+    Args:
+        value: Value to test.
+
+    Returns:
+        bool: True if value is an ``int`` other than True/False.
+    """
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_number(value):
+    """
+    Test if a value is an integer or float and not a boolean.
+
+    Checks the type only: unlike :func:`is_float`, strings are not parsed,
+    so ``"4.5"`` is not a number. NaN and infinity are floats and pass.
+
+    Args:
+        value: Value to test.
+
+    Returns:
+        bool: True if value is an ``int`` or ``float`` other than True/False.
+    """
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def positive_int_or_none(value) -> Optional[int]:
     """
     Convert a value to a positive integer, or None if that is not possible.
@@ -2111,6 +2143,27 @@ def deduplicate_string_keywords(route_string, keywords):
         new_tokens.append(token)
 
     return " ".join(new_tokens)
+
+
+def sum_time_hours(line):
+    """
+    Convert an xTB/CREST timing line to a total time in hours.
+
+    Args:
+        line (str): Line containing a time such as
+            ``wall-time:     0 d,  0 h,  1 min, 30.000 sec``.
+
+    Returns:
+        float: Total time in hours.
+    """
+    n_days = float(line.split(" d,")[0].split()[-1])
+    n_hours = float(line.split(" h,")[0].split()[-1])
+    n_minutes = float(line.split(" min,")[0].split()[-1])
+    n_seconds = float(line.split(" sec")[0].split()[-1])
+    total_seconds = (
+        n_days * 24 * 60 * 60 + n_hours * 60 * 60 + n_minutes * 60 + n_seconds
+    )
+    return total_seconds / 3600
 
 
 def format_walltime(hours, *, include_seconds=True):

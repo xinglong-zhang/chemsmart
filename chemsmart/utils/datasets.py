@@ -11,6 +11,18 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
+def normalize_header(header):
+    """Normalize a table header into lowercase snake_case.
+
+    Runs of non-alphanumeric characters become a single underscore, and
+    leading and trailing underscores are removed.
+    """
+    header = str(header).strip().lower()
+    header = re.sub(r"[^0-9a-zA-Z]+", "_", header)
+    header = re.sub(r"_+", "_", header).strip("_")
+    return header
+
+
 def normalize_table_cell(value):
     """Convert blank/NaN table cells to None for stable downstream handling."""
     if value is None:
@@ -81,19 +93,11 @@ class PKaTableEntry:
             self._set_field(key, value)
 
     @staticmethod
-    def normalize_header(header):
-        """Normalize a table header into snake_case."""
-        header = str(header).strip().lower()
-        header = re.sub(r"[^0-9a-zA-Z]+", "_", header)
-        header = re.sub(r"_+", "_", header).strip("_")
-        return header
-
-    @staticmethod
     def resolve_column(columns, candidates, required=True):
         """Resolve a physical column name from logical candidates."""
-        normalized = {PKaTableEntry.normalize_header(c): c for c in columns}
+        normalized = {normalize_header(c): c for c in columns}
         for candidate in candidates:
-            key = PKaTableEntry.normalize_header(candidate)
+            key = normalize_header(candidate)
             if key in normalized:
                 return normalized[key]
         if required:
@@ -127,12 +131,12 @@ class PKaTableEntry:
 
     def _canonical_key(self, key):
         k = str(key)
-        nk = self.normalize_header(k)
+        nk = normalize_header(k)
         for canonical, aliases in self._ALIASES.items():
-            if nk == self.normalize_header(canonical):
+            if nk == normalize_header(canonical):
                 return canonical
             for alias in aliases:
-                if nk == self.normalize_header(alias):
+                if nk == normalize_header(alias):
                     return canonical
         return None
 
@@ -571,20 +575,13 @@ class PKaOutputTableEntry:
 
         self._derive_helper_fields()
 
-    @staticmethod
-    def _normalize_header(header):
-        header = str(header).strip().lower()
-        header = re.sub(r"[^0-9a-zA-Z]+", "_", header)
-        header = re.sub(r"_+", "_", header).strip("_")
-        return header
-
     def _canonical_key(self, key):
-        nk = self._normalize_header(key)
+        nk = normalize_header(key)
         for canonical, aliases in self._ALIASES.items():
-            if nk == self._normalize_header(canonical):
+            if nk == normalize_header(canonical):
                 return canonical
             for alias in aliases:
-                if nk == self._normalize_header(alias):
+                if nk == normalize_header(alias):
                     return canonical
         return None
 

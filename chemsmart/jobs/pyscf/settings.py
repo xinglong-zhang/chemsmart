@@ -20,6 +20,7 @@ from functools import lru_cache
 from ase.data import atomic_numbers
 
 from chemsmart.jobs.settings import MolecularJobSettings
+from chemsmart.utils.utils import is_int, is_number
 
 logger = logging.getLogger(__name__)
 
@@ -204,16 +205,6 @@ def is_double_hybrid_functional(functional):
         return False
     normal = str(functional).strip().lower().replace("_", "-")
     return any(marker in normal for marker in PYSCF_DOUBLE_HYBRID_MARKERS)
-
-
-def _is_int(value):
-    """Return whether *value* is an integer and not a boolean."""
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _is_number(value):
-    """Return whether *value* is a real number and not a boolean."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 class PySCFJobSettings(MolecularJobSettings):
@@ -573,7 +564,7 @@ class PySCFJobSettings(MolecularJobSettings):
                 self._check_mo_list(block["orbitals"], ncas)
 
         nroots = block.get("nroots", 1)
-        if not _is_int(nroots) or nroots < 1:
+        if not is_int(nroots) or nroots < 1:
             raise ValueError(
                 f"active_space nroots must be a positive integer, not "
                 f"{nroots!r}."
@@ -588,7 +579,7 @@ class PySCFJobSettings(MolecularJobSettings):
             if (
                 not isinstance(weights, (list, tuple))
                 or len(weights) != nroots
-                or any(not _is_number(w) or w < 0 for w in weights)
+                or any(not is_number(w) or w < 0 for w in weights)
                 or abs(sum(weights) - 1.0) > 1e-10
             ):
                 raise ValueError(
@@ -598,8 +589,8 @@ class PySCFJobSettings(MolecularJobSettings):
         if not isinstance(block.get("nevpt2", False), bool):
             raise ValueError("active_space nevpt2 must be true or false.")
         for key, valid in (
-            ("max_cycle_macro", lambda v: _is_int(v) and v >= 1),
-            ("conv_tol", lambda v: _is_number(v) and v > 0),
+            ("max_cycle_macro", lambda v: is_int(v) and v >= 1),
+            ("conv_tol", lambda v: is_number(v) and v > 0),
         ):
             value = block.get(key)
             if value is None:
@@ -654,7 +645,7 @@ class PySCFJobSettings(MolecularJobSettings):
                 )
             threshold = orbitals.get("threshold")
             if threshold is not None and not (
-                _is_number(threshold) and 0 < threshold < 1
+                is_number(threshold) and 0 < threshold < 1
             ):
                 raise ValueError(
                     f"avas threshold must lie between 0 and 1, not "
@@ -664,11 +655,11 @@ class PySCFJobSettings(MolecularJobSettings):
 
     def _check_active_size(self, ncas, nelecas):
         """Check ncas and nelecas against each other and the multiplicity."""
-        if not _is_int(ncas) or ncas < 1:
+        if not is_int(ncas) or ncas < 1:
             raise ValueError(
                 f"active_space ncas must be a positive integer, not {ncas!r}."
             )
-        if _is_int(nelecas):
+        if is_int(nelecas):
             total = nelecas
             if self.spin is not None and (
                 (nelecas - self.spin) % 2 or nelecas < self.spin
@@ -680,7 +671,7 @@ class PySCFJobSettings(MolecularJobSettings):
         elif (
             isinstance(nelecas, (list, tuple))
             and len(nelecas) == 2
-            and all(_is_int(n) and n >= 0 for n in nelecas)
+            and all(is_int(n) and n >= 0 for n in nelecas)
         ):
             total = sum(nelecas)
             if self.spin is not None and nelecas[0] - nelecas[1] != self.spin:
@@ -723,7 +714,7 @@ class PySCFJobSettings(MolecularJobSettings):
             )
         mo_list = orbitals.get("mo_list")
         if not isinstance(mo_list, (list, tuple)) or not all(
-            _is_int(index) for index in mo_list
+            is_int(index) for index in mo_list
         ):
             raise ValueError(
                 f"mo_list must be a list of orbital numbers, not {mo_list!r}."
