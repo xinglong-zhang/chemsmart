@@ -17,6 +17,7 @@ Sample retrieved on 16 October 2026 from 12 CHEMSMART PR discussions: #391, #475
 - [User feedback: shared framework across programs](#user-feedback-shared-framework-across-programs)
 - [User feedback: reusable helpers and hard-coded values](#user-feedback-reusable-helpers-and-hard-coded-values)
 - [User feedback: generated files and history records](#user-feedback-generated-files-and-history-records)
+- [User feedback: public helpers, shared mixins and naming](#user-feedback-public-helpers-shared-mixins-and-naming)
 - [PR #391](#pr-391)
 - [PR #475](#pr-475)
 - [PR #524](#pr-524)
@@ -194,6 +195,24 @@ Retrieved on 7 November 2026: all 943 inline review comments by `xinglong-zhang`
 - **User statement:** "CHANGELOG.md and other files that are generated automatically and history records should be kept unchanged". The `CHANGELOG.md` edits were reverted.
 - **Inferred principle:** the list of examples (files a tool regenerates, quoted feedback and deliberately wrong examples in the references) and the instruction to report such matches as left unchanged are the assistant's reading. The user named `CHANGELOG.md` and stated the two categories.
 - **Scope:** files whose text is produced by a tool or records past wording. Hand-written documentation and code remain subject to the spelling rule.
+
+## User feedback: public helpers, shared mixins and naming
+
+- **Date and source:** conversation on 23 December 2026 (Asia/Singapore), on the `nodes` branch (PR #768; commits `9a83609f2`, `55b5749f2`, `2744ac6c9`, `8c771c1b4`) and the `entropy-mixin` branch (commit `2cc2374dd`), closed with "learn this and update reviwer skill".
+- **Classification:** general review principles (public helpers, checking for an existing one, one mixin per shared calculation, following a rename through) and repository-specific conventions (`utils/utils.py`, `chemsmart/jobs/__init__.py`, lowercase acronyms). It refines [reusable helpers and hard-coded values](#user-feedback-reusable-helpers-and-hard-coded-values), which steered every helper away from `utils/utils.py`.
+- **User statements, in order:**
+  - On `_positive_int_or_none` in `jobs/runner.py`: "why is this function here, should it be a general public utility function in either utils.io.py or utils.utils.py?", then "check for other such occurances".
+  - On a stale reference to `_adjust_metal_above_rings`: "fix Outdated docstring".
+  - On `_is_int` and `_is_number`, which the assistant had proposed leaving until a second module needed them: "should be moved in anticipation for future use". This corrected the assistant.
+  - Then: "are there util functions already existing for functions similar to is_int / is_number, if so is_int / is_number should not be redefined and existing one should be used". None was equivalent, so both stayed.
+  - On the entropy properties repeated in the parsers: "do the same for xTB, will it also be useful for PySCF too, and anywhere else that this may be used, to make it consistent, so that new software can be incorporated easily to use the same Mixin, btw, is it better to use ThermochemistryMixin instead of EntropyMixin?"
+  - On naming, the user pasted guidance on PEP 8 that prefers `_thermo_in_si_units` to `_thermo_in_SI_units`, with uppercase acronyms kept in class names and in docstrings, and then asked to "change electronic_entropy_no_temperature_in_SI to electronic_entropy_in_si_units" and `moi_in_SI_units` to `moi_in_si_units`.
+  - After the renames: "Check any scripts in chemsmart package that may need to be updated to new name to be consistent" and "Check to see that docstrings and RTDs are also updated accordingly, if needed".
+  - On `_SHELL_LAUNCHERS` in `jobs/batch.py`: "can the _SHELL_LAUNCHERS in chemsmart.jobs.batch be moved to chemsmart.jobs.__init__.py and imported from there? seems it will be cleaner".
+- **Inferred principle:** the wording of the rules is the assistant's. The user did not decide on unit symbols: names such as `temperature_in_K` and `entropy_in_J_per_mol_per_K` were left as they were, so the skill allows them. Treating the naming rule as a style preference, and not asking for old public names to change in unrelated PRs, is also the assistant's reading.
+- **Assistant finding, not a user preference:** the rule on fakes comes from six failures of `tests/test_node_batch.py` in the `tests_win` job. `make_fake_node_batch_launch` applied `shlex.split` to unquoted Windows paths. The clock tie was a risk seen in the same helper, not an observed failure.
+- **Rationale:** three copies of `normalize_header` could have drifted apart, and an identical-body scan missed xTB's entropy conversions because they were worded differently. One interface tells the author of the next parser what to define.
+- **Scope:** helpers that depend on nothing in their module, constants used by several modules, and calculations repeated across parsers. It is not a request to publish every private helper or to rename existing public names in bulk.
 
 ## PR #391
 

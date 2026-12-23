@@ -24,6 +24,12 @@ For CHEMSMART code reviews, read and apply:
 
 - Preserve shared Gaussian/ORCA contracts. Check analogous affected
   backends and identify concrete inconsistencies in behaviour or APIs.
+  Calculations repeated across output parsers belong in one shared
+  mixin that states what a new program must define.
+
+- Make a helper public when other modules import it, after checking
+  that no existing utility does the same job. When a name changes,
+  follow it through callers, tests, docstrings, and Read the Docs.
 
 - Establish usable instance state through the constructor or an
   explicit property contract. Reset per-run state before reusing a
