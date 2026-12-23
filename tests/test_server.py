@@ -28,7 +28,7 @@ from chemsmart.settings.server import (
     SLURMServer,
     YamlServerSettings,
 )
-from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR
+from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from chemsmart.settings.submitters import (
     FUGAKUSubmitter,
     LSFSubmitter,
@@ -490,9 +490,7 @@ class TestFromServername:
         assert module.user_settings.user_server_dir != personal
         assert sorted(module.user_settings.all_available_servers) == sorted(
             name.removesuffix(".yaml")
-            for name in os.listdir(
-                os.path.join(PACKAGED_PROJECTS_DIR, "server")
-            )
+            for name in os.listdir(os.path.join(PACKAGED_CONFIG_DIR, "server"))
         )
         assert module.user_settings.data == {}
 
@@ -500,7 +498,7 @@ class TestFromServername:
         with pytest.raises(ValueError, match="No server implemented") as err:
             Server.from_servername("totally_bogus_server_name_xyz")
         # The message points at the packaged server templates.
-        templates = os.path.join(PACKAGED_PROJECTS_DIR, "server")
+        templates = os.path.join(PACKAGED_CONFIG_DIR, "server")
         assert templates in str(err.value)
         assert os.path.isfile(os.path.join(templates, "PBS.yaml"))
 

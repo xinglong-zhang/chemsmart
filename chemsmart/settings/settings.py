@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 PACKAGED_TEMPLATES_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "templates"
 )
-PACKAGED_PROJECTS_DIR = os.path.join(PACKAGED_TEMPLATES_DIR, ".chemsmart")
+PACKAGED_CONFIG_DIR = os.path.join(PACKAGED_TEMPLATES_DIR, ".chemsmart")
 
 
 class ProjectSettings(RegistryMixin):
@@ -90,7 +90,7 @@ class ProjectSettings(RegistryMixin):
     @classmethod
     def packaged_projects_dir(cls):
         """Folder of this program's packaged project templates."""
-        return os.path.join(PACKAGED_PROJECTS_DIR, cls.PROGRAM)
+        return os.path.join(PACKAGED_CONFIG_DIR, cls.PROGRAM)
 
     @classmethod
     def _project_settings_manager(cls, filename):

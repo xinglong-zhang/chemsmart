@@ -15,7 +15,7 @@ import click
 import tomlkit
 import yaml
 
-from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR
+from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from chemsmart.utils import environment
 from chemsmart.utils.logger import create_logger
 from chemsmart.utils.shell import (
@@ -531,7 +531,7 @@ class TemplateUpdater(Updater):
     @staticmethod
     def _template_config_dir() -> Path:
         """Return the packaged ``.chemsmart`` template directory."""
-        return Path(PACKAGED_PROJECTS_DIR)
+        return Path(PACKAGED_CONFIG_DIR)
 
     def _ensure_directory(self, path: Path) -> None:
         """Create a missing directory and reject unsafe path conflicts."""
@@ -808,7 +808,7 @@ class ServerUpdater(Updater):
     @staticmethod
     def _server_templates() -> Path:
         """Return the packaged ``templates/.chemsmart/server`` directory."""
-        return Path(PACKAGED_PROJECTS_DIR) / "server"
+        return Path(PACKAGED_CONFIG_DIR) / "server"
 
     def _template_name(self, data: Mapping) -> str:
         """Return the template name matching a file's SERVER.SCHEDULER.
