@@ -2019,6 +2019,16 @@ class TestDunderMethods:
         s2 = GaussianJobSettings(functional="b3lyp", basis="sto-3g")
         assert s1 == s2
 
+    def test_eq_ignores_and_keeps_append_additional_info(self):
+        """Regression test: comparing used to delete the attribute from
+        both objects, so a second comparison raised ``KeyError``."""
+        s1 = GaussianJobSettings(append_additional_info="extra")
+        s2 = GaussianJobSettings()
+        assert s1 == s2
+        assert s1 == s2
+        assert s1.append_additional_info == "extra"
+        assert s2.append_additional_info is None
+
     def test_eq_unequal_settings_logs_diff(self, caplog):
         s1 = GaussianJobSettings(functional="b3lyp", basis="sto-3g")
         s2 = GaussianJobSettings(functional="wb97xd", basis="def2-tzvp")

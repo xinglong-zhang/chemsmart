@@ -3434,20 +3434,19 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
     @cached_property
     def cpu_runtime_by_jobs_core_hours(self):
         """CPU run time in core hours is total run time in hours times num
-        of parallel processors."""
-        # find the number of processors used
+        of parallel processors.
+
+        A serial run has no processor-count line and counts as one
+        processor. The walltime is not rounded before multiplying, since
+        the rounding error would grow with the number of processors.
+        """
+        n_processors = 1
         for line in self.contents:
-            if (
-                "Program running with" in line
-                and "parallel MPI-processes" in line
-            ):
-                match = re.search(orca_nproc_used_line_pattern, line)
-                if match:
-                    n_processors = int(match.group(1))
-                    cpu_times = n_processors * self.total_elapsed_walltime
-                    return cpu_times
-            else:
-                return self.total_elapsed_walltime
+            match = re.search(orca_nproc_used_line_pattern, line)
+            if match:
+                n_processors = int(match.group(1))
+                break
+        return n_processors * sum(self.elapsed_walltime_by_jobs)
 
     @cached_property
     def service_units_by_jobs(self):

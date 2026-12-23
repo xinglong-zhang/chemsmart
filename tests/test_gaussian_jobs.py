@@ -2525,32 +2525,39 @@ class TestFragmentStructure:
 
 
 class TestSampleMolecules:
-    def test_samples_every_n_points_and_appends_last_again(
-        self, ethanol_irc_molecules, gaussian_settings
+    @pytest.mark.parametrize(
+        "every_n_points, expected_indices",
+        [
+            (1, [0, 1, 2, 3, 4]),
+            (2, [0, 2, 4]),
+            (3, [0, 3, 4]),
+            (4, [0, 4]),
+            (10, [0, 4]),
+        ],
+    )
+    def test_last_point_is_included_exactly_once(
+        self,
+        ethanol_irc_molecules,
+        gaussian_settings,
+        every_n_points,
+        expected_indices,
     ):
-        """``_sample_molecules`` slices every ``every_n_points``-th
-        molecule (``[0::n]``), then *unconditionally* appends the last
-        molecule again whenever ``(num_molecules - 1) / every_n_points
-        != 0`` — which is true for essentially any real trajectory. So
-        for 5 molecules sampled every 2 points, the last molecule
-        (index 4) appears twice: once from the slice ``[0, 2, 4]`` and
-        once more from the unconditional append."""
+        """Regression test: the last molecule used to be added again
+        even when the sampling had already reached it, which ran an
+        extra Gaussian job."""
         job = GaussianDIASJob(
             molecules=ethanol_irc_molecules,
             settings=gaussian_settings,
             label="dias_test",
             jobrunner=None,
             fragment_indices="1-3",
-            every_n_points=2,
-            mode="ts",
+            every_n_points=every_n_points,
+            mode="irc",
         )
         sampled = job._sample_molecules(ethanol_irc_molecules)
-        assert sampled == [
-            ethanol_irc_molecules[0],
-            ethanol_irc_molecules[2],
-            ethanol_irc_molecules[4],
-            ethanol_irc_molecules[4],
-        ]
+        assert len(sampled) == len(expected_indices)
+        for molecule, index in zip(sampled, expected_indices):
+            assert molecule is ethanol_irc_molecules[index]
 
 
 class TestFragmentJobsIRCMode:
@@ -2568,15 +2575,13 @@ class TestFragmentJobsIRCMode:
             mode="irc",
         )
         jobs = job.all_molecules_jobs
-        # 4 sampled points due to the duplicate-last-molecule behavior
-        # documented in TestSampleMolecules.
-        assert len(jobs) == 4
+        # Points 0, 2 and 4 of the 5-point path.
+        assert len(jobs) == 3
         labels = [j.label for j in jobs]
         assert labels == [
             "dias_test_p0",
             "dias_test_p1",
             "dias_test_p2",
-            "dias_test_p3",
         ]
 
     def test_fragment1_jobs_irc_mode(
@@ -2593,7 +2598,7 @@ class TestFragmentJobsIRCMode:
             mode="irc",
         )
         jobs = job.fragment1_jobs
-        assert len(jobs) == 4
+        assert len(jobs) == 3
         assert jobs[0].label == "dias_test_p0_f1"
 
     def test_fragment2_jobs_irc_mode(
@@ -2610,7 +2615,7 @@ class TestFragmentJobsIRCMode:
             mode="irc",
         )
         jobs = job.fragment2_jobs
-        assert len(jobs) == 4
+        assert len(jobs) == 3
         assert jobs[0].label == "dias_test_p0_f2"
 
 
@@ -2853,9 +2858,8 @@ class TestSampleMoleculesSingleMolecule:
     def test_single_molecule_does_not_duplicate_last(
         self, ethanol_molecule, gaussian_settings
     ):
-        """With only one molecule, (num_molecules - 1) / every_n_points
-        is 0, so the "always include the last point" append must be
-        skipped -- otherwise the single molecule would be duplicated."""
+        """A single molecule is both the first and the last point, so it
+        is sampled once."""
         job = GaussianDIASJob(
             molecules=[ethanol_molecule],
             settings=gaussian_settings,

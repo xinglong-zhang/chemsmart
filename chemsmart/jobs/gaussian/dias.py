@@ -199,8 +199,8 @@ class GaussianDIASJob(NestableJobMixin, GaussianJob):
         Sample molecules at regular intervals along the coordinate.
 
         Selects every nth molecule according to every_n_points setting,
-        ensuring the last molecule is always included for proper
-        endpoint coverage.
+        ensuring the last molecule is always included exactly once for
+        proper endpoint coverage.
 
         Args:
             molecules (list): Complete list of molecular structures.
@@ -209,7 +209,7 @@ class GaussianDIASJob(NestableJobMixin, GaussianJob):
             list: Sampled subset of molecular structures.
         """
         filtered_molecules = molecules[0 :: self.every_n_points]
-        if (self.num_molecules - 1) / self.every_n_points != 0:
+        if (len(molecules) - 1) % self.every_n_points != 0:
             filtered_molecules.append(molecules[-1])
         return filtered_molecules
 
