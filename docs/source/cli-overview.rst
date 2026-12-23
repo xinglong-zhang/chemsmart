@@ -42,7 +42,7 @@ paths in configuration files.
 
    .. code:: bash
 
-      chemsmart run gaussian -p test -f "my molecule.xyz" opt
+      chemsmart run gaussian -p test -f "my molecule.xyz" -c 0 -m 1 opt
 
    Without the quotes the shell passes ``my`` and ``molecule.xyz`` as two separate arguments.
 
@@ -112,6 +112,29 @@ paths in configuration files.
 
 All files CHEMSMART writes (inputs, run scripts, logs and results) are UTF-8 encoded on every operating system. On
 Windows, open them in an editor that reads UTF-8, which modern editors do by default.
+
+.. _quoting-special-characters:
+
+****************************
+ Quoting Special Characters
+****************************
+
+Put quotes around any option value that contains ``[ ]``, ``( )``, ``{ }``, ``*`` or spaces, such as a list of
+coordinates, a basis set or a method:
+
+.. code:: bash
+
+   chemsmart sub orca -p project -f molecule.xyz -c 0 -m 1 scan -c "[[1,2]]" -x 1.0 -y 3.0 -n 20
+   chemsmart sub gaussian -p project -f molecule.xyz -c 0 -m 1 -b "6-31G*" opt
+
+Without quotes, the shell tries to interpret these characters itself before CHEMSMART sees them:
+
+-  **zsh**, the default shell on macOS, stops at an unquoted ``[[1,2]]`` with ``zsh: no matches found: [[1,2]]``.
+-  **bash**, the usual shell on Linux clusters, normally passes ``[[1,2]]`` on unchanged, but replaces it if a file in
+   the current folder happens to match the pattern.
+-  Unquoted parentheses, as in ``CCSD(T)``, are an error in both.
+
+Single and double quotes both work for these values.
 
 *****************************
  Common Options for All Jobs

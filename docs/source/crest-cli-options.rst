@@ -78,7 +78,7 @@ Use ``-l`` to set a custom label:
 
 .. code:: bash
 
-   chemsmart sub -s server crest -p test -f molecule.xyz -l custom_name conformers
+   chemsmart sub -s server crest -p test -f molecule.xyz -c 0 -m 1 -l custom_name conformers
 
 This creates a job folder labeled ``custom_name_conformers`` instead of the default ``molecule_conformers``. The job
 type is added to a label that doesn't already contain it (see :doc:`cli-overview`).
@@ -87,7 +87,7 @@ Use ``-a`` to append a string to the base filename:
 
 .. code:: bash
 
-   chemsmart sub -s server crest -p test2 -f molecule.xyz -a solv conformers
+   chemsmart sub -s server crest -p test2 -f molecule.xyz -c 0 -m 1 -a solv conformers
 
 This creates ``molecule_solv`` instead of ``molecule_conformers``.
 
@@ -175,13 +175,13 @@ Examples:
 .. code:: bash
 
    # GFN2-xTB conformational search with very tight optimization level
-   chemsmart sub -s server crest -p test -f molecule.xyz -g gfn2 -O vtight conformers
+   chemsmart sub -s server crest -p test -f molecule.xyz -c 0 -m 1 -g gfn2 -O vtight conformers
 
    # GFN-FF method
-   chemsmart sub -s server crest -p test -f molecule.xyz -g gfnff conformers
+   chemsmart sub -s server crest -p test -f molecule.xyz -c 0 -m 1 -g gfnff conformers
 
    # GFN2-xTB//GFN-FF composite method
-   chemsmart sub -s server crest -p test -f molecule.xyz -g gfn2//gfnff conformers
+   chemsmart sub -s server crest -p test -f molecule.xyz -c 0 -m 1 -g gfn2//gfnff conformers
 
 Calculation Options
 ===================
@@ -212,13 +212,13 @@ Examples:
 .. code:: bash
 
    # Append extra CREST flags (whitespace-separated)
-   chemsmart sub -s server crest -p test -f molecule.xyz -r "--norotmd --niceprint" conformers
+   chemsmart sub -s server crest -p test -f molecule.xyz -c 0 -m 1 -r "--norotmd --niceprint" conformers
 
    # Non-covalent interaction mode
-   chemsmart sub -s server crest -p test -f molecule.xyz --nci conformers
+   chemsmart sub -s server crest -p test -f molecule.xyz -c 0 -m 1 --nci conformers
 
    # Energy window for conformer selection
-   chemsmart sub -s server crest -p test -f molecule.xyz -w 6.0 conformers
+   chemsmart sub -s server crest -p test -f molecule.xyz -c 0 -m 1 -w 6.0 conformers
 
 Solvent Options
 ===============
@@ -264,10 +264,10 @@ Examples:
 .. code:: bash
 
    # ALPB(water) conformational search
-   chemsmart sub -s server crest -p test -f molecule.xyz -sm alpb -si water conformers
+   chemsmart sub -s server crest -p test -f molecule.xyz -c 0 -m 1 -sm alpb -si water conformers
 
    # Override a solvated project to gas phase
-   chemsmart sub -s server crest -p solv_project -f molecule.xyz --remove-solvent conformers
+   chemsmart sub -s server crest -p solv_project -f molecule.xyz -c 0 -m 1 --remove-solvent conformers
 
 Database Input
 ==============

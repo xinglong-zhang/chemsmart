@@ -43,19 +43,19 @@ Single point on the GPU engine:
 
 .. code:: bash
 
-   chemsmart sub -s GPU_SERVER -g 1 pyscf -p test -f molecule.xyz --gpu sp
+   chemsmart sub -s GPU_SERVER -g 1 pyscf -p test -f molecule.xyz -c 0 -m 1 --gpu sp
 
 Optimization on two devices:
 
 .. code:: bash
 
-   chemsmart sub -s GPU_SERVER -g 2 pyscf -p test -f molecule.xyz --gpu opt
+   chemsmart sub -s GPU_SERVER -g 2 pyscf -p test -f molecule.xyz -c 0 -m 1 --gpu opt
 
 Force CPU on a machine that has GPUs available:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f molecule.xyz --no-gpu opt
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 --no-gpu opt
 
 GPU and CPU results are not bit-identical, so the engine that was used is recorded in the results file. ``--no-gpu``
 also clears ``CUDA_VISIBLE_DEVICES`` for the calculation, which keeps a CPU run reproducible on a GPU node.
@@ -108,7 +108,7 @@ Use ``--fake`` to render a GPU job on a machine with no device:
 
 .. code:: bash
 
-   chemsmart run --fake pyscf -p test -f molecule.xyz --gpu sp
+   chemsmart run --fake pyscf -p test -f molecule.xyz -c 0 -m 1 --gpu sp
 
 This writes the driver script without importing PySCF, which is a quick check that a project, basis set, and functional
 produce the script you expected before asking a scheduler for GPU time. See :doc:`pyscf-results`.
