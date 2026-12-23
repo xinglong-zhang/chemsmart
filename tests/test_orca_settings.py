@@ -82,42 +82,37 @@ class TestMergeCopyGetitem:
         assert settings["charge"] == 3
 
 
-class TestEqualityBug:
-    """`ORCAJobSettings.__eq__` unconditionally pops
-    "append_additional_info" from both operands' __dict__, but that
-    attribute is a Gaussian-only field that's never set on ORCA
-    settings objects -- so equality comparisons crash. See
-    BUGS_FOUND.md (bug #11)."""
+class TestEquality:
+    """Regression tests: `ORCAJobSettings.__eq__` used to raise
+    `KeyError` because "append_additional_info" is a Gaussian-only
+    field that ORCA settings never set."""
 
-    def test_equality_crashes_with_key_error(self):
+    def test_default_settings_are_equal(self):
         a = ORCAJobSettings.default()
         b = ORCAJobSettings.default()
-        with pytest.raises(KeyError, match="append_additional_info"):
-            a == b
+        assert a == b
+        assert a == a
 
-    def test_equality_crashes_even_for_identical_object(self):
+    def test_different_settings_are_not_equal(self):
         a = ORCAJobSettings.default()
-        with pytest.raises(KeyError):
-            a == a
+        b = ORCAJobSettings.default()
+        b.charge = 99
+        assert a != b
 
     def test_different_types_return_notimplemented_without_crashing(self):
         a = ORCAJobSettings.default()
-        # `!=` against an unrelated type falls back to identity via
-        # NotImplemented on both sides, never reaching the buggy pop.
+        # Comparing with an unrelated type falls back to identity via
+        # NotImplemented on both sides.
         assert (a == "not a settings object") is False
 
-    def test_comparison_body_once_attribute_present(self):
-        # Demonstrates the comparison logic itself is correct; the bug
-        # is purely the unconditional, default-less `.pop()`.
+    def test_comparison_ignores_and_keeps_append_additional_info(self):
         a = ORCAJobSettings.default()
         b = ORCAJobSettings.default()
-        a.append_additional_info = None
+        a.append_additional_info = "extra"
         b.append_additional_info = None
         assert a == b
-        b.charge = 99
-        a.append_additional_info = None
-        b.append_additional_info = None
-        assert a != b
+        assert a.append_additional_info == "extra"
+        assert b.append_additional_info is None
 
 
 class TestFromFileClassmethods:
