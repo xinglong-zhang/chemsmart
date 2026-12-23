@@ -15,6 +15,7 @@ import numpy as np
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.jobs.batch import NestableJobMixin, run_nestable_job
 from chemsmart.jobs.gaussian.job import GaussianGeneralJob, GaussianJob
+from chemsmart.jobs.grouper.base import check_groups_found
 from chemsmart.utils.grouper import StructureGrouperFactory
 
 logger = logging.getLogger(__name__)
@@ -112,7 +113,8 @@ class GaussianTrajJob(NestableJobMixin, GaussianJob):
 
         Raises:
             ValueError: If molecules is not a list, is empty, or contains
-                non-Molecule objects.
+                non-Molecule objects, or if grouping finds no usable
+                structures.
         """
         if not isinstance(molecules, list):
             raise ValueError("Molecules must be a list of Molecule objects.")
@@ -169,7 +171,10 @@ class GaussianTrajJob(NestableJobMixin, GaussianJob):
                 conformer_ids=self._original_conformer_ids,
                 **kwargs,
             )
-            self.grouper.group()
+            groups, _ = self.grouper.group()
+            check_groups_found(
+                groups, self.grouping_strategy, len(self.molecules)
+            )
         else:
             self.grouper = None
 

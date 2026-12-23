@@ -23,6 +23,30 @@ from chemsmart.io.molecules.structure import Molecule
 logger = logging.getLogger(__name__)
 
 
+def check_groups_found(groups, strategy, num_molecules):
+    """
+    Raise an error if grouping returned no groups.
+
+    A grouper leaves out the structures it cannot process, so it returns no
+    groups when it cannot process any of them. Without this check, a job
+    would submit nothing and still look successful.
+
+    Args:
+        groups (list): Groups returned by ``MoleculeGrouper.group()``.
+        strategy (str): Name of the grouping strategy.
+        num_molecules (int): Number of structures given to the grouper.
+
+    Raises:
+        ValueError: If ``groups`` is empty.
+    """
+    if not groups:
+        raise ValueError(
+            f"{strategy} grouping produced no groups: none of the "
+            f"{num_molecules} structures could be processed. "
+            "See the log for the reason."
+        )
+
+
 class ResultsRecorder:
     """
     Unified results recorder for grouper output with multiple format support.

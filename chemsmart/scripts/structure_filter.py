@@ -14,6 +14,7 @@ import click
 
 from chemsmart.io.folder import BaseFolder
 from chemsmart.io.molecules.structure import Molecule
+from chemsmart.jobs.grouper.base import check_groups_found
 from chemsmart.utils.grouper import StructureGrouperFactory
 from chemsmart.utils.logger import create_logger
 from chemsmart.utils.utils import extract_number
@@ -122,6 +123,7 @@ def entry_point(
 
     # Perform grouping analysis
     groups, group_indices = grouper.group()
+    check_groups_found(groups, grouping_strategy, len(molecules))
     unique_structures = grouper.unique()
     logger.info(f"Identified {len(unique_structures)} unique structures.")
 

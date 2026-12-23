@@ -11,6 +11,7 @@ import logging
 
 from chemsmart.jobs.batch import NestableJobMixin, run_nestable_job
 from chemsmart.jobs.gaussian.job import GaussianGeneralJob, GaussianJob
+from chemsmart.jobs.grouper.base import check_groups_found
 from chemsmart.utils.grouper import StructureGrouperFactory
 
 logger = logging.getLogger(__name__)
@@ -87,7 +88,8 @@ class GaussianCrestJob(NestableJobMixin, GaussianJob):
             **kwargs: Additional keyword arguments for parent class and grouping.
 
         Raises:
-            ValueError: If molecules fails basic list validation.
+            ValueError: If molecules fails basic list validation, or if
+                grouping finds no usable structures.
         """
         if not isinstance(molecules, list) and len(molecules) == 0:
             raise ValueError("Molecules must be a list of Molecule objects.")
@@ -131,7 +133,8 @@ class GaussianCrestJob(NestableJobMixin, GaussianJob):
                 label=label,
                 **kwargs,
             )
-            grouper.group()
+            groups, _ = grouper.group()
+            check_groups_found(groups, grouping_strategy, len(molecules))
             unique_molecules = grouper.unique()
             self.grouper = grouper
             logger.debug(f"Grouping strategy: {grouper.__repr__()}")
