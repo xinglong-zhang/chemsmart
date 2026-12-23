@@ -33,7 +33,6 @@ from chemsmart.settings.submitters import (
     _without_mail_directives,
 )
 from chemsmart.utils.cluster import normalize_scheduler_job_label
-from tests.helpers import expected_executable_fields, read_yaml_file
 
 
 class TestServer:
@@ -83,57 +82,111 @@ class TestServer:
         assert job.label == label
 
     def test_server_yaml(self, server_yaml_file):
+        assert os.path.exists(server_yaml_file)
         assert os.path.isfile(server_yaml_file)
         server = Server.from_yaml(name=server_yaml_file)
-        expected = read_yaml_file(server_yaml_file)["SERVER"]
-        assert server.scheduler == expected["SCHEDULER"]
-        assert server.queue_name == expected["QUEUE_NAME"]
-        assert server.num_hours == expected["NUM_HOURS"]
-        assert server.mem_gb == expected["MEM_GB"]
-        assert server.num_cores == expected["NUM_CORES"]
-        assert server.num_gpus == expected["NUM_GPUS"]
-        assert server.num_threads == expected["NUM_THREADS"]
-        assert server.submit_command == expected["SUBMIT_COMMAND"]
-        assert server.scratch_dir == expected["SCRATCH_DIR"]
-        assert server.use_hosts == expected["USE_HOSTS"]
-        assert server.extra_commands == expected["EXTRA_COMMANDS"]
-        assert server.extra_scheduler_directives == (
-            expected["EXTRA_SCHEDULER_DIRECTIVES"]
+        assert server.scheduler.lower() == "pbs"
+        assert server.queue_name == "normal"
+        assert server.num_hours == 24
+        assert server.mem_gb == 375
+        assert server.num_cores == 64
+        assert server.num_gpus == 0
+        assert server.num_threads == 64
+        assert server.submit_command == "qsub"
+        assert server.scratch_dir is None
+        assert server.use_hosts is True
+        assert (
+            server.extra_commands == """export PATH=$HOME/bin/chemsmart:$PATH
+export PATH=$HOME/bin/chemsmart/chemsmart/cli:$PATH
+export PATH=$HOME/bin/chemsmart/chemsmart/scripts:$PATH
+export PYTHONPATH=$HOME/bin/chemsmart:$PYTHONPATH
+"""
+        )
+        assert server.extra_scheduler_directives == "#PBS -m abe\n"
+
+    def test_gaussian_executable(self, server_yaml_file):
+        gaussian_executable = GaussianExecutable.from_servername(
+            server_yaml_file
+        )
+        assert gaussian_executable.executable_folder == os.path.expanduser(
+            "~/programs/g16"
+        )
+        assert gaussian_executable.local_run is True
+
+        gaussian_conda_env = """source ~/anaconda3/etc/profile.d/conda.sh
+conda activate ~/anaconda3/envs/chemsmart
+"""
+        assert gaussian_executable.conda_env == gaussian_conda_env
+
+        gaussian_modules = """module purge
+module load craype-x86-rome
+module load libfabric/1.11.0.4.125
+"""
+        assert gaussian_executable.modules == gaussian_modules
+
+        assert (
+            gaussian_executable.scripts
+            == 'tcsh -c "source ~/programs/g16/bsd/g16.login"\n'
         )
 
-    @pytest.mark.parametrize(
-        "executable_cls, program",
-        [
-            (GaussianExecutable, "GAUSSIAN"),
-            (ORCAExecutable, "ORCA"),
-            (XTBExecutable, "XTB"),
-            (CRESTExecutable, "CREST"),
-        ],
-    )
-    def test_executable_reads_its_program_section(
-        self, server_yaml_file, executable_cls, program
-    ):
-        executable = executable_cls.from_servername(server_yaml_file)
-        expected = expected_executable_fields(server_yaml_file, program)
-        for field, value in expected.items():
-            assert getattr(executable, field) == value, field
+        gassian_envars = """export SCRATCH=~/scratch
+export GAUSS_EXEDIR=~/programs/g16
+export g16root=~/programs/g16
 
-    @pytest.mark.parametrize(
-        "executable_cls, command",
-        [(XTBExecutable, "xtb"), (CRESTExecutable, "crest")],
-    )
-    def test_executable_without_folder_runs_from_path(
-        self, server_yaml_file, executable_cls, command
-    ):
-        executable = executable_cls.from_servername(server_yaml_file)
-        assert executable.executable_folder is None
-        assert executable.get_executable() == command
+"""
+        assert gaussian_executable.envars == gassian_envars
+
+    def test_orca_executable(self, server_yaml_file):
+        orca_executable = ORCAExecutable.from_servername(server_yaml_file)
+        assert orca_executable.executable_folder == os.path.expanduser(
+            "~/programs/orca_6_0_0"
+        )
+        assert orca_executable.local_run is False
+
+        assert orca_executable.conda_env is None
+
+        assert orca_executable.modules is None
+
+        assert orca_executable.scripts is None
+
+        orca_envars = """export PATH=~/programs/openmpi-4.1.6/build/bin:$PATH
+export LD_LIBRARY_PATH=~/programs/openmpi-4.1.6/build/lib:$LD_LIBRARY_PATH
+"""
+        assert orca_executable.envars == orca_envars
+
+    def test_xtb_executable(self, server_yaml_file):
+        xtb_executable = XTBExecutable.from_servername(server_yaml_file)
+        assert xtb_executable.executable_folder is None
+        assert xtb_executable.get_executable() == "xtb"
+        assert xtb_executable.local_run is True
+
+        xtb_conda_env = """source ~/anaconda3/etc/profile.d/conda.sh
+conda activate ~/anaconda3/envs/chemsmart
+"""
+        assert xtb_executable.conda_env == xtb_conda_env
+        assert xtb_executable.modules is None
+        assert xtb_executable.scripts is None
+        assert xtb_executable.envars is None
 
     def test_xtb_executable_with_explicit_folder(self):
         xtb_executable = XTBExecutable(executable_folder="/opt/xtb/bin")
         assert xtb_executable.get_executable() == os.path.join(
             "/opt/xtb/bin", "xtb"
         )
+
+    def test_crest_executable(self, server_yaml_file):
+        crest_executable = CRESTExecutable.from_servername(server_yaml_file)
+        assert crest_executable.executable_folder is None
+        assert crest_executable.get_executable() == "crest"
+        assert crest_executable.local_run is True
+
+        crest_conda_env = """source ~/anaconda3/etc/profile.d/conda.sh
+conda activate ~/anaconda3/envs/chemsmart
+"""
+        assert crest_executable.conda_env == crest_conda_env
+        assert crest_executable.modules is None
+        assert crest_executable.scripts is None
+        assert crest_executable.envars is None
 
     def test_crest_executable_with_explicit_folder(self):
         crest_executable = CRESTExecutable(executable_folder="/opt/crest/bin")
@@ -435,9 +488,7 @@ class TestFromServername:
         assert server_yaml_file.endswith(".yaml")
         bare_name = server_yaml_file[: -len(".yaml")]
         server = Server.from_servername(bare_name)
-        assert server.num_cores == (
-            read_yaml_file(server_yaml_file)["SERVER"]["NUM_CORES"]
-        )
+        assert server.num_cores == 64
 
     def test_from_servername_accepts_name_without_yaml_suffix(
         self, server_yaml_file
@@ -447,20 +498,16 @@ class TestFromServername:
         assert server_yaml_file.endswith(".yaml")
         bare_name = server_yaml_file[: -len(".yaml")]
         executable = GaussianExecutable.from_servername(bare_name)
-        assert executable.executable_folder == (
-            expected_executable_fields(server_yaml_file, "GAUSSIAN")[
-                "executable_folder"
-            ]
+        assert executable.executable_folder == os.path.expanduser(
+            "~/programs/g16"
         )
 
     def test_from_servername_accepts_name_with_yaml_suffix(
         self, server_yaml_file
     ):
         executable = GaussianExecutable.from_servername(server_yaml_file)
-        assert executable.executable_folder == (
-            expected_executable_fields(server_yaml_file, "GAUSSIAN")[
-                "executable_folder"
-            ]
+        assert executable.executable_folder == os.path.expanduser(
+            "~/programs/g16"
         )
 
     def test_from_servername_program_block_without_envars(

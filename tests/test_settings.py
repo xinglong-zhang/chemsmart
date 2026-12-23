@@ -48,6 +48,7 @@ from chemsmart.settings.settings import (
     ProjectSettings,
     ProjectSettingsManager,
 )
+from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.settings.xtb import (
     XTBProjectSettings,
     YamlXTBProjectSettings,
@@ -232,6 +233,30 @@ class TestProjectSettingsBase:
                 project_cls._from_packaged_project_name(name) is not None
             ), name
             assert project_cls.from_project(name) is not None, name
+
+    @pytest.mark.parametrize("project_cls, _", PROGRAMS)
+    def test_tests_never_read_personal_projects(self, project_cls, _):
+        """See the ``find_test_projects_by_name`` fixture."""
+        personal_folder = CHEMSMARTUserSettings().project_settings_dir(
+            project_cls.PROGRAM
+        )
+        with patch.object(
+            project_cls, "_from_project_folder", return_value=None
+        ) as load:
+            with pytest.raises(FileNotFoundError):
+                project_cls.from_project("no_such_project_xyz")
+        folders = [call.args[0] for call in load.call_args_list]
+        assert folders[-1] == project_cls.packaged_projects_dir()
+        assert personal_folder not in folders
+
+    def test_project_name_finds_the_file_in_tests_data(
+        self, gaussian_yaml_settings_gas_solv
+    ):
+        with patch.object(
+            YamlGaussianProjectSettings, "from_yaml"
+        ) as from_yaml:
+            GaussianProjectSettings.from_project("gas_solv")
+        from_yaml.assert_called_once_with(gaussian_yaml_settings_gas_solv)
 
     def test_base_class_requires_a_manager(self):
         with pytest.raises(NotImplementedError):

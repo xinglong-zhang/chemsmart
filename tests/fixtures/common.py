@@ -15,48 +15,44 @@ def test_data_directory():
     return os.path.join(tests_directory, "data")
 
 
-@pytest.fixture()
-def packaged_projects_directory():
-    """Absolute path to the packaged ``templates/.chemsmart`` directory.
-
-    Its ``<program>/*.yaml`` files are the project settings that
-    ``chemsmart config`` copies to ``~/.chemsmart`` and that project lookup
-    falls back to. Test-only projects are in ``tests/data`` instead (see
-    :func:`find_test_projects_by_name`).
-    """
-    from chemsmart.settings.settings import PACKAGED_PROJECTS_DIR
-
-    return PACKAGED_PROJECTS_DIR
-
-
 @pytest.fixture(autouse=True)
 def find_test_projects_by_name(monkeypatch, test_data_directory):
     """Let tests name the projects in ``tests/data/*/project_yaml``, e.g.
-    ``-p gas_solv``.
+    ``-p gas_solv``, and never read the developer's own projects.
 
-    They are looked up before the user's ``~/.chemsmart``, so a personal
-    project of the same name cannot change a test's result.
+    A project name is looked up in the project folder the test itself sets
+    up, if any, then in ``tests/data``, then among the packaged templates.
+    The folder configured outside the test (under ``~/.chemsmart``) is
+    skipped, so personal projects cannot change a test's result.
     """
     from chemsmart.settings.settings import ProjectSettings
+    from chemsmart.settings.user import CHEMSMARTUserSettings
 
     folders = {
         "crest": "CRESTTests",
         "gaussian": "GaussianTests",
         "orca": "ORCATests",
+        "pyscf": "PySCFTests",
+    }
+    personal_settings = CHEMSMARTUserSettings()
+    personal_folders = {
+        program: personal_settings.project_settings_dir(program)
+        for program in (*folders, "xtb")
     }
     find_user_project = ProjectSettings._from_user_project_name.__func__
 
     def find_project(cls, project_name):
         settings = None
-        if cls.PROGRAM in folders:
+        user_folder = CHEMSMARTUserSettings().project_settings_dir(cls.PROGRAM)
+        if user_folder != personal_folders[cls.PROGRAM]:
+            settings = find_user_project(cls, project_name)
+        if settings is None and cls.PROGRAM in folders:
             settings = cls._from_project_folder(
                 os.path.join(
                     test_data_directory, folders[cls.PROGRAM], "project_yaml"
                 ),
                 project_name,
             )
-        if settings is None:
-            settings = find_user_project(cls, project_name)
         return settings
 
     monkeypatch.setattr(
@@ -65,9 +61,13 @@ def find_test_projects_by_name(monkeypatch, test_data_directory):
 
 
 @pytest.fixture()
-def server_yaml_file(packaged_projects_directory):
-    """The packaged PBS server template."""
-    return os.path.join(packaged_projects_directory, "server", "PBS.yaml")
+def utils_test_directory(test_data_directory):
+    return os.path.join(test_data_directory, "YAMLTests")
+
+
+@pytest.fixture()
+def server_yaml_file(utils_test_directory):
+    return os.path.join(utils_test_directory, "server.yaml")
 
 
 @pytest.fixture()
