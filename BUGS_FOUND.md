@@ -1,17 +1,16 @@
 # Bugs found while adding test coverage
 
-Every entry was checked against `main` (`731c9f2c0`) on 2026-12-23. **95 are open** and **17 are fixed or no longer apply**.
+Every entry was checked against `main` (`731c9f2c0`) on 2026-12-23, and updated for the fixes in #777. **92 are open** and **20 are fixed or no longer apply**.
 
 - Entries 1-108 date from August 2026. Entries 109-112 were added in this check.
 - Keep the numbers when editing: test docstrings refer to them.
 - The **Location** lines are current. Other line numbers in the text of an entry date from August.
 - When a bug is fixed, move its entry to [Fixed](#fixed-or-no-longer-applicable) and remove the reference from its test.
 
-## Open: wrong result or ignored input, usually with no error (15)
+## Open: wrong result or ignored input, usually with no error (12)
 
 | Entry | Problem |
 |---|---|
-| 9 | `GaussianDIASJob._sample_molecules` duplicates the endpoint molecule |
 | 12 | `ORCAQMMMJobSettings` intermediate-layer validation has a silent gap |
 | 16 | `GaussianNCIJob.__init__` ignores its `jobrunner` argument |
 | 29 | ORCA `ts` subcommand: `-j scants` (job type) is silently overridden back to "optts" |
@@ -24,8 +23,6 @@ Every entry was checked against `main` (`731c9f2c0`) on 2026-12-23. **95 are ope
 | 75 | `XTBMainOut.only_rot_calc` searches for the wrong SETUP key, so it can never return anything but `None` for real xTB output |
 | 82 | `Thermochemistry.qrrho_vibrational_entropy` silently returns `0.0` instead of raising when `entropy_method` isn't `"grimme"` or `"truhlar"` |
 | 90 | `Gaussian16Output.hirshfeld_cm5_charges_heavy_atoms` returns a one-element list-of-dicts instead of a dict when spin densities are also present |
-| 104 | `ORCAOutput.cpu_runtime_by_jobs_core_hours` never actually multiplies by the processor count for any real ORCA output, because its `else` is attached to the wrong `if` |
-| 109 | Comparing job settings with `==` deletes `append_additional_info` (Gaussian) or crashes (ORCA) |
 
 ## Open: crash or misleading error (32)
 
@@ -127,6 +124,7 @@ These do not affect results.
 | 2 | `GaussianJob.from_jobtype("g16", jobrunner=...)` raised | `test_gaussian_jobs.py::TestGaussianJobFactories::test_from_jobtype_g16_keeps_an_explicit_jobrunner` |
 | 3 | `from_jobtype` returned `None` for an unknown job type | Raises `ValueError`. `test_from_jobtype_invalid_raises` in `test_gaussian_jobs.py` and `test_orca_job.py` |
 | 5 | `SLFSubmitter` crashed on a missing `Server.num_nodes` | `Server.num_nodes` exists and the class is now `LSFSubmitter`. `test_submitters.py::test_scheduler_options_uses_server_num_nodes` |
+| 9 | DI-AS sampling ran the last point twice | Fixed in #777. The last point is included exactly once. `test_gaussian_jobs.py::TestSampleMolecules::test_last_point_is_included_exactly_once` |
 | 17 | Unreachable fallback in the groupers' `_merge_groups_to_target` | Method removed |
 | 19 | Unreachable second type check in `FileConverter._convert_all_files` | Second check removed; each file goes through `convert_file` |
 | 25 | `gaussian` crashed on a PubChem job with no label, and dropped database suffixes | Labels come from `JobLabel`. `test_gaussian_cli.py::test_pubchem_only_without_label_falls_back_to_output` |
@@ -140,6 +138,8 @@ These do not affect results.
 | 52 | Same finding as 27 | Function removed |
 | 53 | `PDBFile._infer_element_from_atom_name` accepted symbols that are not elements | Raises `ValueError`. `test_converter.py::test_infer_element_unrecognized_name_raises` |
 | 79 | ORCA `qmmm -h ""` crashed (extends 28) | Same fix as 28; an empty value raises `SyntaxError`. `test_orca_cli.py::test_high_level_h_bond_length_empty_string_raises_syntax_error` |
+| 104 | ORCA core hours were not multiplied by the number of processors | Fixed in #777, which also stops rounding the run time first. `test_orca_io.py::test_core_hours_of_a_real_parallel_output`, `::test_cpu_runtime_with_parallel_mpi_processes_line` |
+| 109 | Comparing job settings with `==` deleted `append_additional_info` (Gaussian) or crashed (ORCA) | Fixed in #777. The settings are copied before comparing. `test_gaussian_settings.py::test_eq_ignores_and_keeps_append_additional_info`, `test_orca_settings.py::TestEquality` |
 
 ---
 
@@ -353,53 +353,6 @@ test) crashes.
 
 **Suggested direction:** change to `super().__init__(self.NAME, **kwargs)`,
 matching `PBSServer`/`LSFServer`/`SGE_Server`.
-
----
-
-## 9. `GaussianDIASJob._sample_molecules` duplicates the endpoint molecule
-
-**Location:** `chemsmart/jobs/gaussian/dias.py:197-214` (`_sample_molecules`)
-
-**Test:** `tests/test_gaussian_jobs.py::TestSampleMolecules::test_samples_every_n_points_and_appends_last_again`
-
-```python
-def _sample_molecules(self, molecules):
-    filtered_molecules = molecules[0 :: self.every_n_points]
-    if (self.num_molecules - 1) / self.every_n_points != 0:
-        filtered_molecules.append(molecules[-1])
-    return filtered_molecules
-```
-
-The guard uses true division (`/`) instead of modulo (`%`). The evident
-intent — based on the surrounding docstring ("ensuring the last molecule
-is always included") — was to append the final molecule **only when the
-slice `[0::every_n_points]` doesn't already land on it**, i.e. `(num_molecules
-- 1) % every_n_points != 0`. Instead, `(num_molecules - 1) / every_n_points`
-is a float that is `!= 0` for essentially any real trajectory (it's only
-`0` when `num_molecules == 1`), so the last molecule is **unconditionally
-appended a second time** regardless of whether the slice already included
-it.
-
-**Concrete example:** 5 molecules, `every_n_points=2`. The slice
-`molecules[0::2]` is `[m0, m2, m4]`, which already includes the endpoint
-`m4`. The buggy guard still evaluates `(5-1)/2 = 2.0 != 0` → `True`, so
-`m4` is appended again, producing `[m0, m2, m4, m4]` — one point processed
-(and later run as a full Gaussian job) twice, and the reported "sampled
-count" is off by one from what a caller would expect.
-
-**Impact:** Every IRC-mode DI-AS job (`GaussianDIASJob.all_molecules_jobs`
-/ `.fragment1_jobs` / `.fragment2_jobs` when `mode="irc"`) submits one
-redundant duplicate calculation for the final trajectory point, wasting
-compute and duplicating a row in the DI-AS energy analysis output.
-
-**Reproduce:**
-```python
-job._sample_molecules([m0, m1, m2, m3, m4])  # every_n_points=2
-# [m0, m2, m4, m4]  -- m4 present twice
-```
-
-**Suggested direction:** change the guard to modulo:
-`if (self.num_molecules - 1) % self.every_n_points != 0:`.
 
 ---
 
@@ -2903,7 +2856,7 @@ As a further consequence, `_get_molecule_from_sp_output_file` (`chemsmart/io/orc
 
 ## 72. `ORCANEBOutput.product`'s except clause catches the wrong exception type and can never fire
 
-**Location:** `chemsmart/io/orca/output.py:3866-3871` (`product`)
+**Location:** `chemsmart/io/orca/output.py:3865-3870` (`product`)
 
 
 ```python
@@ -3879,42 +3832,6 @@ The inner loop reads exactly `3 * self.num_atoms` lines following a mode-number 
 
 ---
 
-## 104. `ORCAOutput.cpu_runtime_by_jobs_core_hours` never actually multiplies by the processor count for any real ORCA output, because its `else` is attached to the wrong `if`
-
-**Location:** `chemsmart/io/orca/output.py:3435-3450` (`cpu_runtime_by_jobs_core_hours`)
-
-
-```python
-@cached_property
-def cpu_runtime_by_jobs_core_hours(self):
-    """CPU run time in core hours is total run time in hours times num
-    of parallel processors."""
-    for line in self.contents:
-        if (
-            "Program running with" in line
-            and "parallel MPI-processes" in line
-        ):
-            match = re.search(orca_nproc_used_line_pattern, line)
-            if match:
-                n_processors = int(match.group(1))
-                cpu_times = n_processors * self.total_elapsed_walltime
-                return cpu_times
-        else:
-            return self.total_elapsed_walltime
-```
-
-The `else` is attached to the *outer* `if` (the marker-line check), not the inner `if match:`. So for the very first line of `self.contents` that does not contain both `"Program running with"` and `"parallel MPI-processes"` -- which, for any real ORCA output file, is simply the first line of the file, since the processor-count line is printed deep into the header, not on line 1 -- the loop immediately takes the `else` branch and returns `self.total_elapsed_walltime` (i.e. `n_processors=1`), without ever reaching the line that would have told it the actual processor count. The intended logic (only fall back to `total_elapsed_walltime` after scanning the whole file and never finding a usable processor-count line) never runs, because the loop can never even complete its first iteration on real input without hitting the `else`.
-
-A consequence: `service_units_by_jobs`, `total_core_hours`, and `total_service_unit` (all thin wrappers around `cpu_runtime_by_jobs_core_hours`) are silently wrong for every multi-processor ORCA job -- they report the same core-hours as a 1-processor job would take, understating actual resource usage by a factor of `n_processors`.
-
-**Reproduce:** `tests/test_orca_io.py::TestORCAOutputDirectPropertyCoverage::test_cpu_runtime_and_service_units` (using the real `water_output_gas_path` fixture, whose `"Program running with"` line is not the first line of the file) shows `cpu_runtime_by_jobs_core_hours == total_elapsed_walltime` even though the file was run with multiple processors. `::test_cpu_runtime_with_parallel_mpi_processes_line` shows the multiplication *only* works when the processor-count line is artificially placed as the literal first line of the file. `::test_cpu_runtime_by_jobs_core_hours_line_without_regex_match` shows that even with the marker on the first line, a regex-mismatch still falls through to the same `else` on the very next line, before any real content is scanned. `::test_cpu_runtime_by_jobs_core_hours_empty_file_returns_none` shows the function's implicit-`None` fallthrough is reachable only for a completely empty file, since any non-empty content triggers the misplaced `else` on its first line.
-
-**Impact:** Medium -- these properties exist specifically to report computational cost (core-hours / service units), and they are silently incorrect (undercounting) for essentially every real multi-processor ORCA calculation, which is the common case.
-
-**Suggested direction:** move the `else: return self.total_elapsed_walltime` fallback to after the `for` loop completes (dedent it out of the loop and drop the `else:`, or track whether a match was found and `return` after the loop), so the loop actually scans every line for the processor-count marker before falling back.
-
----
-
 ## 105. `Gaussian16Output._genecp_info`'s `if not atom_symbols: return result` is unreachable dead code
 
 **Location:** `chemsmart/io/gaussian/output.py:268`
@@ -4023,28 +3940,6 @@ Reaching the inner `for j_line in self.contents[i + 4 :]:` loop requires that `s
 **Impact:** None -- dead code with no behavioral effect.
 
 **Suggested direction:** none needed; this is an inherent consequence of the preceding bounds check and not worth restructuring.
-
----
-
-## 109. Comparing job settings with `==` deletes `append_additional_info` (Gaussian) or crashes (ORCA)
-
-**Location:** `chemsmart/jobs/gaussian/settings.py:272-303` (`__eq__`), `chemsmart/jobs/orca/settings.py:293-313` (`__eq__`)
-
-`GaussianJobSettings.__eq__` and `ORCAJobSettings.__eq__` remove `append_additional_info` from the objects' own `__dict__` instead of a copy:
-
-```python
-self_dict = self.__dict__
-self_dict.pop("append_additional_info")
-```
-
-- **Gaussian:** the first comparison works but deletes the attribute from both objects. A second comparison raises `KeyError`, and any later use of `append_additional_info` fails.
-- **ORCA:** the attribute is never set, so every comparison raises `KeyError`.
-
-The QM/MM and NEB subclasses copy `__dict__` first and are not affected.
-
-**Test:** `tests/test_orca_settings.py::TestEqualityBug` (ORCA). The Gaussian case has no test.
-
-**Impact:** Medium. No code in `chemsmart/` was found comparing these objects, but scripts can lose the user's extra input without an error.
 
 ---
 

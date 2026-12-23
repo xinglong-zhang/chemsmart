@@ -87,7 +87,7 @@ class TestEqualityBug:
     "append_additional_info" from both operands' __dict__, but that
     attribute is a Gaussian-only field that's never set on ORCA
     settings objects -- so equality comparisons crash. See
-    BUGS_FOUND.md #109."""
+    BUGS_FOUND.md (bug #11)."""
 
     def test_equality_crashes_with_key_error(self):
         a = ORCAJobSettings.default()
