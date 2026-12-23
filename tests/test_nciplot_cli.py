@@ -35,6 +35,26 @@ class TestNciplotCLI:
         assert result.exit_code == 0, result.output
         assert kwargs["label"] == "my_label_promolecular"
 
+    def test_append_label_follows_the_file_name(
+        self, single_molecule_xyz_file
+    ):
+        from pathlib import Path
+
+        result, kwargs = run_nciplot_and_capture_kwargs(
+            ["-f", single_molecule_xyz_file, "-a", "nci"]
+        )
+        assert result.exit_code == 0, result.output
+        stem = Path(single_molecule_xyz_file).stem
+        assert kwargs["label"] == f"{stem}_nci_promolecular"
+
+    def test_label_and_append_label_are_exclusive(
+        self, single_molecule_xyz_file
+    ):
+        with pytest.raises(ValueError, match="not both"):
+            run_nciplot_and_capture_kwargs(
+                ["-f", single_molecule_xyz_file, "-l", "a", "-a", "b"]
+            )
+
     def test_multiple_files_label_joined(self, single_molecule_xyz_file):
         result, kwargs = run_nciplot_and_capture_kwargs(
             [
@@ -165,3 +185,125 @@ class TestNciplotCLI:
                         "water_label",
                     ]
                 )
+
+
+class TestNciplotIndexSelection:
+    """``-i`` picks structures from one file, as for every other program."""
+
+    def test_one_index_builds_one_job_on_that_structure(
+        self, multiple_molecules_xyz_file
+    ):
+        from pathlib import Path
+
+        from chemsmart.io.molecules.structure import Molecule
+
+        result, kwargs = run_nciplot_and_capture_kwargs(
+            ["-f", multiple_molecules_xyz_file, "-i", "2"]
+        )
+        assert result.exit_code == 0, result.output
+        stem = Path(multiple_molecules_xyz_file).stem
+        assert kwargs["label"] == f"{stem}_idx2_promolecular"
+        expected = Molecule.from_filepath(
+            multiple_molecules_xyz_file, index="2"
+        )
+        assert list(kwargs["molecule"].symbols) == list(expected.symbols)
+        assert "filenames" not in kwargs or kwargs["filenames"] is None
+
+    @pytest.mark.parametrize(
+        "extra_args, error",
+        [
+            (["-f", "other.xyz"], "exactly one file"),
+            ([], "wavefunction"),
+        ],
+    )
+    def test_index_needs_one_structure_file(
+        self, tmp_path, multiple_molecules_xyz_file, extra_args, error
+    ):
+        from click.testing import CliRunner
+
+        from chemsmart.cli.nciplot.nciplot import nciplot
+
+        first = (
+            multiple_molecules_xyz_file
+            if extra_args
+            else str(write_text_file(tmp_path / "w.wfn", "wfn"))
+        )
+        result = CliRunner().invoke(
+            nciplot, ["-f", first, *extra_args, "-i", "1"], obj={}
+        )
+        assert result.exit_code != 0
+        assert error in result.output
+
+    @pytest.mark.parametrize(
+        "label_options, label_stem",
+        [
+            ([], "{stem}_idx{n}_promolecular"),
+            (["-l", "mine"], "mine_idx{n}_promolecular"),
+            (["-a", "nci"], "{stem}_nci_idx{n}_promolecular"),
+        ],
+    )
+    def test_sub_array_tasks_replay_one_structure_each(
+        self,
+        label_options,
+        label_stem,
+        multiple_molecules_xyz_file,
+        pbs_server,
+    ):
+        from pathlib import Path
+
+        from click.testing import CliRunner
+
+        from chemsmart.cli.main import entry_point
+        from chemsmart.jobs.nciplot.job import NCIPLOTJob
+        from tests.helpers import replay_array_task_cli
+
+        with (
+            patch(
+                "chemsmart.cli.sub.Server.from_servername",
+                return_value=pbs_server,
+            ),
+            patch(
+                "chemsmart.settings.server.Server.submit_array_job"
+            ) as submit_array,
+        ):
+            result = CliRunner().invoke(
+                entry_point,
+                ["sub", "-s", "PBS", "--test", "nciplot"]
+                + ["-f", multiple_molecules_xyz_file, "-i", "1,3"]
+                + label_options,
+                obj={},
+                catch_exceptions=False,
+            )
+        assert result.exit_code == 0, result.output
+        children = submit_array.call_args.kwargs["batch_job"].jobs
+        tasks = submit_array.call_args.kwargs["cli_args"]
+        stem = Path(multiple_molecules_xyz_file).stem
+        assert [child.label for child in children] == [
+            label_stem.format(stem=stem, n=n) for n in (1, 3)
+        ]
+        for task_cli, child in zip(tasks, children):
+            assert replay_array_task_cli(task_cli, pbs_server, NCIPLOTJob) == [
+                child.label
+            ]
+
+    def test_batch_rewrites_the_options_after_nciplot(
+        self, multiple_molecules_xyz_file
+    ):
+        from click.testing import CliRunner
+
+        from chemsmart.cli.nciplot.nciplot import nciplot
+        from chemsmart.jobs.nciplot.batch import NCIPLOTBatchJob
+        from tests.helpers import assert_batch_rewriter_bound_to
+
+        result = CliRunner().invoke(
+            nciplot,
+            ["-f", multiple_molecules_xyz_file, "-i", "1,3"],
+            obj={},
+            standalone_mode=False,
+        )
+        assert result.exit_code == 0, result.output
+        batch = result.return_value
+        assert isinstance(batch, NCIPLOTBatchJob)
+        assert_batch_rewriter_bound_to(
+            batch.rewrite_cli, "nciplot", options_follow_token=True
+        )

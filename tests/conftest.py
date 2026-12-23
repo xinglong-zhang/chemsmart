@@ -48,11 +48,9 @@ def run_gaussian_and_capture_settings():
 
 @pytest.fixture
 def run_thermochemistry_and_capture_settings():
-    from tests.helpers import (
-        run_thermochemistry_and_capture_settings as helper,
-    )
+    from tests import helpers
 
-    return helper
+    return helpers.run_thermochemistry_and_capture_settings
 
 
 @pytest.fixture

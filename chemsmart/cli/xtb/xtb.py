@@ -1,6 +1,5 @@
 import functools
 import logging
-import os
 
 import click
 
@@ -13,7 +12,7 @@ from chemsmart.cli.job import (
 from chemsmart.database.utils import is_chemsmart_database
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.cli import MyGroup
-from chemsmart.utils.io import clean_label
+from chemsmart.utils.labels import JobLabel
 from chemsmart.utils.utils import return_objects_and_indices_from_string_index
 
 logger = logging.getLogger(__name__)
@@ -299,6 +298,7 @@ def xtb(
 
     # obtain molecule structure from file or PubChem
     molecules = None
+    molecule_indices = None
     if filename is None and pubchem is None:
         raise ValueError(
             "[filename] or [pubchem] has not been specified!\n"
@@ -334,8 +334,8 @@ def xtb(
                 f"Obtained database molecule {molecules} from {filename}"
             )
         else:
-            molecules = Molecule.from_filepath(
-                filepath=filename, index=":", return_list=True
+            molecules, molecule_indices = Molecule.from_filepath_with_indices(
+                filepath=filename, index=index
             )
             assert (
                 molecules is not None
@@ -351,43 +351,23 @@ def xtb(
         ), f"Could not obtain molecule from PubChem {pubchem}!"
         logger.debug(f"Obtained molecule {molecules} from PubChem {pubchem}")
 
-    if label is not None and append_label is not None:
-        raise ValueError(
-            "Only give xTB input filename or name to be appended, but not both!"
-        )
-    if append_label is not None:
-        if filename:
-            label = os.path.splitext(os.path.basename(filename))[0]
-        else:
-            label = "output"
-        if is_chemsmart_db:
-            if structure_id is not None:
-                label = f"{label}_SID-{structure_id}"
-            elif record_id is not None:
-                label = f"{label}_RID-{record_id}"
-            elif record_index is not None:
-                label = f"{label}_RI-{record_index}"
-        label = f"{label}_{append_label}"
-    if label is None and append_label is None:
-        if filename:
-            label = os.path.splitext(os.path.basename(filename))[0]
-        else:
-            label = "output"
-        if is_chemsmart_db:
-            if structure_id is not None:
-                label = f"{label}_SID-{structure_id}"
-            elif record_id is not None:
-                label = f"{label}_RID-{record_id}"
-            elif record_index is not None:
-                label = f"{label}_RI-{record_index}"
-        if ctx.invoked_subcommand:
-            label = f"{label}_{ctx.invoked_subcommand}"
-    label = clean_label(label)
+    source = JobLabel.source_name(
+        filename,
+        default="output",
+        **(
+            dict(
+                structure_id=structure_id,
+                record_id=record_id,
+                record_index=record_index,
+            )
+            if is_chemsmart_db
+            else {}
+        ),
+    )
 
     # if user has specified an index to use to access particular structure
     # then return that structure as a list and track the original indices
-    molecule_indices = None
-    if index is not None and not is_chemsmart_db:
+    if index is not None and not filename and not is_chemsmart_db:
         molecules, molecule_indices = (
             return_objects_and_indices_from_string_index(
                 list_of_objects=molecules, index=index
@@ -400,6 +380,15 @@ def xtb(
             molecule_indices, list
         ):
             molecule_indices = [molecule_indices]
+
+    job_label = JobLabel.from_cli(
+        label=label,
+        append_label=append_label,
+        source=source,
+        subcommand=ctx.invoked_subcommand,
+        index=JobLabel.selected_index(molecule_indices),
+    )
+    label = str(job_label)
 
     logger.debug(f"xTB project settings: {project_settings}")
     logger.debug(f"xTB job settings before merge: {job_settings.__dict__}")
@@ -414,6 +403,7 @@ def xtb(
     ctx.obj["molecules"] = molecules
     ctx.obj["molecule_indices"] = molecule_indices
     ctx.obj["label"] = label
+    ctx.obj["job_label"] = job_label
     ctx.obj["filename"] = filename
 
 

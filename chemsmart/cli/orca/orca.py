@@ -9,7 +9,6 @@ operations.
 
 import functools
 import logging
-import os
 
 import click
 
@@ -23,7 +22,8 @@ from chemsmart.cli.job import (
 from chemsmart.database.utils import is_chemsmart_database
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.cli import MyGroup
-from chemsmart.utils.io import clean_label, get_program_type_from_file
+from chemsmart.utils.io import get_program_type_from_file
+from chemsmart.utils.labels import JobLabel
 from chemsmart.utils.utils import return_objects_and_indices_from_string_index
 
 logger = logging.getLogger(__name__)
@@ -556,9 +556,6 @@ def orca(
         else:
             job_settings = ORCAJobSettings.from_filepath(filename)
             logger.info(f"Loaded ORCA settings from file: {filename}")
-    elif filename.endswith(".xyz"):
-        job_settings = ORCAJobSettings.default()
-        logger.info(f"Using default ORCA settings for XYZ file: {filename}")
     elif filename.endswith(".db"):
         if is_chemsmart_db:
             job_settings = ORCAJobSettings.from_database(
@@ -583,9 +580,10 @@ def orca(
             "skipping filetype validation and using default ORCA settings"
         )
     else:
-        raise ValueError(
-            f"Unrecognised filetype {filename} to obtain ORCAJobSettings"
-        )
+        # Other inputs (.xyz, .npz, .sdf, ...) only provide a geometry, as
+        # in Gaussian; reading the structure rejects unsupported formats.
+        job_settings = ORCAJobSettings.default()
+        logger.info(f"Using default ORCA settings for file {filename}.")
 
     # Update keywords based on command-line arguments
     keywords = (
@@ -682,6 +680,7 @@ def orca(
 
     # obtain molecule structure from file, PubChem or CCDC
     molecules = None
+    molecule_indices = None
 
     # Skip molecule loading for pKa table/CDXML files (handled by pKa batch)
     if is_pka_table_input:
@@ -726,8 +725,8 @@ def orca(
                 f"Obtained database molecule {molecules} from {filename}"
             )
         else:
-            molecules = Molecule.from_filepath(
-                filepath=filename, index=":", return_list=True
+            molecules, molecule_indices = Molecule.from_filepath_with_indices(
+                filepath=filename, index=index
             )
             assert (
                 molecules is not None
@@ -751,39 +750,23 @@ def orca(
         logger.debug(f"Obtained molecule {molecules} from CCDC {ccdc}")
 
     # update job labels for output file naming
-    if label is not None and append_label is not None:
-        raise ValueError(
-            "Only give ORCA input filename or name to be appended, "
-            "but not both!"
-        )
-    if label is None:
-        # -a/--append-label replaces the subcommand suffix on the same base.
-        if filename:
-            label = os.path.splitext(os.path.basename(filename))[0]
-        elif ccdc:
-            label = f"ccdc_{ccdc}"
-        else:
-            label = "output"
-        if is_chemsmart_db:
-            if structure_id is not None:
-                label = f"{label}_SID-{structure_id}"
-            elif record_id is not None:
-                label = f"{label}_RID-{record_id}"
-            elif record_index is not None:
-                label = f"{label}_RI-{record_index}"
-        if append_label is not None:
-            label = f"{label}_{append_label}"
-            logger.debug(f"Created label with append: {label}")
-        else:
-            label = f"{label}_{ctx.invoked_subcommand}"
-            logger.debug(f"Created default label: {label}")
-
-    label = clean_label(label)
+    source = JobLabel.source_name(
+        filename,
+        ccdc=ccdc,
+        **(
+            dict(
+                structure_id=structure_id,
+                record_id=record_id,
+                record_index=record_index,
+            )
+            if is_chemsmart_db
+            else {}
+        ),
+    )
 
     # if user has specified an index to use to access particular structure
     # then return that structure as a list and track the original indices
-    molecule_indices = None
-    if index is not None and not is_chemsmart_db:
+    if index is not None and not filename and not is_chemsmart_db:
         molecules, molecule_indices = (
             return_objects_and_indices_from_string_index(
                 list_of_objects=molecules, index=index
@@ -796,6 +779,16 @@ def orca(
             molecule_indices, list
         ):
             molecule_indices = [molecule_indices]
+
+    job_label = JobLabel.from_cli(
+        label=label,
+        append_label=append_label,
+        source=source,
+        subcommand=ctx.invoked_subcommand,
+        index=JobLabel.selected_index(molecule_indices),
+    )
+    label = str(job_label)
+    logger.debug(f"Job label: {label}")
 
     logger.debug(f"Final molecules list: {molecules}")
     logger.debug(f"Molecule indices: {molecule_indices}")
@@ -810,6 +803,7 @@ def orca(
         molecule_indices  # Store original 1-based indices
     )
     ctx.obj["label"] = label
+    ctx.obj["job_label"] = job_label
     ctx.obj["filename"] = filename
 
 

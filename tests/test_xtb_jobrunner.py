@@ -650,6 +650,23 @@ class TestFakeXTBJobRunner:
         assert os.path.exists(job.errfile)
         assert "fake xtb" in Path(job.outputfile).read_text(encoding="utf-8")
 
+    def test_update_os_environ_sets_thread_counts_from_num_cores(
+        self, monkeypatch, pbs_test_server
+    ):
+        monkeypatch.setenv("OMP_NUM_THREADS", "1")
+        runner = XTBJobRunner(
+            server=pbs_test_server, scratch=False, num_cores=4
+        )
+        monkeypatch.setattr(
+            XTBJobRunner,
+            "executable",
+            property(lambda self: SimpleNamespace(env=None)),
+        )
+        env = runner._update_os_environ(job=None)
+        assert env["OMP_NUM_THREADS"] == "4"
+        assert env["MKL_NUM_THREADS"] == "4"
+        assert env["OPENBLAS_NUM_THREADS"] == "4"
+
 
 class TestFakeXTB:
     def test_raises_when_xyzfile_missing(self, tmp_path):

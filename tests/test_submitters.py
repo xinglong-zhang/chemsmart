@@ -1,7 +1,7 @@
 """
 Direct unit tests for ``chemsmart.settings.submitters``: ``RunScript``,
 the abstract ``Submitter`` base class, and its scheduler-specific
-subclasses (``PBSSubmitter``, ``SLURMSubmitter``, ``SLFSubmitter``,
+subclasses (``PBSSubmitter``, ``SLURMSubmitter``, ``LSFSubmitter``,
 ``FUGAKUSubmitter``).
 
 These write plain text scripts to the current working directory with no
@@ -15,12 +15,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from chemsmart.jobs.batch import BatchJob
 from chemsmart.settings.server import Server
 from chemsmart.settings.submitters import (
     FUGAKUSubmitter,
+    LSFSubmitter,
     PBSSubmitter,
     RunScript,
-    SLFSubmitter,
     SLURMSubmitter,
     Submitter,
     user_settings,
@@ -175,7 +176,7 @@ class TestSubmitterArrayJob:
         job = make_mock_job()
         submitter = PBSSubmitter(job=job, server=pbs_test_server)
         with caplog.at_level("WARNING"):
-            submitter.write_array_job(jobs=[])
+            submitter.write_array_job(batch_job=BatchJob(jobs=[]))
         assert "No jobs provided" in caplog.text
 
     def test_write_array_job_shared_cli_args(
@@ -189,19 +190,20 @@ class TestSubmitterArrayJob:
         with patch.object(
             submitter, "_write_array_submitscript"
         ) as mock_submit:
-            submitter.write_array_job(jobs=jobs, cli_args=["gaussian", "opt"])
+            submitter.write_array_job(
+                batch_job=BatchJob(jobs=jobs, label="mylabel"),
+                cli_args=["gaussian", "opt"],
+            )
 
         assert submitter.jobs == jobs
-        mock_submit.assert_called_once()
-        for i in range(3):
-            assert os.path.exists(
-                f"chemsmart_run_array_gaussian_mylabel_{i}.py"
-            )
-            with open(
-                f"chemsmart_run_array_gaussian_mylabel_{i}.py",
-                encoding="utf-8",
-            ) as f:
-                assert "run(['gaussian', 'opt'])" in f.read()
+        mock_submit.assert_called_once_with(None)
+        # One shared run script maps every 1-based task id to the CLI.
+        with open(
+            "chemsmart_run_array_mylabel_array.py", encoding="utf-8"
+        ) as f:
+            content = f.read()
+        for task_id in (1, 2, 3):
+            assert f"{task_id}: ['gaussian', 'opt']" in content
 
     def test_write_array_job_per_job_cli_args(
         self, pbs_test_server, tmp_path, monkeypatch
@@ -213,16 +215,17 @@ class TestSubmitterArrayJob:
         per_job_args = [["gaussian", "opt", "0"], ["gaussian", "opt", "1"]]
 
         with patch.object(submitter, "_write_array_submitscript"):
-            submitter.write_array_job(jobs=jobs, cli_args=per_job_args)
+            submitter.write_array_job(
+                batch_job=BatchJob(jobs=jobs, label="mylabel"),
+                cli_args=per_job_args,
+            )
 
         with open(
-            "chemsmart_run_array_gaussian_mylabel_0.py", encoding="utf-8"
+            "chemsmart_run_array_mylabel_array.py", encoding="utf-8"
         ) as f:
-            assert "run(['gaussian', 'opt', '0'])" in f.read()
-        with open(
-            "chemsmart_run_array_gaussian_mylabel_1.py", encoding="utf-8"
-        ) as f:
-            assert "run(['gaussian', 'opt', '1'])" in f.read()
+            content = f.read()
+        assert "1: ['gaussian', 'opt', '0']" in content
+        assert "2: ['gaussian', 'opt', '1']" in content
 
     def test_write_array_job_command_format(self, pbs_test_server):
         job = make_mock_job()
@@ -233,9 +236,7 @@ class TestSubmitterArrayJob:
         assert "SLURM_ARRAY_TASK_ID" in content
         assert "PBS_ARRAYID" in content
         assert "LSB_JOBINDEX" in content
-        assert (
-            "python chemsmart_run_array_gaussian_job1_${TASK_ID}.py" in content
-        )
+        assert "python chemsmart_run_array_gaussian_job1_array.py" in content
 
 
 class TestSubmitterFromSchedulerType:
@@ -329,10 +330,12 @@ class TestSLURMSubmitter:
         submitter.jobs = [make_mock_job() for _ in range(5)]
         buf = StringIO()
         with patch.object(user_settings, "data", {}):
-            submitter._write_array_scheduler_options(buf, num_nodes=None)
+            submitter._write_array_scheduler_options(
+                buf, array_concurrency=None
+            )
         assert "#SBATCH --array=1-5\n" in buf.getvalue()
 
-    def test_array_scheduler_options_with_node_throttle(
+    def test_array_scheduler_options_with_concurrency_throttle(
         self, slurm_test_server
     ):
         job = make_mock_job(label="mylabel")
@@ -340,7 +343,7 @@ class TestSLURMSubmitter:
         submitter.jobs = [make_mock_job() for _ in range(5)]
         buf = StringIO()
         with patch.object(user_settings, "data", {}):
-            submitter._write_array_scheduler_options(buf, num_nodes=2)
+            submitter._write_array_scheduler_options(buf, array_concurrency=2)
         assert "#SBATCH --array=1-5%2\n" in buf.getvalue()
 
     def test_change_to_job_directory(self, slurm_test_server):
@@ -351,21 +354,18 @@ class TestSLURMSubmitter:
         assert buf.getvalue() == 'cd "$SLURM_SUBMIT_DIR"\n\n'
 
 
-class TestSLFSubmitterBug:
-    """Documents a real bug: ``Server`` has no ``num_nodes`` attribute at
-    all, but ``SLFSubmitter._write_scheduler_options`` unconditionally
-    reads ``self.server.num_nodes``. Any attempt to write an LSF/SLF
-    submission script crashes. See BUGS_FOUND.md."""
+class TestLSFSubmitterBasics:
+    """``LSFSubmitter`` writes directory changes and node directives."""
 
     def test_change_to_job_directory_works(self):
         server = Server("slf-server", SCHEDULER="SLF", NUM_CORES=8, MEM_GB=24)
         job = make_mock_job()
-        submitter = SLFSubmitter(job=job, server=server)
+        submitter = LSFSubmitter(job=job, server=server)
         buf = StringIO()
         submitter._write_change_to_job_directory(buf)
         assert buf.getvalue() == 'cd "$LS_SUBCWD"\n\n'
 
-    def test_scheduler_options_crashes_on_missing_num_nodes(self):
+    def test_scheduler_options_uses_server_num_nodes(self):
         server = Server(
             "slf-server",
             SCHEDULER="SLF",
@@ -375,11 +375,11 @@ class TestSLFSubmitterBug:
             NUM_HOURS=24,
         )
         job = make_mock_job(label="mylabel")
-        submitter = SLFSubmitter(job=job, server=server)
+        submitter = LSFSubmitter(job=job, server=server)
         buf = StringIO()
         with patch.object(user_settings, "data", {}):
-            with pytest.raises(AttributeError, match="num_nodes"):
-                submitter._write_scheduler_options(buf)
+            submitter._write_scheduler_options(buf)
+        assert f"#BSUB -nnodes {server.num_nodes}" in buf.getvalue()
 
 
 class TestFUGAKUSubmitterBug:
@@ -620,7 +620,9 @@ class TestSLURMSubmitterExtra:
             "data",
             {"PROJECT": "proj123", "EMAIL": "me@example.com"},
         ):
-            submitter._write_array_scheduler_options(buf, num_nodes=None)
+            submitter._write_array_scheduler_options(
+                buf, array_concurrency=None
+            )
         content = buf.getvalue()
         assert "#SBATCH --gres=gpu:2" in content
         assert "#SBATCH --account=proj123" in content
@@ -643,11 +645,13 @@ class TestSLURMSubmitterExtra:
         submitter.jobs = [make_mock_job()]
         buf = StringIO()
         with patch("chemsmart.settings.submitters.user_settings", None):
-            submitter._write_array_scheduler_options(buf, num_nodes=None)
+            submitter._write_array_scheduler_options(
+                buf, array_concurrency=None
+            )
         assert "#SBATCH --account" not in buf.getvalue()
 
 
-class TestSLFSubmitterExtraCoverage:
+class TestLSFSubmitterExtraCoverage:
     """Covers the rest of _write_scheduler_options by working around the
     documented bugs (missing Server.num_nodes) via a dynamically-added
     attribute, purely to reach the lines after the crash point -- not an
@@ -665,7 +669,7 @@ class TestSLFSubmitterExtraCoverage:
         )
         server.num_nodes = 1
         job = make_mock_job(label="mylabel")
-        submitter = SLFSubmitter(job=job, server=server)
+        submitter = LSFSubmitter(job=job, server=server)
         buf = StringIO()
         with patch.object(user_settings, "data", {"PROJECT": "proj123"}):
             submitter._write_scheduler_options(buf)
@@ -687,7 +691,7 @@ class TestSLFSubmitterExtraCoverage:
         )
         server.num_nodes = 1
         job = make_mock_job(label="mylabel")
-        submitter = SLFSubmitter(job=job, server=server)
+        submitter = LSFSubmitter(job=job, server=server)
         buf = StringIO()
         with patch.object(user_settings, "data", {}):
             submitter._write_scheduler_options(buf)
@@ -808,25 +812,25 @@ class TestWriteArrayJobFull:
             ),
         ):
             submitter.write_array_job(
-                jobs=jobs, num_nodes=1, cli_args=["gaussian", "opt"]
+                batch_job=BatchJob(jobs=jobs, label="mylabel"),
+                array_concurrency=1,
+                cli_args=["gaussian", "opt"],
             )
 
-        assert os.path.exists("chemsmart_sub_array_gaussian_mylabel.sh")
-        with open(
-            "chemsmart_sub_array_gaussian_mylabel.sh", encoding="utf-8"
-        ) as f:
+        assert os.path.exists("chemsmart_sub_array_mylabel.sh")
+        with open("chemsmart_sub_array_mylabel.sh", encoding="utf-8") as f:
             content = f.read()
         assert content.startswith("#!/bin/bash")
         assert 'cd "$PBS_O_WORKDIR"' in content
-        assert "chemsmart_run_array_gaussian_mylabel_${TASK_ID}.py" in content
+        assert "#PBS -J 1-2%1" in content
+        assert "python chemsmart_run_array_mylabel_array.py" in content
 
     def test_array_cli_args_length_mismatch_falls_back_shared(
         self, pbs_test_server, tmp_path, monkeypatch
     ):
         # cli_args is a list/tuple but its length doesn't match len(jobs),
-        # so every job falls back to using the whole cli_args as shared
-        # arguments -- exercising the "else keep job_cli_args=cli_args"
-        # arm of the per-job/shared-args branch.
+        # so every task falls back to using the whole cli_args as shared
+        # arguments.
         monkeypatch.chdir(tmp_path)
         job = make_mock_job(label="mylabel")
         submitter = PBSSubmitter(job=job, server=pbs_test_server)
@@ -834,51 +838,56 @@ class TestWriteArrayJobFull:
         mismatched_args = [["gaussian", "opt"], ["gaussian", "ts"]]
 
         with patch.object(submitter, "_write_array_submitscript"):
-            submitter.write_array_job(jobs=jobs, cli_args=mismatched_args)
+            submitter.write_array_job(
+                batch_job=BatchJob(jobs=jobs, label="mylabel"),
+                cli_args=mismatched_args,
+            )
 
-        for i in range(3):
-            with open(
-                f"chemsmart_run_array_gaussian_mylabel_{i}.py",
-                encoding="utf-8",
-            ) as f:
-                assert "run([['gaussian', 'opt'], ['gaussian', 'ts']])" in (
-                    f.read()
-                )
+        with open(
+            "chemsmart_run_array_mylabel_array.py", encoding="utf-8"
+        ) as f:
+            content = f.read()
+        for task_id in (1, 2, 3):
+            assert (
+                f"{task_id}: [['gaussian', 'opt'], ['gaussian', 'ts']]"
+                in content
+            )
 
     def test_array_cli_args_non_sequence_uses_shared_directly(
         self, pbs_test_server, tmp_path, monkeypatch
     ):
-        # cli_args isn't a list/tuple at all (e.g. None), so the
-        # isinstance check is False and every job shares it directly,
-        # skipping the per-job-vs-shared length/type comparison entirely.
+        # cli_args of None means every task shares an empty CLI list.
         monkeypatch.chdir(tmp_path)
         job = make_mock_job(label="mylabel")
         submitter = PBSSubmitter(job=job, server=pbs_test_server)
         jobs = [make_mock_job(label=f"j{i}") for i in range(2)]
 
         with patch.object(submitter, "_write_array_submitscript"):
-            submitter.write_array_job(jobs=jobs, cli_args=None)
+            submitter.write_array_job(
+                batch_job=BatchJob(jobs=jobs, label="mylabel"), cli_args=None
+            )
 
-        for i in range(2):
-            with open(
-                f"chemsmart_run_array_gaussian_mylabel_{i}.py",
-                encoding="utf-8",
-            ) as f:
-                assert "run(None)" in f.read()
+        with open(
+            "chemsmart_run_array_mylabel_array.py", encoding="utf-8"
+        ) as f:
+            content = f.read()
+        assert "1: []" in content
+        assert "2: []" in content
 
 
 class TestArraySchedulerOptionsDefaultFallback:
-    def test_pbs_array_scheduler_options_falls_back_to_regular(
+    def test_pbs_array_scheduler_options_use_shared_array_logs(
         self, pbs_test_server
     ):
-        # PBSSubmitter doesn't override _write_array_scheduler_options,
-        # so the base class default delegates to _write_scheduler_options.
+        # PBS array tasks share one ``<label>_array`` stdout/stderr pair.
         job = make_mock_job(label="mylabel")
         submitter = PBSSubmitter(job=job, server=pbs_test_server)
         buf = StringIO()
         with patch.object(user_settings, "data", {}):
-            submitter._write_array_scheduler_options(buf, num_nodes=None)
-        assert "#PBS -o mylabel.pbsout" in buf.getvalue()
+            submitter._write_array_scheduler_options(
+                buf, array_concurrency=None
+            )
+        assert "#PBS -o gaussian_mylabel_array.pbsout" in buf.getvalue()
 
 
 class TestExtraSchedulerDirectivesTrailingNewline:
@@ -897,13 +906,10 @@ class TestExtraSchedulerDirectivesTrailingNewline:
         assert buf.getvalue() == "#PBS -already-terminated\n"
 
 
-class TestSLFSubmitterUnboundLocalBug:
-    """Documents a further consequence of the SLF user_settings bug:
-    when user_settings is None, `project_number` is never assigned, so
-    referencing it on the next line raises UnboundLocalError rather than
-    writing "(no project)". See BUGS_FOUND.md."""
+class TestLSFSubmitterWithoutUserSettings:
+    """With no user settings, LSF scripts omit the project directive."""
 
-    def test_none_user_settings_raises_unbound_local_error(self):
+    def test_none_user_settings_writes_no_project(self):
         server = Server(
             "slf-server",
             SCHEDULER="SLF",
@@ -914,8 +920,152 @@ class TestSLFSubmitterUnboundLocalBug:
         )
         server.num_nodes = 1
         job = make_mock_job(label="mylabel")
-        submitter = SLFSubmitter(job=job, server=server)
+        submitter = LSFSubmitter(job=job, server=server)
         buf = StringIO()
         with patch("chemsmart.settings.submitters.user_settings", None):
-            with pytest.raises(UnboundLocalError):
-                submitter._write_scheduler_options(buf)
+            submitter._write_scheduler_options(buf)
+        assert "#BSUB -P" not in buf.getvalue()
+
+
+class TestArraySchedulerOptionBranches:
+    """Optional directives and label handling in array submit scripts."""
+
+    def test_array_log_stem_keeps_existing_array_suffix(self, pbs_test_server):
+        submitter = PBSSubmitter(
+            job=make_mock_job(label="mylabel"), server=pbs_test_server
+        )
+        submitter.batch_job = BatchJob(jobs=[], label="mols_opt_array")
+        assert submitter.array_log_stem == "mols_opt_array"
+        assert (
+            submitter.array_run_script
+            == "chemsmart_run_array_mols_opt_array.py"
+        )
+
+    def test_unsupported_scheduler_rejects_array_and_uses_plain_logs(self):
+        server = Server(
+            "fugaku-server", SCHEDULER="FUGAKU", NUM_CORES=8, MEM_GB=24
+        )
+        submitter = FUGAKUSubmitter(
+            job=make_mock_job(label="mylabel"), server=server
+        )
+        submitter.batch_job = BatchJob(jobs=[], label="b")
+        assert submitter.array_stdout_file == "b_array.out"
+        assert submitter.array_stderr_file == "b_array.err"
+        with pytest.raises(ValueError, match="'FUGAKU'"):
+            submitter._write_array_scheduler_options(
+                StringIO(), array_concurrency=None
+            )
+
+    def test_pbs_array_gpu_and_project_without_queue_or_walltime(self):
+        server = Server(
+            "pbs-gpu",
+            SCHEDULER="PBS",
+            NUM_CORES=8,
+            MEM_GB=24,
+            NUM_GPUS=1,
+            QUEUE_NAME=None,
+            NUM_HOURS=None,
+        )
+        submitter = PBSSubmitter(
+            job=make_mock_job(label="mylabel"), server=server
+        )
+        submitter.jobs = [make_mock_job(), make_mock_job()]
+        buf = StringIO()
+        with patch.object(user_settings, "data", {"PROJECT": "proj9"}):
+            submitter._write_array_scheduler_options(buf, array_concurrency=2)
+        content = buf.getvalue()
+        assert "#PBS -J 1-2%2" in content
+        assert "#PBS -l gpus=1" in content
+        assert "#PBS -P proj9" in content
+        assert "#PBS -q" not in content
+        assert "walltime" not in content
+
+    def test_pbs_array_without_user_settings_omits_project(
+        self, pbs_test_server
+    ):
+        submitter = PBSSubmitter(
+            job=make_mock_job(label="mylabel"), server=pbs_test_server
+        )
+        buf = StringIO()
+        with patch("chemsmart.settings.submitters.user_settings", None):
+            submitter._write_array_scheduler_options(
+                buf, array_concurrency=None
+            )
+        assert "#PBS -P" not in buf.getvalue()
+
+    def test_lsf_array_unthrottled_with_project_and_gpus(self):
+        server = Server(
+            "lsf-gpu",
+            SCHEDULER="LSF",
+            NUM_CORES=8,
+            MEM_GB=24,
+            NUM_GPUS=2,
+            NUM_HOURS=4,
+        )
+        submitter = LSFSubmitter(
+            job=make_mock_job(label="mylabel"), server=server
+        )
+        submitter.jobs = [make_mock_job() for _ in range(3)]
+        submitter.batch_job = BatchJob(jobs=[], label="b")
+        buf = StringIO()
+        with patch.object(user_settings, "data", {"PROJECT": "proj9"}):
+            submitter._write_array_scheduler_options(
+                buf, array_concurrency=None
+            )
+        content = buf.getvalue()
+        assert '#BSUB -J "b_array[1-3]"' in content
+        assert "#BSUB -P proj9" in content
+        assert "#BSUB -gpu num=2" in content
+
+    @pytest.mark.parametrize(
+        "hours, expected",
+        [(1.5, "#BSUB -W 1:30\n"), (48.0, "#BSUB -W 48:00\n")],
+    )
+    def test_lsf_single_and_array_format_float_walltime(self, hours, expected):
+        server = Server(
+            "lsf-float",
+            SCHEDULER="LSF",
+            NUM_CORES=8,
+            MEM_GB=24,
+            NUM_GPUS=0,
+            NUM_HOURS=hours,
+        )
+        submitter = LSFSubmitter(
+            job=make_mock_job(label="mylabel"), server=server
+        )
+        submitter.jobs = [make_mock_job(), make_mock_job()]
+        submitter.batch_job = BatchJob(jobs=submitter.jobs, label="b")
+
+        single_buf = StringIO()
+        array_buf = StringIO()
+        with patch.object(user_settings, "data", {}):
+            submitter._write_scheduler_options(single_buf)
+            submitter._write_array_scheduler_options(
+                array_buf, array_concurrency=None
+            )
+        assert expected in single_buf.getvalue()
+        assert expected in array_buf.getvalue()
+
+    def test_lsf_single_and_array_omit_walltime_when_unset(self):
+        server = Server(
+            "lsf-no-time",
+            SCHEDULER="LSF",
+            NUM_CORES=8,
+            MEM_GB=24,
+            NUM_GPUS=0,
+        )
+        submitter = LSFSubmitter(
+            job=make_mock_job(label="mylabel"), server=server
+        )
+        submitter.jobs = [make_mock_job()]
+        submitter.batch_job = BatchJob(jobs=submitter.jobs, label="b")
+
+        single_buf = StringIO()
+        array_buf = StringIO()
+        with patch.object(user_settings, "data", {}):
+            submitter._write_scheduler_options(single_buf)
+            submitter._write_array_scheduler_options(
+                array_buf, array_concurrency=None
+            )
+        assert "#BSUB -W" not in single_buf.getvalue()
+        assert "#BSUB -W" not in array_buf.getvalue()

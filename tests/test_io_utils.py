@@ -11,7 +11,6 @@ from rdkit import Chem
 
 from chemsmart.utils.io import (
     _order_ring_atoms_by_walk,
-    _reposition_rings_and_metal,
     _rotation_matrix_between_vectors,
     attach_eta_bonds_for_arene_rings,
     attach_eta_bonds_for_cp_rings,
@@ -30,6 +29,7 @@ from chemsmart.utils.io import (
     obtain_mols_from_cdx_via_obabel,
     remove_keyword,
     remove_phantom_metal_carbons,
+    reposition_rings_and_metal,
     resolve_output_path,
     safe_sanitize,
     select_items_by_index,
@@ -1213,7 +1213,7 @@ class TestRotationMatrixBetweenVectors:
 
 
 class TestRepositionRingsAndMetal:
-    """Tests for the _reposition_rings_and_metal 3D-geometry helper."""
+    """Tests for the reposition_rings_and_metal 3D-geometry helper."""
 
     @staticmethod
     def _build_half_sandwich(ring_size, coplanar_metal_offset=(2.0, 0.0, 0.0)):
@@ -1244,14 +1244,14 @@ class TestRepositionRingsAndMetal:
         rw = Chem.RWMol()
         fe = rw.AddAtom(Chem.Atom(26))
         mol = rw.GetMol()
-        result = _reposition_rings_and_metal(mol, {fe})
+        result = reposition_rings_and_metal(mol, {fe})
         assert result is mol
 
     def test_not_metal_idxs_returns_mol_unchanged(self):
         rw = Chem.RWMol()
         rw.AddAtom(Chem.Atom(26))
         mol = rw.GetMol()
-        result = _reposition_rings_and_metal(mol, set())
+        result = reposition_rings_and_metal(mol, set())
         assert result is mol
 
     def test_no_bonded_ring_returns_mol_unchanged(self):
@@ -1274,7 +1274,7 @@ class TestRepositionRingsAndMetal:
         conf.SetAtomPosition(fe, (10.0, 10.0, 10.0))
         mol.AddConformer(conf, assignId=True)
 
-        result = _reposition_rings_and_metal(mol, {fe})
+        result = reposition_rings_and_metal(mol, {fe})
         assert result is mol
 
     def test_ignores_wrong_size_decoy_ring(self):
@@ -1307,7 +1307,7 @@ class TestRepositionRingsAndMetal:
             conf.SetAtomPosition(idx, (10.0 + k, 10.0, 10.0))
         mol.AddConformer(conf, assignId=True)
 
-        new_mol = _reposition_rings_and_metal(mol, {fe})
+        new_mol = reposition_rings_and_metal(mol, {fe})
         conf2 = new_mol.GetConformer()
         fe_pos = np.array(list(conf2.GetAtomPosition(fe)))
         ring_centroid = np.mean(
@@ -1319,7 +1319,7 @@ class TestRepositionRingsAndMetal:
 
     def test_half_sandwich_cp_ring_metal_moved_above_ring(self):
         mol, fe, ring = self._build_half_sandwich(5)
-        new_mol = _reposition_rings_and_metal(mol, {fe})
+        new_mol = reposition_rings_and_metal(mol, {fe})
         conf = new_mol.GetConformer()
         fe_pos = np.array(list(conf.GetAtomPosition(fe)))
         ring_centroid = np.mean(
@@ -1330,7 +1330,7 @@ class TestRepositionRingsAndMetal:
 
     def test_half_sandwich_arene_ring_ideal_distance(self):
         mol, fe, ring = self._build_half_sandwich(6)
-        new_mol = _reposition_rings_and_metal(mol, {fe})
+        new_mol = reposition_rings_and_metal(mol, {fe})
         conf = new_mol.GetConformer()
         fe_pos = np.array(list(conf.GetAtomPosition(fe)))
         ring_centroid = np.mean(
@@ -1366,7 +1366,7 @@ class TestRepositionRingsAndMetal:
         conf.SetAtomPosition(fe, (2.5, 0.0, 0.0))
         mol.AddConformer(conf, assignId=True)
 
-        new_mol = _reposition_rings_and_metal(mol, {fe})
+        new_mol = reposition_rings_and_metal(mol, {fe})
         conf2 = new_mol.GetConformer()
         fe_pos = np.array(list(conf2.GetAtomPosition(fe)))
         c1 = np.mean([list(conf2.GetAtomPosition(i)) for i in ring1], axis=0)
@@ -1385,7 +1385,7 @@ class TestRepositionRingsAndMetal:
         mol, fe, ring = self._build_half_sandwich(
             5, coplanar_metal_offset=(0.0, 0.0, -1.0)
         )
-        new_mol = _reposition_rings_and_metal(mol, {fe})
+        new_mol = reposition_rings_and_metal(mol, {fe})
         conf = new_mol.GetConformer()
         fe_pos = np.array(list(conf.GetAtomPosition(fe)))
         assert fe_pos[2] < 0  # stays on the same (negative-z) side
@@ -1419,7 +1419,7 @@ class TestRepositionRingsAndMetal:
         conf.SetAtomPosition(fe, (0.0, 0.0, 5.0))
         mol.AddConformer(conf, assignId=True)
 
-        new_mol = _reposition_rings_and_metal(mol, {fe})
+        new_mol = reposition_rings_and_metal(mol, {fe})
         conf2 = new_mol.GetConformer()
         fe_pos = np.array(list(conf2.GetAtomPosition(fe)))
         c1 = np.mean([list(conf2.GetAtomPosition(i)) for i in ring1], axis=0)
@@ -1489,7 +1489,7 @@ class TestRepositionRingsAndMetal:
         conf.SetAtomPosition(fe, (2.5, 0.0, 0.0))
         mol.AddConformer(conf, assignId=True)
 
-        new_mol = _reposition_rings_and_metal(mol, {fe})
+        new_mol = reposition_rings_and_metal(mol, {fe})
         conf2 = new_mol.GetConformer()
 
         # H atoms must have moved off their placeholder position (rigid
@@ -1562,7 +1562,7 @@ class TestRepositionRingsAndMetal:
         conf.SetAtomPosition(fe, (3.0, 0.0, 0.0))
         mol.AddConformer(conf, assignId=True)
 
-        new_mol = _reposition_rings_and_metal(mol, {fe})
+        new_mol = reposition_rings_and_metal(mol, {fe})
         conf2 = new_mol.GetConformer()
         cp_centroid = np.mean(
             [list(conf2.GetAtomPosition(c[k])) for k in range(5)], axis=0
@@ -1605,7 +1605,7 @@ class TestRepositionRingsAndMetal:
         mol.AddConformer(conf, assignId=True)
 
         # Must run without error and actually move the metal atom.
-        new_mol = _reposition_rings_and_metal(mol, {fe})
+        new_mol = reposition_rings_and_metal(mol, {fe})
         conf2 = new_mol.GetConformer()
         fe_pos = np.array(list(conf2.GetAtomPosition(fe)))
         assert fe_pos.shape == (3,)

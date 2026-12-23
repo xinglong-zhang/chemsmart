@@ -898,12 +898,13 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         Returns:
             str: Command string with visualization-specific commands.
         """
-        # get the base class behavior
-        command = super()._job_specific_commands(job, command)
-        # append hybrid-specific customizations
         hybrid_pml = self._write_hybrid_pml(job)
-        command += f"; @{hybrid_pml}"
-        return command
+        if job.hybrid_mode == "transparent":
+            return super()._job_specific_commands(
+                job, f"{command}; @{hybrid_pml}"
+            )
+        command = super()._job_specific_commands(job, command)
+        return f"{command}; @{hybrid_pml}"
 
     def _write_hybrid_pml(self, job):
         """Write the default hybrid style pml if no custom pml is provided.
@@ -925,15 +926,43 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             logger.warning(f"PML file {pml_file} already exists! Overwriting.")
         with open(pml_file, "w", encoding="utf-8") as f:
             logger.info(f"Writing pml file to {pml_file}")
-            logger.debug("Writing default pymol style..")
-            self._write_default_pymol_style(job, f)
-            logger.debug("Writing faded colors..")
-            self._write_faded_colors(job, f)
-            logger.debug("Writing highlighted colors..")
-            self._write_highlighted_colors(job, f)
-            logger.debug("Writing surface settings..")
-            self._write_surface_settings(job, f)
+            if job.hybrid_mode == "transparent":
+                self._write_transparent_settings(job, f)
+            else:
+                logger.debug("Writing default pymol style..")
+                self._write_default_pymol_style(job, f)
+                logger.debug("Writing faded colors..")
+                self._write_faded_colors(job, f)
+                logger.debug("Writing highlighted colors..")
+                self._write_highlighted_colors(job, f)
+                logger.debug("Writing surface settings..")
+                self._write_surface_settings(job, f)
         return pml_file
+
+    def _write_transparent_settings(self, job, f):
+        """Fade background spheres and bonds between background atoms."""
+        self._write_group_selections(job, f)
+        radius = job.stick_radius if job.stick_radius is not None else 0.07
+        f.write(
+            f"select ts_core, {self._get_group_selection_str(job)}\n"
+            "select ts_bg, not ts_core\n"
+            "show sticks, all\n"
+            "show spheres, all\n"
+            "set sphere_scale, 0.15, all\n"
+            f"set stick_radius, {radius}, all\n"
+            "set stick_transparency, 0, all\n"
+            "set sphere_transparency, 0, all\n"
+            f"set sphere_transparency, {job.atom_transparency}, ts_bg\n"
+            f"set_bond stick_transparency, {job.bond_transparency}, "
+            "ts_bg, ts_bg\n"
+            "deselect\n"
+        )
+
+    def _write_group_selections(self, job, f):
+        """Select the atom IDs for each hybrid group."""
+        for i, group in enumerate(job.groups, start=1):
+            selection = convert_string_indices_to_pymol_id_indices(group)
+            f.write(f"select group{i}, {selection}\n")
 
     def _get_group_selection_str(self, job):
         """Get the selection string for all groups in the job.
@@ -1028,11 +1057,7 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
 
         groups = job.groups
 
-        # Write PyMOL selection commands for each group
-        for i, group in enumerate(job.groups):
-            f.write(
-                f"select group{i+1}, {convert_string_indices_to_pymol_id_indices(group)}\n"
-            )
+        self._write_group_selections(job, f)
 
         if len(job.colors) == 0:
             # no user-specified colors, use defaults
@@ -1679,26 +1704,6 @@ class PyMOLSpinJobRunner(PyMOLVisualizationJobRunner):
     """
 
     JOBTYPES = ["pymol_spin"]
-
-    def _get_gaussian_executable(self, job):
-        """
-        Get the Gaussian executable for the job.
-
-        Retrieves the Gaussian executable path from the server
-        configuration for generating spin density cube files.
-
-        Args:
-            job: PyMOL spin job instance.
-
-        Returns:
-            str: Path to Gaussian executable folder.
-        """
-        logger.info(
-            f"Obtaining Gaussian executable from server: {self.server.name}"
-        )
-        gaussian_exe = GaussianExecutable.from_servername(self.server.name)
-        gaussian_exe_path = gaussian_exe.executable_folder
-        return gaussian_exe_path
 
     def _prerun(self, job):
         """

@@ -13,10 +13,23 @@ For CHEMSMART code reviews, read and apply:
   belong on the molecular abstraction, parsed-file operations on the
   output/file abstraction, and input rendering on its writer. Reuse
   compatible owners and public APIs. Keep genuinely independent
-  utilities as functions.
+  utilities as functions, in a focused `chemsmart/utils/` module when
+  other files are expected to need them.
+
+- Do not hard-code what can be derived or configured. Machine and
+  install paths (configuration folder, conda, CHEMSMART package) are
+  resolved at run time, packaged locations are defined once, shipped
+  templates and test data carry no personal or site values, and tests
+  assert values derived from their fixtures.
 
 - Preserve shared Gaussian/ORCA contracts. Check analogous affected
   backends and identify concrete inconsistencies in behaviour or APIs.
+  Calculations repeated across output parsers belong in one shared
+  mixin that states what a new program must define.
+
+- Make a helper public when other modules import it, after checking
+  that no existing utility does the same job. When a name changes,
+  follow it through callers, tests, docstrings, and Read the Docs.
 
 - Establish usable instance state through the constructor or an
   explicit property contract. Reset per-run state before reusing a

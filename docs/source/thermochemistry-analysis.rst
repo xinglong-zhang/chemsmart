@@ -128,7 +128,7 @@ Options
       -  float
       -  Temperature in Kelvin (required)
 
-   -  -  ``-a, --alpha``
+   -  -  ``--alpha``
       -  int
       -  Interpolator exponent (default: 4)
 
@@ -154,7 +154,7 @@ Options
       -  bool
       -  Overwrite existing output files
 
-   -  -  ``-i, --check-imaginary-frequencies``
+   -  -  ``-I, --check-imaginary-frequencies``
       -  bool
       -  Check for imaginary frequencies
 

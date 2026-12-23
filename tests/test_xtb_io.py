@@ -535,14 +535,14 @@ class TestXTBMainOut:
         assert main_out.hessian_cpu_time is None
         # No thermochemistry section (no frequency calculation performed).
         assert main_out.temperature_in_K is None
-        assert main_out.entropy_no_temperature_in_SI is None
-        assert main_out.electronic_entropy_no_temperature_in_SI is None
+        assert main_out.entropy_in_J_per_mol_per_K is None
+        assert main_out.electronic_entropy_in_si_units is None
         assert main_out.electronic_entropy is None
-        assert main_out.vibrational_entropy_no_temperature_in_SI is None
+        assert main_out.vibrational_entropy_in_si_units is None
         assert main_out.vibrational_entropy is None
-        assert main_out.rotational_entropy_no_temperature_in_SI is None
+        assert main_out.rotational_entropy_in_si_units is None
         assert main_out.rotational_entropy is None
-        assert main_out.translational_entropy_no_temperature_in_SI is None
+        assert main_out.translational_entropy_in_si_units is None
         assert main_out.translational_entropy is None
         assert main_out.entropy is None
         assert main_out.entropy_times_temperature is None
@@ -768,14 +768,14 @@ class TestXTBMainOutSyntheticEdgeCases:
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.temperature_in_K is None
-        assert main_out.entropy_no_temperature_in_SI is None
-        assert main_out.electronic_entropy_no_temperature_in_SI is None
+        assert main_out.entropy_in_J_per_mol_per_K is None
+        assert main_out.electronic_entropy_in_si_units is None
         assert main_out.electronic_entropy is None
-        assert main_out.vibrational_entropy_no_temperature_in_SI is None
+        assert main_out.vibrational_entropy_in_si_units is None
         assert main_out.vibrational_entropy is None
-        assert main_out.rotational_entropy_no_temperature_in_SI is None
+        assert main_out.rotational_entropy_in_si_units is None
         assert main_out.rotational_entropy is None
-        assert main_out.translational_entropy_no_temperature_in_SI is None
+        assert main_out.translational_entropy_in_si_units is None
         assert main_out.translational_entropy is None
         assert main_out.entropy is None
         assert main_out.entropy_times_temperature is None
@@ -946,10 +946,10 @@ class TestXTBMainOutSyntheticEdgeCases:
         main_out = XTBMainOut(str(out_file))
 
         assert main_out.temperature_in_K is None
-        assert main_out.vibrational_entropy_no_temperature_in_SI is None
-        assert main_out.rotational_entropy_no_temperature_in_SI is None
-        assert main_out.translational_entropy_no_temperature_in_SI is None
-        assert main_out.entropy_no_temperature_in_SI is None
+        assert main_out.vibrational_entropy_in_si_units is None
+        assert main_out.rotational_entropy_in_si_units is None
+        assert main_out.translational_entropy_in_si_units is None
+        assert main_out.entropy_in_J_per_mol_per_K is None
 
     def test_fukui_block_runs_to_eof_without_closing_marker(self, tmp_path):
         """A Fukui functions block that is the last thing in the file,

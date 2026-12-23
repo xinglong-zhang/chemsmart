@@ -430,3 +430,307 @@ class ORCAJobRunner(JobRunner):
 
 Each overrides the abstract hook; ask for a parent default only if more runners repeat it, and keep it out of an unrelated PR.
 
+
+## A command with its own label and index handling
+
+Source: [User feedback: shared framework across programs](review-evidence.md#user-feedback-shared-framework-across-programs).
+
+### Situation
+
+A PR adds a command that declares its own `-i` and `-l` and assembles its label by hand:
+
+```python
+@click.option("-i", "--index", type=str, default="-1")
+@click.option("-l", "--label", type=str, default=None)
+def sterimol(filename, axis, ..., index, label, output):
+    ...
+    stem = os.path.splitext(os.path.basename(filename))[0]
+    label = label or clean_label(f"{stem}_{atom1}_{atom2}_i{index}")
+```
+
+### Expected behaviour
+
+Report a consistency finding. The command offers no `-a`, `-i` accepts only one structure, and its labels end in `_i3` where every other program writes `_idx3` after the name. Ask for the shared pieces:
+
+```python
+@click_file_label_and_index_options          # -l, -a, -i
+...
+job_label = JobLabel.from_cli(
+    label=label,
+    append_label=append_label,
+    source=JobLabel.source_name(filename),
+    index=JobLabel.selected_index(indices),
+).qualified(f"{atom1}_{atom2}")              # chain_idx3_2_4
+```
+
+and, for several `-i` structures, one job each grouped by `prepare_batch_jobs` and a `BatchJob` subclass, so `chemsmart sub` submits one array. Name the other programs that already do this.
+
+### Counterexample: this should not be flagged
+
+A program that cannot honour a shared option and says so, or that builds jobs itself because each structure needs different arguments, while reusing the shared pieces that fit:
+
+```python
+if filenames[0].endswith((".wfn", ".wfx")):
+    raise click.UsageError(
+        "-i/--index cannot select from a .wfn/.wfx wavefunction file, "
+        "which holds one structure."
+    )
+```
+
+```python
+jobs = [SterimolJob(molecule=m, substituent_atoms=atoms_for(m), ...) for m in molecules]
+rewrite_cli = prepare_batch_jobs(jobs, indices, job_token=ctx.info_name, options_follow_token=True)
+```
+
+Sterimol's atom selection depends on each structure, so `build_jobs` (one set of arguments for all jobs) does not fit; reusing `prepare_batch_jobs` and the label builder is enough.
+
+## A parallel mechanism beside the framework
+
+Source: [User feedback: shared framework across programs](review-evidence.md#user-feedback-shared-framework-across-programs).
+
+### Situation
+
+To replay each array task's label, a PR adds a hidden option that bypasses the label builder:
+
+```python
+@click.option("--exact-label", hidden=True, default=None)
+...
+if exact_label is not None:
+    return cls(base=exact_label)        # inside JobLabel.from_cli
+```
+
+and the array rewriter drops the user's `-l`/`-a` and writes `--exact-label <finished label>` into every task. PR #711 did the same with `--batch-label`.
+
+### Expected behaviour
+
+Ask whether the existing options can reproduce the value: "can we just use `job.label` / the user's `-l` and `-a`?" Here they can. A task keeps the user's `-l`/`-a` and selects `-i <N>`, and `JobLabel.from_cli` gives `<name>_idx<N>_...` exactly as the parent did. Recommend deleting the hidden option and the label rewriting; every program then gets correct task labels from one builder, and a new label option needs no replay rule.
+
+### Counterexample: this should not be flagged
+
+A value that the command-line options cannot reproduce, carried explicitly:
+
+```python
+# pKa batch from a table: each row's label comes from the table, not from -l/-a.
+entry = {"molecule_index": 2, "label": "acid2"}
+```
+
+Replaying `--label acid2` for such entries is the existing, documented path; ask only that it not be applied to labels the builder can derive.
+
+## A helper kept in the module that first needed it
+
+Source: [User feedback: reusable helpers and hard-coded values](review-evidence.md#user-feedback-reusable-helpers-and-hard-coded-values).
+
+### Situation
+
+A PR adds a text helper to a CLI module because `chemsmart update server` is its first caller:
+
+```python
+# chemsmart/cli/update.py
+def add_extra_commands(text, commands):
+    """Write commands once after the marker, removing stale CHEMSMART exports."""
+```
+
+Meanwhile `chemsmart/utils/io.py:update_shell_config` writes the same export lines into `~/.bashrc` with its own logic, and `cli/update.py` imports `Config` inside functions to read the conda folder and export lines while `cli/config.py` imports `cli/update.py` the same way.
+
+### Expected behaviour
+
+Name the other files expected to need the helper (the shell rc and PowerShell profile writers) and recommend a small module under `chemsmart/utils/` that both import; keep in `cli/update.py` only the call. Point out the two-way function-level imports and propose moving the environment detection they reach for (package path, conda folder, export lines) to a neutral module, with `Config` keeping thin properties. Check whether the other copy carries a bug the new helper fixed: here the shell rc file kept exports for an old checkout because it only checked for its marker.
+
+### Counterexample: this should not be flagged
+
+A function that only formats one command's output for the terminal:
+
+```python
+def run_server_update(updater, command):
+    reports = updater.update()
+    for report in reports:
+        click.echo(f"{report.path.name} (template {report.template}.yaml):")
+```
+
+No other layer needs to print these lines; keeping it beside its command is right. (Whether the report should format itself is a separate, minor OOP question.)
+
+## Hard-coded paths in code and tests
+
+Source: [User feedback: reusable helpers and hard-coded values](review-evidence.md#user-feedback-reusable-helpers-and-hard-coded-values).
+
+### Situation
+
+```python
+# chemsmart/cli/config.py
+@property
+def chemsmart_dest(self):
+    return Path.home() / ".chemsmart"          # ignores CHEMSMART_CONFIG_DIR
+
+# chemsmart/cli/update.py, chemsmart/cli/config.py, chemsmart/settings/settings.py
+resources.files("chemsmart.settings") / "templates" / ".chemsmart"   # three more copies
+```
+
+and a test whose server file was replaced:
+
+```python
+assert "conda activate ~/anaconda3/envs/chemsmart" in submit_script.read_text()
+```
+
+### Expected behaviour
+
+Report `chemsmart_dest` as correctness: with `CHEMSMART_CONFIG_DIR` set, `chemsmart config` writes to `~/.chemsmart` while `chemsmart update` reads the variable's folder. Propose `CHEMSMARTUserSettings.resolve_config_dir()`, and check the tests' isolation before the change: tests that patch `Path.home` still reach the real home through `os.path.expanduser`. Recommend one definition of the packaged template folder that the other modules import. Ask the test to read the expected line from the server YAML it used, so it checks that the file's `CONDA_ENV` reaches the script rather than one machine's path.
+
+### Counterexample: this should not be flagged
+
+A placeholder that code replaces and a test verifies:
+
+```yaml
+# chemsmart/settings/templates/.chemsmart/server/SLURM.yaml
+CONDA_ENV: |
+    source ~/miniconda3/etc/profile.d/conda.sh
+```
+
+```python
+assert "~/miniconda3" not in configured_text
+assert "/home/user/miniconda3/etc/profile.d/conda.sh" in configured_text
+```
+
+Nor paths built on `tmp_path` in tests, which are the isolation the rule asks for.
+
+## A convention sweep reaching generated history
+
+Source: [User feedback: generated files and history records](review-evidence.md#user-feedback-generated-files-and-history-records).
+
+### Situation
+
+A request to replace `Chemsmart` with `CHEMSMART` across the repository, and this search result:
+
+```text
+tests/test_structures.py:5767:class TestReadChemsmartDbfileDispatch:
+CHANGELOG.md:93:- Chemsmart config. [Xinglong Zhang]
+.agents/skills/xinglong-zhang-code-reviewer/references/review-evidence.md:65:... "Please do not use `ChemSmart`, use `CHEMSMART` instead!".
+```
+
+### Expected behaviour
+
+Rename the test class to `TestReadCHEMSMARTDbfileDispatch`. Leave `CHANGELOG.md` alone: gitchangelog generated it from commit messages, so it records what the commits said. Leave the quoted feedback alone too, since it is evidence. Report both as left unchanged, with the reason.
+
+### Counterexample: this should still be flagged
+
+The same spelling in hand-written text that a PR adds:
+
+```rst
+Run Chemsmart with the ``-p`` option to select a project.
+```
+
+This is documentation, not a generated file or a record, so the spelling rule applies: "Run CHEMSMART with ...".
+
+## A generic private helper used outside its module
+
+Source: [User feedback: public helpers, shared mixins and naming](review-evidence.md#user-feedback-public-helpers-shared-mixins-and-naming).
+
+### Situation
+
+```python
+# chemsmart/jobs/runner.py
+def _positive_int_or_none(value): ...
+
+# chemsmart/jobs/orca/runner.py
+from chemsmart.jobs.runner import JobRunner, _positive_int_or_none
+
+# chemsmart/jobs/pyscf/settings.py, used only in this file
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+```
+
+### Expected behaviour
+
+Recommend making both public in `chemsmart/utils/utils.py`: the first is already shared, and the second is generic, so one caller is no reason to keep it private. First check for an existing equivalent and say what was found: `is_float` parses strings, so it does not replace `is_int`. Point out inline copies of the same check. Report this as an OOP/API recommendation, not a defect.
+
+### Counterexample: this should not be flagged
+
+```python
+# chemsmart/utils/io.py, used only by reposition_rings_and_metal
+def _rotation_matrix_between_vectors(...): ...
+
+# chemsmart/analysis/soap.py accepts NumPy integers on purpose
+if isinstance(raw, bool) or not isinstance(raw, (int, np.integer)):
+```
+
+The first is an internal step of one public function. The second accepts more than `is_int`, so replacing it would reject valid NumPy indices.
+
+## The same conversion in several output parsers
+
+Source: [User feedback: public helpers, shared mixins and naming](review-evidence.md#user-feedback-public-helpers-shared-mixins-and-naming).
+
+### Situation
+
+`Gaussian16Output` and `ORCAOutput` each define this property, and `XTBMainOut` has it without the intermediate variable:
+
+```python
+@cached_property
+def electronic_entropy(self):
+    if self.electronic_entropy_no_temperature_in_SI is not None:
+        electronic_entropy_hartree = (
+            self.electronic_entropy_no_temperature_in_SI * joule_per_mol_to_hartree
+        )
+        return electronic_entropy_hartree
+    return None
+```
+
+### Expected behaviour
+
+Ask for one `ThermochemistryMixin` that converts the values, with each parser supplying `electronic_entropy_in_si_units` and its siblings from its own format. List every program on the step (Gaussian, ORCA, xTB, PySCF), not only the two whose code is identical. Ask for the required properties to be listed in the mixin's docstring, and for values on committed outputs to be compared before and after.
+
+### Counterexample: this should not be flagged
+
+ORCA reads `entropy_times_temperature` from its output and so overrides the mixin's product; that is a deliberate difference. CREST's `entropy_ensemble` is a conformational entropy of an ensemble, not the entropy of one structure, so it does not belong in the mixin.
+
+## Acronyms and unit symbols in names
+
+Source: [User feedback: public helpers, shared mixins and naming](review-evidence.md#user-feedback-public-helpers-shared-mixins-and-naming).
+
+### Situation
+
+A PR adds a method and a local variable:
+
+```python
+def _thermo_in_SI_units(self, attribute): ...
+
+moi_in_SI_units = [...]
+```
+
+### Expected behaviour
+
+As a style preference, suggest `_thermo_in_si_units` and `moi_in_si_units`, with "SI units" kept in the docstring and the exact unit stated where it matters (J/mol/K). If a public name is renamed, check callers, tests, docstrings and Read the Docs for the old one.
+
+### Counterexample: this should not be flagged
+
+```python
+class GaussianIRCJob(GaussianJob): ...
+
+def temperature_in_K(self): ...
+def rotational_constants_in_MHz(self): ...
+```
+
+Class names keep uppercase acronyms, and the case of a unit symbol carries meaning (`mHz` is not `MHz`). Do not ask an unrelated PR to rename existing public properties.
+
+## A test fake that does not follow the real contract
+
+Source: [User feedback: public helpers, shared mixins and naming](review-evidence.md#user-feedback-public-helpers-shared-mixins-and-naming).
+
+### Situation
+
+The code quotes arguments only for launchers in `SHELL_LAUNCHERS`, but the fake `subprocess.run` unquotes them always:
+
+```python
+output = shlex.split(raw_output)[0]     # C:\Users\x\task1 -> C:Usersxtask1
+```
+
+### Expected behaviour
+
+Report it as a correctness finding in the test support: on Windows the fake writes to the wrong path and every task appears to fail, and on any platform it would hide code that quoted for `srun` by mistake. Ask for the fake to unquote under the same condition as the code, importing the same constant.
+
+### Counterexample: this should not be flagged
+
+```python
+if os.path.basename(prefix[0]) in SHELL_LAUNCHERS:
+    output = shlex.split(output)[0]
+```
+
+The fake undoes exactly what the code did for a remote shell.

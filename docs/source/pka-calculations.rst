@@ -32,10 +32,10 @@ CHEMSMART provides pKa workflows in two separate stages:
 
 -  ``chemsmart run/sub gaussian ... pka [submit|batch]`` — prepare and run Gaussian pKa calculations.
 -  ``chemsmart run/sub orca ... pka [submit|batch]`` — prepare and run ORCA pKa calculations.
--  Use ``chemsmart run`` for local preparation and execution; use ``chemsmart sub`` on HPC clusters to generate
-   scheduler scripts (see :ref:`pka-hpc-batch-submission`).
--  A single structure yields one job; batch input (CSV table or multi-molecule CDXML) can produce multiple jobs in one
-   invocation.
+-  Use ``chemsmart run`` locally; use ``chemsmart sub`` on an HPC cluster (see :ref:`cli-batch-array-submission` and
+   :ref:`pka-hpc-batch-submission`).
+-  A single structure yields one job (``pka submit``). ``pka batch`` requires a CSV table or multi-molecule CDXML with
+   **at least two** rows or fragments; use ``submit`` for a single molecule.
 -  When ``pka`` is invoked without an explicit subcommand, a submission table triggers ``batch``; otherwise ``submit``
    runs.
 
@@ -133,6 +133,13 @@ CHEMSMART implements a dual-level approach for accurate solvation free energies:
  Job Submission (Gaussian / ORCA)
 **********************************
 
+.. note::
+
+   Within one pKa calculation (one molecule), the HA / A⁻ optimizations, solvent single-points, and any reference legs
+   always run one after another. Parallelism across different molecules or table rows belongs on the cluster: use
+   ``chemsmart sub`` so each target is an array task (see :ref:`cli-batch-array-submission`). Locally, ``chemsmart run``
+   with a batch table or CDXML still processes targets one after another.
+
 Job submission is backend-specific. Use the dedicated pages for full examples and parameter tables:
 
 -  :ref:`gaussian-pka-calculations`
@@ -165,7 +172,8 @@ The default scheme is **proton exchange**, which requires a reference acid (``-r
 
 **Submission input table** (``pka batch``)
 
-Comma- or whitespace-delimited table with columns ``filepath``, ``proton_index``, ``charge``, ``multiplicity``.
+Comma- or whitespace-delimited table with columns ``filepath``, ``proton_index``, ``charge``, ``multiplicity``. ``pka
+batch`` requires **at least two rows**; use ``pka submit`` for a single molecule.
 
 ***************************************
  ChemDraw CDXML / CDX Input (pKa Jobs)
@@ -195,7 +203,7 @@ proton is uniquely coloured (or use ``-rcc`` / ``--reference-color-code``).
 A single ``.cdxml`` / ``.cdx`` file may contain **multiple molecules** (multiple ChemDraw fragments). CHEMSMART performs
 **per-fragment** coloured-proton detection and creates **one pKa job per fragment**.
 
-Pass the file with ``pka batch`` (or ``pka submit`` for a single-fragment file):
+Pass the file with ``pka batch`` (use ``pka submit`` for a single-fragment file):
 
 .. code:: bash
 
@@ -204,7 +212,8 @@ Pass the file with ``pka batch`` (or ``pka submit`` for a single-fragment file):
 
    chemsmart run orca -p my_project -f acids.cdxml -c 0 -m 1 pka -s direct batch
 
-Job labels are derived from the filename, e.g. ``acids_frag1_pka`` (Gaussian) or ``acids_frag1_pka`` (ORCA).
+Job labels are derived from the filename. Gaussian and ORCA both use ``acids_idx1_pka``, the same index as ``-i``, so
+the outputs are ``acids_idx1_pka_HA_opt`` and ``acids_idx1_pka_A_opt``.
 
 **Charge and multiplicity**
 
@@ -248,8 +257,9 @@ above) to create one job per ChemDraw fragment.
 
 .. note::
 
-   If ``-f`` is a CDXML file (not a CSV table), CHEMSMART routes to coloured-proton batch expansion automatically. For
-   general CDXML structure handling outside pKa, see :doc:`chemdraw-organometallic`.
+   If ``-f`` is a multi-molecule CDXML file (not a CSV table), pass ``pka batch`` to expand one job per ChemDraw
+   fragment. Single-fragment CDXML files use ``pka submit``. For general CDXML structure handling outside pKa, see
+   :doc:`chemdraw-organometallic`.
 
 **Proton and reference options for CDXML**
 
@@ -291,18 +301,46 @@ Each pKa job creates gas-phase opt+freq and solvent single-point sub-jobs. Outpu
       -  Target acid HA (gas-phase opt+freq)
    -  -  ``_A_opt``
       -  Target conjugate base A⁻ (gas-phase opt+freq)
-   -  -  ``_HA_sp``
-      -  HA solvent single-point
-   -  -  ``_A_sp``
-      -  A⁻ solvent single-point
+   -  -  ``_HA_sp_<solvent>``
+      -  HA solvent single-point, with the same solvent suffix as a normal single point
+   -  -  ``_A_sp_<solvent>``
+      -  A⁻ solvent single-point, with that same solvent suffix
    -  -  ``_HRef_opt`` / ``_Ref_opt``
       -  Reference acid / conjugate base (proton exchange only)
    -  -  ``_HRef_sp`` / ``_Ref_sp``
       -  Reference solvent single-points (proton exchange only)
 
-Gaussian batch jobs use the input stem as the job label (e.g. ``acid1_HA_opt.log``). ORCA batch jobs append ``_pka`` to
-the stem (e.g. ``acid1_pka_HA_opt.out``). The output-analysis autodiscovery convention below is aligned with the
-``{basename}_pka_*`` pattern used by ORCA submission and by typical batch output tables.
+The job label ends in ``_pka``: for ``acid1.xyz`` it is ``acid1_pka``, so the optimizations are ``acid1_pka_HA_opt.log``
+(Gaussian) or ``acid1_pka_HA_opt.out`` (ORCA). A solvent single point uses the same suffix as a normal single point: SMD
+water is ``acid1_pka_HA_sp_smd_water.log`` and ``acid1_pka_A_sp_smd_water.log``. A ``-l`` / ``--label`` without ``pka``
+gets ``_pka`` appended, as do batch-table rows. When ``-i`` selects several structures, the structure index comes before
+``_pka``: ``acid1_idx2_pka_HA_opt.log`` and ``acid1_idx2_pka_HA_sp_smd_water.log``, so the table basename is
+``acid1_idx2``. Reference outputs are named from the target label in Gaussian (``acid1_pka_HRef_opt.log``,
+``acid1_pka_HRef_sp_smd_water.log``) and from the reference file in ORCA (``ref_acid_opt.out``, ``ref_acid_cb_opt.out``,
+``ref_acid_sp_smd_water.out``, ``ref_acid_cb_sp_smd_water.out``).
+
+.. _pka-file-naming-caution:
+
+.. warning::
+
+   **Output file names connect the calculation to the analysis.** ``pka analyze`` and ``pka batch-analyze`` find the
+   companion outputs only by their names: from ``-ha acid1_pka_HA_opt.log`` they look for ``acid1_pka_A_opt.log``,
+   ``acid1_pka_HA_sp_smd_water.log`` and ``acid1_pka_A_sp_smd_water.log`` in the same folder. A single point written
+   without a solvent suffix (``acid1_pka_HA_sp.log``) is still found. Auto-discovery silently looks for the wrong files
+   if you:
+
+   -  rename or move output files after the calculation,
+   -  give a ``-l`` / ``--label`` whose outputs no longer follow the ``<name>_pka_<species>`` pattern, or
+   -  analyze outputs from another program or an older CHEMSMART version that named them differently.
+
+   .. admonition:: Changed in version 3.6.5
+
+      For several structures, the structure index comes before ``_pka`` (``acid_idx2_pka_HA_opt``). ``gaussian pka``
+      jobs from a table end in ``_pka``. Outputs written by earlier versions that do not follow these names are not
+      found by auto-discovery: pass them with the explicit file options.
+
+   In those cases, pass every file explicitly (``-a``, ``-has``, ``-as``, ``-r``, ``-hrs``, ``-rs``), or list all paths
+   in the ``batch-analyze`` table, and check the files CHEMSMART reports using before trusting the pKa.
 
 .. _pka-hpc-batch-submission:
 
@@ -310,10 +348,11 @@ the stem (e.g. ``acid1_pka_HA_opt.out``). The output-analysis autodiscovery conv
  HPC Cluster Submission (``chemsmart sub``)
 ********************************************
 
-On a cluster, use ``chemsmart sub`` instead of ``chemsmart run`` to write scheduler scripts and per-job run wrappers.
-The pKa workflow is unchanged at the chemistry level; only the launch path differs.
+On a cluster, use ``chemsmart sub`` instead of ``chemsmart run``. Array concurrency, ``-M`` / ``--max-tasks``,
+``--test``, and scheduler support are documented in :ref:`cli-batch-array-submission` and
+:doc:`configuration-server-settings`.
 
-**Single job**
+**Single molecule**
 
 .. code:: bash
 
@@ -321,9 +360,7 @@ The pKa workflow is unchanged at the chemistry level; only the launch path diffe
 
 **Batch table or multi-fragment CDXML**
 
-One scheduler submission is created **per table row** or **per ChemDraw fragment**. CHEMSMART expands ``pka batch`` into
-multiple jobs locally, then writes a separate ``chemsmart_sub_<program_name>_<label>.sh`` and
-``chemsmart_run_<program_name>_<label>.py`` for each job.
+One array task per table row or ChemDraw fragment:
 
 .. code:: bash
 
@@ -331,39 +368,12 @@ multiple jobs locally, then writes a separate ``chemsmart_sub_<program_name>_<la
 
    chemsmart sub gaussian -p my_project -f acids.cdxml -c 0 -m 1 pka -s direct batch
 
-Per-job script reconstruction
-=============================
+   chemsmart sub -s SLURM --run-in-parallel -M 4 gaussian -p my_project -f pka_input.csv pka -s direct batch
 
-Each cluster run wrapper must replay **one** pKa submission, not the entire batch table or full multi-fragment CDXML
-file. When a job is created from ``pka batch``, CHEMSMART stores row- or fragment-level metadata and rewrites the CLI
-inside ``chemsmart_run_<program_name>_<label>.py`` before submission:
+   chemsmart sub --test --print-command gaussian -p my_project -f pka_input.csv pka -s direct batch
 
-#. **CSV batch rows** — replace the table path in ``-f`` / ``--filename`` with that row's ``filepath``; change ``batch``
-   to ``submit``.
-#. **Multi-fragment CDXML** — point ``-f`` at the same CDXML file but add ``--index`` / ``-i`` so only one fragment is
-   processed; change ``batch`` to ``submit``.
-#. **Explicit per-job options** — inject or update ``--proton-index``, ``--charge``, ``--multiplicity``, and ``--label``
-   so the reconstructed command is self-contained and passes Click validation on the cluster node.
-#. **Proton exchange tables** — rows after the first may run with ``-s direct``; reference-acid flags are dropped from
-   later rows automatically (same behaviour as local ``pka batch``).
-
-Example: a two-row CSV batch submitted with ``chemsmart sub ... pka batch`` yields two run scripts. The script for row
-two might equivalent to:
-
-.. code:: bash
-
-   chemsmart run gaussian -p my_project -f /path/to/acid2.xyz -c 0 -m 1 \
-       pka -pi 8 -s direct submit
-
-Example: a five-fragment CDXML file ``pka_scale.cdxml`` yields labels such as ``pka_scale_frag1_pka``, …,
-``pka_scale_frag5_pka``. Each run script targets one fragment via ``--index`` and the matching ``--proton-index``,
-``--label``, ``-c``, and ``-m``.
-
-This reconstruction is what allows ``chemsmart sub ... pka batch`` on a cluster to behave like five independent ``pka
-submit`` calls while you only maintain one top-level submission command locally.
-
-See also :doc:`cli-overview` for general ``chemsmart sub`` usage and :doc:`configuration-server-settings` for scheduler
-configuration.
+Output file names match local runs (for example ``acid1_pka_HA_opt.log`` for Gaussian, or ``acid1_pka_HA_opt.out`` for
+ORCA). See :ref:`pka-file-naming-caution` before renaming or moving them.
 
 *****************************************
  Output Analysis (``chemsmart run pka``)
@@ -432,20 +442,26 @@ convention when omitted.
 File autodetection (``analyze``)
 ================================
 
-When companion paths are omitted, CHEMSMART derives them from the HA and HRef gas-phase files using the same suffix
-patterns as ``batch-analyze``:
+When companion paths are omitted, CHEMSMART takes the basename of the HA or HRef gas-phase file by removing its species
+suffix, then looks for that same basename with each companion suffix. ``acid1_idx2_pka_HA_opt.log`` has basename
+``acid1_idx2_pka``.
 
 **From the HA gas-phase file (``-ha``)**
 
--  ``<basename>_pka_A_opt.<ext>`` — conjugate base gas-phase
--  ``<basename>_pka_HA_sp.<ext>`` — HA solvent single-point
--  ``<basename>_pka_A_sp.<ext>`` — conjugate base solvent SP
+-  ``<basename>_A_opt.<ext>`` — conjugate base gas-phase
+-  ``<basename>_HA_sp.<ext>`` or ``<basename>_HA_sp_<solvent>.<ext>`` — HA solvent single-point
+-  ``<basename>_A_sp.<ext>`` or ``<basename>_A_sp_<solvent>.<ext>`` — conjugate base solvent SP
 
 **From the HRef gas-phase file (``-hr``)**
 
--  ``<basename>_pka_Ref_opt.<ext>`` — reference conjugate base
--  ``<basename>_pka_HRef_sp.<ext>`` — reference acid solvent SP
--  ``<basename>_pka_Ref_sp.<ext>`` — reference conjugate base solvent SP
+-  ``<basename>_Ref_opt.<ext>`` — reference conjugate base
+-  ``<basename>_HRef_sp.<ext>`` — reference acid solvent SP
+-  ``<basename>_Ref_sp.<ext>`` — reference conjugate base solvent SP
+
+ORCA's reference names (``ref_acid_opt.out``, ``ref_acid_cb_opt.out``, ``ref_acid_sp.out``, ``ref_acid_cb_sp.out``) are
+also recognised, including one solvent suffix such as ``ref_acid_sp_smd_water.out``. An older optimization without
+``_opt`` (``ref_acid.out``) is still found. ``acid1_idx2_pka_HA_opt.log`` is matched with ``acid1_idx2_pka_A_opt.log``,
+not with a file that uses a different basename.
 
 Alternative suffixes (``_HRef_opt``, ``_pka_cb``, etc.) are also recognised. The file extension (``.log`` or ``.out``)
 is chosen from the detected program. Override any auto-discovered path with the corresponding flag.
@@ -827,8 +843,8 @@ to ``-O`` when provided.
    ==============================================================================
 
 **Multi-fragment CDXML workflow** — after ``chemsmart sub ... -f pka_scale.cdxml pka batch`` and ``chemsmart run pka
-batch-analyze``, basenames match the fragment labels (``<stem>_frag<N>_pka`` or the Gaussian stem without ``_pka``
-suffix, depending on backend). Example (values from a test reference acid; not physically meaningful):
+batch-analyze``, basenames match the job labels (``<stem>_idx<N>_pka``, for example ``pka_scale_idx1_pka``). Example
+(values from a test reference acid; not physically meaningful):
 
 .. code:: text
 
@@ -839,10 +855,10 @@ suffix, depending on backend). Example (values from a test reference acid; not p
    Pressure: 1.0 atm
    basename                              pKa   ΔG_soln (kcal/mol)
    ------------------------------------------------------------------------------
-   pka_scale_frag1                      -8.17            -23.8913
-   pka_scale_frag4                      -1.24            -15.0654
-   pka_scale_frag3                       9.22             -1.7521
-   pka_scale_frag5                      -2.68            -16.8958
+   pka_scale_idx1_pka                   -8.17            -23.8913
+   pka_scale_idx4_pka                   -1.24            -15.0654
+   pka_scale_idx3_pka                    9.22             -1.7521
+   pka_scale_idx5_pka                   -2.68            -16.8958
    ==============================================================================
 
 For direct dissociation, the header reads ``Batch pKa Results (Direct Dissociation)`` and the column is labeled

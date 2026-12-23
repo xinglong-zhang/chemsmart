@@ -13,8 +13,20 @@ import click
 from chemsmart.cli.jobrunner import click_jobrunner_options
 from chemsmart.cli.logger import logger_options
 from chemsmart.cli.subcommands import subcommands
+from chemsmart.jobs.batch import (
+    BatchJob,
+    get_nestable_array_children,
+    prepare_nestable_batch_jobs,
+    resolve_array_cli_args,
+    warn_legacy_job_list,
+)
+from chemsmart.jobs.job import Job
 from chemsmart.jobs.runner import JobRunner
-from chemsmart.settings.server import Server
+from chemsmart.settings.server import (
+    NodeBatchPolicy,
+    SchedulerArrayPolicy,
+    Server,
+)
 from chemsmart.utils.cli import CtxObjArguments, LazyMyGroup
 from chemsmart.utils.logger import create_logger
 
@@ -23,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 @click.group(name="sub", cls=LazyMyGroup, lazy_subcommands=subcommands)
 @click.pass_context
-@click_jobrunner_options
+@click_jobrunner_options(entry_point="sub")
 @logger_options
 @click.option(
     "-t",
@@ -33,6 +45,18 @@ logger = logging.getLogger(__name__)
     help="Time limit in hours for the job (e.g., 48.0).",
 )
 @click.option("-q", "--queue", type=str, help="Queue name for job submission.")
+@click.option(
+    "-N",
+    "--num-nodes",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Run all jobs in one scheduler allocation (SLURM, PBS or LSF) of "
+    "this many nodes. -n/-m/-g "
+    "then set the resources of each job (-m defaults to the node's memory "
+    "in proportion to -n; -g defaults to 0), each node runs as many jobs "
+    "at once as they allow, and a job starts as soon as another finishes. "
+    "Always runs jobs in parallel; -M does not apply.",
+)
 @click.option(
     "-v/",
     "--verbose/--no-verbose",
@@ -56,6 +80,7 @@ def sub(
     num_cores,
     num_gpus,
     mem_gb,
+    array_concurrency,
     fake,
     scratch,
     delete_scratch,
@@ -63,6 +88,7 @@ def sub(
     stream,
     time_hours,
     queue,
+    num_nodes,
     verbose,
     test,
     print_command,
@@ -89,21 +115,37 @@ def sub(
         server.num_hours = time_hours
     if queue is not None:
         server.queue_name = queue
-    if num_cores is not None:
-        server.kwargs["NUM_CORES"] = num_cores
-    if num_gpus is not None:
-        server.kwargs["NUM_GPUS"] = num_gpus
-    if mem_gb is not None:
-        server.kwargs["MEM_GB"] = mem_gb
+    if num_nodes is not None:
+        # The server keeps describing one whole node; -n/-m/-g describe
+        # each job packed onto it.
+        if mem_gb is None:
+            task_cores = num_cores or server.num_cores
+            mem_gb = max(1, server.mem_gb * task_cores // server.num_cores)
+        if num_gpus is None:
+            num_gpus = 0
+        if array_concurrency is not None:
+            logger.warning(
+                "-M/--max-tasks throttles scheduler arrays; it is ignored "
+                "with -N/--num-nodes."
+            )
+    else:
+        if num_cores is not None:
+            server.kwargs["NUM_CORES"] = num_cores
+        if num_gpus is not None:
+            server.kwargs["NUM_GPUS"] = num_gpus
+        if mem_gb is not None:
+            server.kwargs["MEM_GB"] = mem_gb
 
     jobrunner = JobRunner(
         server=server,
         scratch=scratch,
         delete_scratch=delete_scratch,
         fake=fake,
+        no_run_in_parallel=not kwargs.get("run_in_parallel", False),
         num_cores=num_cores,
         num_gpus=num_gpus,
         mem_gb=mem_gb,
+        array_concurrency=array_concurrency,
     )
 
     # Log the scratch value for debugging purposes
@@ -112,13 +154,14 @@ def sub(
     # Store the jobrunner and other options in the context object
     ctx.ensure_object(dict)  # Ensure ctx.obj is initialized as a dict
     ctx.obj["jobrunner"] = jobrunner
+    ctx.obj["num_nodes"] = num_nodes
     # Commands that calculate as they parse must return a job here instead
     ctx.obj["submitting"] = True
 
 
 @sub.result_callback(replace=True)
 @click.pass_context
-def process_pipeline(ctx, *args, **kwargs):  # noqa: PLR0915
+def process_pipeline(ctx, *args, **kwargs):
     """
     Process the job for submission to queuing system.
 
@@ -153,11 +196,24 @@ def process_pipeline(ctx, *args, **kwargs):  # noqa: PLR0915
                 "verbose",
                 "test",
                 "print_command",
+                "array_concurrency",
+                "num_nodes",
             ]
 
             for keyword in keywords_not_in_run:
                 # Remove keyword if it exists
                 command["kwargs"].pop(keyword, None)
+            if ctx.obj.get("num_nodes") is not None:
+                # Each task must run with its own memory and GPU share,
+                # rather than inheriting the whole node's defaults.
+                runner = ctx.obj["jobrunner"]
+                for key, value in (
+                    ("mem_gb", runner.mem_gb),
+                    ("num_gpus", runner.num_gpus),
+                ):
+                    option = command["kwargs"].get(key)
+                    if option is not None:
+                        option["value"] = value
 
     def _clean_command(ctx):
         """
@@ -167,141 +223,7 @@ def process_pipeline(ctx, *args, **kwargs):  # noqa: PLR0915
             _clean_command_list(ctx.obj["subcommand"])
         return ctx
 
-    def _replace_batch_table_tokens(cli_args, batch_entry):
-        """Rewrite table-mode args to a single-entry invocation.
-
-        For pKa table mode we generated one job per table row. Submission
-        scripts should therefore execute just that row, not the entire table.
-        """
-        if not batch_entry:
-            return cli_args
-
-        args = list(cli_args)
-        table_option_names = {
-            "-f",
-            "--filename",
-        }
-
-        # Replace table filename with row filepath.
-        for idx in range(len(args) - 1):
-            if args[idx] in table_option_names:
-                args[idx + 1] = str(batch_entry["filepath"])
-                break
-
-        # Per-row scripts should run a single pKa submission, not table mode.
-        if "batch" in args:
-            args[args.index("batch")] = "submit"
-
-        def _drop_option(tokens, option_names):
-            idx = 0
-            while idx < len(tokens):
-                if tokens[idx] in option_names:
-                    del tokens[idx]
-                    if idx < len(tokens):
-                        del tokens[idx]
-                    continue
-                idx += 1
-
-        # Ensure row-level proton/charge/multiplicity are explicit.
-        option_map = {
-            "--proton-index": str(batch_entry["proton_index"]),
-            "-pi": str(batch_entry["proton_index"]),
-            "--charge": str(batch_entry["charge"]),
-            "-c": str(batch_entry["charge"]),
-            "--multiplicity": str(batch_entry["multiplicity"]),
-            "-m": str(batch_entry["multiplicity"]),
-        }
-
-        fragment_index = batch_entry.get("fragment_index")
-        if fragment_index is not None:
-            option_map["--index"] = str(fragment_index)
-            option_map["-i"] = str(fragment_index)
-
-        batch_label = batch_entry.get("label")
-        if batch_label is not None:
-            option_map["--label"] = str(batch_label)
-            option_map["-l"] = str(batch_label)
-
-        def _drop_option_pair(tokens, option_names):
-            idx = 0
-            while idx < len(tokens):
-                if tokens[idx] in option_names:
-                    del tokens[idx : idx + 2]
-                    continue
-                idx += 1
-
-        def _set_option(tokens, long_opt, short_opt, insert_before=None):
-            if long_opt in tokens:
-                pos = tokens.index(long_opt)
-                if pos + 1 < len(tokens):
-                    tokens[pos + 1] = option_map[long_opt]
-                return
-            if short_opt in tokens:
-                pos = tokens.index(short_opt)
-                if pos + 1 < len(tokens):
-                    tokens[pos + 1] = option_map[short_opt]
-                return
-
-            insert_idx = len(tokens)
-            if insert_before in tokens:
-                insert_idx = tokens.index(insert_before)
-            # Prefer long-form options to avoid Click treating multi-char
-            # aliases such as "-pi" as grouped short flags (e.g. "-p -i").
-            tokens[insert_idx:insert_idx] = [long_opt, option_map[long_opt]]
-
-        def _set_option_after(tokens, long_opt, short_opt, insert_after=None):
-            _drop_option_pair(tokens, {long_opt, short_opt})
-            insert_idx = len(tokens)
-            if insert_after in tokens:
-                insert_idx = tokens.index(insert_after) + 1
-            tokens[insert_idx:insert_idx] = [long_opt, option_map[long_opt]]
-
-        # Proton index is declared on ``pka submit``; place it after ``submit``
-        # so per-row ``chemsmart run`` scripts parse it reliably.
-        _set_option_after(args, "--proton-index", "-pi", insert_after="submit")
-        # Charge/multiplicity belong to the backend group (gaussian/orca), so
-        # they must appear before entering the "pka" group.
-        _set_option(args, "--charge", "-c", insert_before="pka")
-        _set_option(args, "--multiplicity", "-m", insert_before="pka")
-        if fragment_index is not None:
-            _set_option(args, "--index", "-i", insert_before="pka")
-        if batch_label is not None:
-            _set_option(args, "--label", "-l", insert_before="pka")
-
-        batch_scheme = batch_entry.get("scheme")
-        if batch_scheme is not None:
-            option_map.update(
-                {
-                    "--scheme": str(batch_scheme),
-                    "-s": str(batch_scheme),
-                }
-            )
-            _set_option(args, "--scheme", "-s", insert_before="submit")
-
-            if batch_scheme == "direct":
-                # Subsequent batch rows run direct mode only; drop all
-                # reference-acid CLI options so click validation does not fail.
-                _drop_option(
-                    args,
-                    {
-                        "--reference",
-                        "-r",
-                        "--reference-proton-index",
-                        "-rpi",
-                        "--reference-color-code",
-                        "-rcc",
-                        "--reference-charge",
-                        "-rc",
-                        "--reference-multiplicity",
-                        "-rm",
-                        "--reference-conjugate-base-charge",
-                        "--reference-conjugate-base-multiplicity",
-                    },
-                )
-
-        return args
-
-    def _reconstruct_cli_args(ctx, job):
+    def _reconstruct_cli_args(ctx, job=None):
         """
         Get cli args that reconstruct the command line.
 
@@ -328,13 +250,42 @@ def process_pipeline(ctx, *args, **kwargs):  # noqa: PLR0915
         cli_args = args.reconstruct_command_line()[
             1:
         ]  # remove the first element 'sub'
-        cli_args = _replace_batch_table_tokens(
-            cli_args, getattr(job, "_batch_entry", None)
-        )
 
         if kwargs.get("print_command"):
-            print(cli_args)
+            if isinstance(job, BatchJob) and job.rewrite_cli is not None:
+                commands = resolve_array_cli_args(
+                    job.jobs, cli_args, job.rewrite_cli
+                )
+                if commands and isinstance(commands[0], list):
+                    for command in commands:
+                        print(command)
+                else:
+                    print(commands)
+            else:
+                print(cli_args)
         return cli_args
+
+    def _batch_policy():
+        """Return how batches run: packed onto -N nodes, or as an array."""
+        if ctx.obj.get("num_nodes") is not None:
+            return NodeBatchPolicy.from_jobrunner(
+                jobrunner, ctx.obj["num_nodes"]
+            )
+        return SchedulerArrayPolicy.from_jobrunner(jobrunner)
+
+    def _process_node_batch(jobs, cli_args):
+        """Submit standalone *jobs* as one -N node batch.
+
+        *cli_args* holds one replay CLI per job.
+        """
+        if kwargs.get("test"):
+            logger.warning('Not submitting as "test" flag specified.')
+        jobrunner.server.submit_batch(
+            BatchJob(jobs=jobs, label=jobs[0].label, jobrunner=jobrunner),
+            policy=_batch_policy(),
+            test=kwargs.get("test"),
+            cli_args=cli_args,
+        )
 
     def _process_single_job(job):
         if kwargs.get("test"):
@@ -348,16 +299,125 @@ def process_pipeline(ctx, *args, **kwargs):  # noqa: PLR0915
             cli_args=cli_args,
         )
 
+    def _invoked_job_token(ctx):
+        """Return the engine job-group token of the invoked command."""
+        names = [s["name"] for s in ctx.obj["subcommand"]]
+        job_token = next(
+            (
+                names[i + 1]
+                for i, name in enumerate(names)
+                if name in ("gaussian", "orca") and i + 1 < len(names)
+            ),
+            None,
+        )
+        if job_token is None:
+            raise ValueError(
+                "Could not determine the engine job-group token from the "
+                f"invoked commands {names!r}."
+            )
+        return job_token
+
+    def _process_nestable_array_job(parent_job, children):
+        """Submit the nestable *children* of *parent_job* as a scheduler array.
+
+        Each array task re-runs the parent CLI with ``--child-index`` selecting
+        one nested child. *children* is the non-empty list already built by
+        ``get_nestable_array_children``.
+        """
+        if kwargs.get("test"):
+            logger.warning('Not submitting as "test" flag specified.')
+
+        rewrite_cli = prepare_nestable_batch_jobs(
+            children, job_token=_invoked_job_token(ctx)
+        )
+        # A container for submission only: submit_batch reads its children,
+        # label and rewriter, so the engine-neutral base class serves every
+        # program.
+        batch_label = (
+            parent_job.label
+            if ctx.obj.get("num_nodes") is not None
+            else f"{parent_job.label}_array"
+        )
+        batch_job = BatchJob(
+            jobs=children,
+            label=batch_label,
+            jobrunner=jobrunner,
+            rewrite_cli=rewrite_cli,
+        )
+        shared_cli_args = _reconstruct_cli_args(ctx, batch_job)
+        logger.info(
+            "Expanding nestable job %r into array of %s child task(s) "
+            "(parallel)",
+            parent_job.label,
+            len(children),
+        )
+        # Submit through the configured server so CLI resource overrides
+        # (-n/-m/-g/-t/-q) reach the scheduler directives.
+        jobrunner.server.submit_batch(
+            batch_job,
+            policy=_batch_policy(),
+            test=kwargs.get("test"),
+            cli_args=shared_cli_args,
+        )
+
+    def _process_batch_job(batch_job):
+        """Submit a top-level BatchJob via ``Server.submit_batch``."""
+        if kwargs.get("test"):
+            logger.warning('Not submitting as "test" flag specified.')
+
+        shared_cli_args = _reconstruct_cli_args(ctx, batch_job)
+        # Submit through the configured server so CLI resource overrides
+        # (-n/-m/-g/-t/-q) reach the scheduler directives.
+        jobrunner.server.submit_batch(
+            batch_job,
+            policy=_batch_policy(),
+            test=kwargs.get("test"),
+            cli_args=shared_cli_args,
+        )
+
     ctx = _clean_command(ctx)
     jobrunner = ctx.obj["jobrunner"]
     job = args[0]
 
-    # Handle list of jobs (when multiple molecules are specified with --index)
+    # Handle list of jobs (legacy path; prefer BatchJob from CLI fan-out)
     if isinstance(job, list):
-        logger.info(f"Processing {len(job)} jobs")
+        if not job:
+            logger.debug("Empty job list. Skipping job submission.")
+            return
+        if not all(isinstance(single_job, Job) for single_job in job):
+            raise ValueError("Expected a list of Job instances.")
+        warn_legacy_job_list(stacklevel=2)
+        logger.info(
+            "Processing %s jobs individually (legacy list path; prefer BatchJob)",
+            len(job),
+        )
         for single_job in job:
             single_job.jobrunner = jobrunner
+        if ctx.obj.get("num_nodes") is not None:
+            _process_node_batch(
+                job,
+                [_reconstruct_cli_args(ctx, single_job) for single_job in job],
+            )
+            return
+        for single_job in job:
             _process_single_job(job=single_job)
+    elif isinstance(job, BatchJob):
+        if not job.jobs:
+            raise ValueError(f"BatchJob {job} has no child jobs to submit.")
+        job.jobrunner = jobrunner
+        _process_batch_job(job)
     else:
         job.jobrunner = jobrunner
-        _process_single_job(job=job)
+        # Default / --no-run-in-parallel: one parent job with nested serial
+        # children, so don't build them here. --run-in-parallel or -N: expand
+        # nestable parents to parallel tasks, building each child once.
+        num_nodes = ctx.obj.get("num_nodes")
+        nestable_children = None
+        if num_nodes is not None or not jobrunner.no_run_in_parallel:
+            nestable_children = get_nestable_array_children(job)
+        if nestable_children is not None:
+            _process_nestable_array_job(job, nestable_children)
+        elif num_nodes is not None:
+            _process_node_batch([job], [_reconstruct_cli_args(ctx, job)])
+        else:
+            _process_single_job(job=job)

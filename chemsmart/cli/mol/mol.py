@@ -17,7 +17,8 @@ from chemsmart.io.folder import BaseFolder
 from chemsmart.io.molecules.structure import Molecule, QMMMMolecule
 from chemsmart.jobs.mol.runner import PYMOL_VISUALIZE_STYLE_CLI_CHOICES
 from chemsmart.utils.cli import MyGroup
-from chemsmart.utils.io import clean_label, select_items_by_index
+from chemsmart.utils.io import select_items_by_index
+from chemsmart.utils.labels import JobLabel
 
 logger = logging.getLogger(__name__)
 
@@ -112,9 +113,24 @@ def click_pymol_hybrid_visualization_options(f):
     @click.option(
         "-H",
         "--hybrid",
-        is_flag=True,
-        default=False,
-        help="Use hybrid visualization mode.",
+        type=click.Choice(["surface", "transparent"], case_sensitive=False),
+        is_flag=False,
+        flag_value="surface",
+        default=None,
+        help="A bare -H selects surface. Only surface accepts -C and "
+        "--new-color-* options. Transparent keeps the template colors.",
+    )
+    @click.option(
+        "-AT",
+        "--atom-transparency",
+        type=click.FloatRange(0, 1),
+        help="Background atom transparency for -H transparent (default 0.4).",
+    )
+    @click.option(
+        "-BT",
+        "--bond-transparency",
+        type=click.FloatRange(0, 1),
+        help="Background bond transparency for -H transparent (default 0.8).",
     )
     @click.option(
         "-G",
@@ -142,14 +158,14 @@ def click_pymol_hybrid_visualization_options(f):
         "--surface-color",
         type=str,
         default=None,
-        help="Customized surface color.",
+        help="Surface color for -H surface.",
     )
     @click.option(
         "-ST",
         "--surface-transparency",
         type=str,
         default=None,
-        help="Customized surface transparency.",
+        help="Surface transparency for -H surface.",
     )
     @click.option(
         "-NC",
@@ -594,36 +610,25 @@ def mol(
         ), f"Could not obtain molecule from PubChem {pubchem}!"
         logger.debug(f"Obtained molecule {molecules} from PubChem {pubchem}")
 
-    # update labels
-    if label is not None and append_label is not None:
-        raise ValueError(
-            "Only give Gaussian input filename or name to be appended, but not both!"
+    # update labels; long database identifiers are shortened
+    source = JobLabel.source_name(
+        filenames,
+        **(
+            dict(
+                structure_id=structure_id and structure_id[:12],
+                record_id=record_id and record_id[:12],
+                record_index=record_index,
+                molecule_id=molecule_id and molecule_id[:16],
+            )
+            if is_chemsmart_db
+            else {}
+        ),
+    )
+    label = str(
+        JobLabel.from_cli(
+            label=label, append_label=append_label, source=source
         )
-    if append_label is not None:
-        label = os.path.splitext(os.path.basename(filenames))[0]
-        if is_chemsmart_db:
-            if structure_id is not None:
-                label = f"{label}_SID-{structure_id}"
-            elif record_id is not None:
-                label = f"{label}_RID-{record_id}"
-            elif record_index is not None:
-                label = f"{label}_RI-{record_index}"
-            elif molecule_id is not None:
-                label = f"{label}_MID-{molecule_id}"
-        label = f"{label}_{append_label}"
-    if label is None and append_label is None:
-        label = os.path.splitext(os.path.basename(filenames))[0]
-        if is_chemsmart_db:
-            if structure_id is not None:
-                label = f"{label}_SID-{structure_id[:12]}"
-            elif record_id is not None:
-                label = f"{label}_RID-{record_id[:12]}"
-            elif record_index is not None:
-                label = f"{label}_RI-{record_index}"
-            elif molecule_id is not None:
-                label = f"{label}_MID-{molecule_id[:16]}"
-
-    label = clean_label(label)
+    )
 
     logger.info(
         f"Obtained molecules: {molecules} before applying indices,"
@@ -778,15 +783,13 @@ def mol_qmmm(
         ), f"Could not obtain molecule from PubChem {pubchem}!"
         logger.debug(f"Obtained molecule {molecules} from PubChem {pubchem}")
 
-    if label is not None and append_label is not None:
-        raise ValueError(
-            "Only give Gaussian input filename or name to be appended, but not both!"
+    label = str(
+        JobLabel.from_cli(
+            label=label,
+            append_label=append_label,
+            source=JobLabel.source_name(filenames),
         )
-    if append_label is not None:
-        label = os.path.splitext(os.path.basename(filenames))[0]
-        label = f"{label}_{append_label}"
-    if label is None and append_label is None:
-        label = os.path.splitext(os.path.basename(filenames))[0]
+    )
 
     logger.debug(f"Obtained molecules: {molecules} before applying indices")
 

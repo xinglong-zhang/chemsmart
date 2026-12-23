@@ -34,6 +34,25 @@ def click_job_options(f):
     return wrapper_common_options
 
 
+def click_nestable_options(f):
+    """Options for nestable jobs (crest/QRC/dias/traj) array child selection."""
+
+    @click.option(
+        "--child-index",
+        type=int,
+        default=None,
+        help=(
+            "1-based nestable child index. Used by scheduler array "
+            "runscripts so each task builds and runs only one child."
+        ),
+    )
+    @functools.wraps(f)
+    def wrapper_common_options(*args, **kwargs):
+        return f(*args, **kwargs)
+
+    return wrapper_common_options
+
+
 def click_pubchem_options(f):
     """
     PubChem integration options for molecular structure retrieval.
@@ -205,27 +224,31 @@ def click_filename_options(f):
     return wrapper_common_options
 
 
-def click_file_label_and_index_options(f):
-    """Common click options for specifying file
-    label, append-label, and index via CLI."""
-
-    @click.option(
-        "-l",
-        "--label",
-        type=str,
-        default=None,
-        help="Write user input filename for the job (without extension). "
-        "Special characters such as apostrophe, comma, asterisk etc should be avoided.",
-    )
-    @click.option(
+def click_label_options(f):
+    """Click options ``-l/--label`` and ``-a/--append-label``, which name a
+    job's files. ``JobLabel.from_cli`` builds the label from them and
+    rejects both together."""
+    f = click.option(
         "-a",
         "--append-label",
         type=str,
         default=None,
         help="Name to be appended to file for the job. "
         "Special characters such as apostrophe, comma, asterisk etc should be avoided.",
-    )
-    @click.option(
+    )(f)
+    return click.option(
+        "-l",
+        "--label",
+        type=str,
+        default=None,
+        help="Write user input filename for the job (without extension). "
+        "Special characters such as apostrophe, comma, asterisk etc should be avoided.",
+    )(f)
+
+
+def click_index_option(f):
+    """Click option ``-i/--index``: the 1-based structures to use."""
+    return click.option(
         "-i",
         "--index",
         type=str,
@@ -235,9 +258,11 @@ def click_file_label_and_index_options(f):
         "Jobs that need only one molecule will use the last one. "
         "For chemsmart database files (.db), use together with --ri/--rid "
         "to select a structure index within the selected record.",
-    )
-    @functools.wraps(f)
-    def wrapper_common_options(*args, **kwargs):
-        return f(*args, **kwargs)
+    )(f)
 
-    return wrapper_common_options
+
+def click_file_label_and_index_options(f):
+    """Common click options for specifying file
+    label, append-label, and index via CLI."""
+    # Applied innermost first, so --help lists -l, -a, -i in that order.
+    return click_label_options(click_index_option(f))

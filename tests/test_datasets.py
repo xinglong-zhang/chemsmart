@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from chemsmart.io.datasets import TabularDataset
+from chemsmart.utils.datasets import normalize_header
 
 
 class TestNormalizeHeader:
@@ -22,7 +23,7 @@ class TestNormalizeHeader:
         ],
     )
     def test_normalizes_various_headers(self, raw, expected):
-        assert TabularDataset.normalize_header(raw) == expected
+        assert normalize_header(raw) == expected
 
 
 class TestBasicProperties:

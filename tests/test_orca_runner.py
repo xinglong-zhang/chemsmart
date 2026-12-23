@@ -4,8 +4,10 @@ construction, scratch handling, file copying, environment) and the
 """
 
 import os
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 
 from chemsmart.jobs.orca.runner import FakeORCA, ORCAJobRunner
@@ -335,6 +337,79 @@ class TestORCAJobRunnerCommand:
         assert result is mock_popen.return_value
 
 
+class TestORCAJobRunnerEnvironment:
+    def test_strips_slurm_env_inside_single_task_multicore_step(
+        self, pbs_server, monkeypatch
+    ):
+        """``srun --exact --nodes=1 --ntasks=1 --cpus-per-task=N`` (including
+        under multi-node ``-N 2``) must not expose ``SLURM_NTASKS=1`` to
+        OpenMPI."""
+        monkeypatch.setenv("SLURM_JOB_ID", "2480080")
+        monkeypatch.setenv("SLURM_JOB_NUM_NODES", "2")
+        monkeypatch.setenv("SLURM_STEP_ID", "0")
+        monkeypatch.setenv("SLURM_NTASKS", "1")
+        monkeypatch.setenv("SLURM_CPUS_PER_TASK", "2")
+        monkeypatch.setenv("CUSTOM_KEEP", "yes")
+        runner = ORCAJobRunner(server=pbs_server, scratch=False, num_cores=2)
+        executable = SimpleNamespace(
+            env={"SLURM_EXPLICIT_USER_VAR": "keep-me", "ORCA_EXTRA": "1"}
+        )
+        with patch.object(
+            ORCAJobRunner, "executable", new=property(lambda self: executable)
+        ):
+            env = runner._update_os_environ(job=None)
+
+        assert "SLURM_JOB_ID" not in env
+        assert "SLURM_JOB_NUM_NODES" not in env
+        assert "SLURM_STEP_ID" not in env
+        assert "SLURM_NTASKS" not in env
+        assert "SLURM_CPUS_PER_TASK" not in env
+        assert env["SLURM_EXPLICIT_USER_VAR"] == "keep-me"
+        assert env["ORCA_EXTRA"] == "1"
+        assert env["CUSTOM_KEEP"] == "yes"
+        # Parent Python process environment remains intact for Server.current().
+        assert os.environ["SLURM_JOB_ID"] == "2480080"
+
+    @pytest.mark.parametrize(
+        "num_cores, slurm_env",
+        [
+            # Serial ORCA does not invoke mpirun.
+            (1, {"SLURM_NTASKS": "1", "SLURM_CPUS_PER_TASK": "1"}),
+            # Regular sbatch --ntasks-per-node=4 already gives OpenMPI 4 slots.
+            (4, {"SLURM_NTASKS": "4"}),
+            # Under-allocated single CPU must not be masked.
+            (2, {"SLURM_NTASKS": "1", "SLURM_CPUS_PER_TASK": "1"}),
+        ],
+    )
+    def test_preserves_slurm_env_when_no_slot_conflict(
+        self, pbs_server, monkeypatch, num_cores, slurm_env
+    ):
+        for key in (
+            "SLURM_JOB_ID",
+            "SLURM_STEP_ID",
+            "SLURM_NTASKS",
+            "SLURM_NPROCS",
+            "SLURM_CPUS_PER_TASK",
+        ):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.setenv("SLURM_JOB_ID", "999")
+        for key, value in slurm_env.items():
+            monkeypatch.setenv(key, value)
+        runner = ORCAJobRunner(
+            server=pbs_server, scratch=False, num_cores=num_cores
+        )
+        with patch.object(
+            ORCAJobRunner,
+            "executable",
+            new=property(lambda self: SimpleNamespace(env=None)),
+        ):
+            env = runner._update_os_environ(job=None)
+
+        assert env["SLURM_JOB_ID"] == "999"
+        for key, value in slurm_env.items():
+            assert env[key] == value
+
+
 class TestORCAJobRunnerPostrun:
     def test_postrun_no_op_without_scratch(self, pbs_server, orca_job):
         runner = ORCAJobRunner(server=pbs_server, scratch=False)
@@ -588,6 +663,41 @@ class TestFakeORCASpinUnrestricted:
 
 
 class TestFakeORCARun:
+    def test_run_output_parses_back_to_input_molecule_and_energy(
+        self, tmp_path
+    ):
+        """The fake output must read back like a real converged ORCA run:
+        every atom of the input (not the route/%pal/%maxcore lines) in
+        the coordinate block, plus a matching FINAL SINGLE POINT ENERGY."""
+        from chemsmart.io.orca.output import ORCAOutput
+
+        inp = tmp_path / "water_opt.inp"
+        inp.write_text(
+            "! Opt Freq M062X def2-SVP\n"
+            "# Number of processors\n"
+            "%pal nprocs 12 end\n"
+            "# Memory per core\n"
+            "%maxcore 2500\n"
+            "* xyz 0 1\n"
+            "O        0.0000000000    0.0000000000    0.0000000000\n"
+            "H        0.0000000000    0.0000000000    0.9600000000\n"
+            "H        0.9300000000    0.0000000000   -0.2400000000\n"
+            "*\n",
+            encoding="utf-8",
+        )
+        fake = FakeORCA(str(inp))
+        fake.run()
+
+        out = ORCAOutput(filename=fake.output_filepath)
+        assert out.normal_termination
+        assert out.energies == [pytest.approx(FakeORCA.FAKE_ENERGY)]
+        molecule = out.molecule
+        assert molecule.chemical_symbols == ["O", "H", "H"]
+        assert np.allclose(
+            molecule.positions,
+            [[0.0, 0.0, 0.0], [0.0, 0.0, 0.96], [0.93, 0.0, -0.24]],
+        )
+
     def test_run_writes_fake_output_file(self, water_sp_inp_copy):
         fake = FakeORCA(water_sp_inp_copy)
         returncode = fake.run()

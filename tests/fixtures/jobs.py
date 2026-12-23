@@ -26,7 +26,7 @@ from chemsmart.jobs.thermochemistry.job import ThermochemistryJob
 from chemsmart.jobs.xtb.settings import XTBJobSettings
 from chemsmart.settings.crest import CRESTProjectSettings
 from chemsmart.settings.server import Server
-from chemsmart.settings.submitters import PBSSubmitter
+from chemsmart.settings.submitters import PBSSubmitter, Submitter
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from tests.helpers import make_concrete_job, make_matrix_grouper, make_mock_job
 
@@ -109,7 +109,11 @@ def mock_molecule():
 
 @pytest.fixture()
 def mock_jobrunner():
-    return MagicMock(spec=JobRunner)
+    # Batch children inherit the parent runner's per-job resources.
+    runner = MagicMock(spec=JobRunner)
+    runner.num_cores = 8
+    runner.mem_gb = 16
+    return runner
 
 
 @pytest.fixture()
@@ -301,3 +305,13 @@ def center_matrix_grouper(methanol_molecules):
     return make_matrix_grouper(
         methanol_molecules, representative_strategy="center"
     )
+
+
+@pytest.fixture
+def node_batch_scripts(monkeypatch, tmp_path):
+    """Write node batch scripts into ``tmp_path`` without server program setup."""
+    for name in ("_write_program_specifics", "_write_extra_commands"):
+        monkeypatch.setattr(Submitter, name, lambda self, f: None)
+    monkeypatch.setattr(Server, "check_running_jobs", lambda self, job: None)
+    monkeypatch.chdir(tmp_path)
+    return tmp_path

@@ -151,7 +151,7 @@ class Job(RegistryMixin):
         """Run a phase of child jobs using shared orchestration semantics.
 
         This centralizes the repeated pattern of optional pre-phase refresh,
-        per-job runner propagation, and fail-fast behavior.
+        per-job runner propagation, and optional stop-on-incomplete behavior.
         """
         if before_run is not None:
             before_run()
@@ -166,7 +166,16 @@ class Job(RegistryMixin):
             if logger_obj is not None:
                 logger_obj.info(f"Running {phase_label} job: {child_job}")
             Job._propagate_runner(parent_runner, child_job)
-            child_job.run()
+            try:
+                child_job.run()
+            except JobFailedError as exc:
+                if logger_obj is not None:
+                    logger_obj.error(
+                        f"Job {child_job} failed in {phase_label}: {exc}"
+                    )
+                if stop_on_incomplete:
+                    break
+                continue
             if stop_on_incomplete and not child_job.is_complete():
                 if logger_obj is not None:
                     logger_obj.info(

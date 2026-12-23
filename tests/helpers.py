@@ -7,13 +7,16 @@ Fixtures live in ``tests/fixtures/`` (loaded by ``tests/conftest.py``).
 
 import ast
 import importlib
+import itertools
 import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from textwrap import dedent
 from types import SimpleNamespace
@@ -43,6 +46,8 @@ from chemsmart.io.mecp import (
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.io.pyscf.driver import write_pyscf_h5
 from chemsmart.io.pyscf.output import PySCFH5File, PySCFOutput
+from chemsmart.jobs import SHELL_LAUNCHERS
+from chemsmart.jobs.batch import BatchJob
 from chemsmart.jobs.crest.settings import CRESTJobSettings
 from chemsmart.jobs.gaussian.mecp import GaussianMECPJob
 from chemsmart.jobs.gaussian.settings import (
@@ -51,13 +56,15 @@ from chemsmart.jobs.gaussian.settings import (
 )
 from chemsmart.jobs.grouper.base import MatrixGrouper, MoleculeGrouper
 from chemsmart.jobs.job import Job
+from chemsmart.jobs.nodes import NodeBatch
 from chemsmart.jobs.orca.settings import ORCAMECPJobSettings
 from chemsmart.jobs.pyscf.settings import PySCFJobSettings
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.jobs.xtb.settings import XTBJobSettings
 from chemsmart.settings.gaussian import GaussianProjectSettings
+from chemsmart.settings.server import Server
 from chemsmart.settings.xtb import XTBProjectSettings
-from chemsmart.utils.mixins import RegistryMixin
+from chemsmart.utils.mixins import RegistryMixin, ThermochemistryMixin
 from chemsmart.utils.utils import quote_path
 
 _UNSET = object()
@@ -389,25 +396,35 @@ def make_cli_ctx_obj(jobrunner, **extra):
     return {"jobrunner": jobrunner, **extra}
 
 
-def make_cli_ctx(molecules, molecule_indices, label, jobrunner=None):
+def make_cli_ctx(
+    molecules, molecule_indices, label, jobrunner=None, info_name=None
+):
     """Factory for a lightweight stand-in for a Click context.
 
-    Returns an object exposing only ``.obj``, which is sufficient for
-    helpers such as ``chemsmart.cli.utils.build_jobs`` that read state
-    from ``ctx.obj``. A ``MagicMock`` jobrunner is used when none is given.
+    Returns an object exposing ``.obj`` and ``.info_name`` (the invoked
+    command's name), which is sufficient for helpers such as
+    ``chemsmart.cli.utils.build_jobs`` that read state from ``ctx.obj``.
+    A ``MagicMock`` jobrunner is used when none is given. *label* may be a
+    :class:`~chemsmart.utils.labels.JobLabel`, which is stored with its
+    text as the group commands do, so an index goes after its base.
     """
     from types import SimpleNamespace
 
+    from chemsmart.utils.labels import JobLabel
+
     if jobrunner is None:
         jobrunner = MagicMock(name="jobrunner")
-    return SimpleNamespace(
-        obj=make_cli_ctx_obj(
-            jobrunner,
-            molecules=molecules,
-            molecule_indices=molecule_indices,
-            label=label,
-        )
+    obj = make_cli_ctx_obj(
+        jobrunner,
+        molecules=molecules,
+        molecule_indices=molecule_indices,
+        label=str(label) if isinstance(label, JobLabel) else label,
     )
+    if isinstance(label, JobLabel):
+        obj["job_label"] = label
+    # An engine subcommand: its -f/-i/-l/-a belong to the group before it.
+    command = SimpleNamespace(params=[])
+    return SimpleNamespace(obj=obj, info_name=info_name, command=command)
 
 
 def invoke_config_server(args=None):
@@ -641,6 +658,75 @@ def run_gaussian_and_capture_settings(
             captured_settings = mock_job_cls.call_args[1].get("settings")
 
     return result, captured_settings
+
+
+def invoke_engine_multi_index_batch(
+    group, job_class_path, batch_class_path, cli_args, ctx_obj=None
+):
+    """Invoke an engine CLI group (``gaussian`` / ``orca``) with several
+    ``-i`` indices, patching the job and batch classes.
+
+    Each job-class call returns a ``MagicMock`` carrying the ``label`` it
+    was given, so tests can check per-index labels. Returns
+    ``(result, job_cls, batch_cls)``.
+    """
+
+    def _job_factory(*args, **kwargs):
+        return MagicMock(label=kwargs.get("label"))
+
+    job_cls = MagicMock(name="job_cls", side_effect=_job_factory)
+    batch_cls = MagicMock(name="batch_cls")
+    with (
+        patch(job_class_path, new=job_cls),
+        patch(batch_class_path, new=batch_cls),
+    ):
+        result = CliRunner().invoke(
+            group,
+            cli_args,
+            obj={} if ctx_obj is None else ctx_obj,
+            catch_exceptions=False,
+        )
+    return result, job_cls, batch_cls
+
+
+def assert_batch_rewriter_bound_to(
+    rewrite_cli, job_token, options_follow_token=False
+):
+    """Assert a ``BatchJob.rewrite_cli`` is the shared batch rewriter bound
+    to the job token ``job_token`` (e.g. ``opt``/``sp``), whose options
+    come before it unless *options_follow_token* (e.g. ``nciplot``)."""
+    from chemsmart.jobs.batch import rewrite_batch_cli_args
+
+    assert rewrite_cli.func is rewrite_batch_cli_args
+    assert rewrite_cli.keywords == {
+        "job_token": job_token,
+        "options_follow_token": options_follow_token,
+    }
+
+
+def replay_array_task_cli(task_cli, server, job_cls):
+    """Replay one array task's CLI under ``chemsmart run`` on ``server``.
+
+    ``job_cls.run`` is replaced so nothing executes; returns the labels of
+    the jobs it was called on, which a correct task narrows to one.
+    """
+    from chemsmart.cli.run import run
+
+    run_labels = []
+
+    def _fake_run(self, **kwargs):
+        run_labels.append(self.label)
+
+    with (
+        patch("chemsmart.cli.run.Server.from_servername", return_value=server),
+        patch.object(job_cls, "run", _fake_run),
+    ):
+        result = CliRunner().invoke(
+            run, ["--no-scratch", "--fake"] + list(task_cli)
+        )
+    assert result.exit_code == 0, result.output
+    assert run_labels, f"expected {job_cls.__name__}.run to be invoked"
+    return run_labels
 
 
 def run_pyscf_and_capture_settings(cli_args, jobtype="sp", num_gpus=0):
@@ -1432,6 +1518,149 @@ def build_pka_batch_table(tmp_path):
     return table
 
 
+def _record_array_submission(
+    captured, jobs, test, cli_args, batch_job, array_concurrency
+):
+    captured["submissions"].append(
+        {
+            "jobs": list(jobs),
+            "test": test,
+            "cli_args": cli_args,
+            "batch_job": batch_job,
+            "array_concurrency": array_concurrency,
+        }
+    )
+
+
+def attach_fake_array_server(monkeypatch, tmp_path, captured=None):
+    """Patch ``Server.from_servername`` with a fake ``dummy`` server whose
+    ``submit_array_job`` and ``submit`` record a dict per call in
+    ``captured["submissions"]`` (``jobs``, ``test``, ``cli_args``,
+    ``batch_job``, ``array_concurrency``). Changes into ``tmp_path``.
+    Returns ``(fake_server, captured)``."""
+    from chemsmart.settings.server import Server
+
+    monkeypatch.chdir(tmp_path)
+    if captured is None:
+        captured = {}
+    captured["submissions"] = []
+    fake_server = Server(name="dummy")
+
+    def _fake_submit_array(
+        batch_job,
+        array_concurrency=None,
+        test=False,
+        cli_args=None,
+        **kw,
+    ):
+        _record_array_submission(
+            captured,
+            batch_job.jobs,
+            test,
+            cli_args,
+            batch_job,
+            array_concurrency,
+        )
+
+    def _fake_submit(job, test=False, cli_args=None, **kw):
+        _record_array_submission(captured, [job], test, cli_args, None, None)
+
+    fake_server.submit_array_job = _fake_submit_array
+    fake_server.submit = _fake_submit
+    monkeypatch.setattr(
+        "chemsmart.settings.server.Server.from_servername",
+        lambda _name: fake_server,
+    )
+    return fake_server, captured
+
+
+def submitted_jobs(captured):
+    """Return job objects recorded by fake submit handlers."""
+    jobs = []
+    for entry in captured["submissions"]:
+        if isinstance(entry, dict):
+            jobs.extend(entry["jobs"])
+        else:
+            jobs.append(entry[0])
+    return jobs
+
+
+def assert_pka_analysis_finds_job_outputs(directory, outputs, program):
+    """Check that ``pka analyze`` discovers the outputs a pKa job writes.
+
+    ``outputs`` maps each discovery role to the label a real pKa job gave
+    that output: ``ha_gas``, ``a``, ``ha_solv``, ``a_solv`` and, with a
+    reference, ``href_gas``, ``ref``, ``href_solv``, ``ref_solv``. An
+    empty file is written for each, then auto-discovery starts from the
+    ``ha_gas`` (and ``href_gas``) file as ``-ha`` (``-hr``) would. The jobs
+    and the analysis name these files in different modules, so this is
+    what catches a naming change on one side only.
+    """
+    from chemsmart.utils.datasets import (
+        discover_pka_reference_companion_outputs,
+    )
+    from chemsmart.utils.io import (
+        discover_pka_target_companion_outputs,
+        get_program_output_extensions,
+    )
+
+    extension = get_program_output_extensions(program)[0]
+    paths = {
+        role: os.path.join(directory, f"{label}{extension}")
+        for role, label in outputs.items()
+    }
+    for path in paths.values():
+        open(path, "w").close()
+
+    found = discover_pka_target_companion_outputs(
+        paths["ha_gas"], program=program
+    )
+    if "href_gas" in paths:
+        found.update(
+            discover_pka_reference_companion_outputs(
+                paths["href_gas"], program=program
+            )
+        )
+    expected = {
+        role: path
+        for role, path in paths.items()
+        if role not in ("ha_gas", "href_gas")
+    }
+    missed = {
+        role: (os.path.basename(found[role]), os.path.basename(path))
+        for role, path in expected.items()
+        if found.get(role) != path
+    }
+    assert not missed, f"analysis looked for (found, written): {missed}"
+
+
+def submitted_pka_child_jobs(captured):
+    """Unwrap a submitted pKa batch container into its child jobs."""
+    from chemsmart.jobs.batch import BatchJob
+
+    if not captured["submissions"]:
+        return []
+    first = captured["submissions"][0]
+    if isinstance(first, dict):
+        return list(first["jobs"])
+    job = first[0]
+    if isinstance(job, BatchJob):
+        return list(job.jobs)
+    if isinstance(job, list):
+        return job
+    return [job]
+
+
+def submitted_cli_args(captured):
+    """Return cli_args from the first captured array/single submission."""
+    if not captured["submissions"]:
+        return None
+    first = captured["submissions"][0]
+    if isinstance(first, dict):
+        return first["cli_args"]
+    return first[2]
+
+
 def build_pka_shared(**overrides):
     """Minimal 'pka_shared' dict matching the keys the `pka` group builds."""
     shared = dict(
@@ -1465,6 +1694,10 @@ def invoke_sub_process_pipeline_directly(
     batch_entry=None,
     subcommand_list=None,
     _omit_subcommand_key=False,
+    job=None,
+    captured=None,
+    jobrunner_attrs=None,
+    ctx_obj=None,
     **result_kwargs,
 ):
     """Directly invoke ``sub``'s result callback with a stubbed
@@ -1475,6 +1708,13 @@ def invoke_sub_process_pipeline_directly(
     invocation normally populates) so that ``_replace_batch_table_tokens``
     can be driven with exact, hand-picked token lists to reach its less
     common rewrite branches.
+
+    Pass ``job`` to submit something other than a bare stand-in (a list,
+    a ``BatchJob`` or a nestable parent), ``jobrunner_attrs`` to set
+    attributes on the mock jobrunner, ``ctx_obj`` for extra ``ctx.obj``
+    entries (e.g. ``num_nodes``), and a ``captured`` dict to receive
+    ``cli_args`` plus, for batch submissions, ``batch_job``,
+    ``batch_cli_args`` and ``policy``.
     """
     from types import SimpleNamespace
     from unittest.mock import MagicMock, patch
@@ -1492,16 +1732,26 @@ def invoke_sub_process_pipeline_directly(
             return ["placeholder"] + list(cli_tokens)
 
     fake_server = Server(name="dummy")
-    captured = {"cli_args": None}
+    if captured is None:
+        captured = {}
+    captured.setdefault("cli_args", None)
     fake_server.submit = (
         lambda job, test=False, cli_args=None, **kw: captured.update(
             cli_args=cli_args
         )
     )
+    fake_server.submit_batch = (
+        lambda batch_job, policy=None, test=False, cli_args=None: (
+            captured.update(
+                batch_job=batch_job, batch_cli_args=cli_args, policy=policy
+            )
+        )
+    )
 
-    job = SimpleNamespace()
-    if batch_entry is not None:
-        job._batch_entry = batch_entry
+    if job is None:
+        job = SimpleNamespace()
+        if batch_entry is not None:
+            job._batch_entry = batch_entry
 
     if subcommand_list is None:
         subcommand_list = [{"name": "sub", "kwargs": {}}]
@@ -1519,7 +1769,9 @@ def invoke_sub_process_pipeline_directly(
         ctx = click.Context(sub_module.sub)
         mock_jobrunner = MagicMock()
         mock_jobrunner.server = fake_server
-        ctx.obj = {"jobrunner": mock_jobrunner}
+        for name, value in (jobrunner_attrs or {}).items():
+            setattr(mock_jobrunner, name, value)
+        ctx.obj = {"jobrunner": mock_jobrunner, **(ctx_obj or {})}
         if not _omit_subcommand_key:
             ctx.obj["subcommand"] = subcommand_list
         with ctx:
@@ -1777,6 +2029,57 @@ def assert_runner_was_configured(job, options):
     assert job.jobrunner.scratch is False
     assert job.jobrunner.fake is True
     assert not set(options) & set(job.kwargs)
+
+
+def write_revqm9_npz(path):
+    """Write a small ragged archive in the revQM9 layout."""
+    coords = np.empty(2, dtype=object)
+    numbers = np.empty(2, dtype=object)
+    elements = np.empty(2, dtype=object)
+    coords[:] = [np.zeros((1, 3)), np.array([[0, 0, 0], [0, 0, 0.74]])]
+    numbers[:] = [np.array([2]), np.array([1, 1])]
+    elements[:] = [np.array(["He"]), np.array(["H", "H"])]
+    np.savez_compressed(
+        path, coords=coords, charges=numbers, elements=elements
+    )
+    return coords
+
+
+def npz_test_flaky(fails_on, error=RuntimeError("perception failed")):
+    from chemsmart.database.assemble import NPZAssembler
+
+    original = NPZAssembler.get_molecule_info
+    calls = {"count": 0}
+
+    def get_molecule_info(assembler, molecule):
+        calls["count"] += 1
+        if calls["count"] == fails_on:
+            raise error
+        return original(assembler, molecule)
+
+    return patch.object(NPZAssembler, "get_molecule_info", get_molecule_info)
+
+
+def npz_test_record(io_test_directory, filename, dataset=None):
+    from chemsmart.database.assemble import NPZAssembler
+
+    source = os.path.join(io_test_directory, filename)
+    return next(NPZAssembler(source, index="1", dataset=dataset).assemble())
+
+
+def npz_test_stored(tmp_path, io_test_directory, filename, *options):
+    from chemsmart.cli.database.assemble import assemble
+    from chemsmart.database.database import Database
+
+    source = os.path.join(io_test_directory, filename)
+    output = tmp_path / "records.db"
+    result = CliRunner().invoke(
+        assemble,
+        ["-f", source, "-i", "1", "-o", str(output), *options],
+        obj={},
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    return Database(str(output)).get_record(record_index=1)
 
 
 def copy_pyscf_output(source_folder, destination):
@@ -2330,3 +2633,190 @@ def make_orca_mecp_settings(**kwargs):
     }
     values.update(kwargs)
     return ORCAMECPJobSettings(**values)
+
+
+NODE_BATCH_DEFAULT_NODE = {"cores": 128, "mem_gb": 256, "gpus": 0}
+NODE_BATCH_DEFAULT_TASK = {"cores": 2, "mem_gb": 4, "gpus": 0}
+
+
+def make_node_server(scheduler="SLURM", **overrides):
+    """Return a :class:`Server` whose node has 128 cores and 256 GB."""
+    settings = {
+        "SCHEDULER": scheduler,
+        "NUM_CORES": 128,
+        "MEM_GB": 256,
+        "NUM_GPUS": 0,
+        "SUBMIT_COMMAND": "sbatch",
+    }
+    settings.update(overrides)
+    return Server(f"node-{scheduler.lower()}", **settings)
+
+
+def make_node_batch(**overrides):
+    """Return a one-task SLURM :class:`NodeBatch` with the default resources."""
+    values = {
+        "manifest_path": "mols_nodes.json",
+        "num_nodes": 1,
+        "node": NODE_BATCH_DEFAULT_NODE,
+        "task": NODE_BATCH_DEFAULT_TASK,
+        "placement": {"kind": "slurm"},
+        "task_script": "chemsmart_task_mols_nodes.sh",
+        "labels": ["mol_idx0_opt"],
+    }
+    values.update(overrides)
+    return NodeBatch(**values)
+
+
+def write_node_batch_manifest(
+    tmp_path, num_tasks, num_nodes=2, placement=None
+):
+    """Write a minimal node-batch manifest under ``tmp_path`` and return its path."""
+    manifest = tmp_path / "mols_nodes.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "num_nodes": num_nodes,
+                # 6 cores per node / 2 per task = 3 tasks per node.
+                "node": {"cores": 6, "mem_gb": 12, "gpus": 0},
+                "task": {"cores": 2, "mem_gb": 2, "gpus": 0},
+                "placement": placement or {"kind": "slurm"},
+                "task_script": "chemsmart_task_mols_nodes.sh",
+                "labels": [f"mol_idx{i}_opt" for i in range(num_tasks)],
+            }
+        )
+    )
+    return str(manifest)
+
+
+def make_fake_node_batch_launch(
+    *,
+    failing=(),
+    write_status=True,
+    newline=True,
+    overlap_count=0,
+    blocked_tasks=(),
+    release_on_task=None,
+):
+    """Return a deterministic fake ``subprocess.run`` and its call record.
+
+    Uses ``threading.Event`` barriers rather than wall-clock sleeps to verify
+    concurrency overlap and immediate slot reuse without timing flakiness.
+    ``record["start"]`` and ``record["end"]`` hold positions in one shared
+    sequence of events, not times, so two events never tie.
+    """
+    lock = threading.Lock()
+    event_order = itertools.count()
+    reached_peak = threading.Event()
+    release_blocked = threading.Event()
+    record = {
+        "running": {},
+        "peak": {},
+        "start": {},
+        "end": {},
+        "prefix": {},
+        "commands": {},
+        "env": {},
+        "stdin": {},
+    }
+
+    def _run(command, **kwargs):
+        *prefix, bash, script, raw_task_id, output = command
+        # Only remote-shell launchers receive quoted arguments. Unquoting a
+        # plain Windows path would strip its backslashes.
+        if os.path.basename(prefix[0]) in SHELL_LAUNCHERS:
+            script, raw_task_id, output = (
+                shlex.split(arg)[0] for arg in (script, raw_task_id, output)
+            )
+        assert bash == "bash" and script.endswith(
+            "chemsmart_task_mols_nodes.sh"
+        )
+        task_id, node = int(raw_task_id), tuple(prefix)
+        with lock:
+            record["prefix"][task_id] = prefix
+            record["commands"][task_id] = list(command)
+            record["env"][task_id] = kwargs.get("env")
+            record["stdin"][task_id] = kwargs.get("stdin")
+            record["running"][node] = record["running"].get(node, 0) + 1
+            record["peak"][node] = max(
+                record["peak"].get(node, 0), record["running"][node]
+            )
+            record["start"][task_id] = next(event_order)
+            if (
+                overlap_count
+                and sum(record["running"].values()) >= overlap_count
+            ):
+                reached_peak.set()
+        if overlap_count:
+            assert reached_peak.wait(timeout=5.0)
+        if task_id == release_on_task:
+            release_blocked.set()
+        if task_id in blocked_tasks:
+            assert release_blocked.wait(timeout=5.0)
+        with open(f"{output}.out", "w") as f:
+            f.write(f"out {task_id}" + ("\n" if newline else ""))
+        if write_status:
+            with open(f"{output}.status", "w") as f:
+                f.write("1\n" if task_id in failing else "0\n")
+        with lock:
+            record["running"][node] -= 1
+            record["end"][task_id] = next(event_order)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    return _run, record
+
+
+def write_node_batch_for_submitter(submitter_cls, server, task=None):
+    """Write a two-task node batch using ``submitter_cls`` into the cwd."""
+    jobs = [SimpleNamespace(label=f"mol_idx{i}_opt") for i in (1, 2)]
+    submitter_cls(job=jobs[0], server=server).write_node_batch_job(
+        batch_job=BatchJob(jobs=jobs, label="mol_batch"),
+        num_nodes=5,
+        task=task or NODE_BATCH_DEFAULT_TASK,
+        cli_args=[["gaussian", "-i", "1"], ["gaussian", "-i", "2"]],
+    )
+
+
+def invoke_sub_node_batch_cli(tmp_path, project, log, *options, server=None):
+    """Run ``chemsmart sub --test -N 5 -n 2 ... gaussian ... opt`` in tmp_path."""
+    active_server = server if server is not None else make_node_server()
+    with patch("chemsmart.cli.sub.Server.current", return_value=active_server):
+        result = CliRunner().invoke(
+            sub,
+            [
+                "--test",
+                "-N",
+                "5",
+                "-n",
+                "2",
+                *options,
+                "gaussian",
+                "-p",
+                project,
+                "-f",
+                log,
+                "-i",
+                "1-3",
+                "opt",
+            ],
+        )
+    assert result.exit_code == 0, (result.output, result.exception)
+    manifest = next(tmp_path.glob("*_nodes.json"))
+    run_script = next(tmp_path.glob("chemsmart_run_*_nodes.py"))
+    return json.loads(manifest.read_text()), run_script.read_text()
+
+
+def parse_array_task_cli(run_script: str) -> dict[int, list[str]]:
+    """Extract and parse ``TASK_CLI`` from a generated ``ArrayRunScript``."""
+    return ast.literal_eval(run_script.split("TASK_CLI = ")[1].split("\n")[0])
+
+
+class DummyThermochemistryOutput(ThermochemistryMixin):
+    """Minimal output class supplying only what ThermochemistryMixin needs."""
+
+    def __init__(self, entropy_in_si, temperature_in_K=298.15):
+        self.electronic_entropy_in_si_units = entropy_in_si
+        self.vibrational_entropy_in_si_units = entropy_in_si
+        self.rotational_entropy_in_si_units = entropy_in_si
+        self.translational_entropy_in_si_units = entropy_in_si
+        self.entropy_in_J_per_mol_per_K = entropy_in_si
+        self.temperature_in_K = temperature_in_K

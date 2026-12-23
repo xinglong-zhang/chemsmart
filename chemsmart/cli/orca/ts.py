@@ -19,6 +19,7 @@ from chemsmart.cli.orca.orca import (
     orca,
 )
 from chemsmart.cli.orca.qmmm import create_orca_qmmm_subcommand
+from chemsmart.cli.utils import build_jobs
 from chemsmart.utils.cli import MyGroup, check_scan_coordinates_orca
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -153,9 +154,6 @@ def ts(
     if solventfilename is not None:
         ts_settings.solventfilename = solventfilename
 
-    # get label for the job output files
-    label = ctx.obj["label"]
-
     # update ts_settings if any attribute is specified in cli options
     # note: only update value if user explicitly specifies a value for
     # the attribute to preserve project defaults
@@ -195,8 +193,11 @@ def ts(
 
     is_scants = ts_settings.tssearch_type.lower() == "scants"
 
+    # the job label names the TS search type: a "ts" part of the label
+    # becomes "scants" or "optts". Renaming whole parts only leaves a
+    # renamed label, e.g. one an array task replays, unchanged.
     if is_scants:
-        label = label.replace("ts", "scants")
+        ts_label = "scants"
 
         if coordinates is not None:
             missing = [
@@ -234,19 +235,12 @@ def ts(
                 "Using ScanTS coordinate settings inherited from the project configuration."
             )
     else:
-        label = label.replace("ts", "optts")
+        ts_label = "optts"
         logger.debug("Using OptTS approach")
 
     if full_scan is True:
         ts_settings.full_scan = full_scan
         logger.debug("Enabled full coordinate scan")
-
-    logger.debug(f"Final job label: {label}")
-
-    # get molecule from context (use the last molecule if multiple)
-    molecules = ctx.obj["molecules"]
-    molecule = molecules[-1]  # get last molecule from list of molecules
-    logger.info(f"Running TS search on molecule: {molecule}")
 
     logger.info(f"Final TS job settings: {ts_settings.__dict__}")
 
@@ -261,14 +255,17 @@ def ts(
     # validate charge and multiplicity consistency only for direct ts jobs
     check_charge_and_multiplicity(ts_settings)
 
+    from chemsmart.jobs.orca.batch import ORCABatchJob
     from chemsmart.jobs.orca.ts import ORCATSJob
 
-    return ORCATSJob(
-        molecule=molecule,
-        settings=ts_settings,
-        label=label,
-        skip_completed=skip_completed,
-        **kwargs,
+    return build_jobs(
+        ctx,
+        ORCATSJob,
+        ts_settings,
+        skip_completed,
+        kwargs,
+        batch_cls=ORCABatchJob,
+        finalize_label=lambda label: label.replace_part("ts", ts_label),
     )
 
 

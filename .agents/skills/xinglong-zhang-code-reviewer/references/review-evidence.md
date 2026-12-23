@@ -14,6 +14,10 @@ Sample retrieved on 16 October 2026 from 12 CHEMSMART PR discussions: #391, #475
 - [Extended historical sample](#extended-historical-sample)
 - [Technical review of the guidance](#technical-review-of-the-guidance)
 - [User feedback: duplicate and redefinition checks](#user-feedback-duplicate-and-redefinition-checks)
+- [User feedback: shared framework across programs](#user-feedback-shared-framework-across-programs)
+- [User feedback: reusable helpers and hard-coded values](#user-feedback-reusable-helpers-and-hard-coded-values)
+- [User feedback: generated files and history records](#user-feedback-generated-files-and-history-records)
+- [User feedback: public helpers, shared mixins and naming](#user-feedback-public-helpers-shared-mixins-and-naming)
 - [PR #391](#pr-391)
 - [PR #475](#pr-475)
 - [PR #524](#pr-524)
@@ -147,6 +151,68 @@ Retrieved on 7 November 2026: all 943 inline review comments by `xinglong-zhang`
   - PR #732 at commit `d0a88b539` reports `BOHR_TO_ANG` and `EV_PER_HA` as near-copies of `ase.units.Bohr` and `ase.units.Ha`, the duplication the user had corrected; at head `541ca4283` it reports nothing.
   - On the whole codebase (about 4 s) it finds real duplicates, e.g. identical `*_process_pipeline` callbacks in the `crest`, `gaussian`, `mol` and `xtb` CLIs, `pka` in the Gaussian and ORCA CLIs, `sum_time_hours` in the CREST and xTB parsers, and the `_get_all_files_*` family in `chemsmart/analysis/dias.py`.
 - **Limits:** the script reports candidates, not defects. The 0.75 default was chosen by reading sampled hits at 0.70 to 0.90 on this repository; it is a judgement, adjustable with `--similarity`. `--head` reads code at the reviewed revision, so line numbers match the diff even when another branch is checked out.
+
+## User feedback: shared framework across programs
+
+- **Date and source:** conversation from 19 to 21 December 2026 (Asia/Singapore), while reviewing and reworking PR #711 (NPZ input, author TIntt0) and preparing PR #766 (merged as `415acf098`).
+- **Classification:** a general review principle (reuse the framework rather than add parallel mechanisms) with repository-specific conventions (the shared label, index, batch and option pieces). It extends the PR #687 decorator comment and the earlier sibling-path rule from Gaussian and ORCA to every program.
+- **User statements, in order:**
+  - On the PR #711 `--batch-label` option and prepared structure files: "why is there a need for --batch-label, can we just use job.label instead? Also the existing prepare_batch_jobs already carries filepath, can this new mechanism for reading structures from .npz file be written in the existing framework?", then "introduce CRESTBatchJob and simplify this PR, so that NPZ and XYZ uses existing prepare_batch_jobs framework".
+  - On settings for unrecognised files: "in Gaussian, all files not recoginised will use default Gaussian settings while in ORCA, only recognised files have settings but others are raised with errors, is it better to make ORCA consistent with Gaussian?", then "make ORCA fall back to default settings for unrecognised geometry files".
+  - On a hidden `--exact-label` option the assistant had added to replay array labels: "label building should be done in JobLabel.from_cli() so that all and any program will be able to use the label correctly and consistently. NCIPLOT label can also come from input file name with value supplied by -a appending word. In this case, it is probably not necessary to include --exact-label option, as the original --label and --append-label options can be used."
+  - On NCIPLOT, after the assistant had removed `-a` from its `--help` because it was unused: "-i should work consistently for choosing molecules by index for any job, inlcuding nciplot job for selecting molecule or molecules from a supplied file containing multiple geometries/structures".
+  - On the option decorators the assistant had split into one per option: "-l and -a should be wrapped as one click_label_option as both are related to label and can be used together whenever label options are needed".
+  - On Sterimol, which built its own label: "yes do consistently for sterimol too", then "“-i 3 --axis 2 4” should give chain_idx3_2_4, so the convention is {filename}_{append_label}_{index} which is built from JobLabel.from_cli(), then the additional suffixes are added e.g., “--axis 2 4” adds _2_4", and "JobLabel.from_cli() if index is None, which is the default in click_options, then idxN will not be added in the final label".
+  - Request to record it: "learn the skills, esp, the designs on reusing existing functions + ensuring consistency across programs so that new ones added will follow easily from existing framework".
+- **Corrections of the assistant:** three. Adding `--exact-label` instead of reusing `-l`/`-a`; removing NCIPLOT's `-a` instead of supporting it; splitting `-l` and `-a` into separate decorators. Each was a local fix that left one program different from the rest.
+- **Inferred principle:** the wording of the SKILL.md section is the assistant's synthesis, authorised by "learn the skills". The user stated the label convention, the single builder (`JobLabel.from_cli`), consistent `-i`, the `-l`/`-a` grouping, and reuse of `prepare_batch_jobs`. The table of shared pieces, the rule on rebuilding rather than copying finished values, and the allowed exceptions (NCIPLOT rejecting `-i` for `.wfn`, Sterimol building per-structure jobs while reusing `prepare_batch_jobs`) are the assistant's generalisation from the resulting code.
+- **Rationale:** each parallel mechanism had to be kept in step with the shared one. The hidden replay option needed special cases for `-l`, `-a` and qualifiers; Sterimol's own label used `_i<N>` where every other program used `_idx<N>`; and the duplicate-check guessed `GaussianBatchJob` for xTB and CREST. Routing them through the shared pieces removed the special cases and the label rewriting in array tasks.
+- **Scope:** the table names the pieces as of PR #766; verify them before citing. The principle does not require forcing a program into a helper whose contract it cannot meet.
+
+## User feedback: reusable helpers and hard-coded values
+
+- **Date and source:** conversation on 22 December 2026 (Asia/Singapore), while building PR #771 (`chemsmart config server`, `chemsmart update server`, packaged project templates) on the `config` branch.
+- **Classification:** two general review principles: place a helper where its expected users can reach it, and derive or centralise values instead of writing them in. Repository-specific parts: the neutral `chemsmart/utils/` modules, `CHEMSMARTUserSettings.resolve_config_dir()` and `CHEMSMART_CONFIG_DIR`, and the packaged templates under `chemsmart/settings/templates/.chemsmart/`.
+- **User statements, in order:**
+  - On the server templates: "in the template, it uses ~/miniconda3, but the user may be using ~/anaconda3 or other conda path, this should be figured out by the code automatically", then, after adding `export PATH="~/bin/chemsmart:$PATH"` lines to the templates, "also the paths to chemsmart should be figured out automatically by code and updated".
+  - On test data: "for pytest fixtures, use the yaml files in chemsmart/settings/.chemsmart/<program>/*yaml consistently", and later, on two files left in `tests/data/`, choosing to point the server fixture at the packaged `PBS.yaml` and delete the copy, which carried a PBS project number and personal program paths.
+  - On a repeated path: "the packaged_projects_directory can be used consistently across settings.gaussian.py, settings.orca.py and settings.pyscf.py, should we introduce a ProjectSettings class ... where ... future programs commonly inherit from?"
+  - Requesting the review: "apply reviewer skills to review the code changes, especially regarding design of where functions can be util functions that are reuseable, if it is anticipated to not only be used in a file but future usage in other files, also OOP design".
+  - After the review: "let's fix C1 to C4 first", accepting its four correctness findings (below), then "checkout a skills branch and learn this, especially need to also review codes for any hard-coded paths or anything hard-coded in codes/tests".
+- **Findings the review produced** (assistant's, at `config` head `2ea8dd88b`):
+  - Placement: shell-text helpers (`add_extra_commands`, `update_conda_paths`) in `chemsmart/cli/update.py` although the shell rc writer in `utils/io.py` needed them; environment detection (package path, conda folder, export lines) on the CLI `Config` class, reached from `cli/update.py` through function-level imports while `cli/config.py` imported `cli/update.py` the same way; the same `ServerUpdater` wiring in two places; four template copiers with different safety.
+  - Hard-coding: `Config.chemsmart_dest = Path.home() / ".chemsmart"` ignoring `CHEMSMART_CONFIG_DIR`, which the updaters honour; the packaged template folder joined from `"templates"` and `".chemsmart"` in four modules; an error message still printing `chemsmart/settings/templates` after its server templates moved; a test asserting the literal `"conda activate ~/anaconda3/envs/chemsmart"` copied from a test data file; tests isolated by patching `Path.home` while the configuration folder is resolved through `os.path.expanduser`.
+  - Correctness findings the user chose to fix (C1 to C4): the shell rc file keeps exports for an old checkout; the stale template path in the server error message; a "defaults file does not exist" warning that no longer means anything; `chemsmart config` ignoring `CHEMSMART_CONFIG_DIR`.
+- **Inferred principle:** the wording of the SKILL.md rules is the assistant's synthesis, authorised by "learn this". The user stated the criterion for placement (expected use in other files) and asked for hard-coded paths and values to be reviewed in code and tests. The search command, the `Path.home` isolation pitfall, and the rule on test assertions derived from fixtures come from what this PR exposed. The duplicate finder reported nothing on this PR; the duplicated copiers and paths were found by searching for purpose and literals.
+- **Rationale:** each case had a concrete cost here. Machine values written into templates had to be replaced by code anyway; a helper kept in the CLI could not be reused by the shell rc writer, which therefore kept a stale-export bug the server path had fixed; repeated template paths left one error message pointing at an empty folder.
+- **Scope:** placeholders in templates are acceptable when code replaces them and tests show it. The placement rule concerns expected reuse that can be named; it is not a request to move every private helper into `utils`.
+
+## User feedback: generated files and history records
+
+- **Date and source:** conversation on 23 December 2026 (Asia/Singapore), on the `config` branch for PR #771.
+- **Classification:** a general review principle, limiting where convention checks apply. It narrows the [program name spelling](#user-feedback-program-name-spelling) rule.
+- **Context:** asked to convert `Chemsmart` to `CHEMSMART` "elsewhere where Chemsmart should be converted", the assistant also edited three `CHANGELOG.md` entries generated by gitchangelog from commit messages, while leaving the quoted feedback in this skill unchanged.
+- **User statement:** "CHANGELOG.md and other files that are generated automatically and history records should be kept unchanged". The `CHANGELOG.md` edits were reverted.
+- **Inferred principle:** the list of examples (files a tool regenerates, quoted feedback and deliberately wrong examples in the references) and the instruction to report such matches as left unchanged are the assistant's reading. The user named `CHANGELOG.md` and stated the two categories.
+- **Scope:** files whose text is produced by a tool or records past wording. Hand-written documentation and code remain subject to the spelling rule.
+
+## User feedback: public helpers, shared mixins and naming
+
+- **Date and source:** conversation on 23 December 2026 (Asia/Singapore), on the `nodes` branch (PR #768; commits `9a83609f2`, `55b5749f2`, `2744ac6c9`, `8c771c1b4`) and the `entropy-mixin` branch (commit `2cc2374dd`), closed with "learn this and update reviwer skill".
+- **Classification:** general review principles (public helpers, checking for an existing one, one mixin per shared calculation, following a rename through) and repository-specific conventions (`utils/utils.py`, `chemsmart/jobs/__init__.py`, lowercase acronyms). It refines [reusable helpers and hard-coded values](#user-feedback-reusable-helpers-and-hard-coded-values), which steered every helper away from `utils/utils.py`.
+- **User statements, in order:**
+  - On `_positive_int_or_none` in `jobs/runner.py`: "why is this function here, should it be a general public utility function in either utils.io.py or utils.utils.py?", then "check for other such occurances".
+  - On a stale reference to `_adjust_metal_above_rings`: "fix Outdated docstring".
+  - On `_is_int` and `_is_number`, which the assistant had proposed leaving until a second module needed them: "should be moved in anticipation for future use". This corrected the assistant.
+  - Then: "are there util functions already existing for functions similar to is_int / is_number, if so is_int / is_number should not be redefined and existing one should be used". None was equivalent, so both stayed.
+  - On the entropy properties repeated in the parsers: "do the same for xTB, will it also be useful for PySCF too, and anywhere else that this may be used, to make it consistent, so that new software can be incorporated easily to use the same Mixin, btw, is it better to use ThermochemistryMixin instead of EntropyMixin?"
+  - On naming, the user pasted guidance on PEP 8 that prefers `_thermo_in_si_units` to `_thermo_in_SI_units`, with uppercase acronyms kept in class names and in docstrings, and then asked to "change electronic_entropy_no_temperature_in_SI to electronic_entropy_in_si_units" and `moi_in_SI_units` to `moi_in_si_units`.
+  - After the renames: "Check any scripts in chemsmart package that may need to be updated to new name to be consistent" and "Check to see that docstrings and RTDs are also updated accordingly, if needed".
+  - On `_SHELL_LAUNCHERS` in `jobs/batch.py`: "can the _SHELL_LAUNCHERS in chemsmart.jobs.batch be moved to chemsmart.jobs.__init__.py and imported from there? seems it will be cleaner".
+- **Inferred principle:** the wording of the rules is the assistant's. The user did not decide on unit symbols: names such as `temperature_in_K` and `entropy_in_J_per_mol_per_K` were left as they were, so the skill allows them. Treating the naming rule as a style preference, and not asking for old public names to change in unrelated PRs, is also the assistant's reading.
+- **Assistant finding, not a user preference:** the rule on fakes comes from six failures of `tests/test_node_batch.py` in the `tests_win` job. `make_fake_node_batch_launch` applied `shlex.split` to unquoted Windows paths. The clock tie was a risk seen in the same helper, not an observed failure.
+- **Rationale:** three copies of `normalize_header` could have drifted apart, and an identical-body scan missed xTB's entropy conversions because they were worded differently. One interface tells the author of the next parser what to define.
+- **Scope:** helpers that depend on nothing in their module, constants used by several modules, and calculations repeated across parsers. It is not a request to publish every private helper or to rename existing public names in bulk.
 
 ## PR #391
 

@@ -22,6 +22,7 @@ from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.cli import MyGroup
 from chemsmart.utils.constants import energy_conversion
 from chemsmart.utils.io import clean_label, get_program_type_from_file
+from chemsmart.utils.labels import JobLabel
 
 logger = logging.getLogger(__name__)
 
@@ -688,14 +689,11 @@ def _load_molecules_from_directory(
 
 def _get_label(label, append_label, base_label):
     """Determine final label from user inputs."""
-    if label is not None and append_label is not None:
-        raise ValueError("Only give label or append_label, but not both!")
-
-    if append_label is not None:
-        return f"{base_label}_{append_label}"
-    elif label is not None:
-        return label
-    return base_label
+    return str(
+        JobLabel.from_cli(
+            label=label, append_label=append_label, source=base_label
+        )
+    )
 
 
 def create_grouper_job_from_context(

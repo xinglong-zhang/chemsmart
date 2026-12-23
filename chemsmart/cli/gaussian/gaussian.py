@@ -1,6 +1,5 @@
 import functools
 import logging
-import os
 
 import click
 
@@ -15,7 +14,8 @@ from chemsmart.database.utils import is_chemsmart_database
 from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.cli import MyGroup
-from chemsmart.utils.io import clean_label, get_program_type_from_file
+from chemsmart.utils.io import get_program_type_from_file
+from chemsmart.utils.labels import JobLabel
 from chemsmart.utils.utils import return_objects_and_indices_from_string_index
 
 logger = logging.getLogger(__name__)
@@ -614,6 +614,15 @@ def gaussian(
         job_settings = GaussianJobSettings(
             charge=source.charge, multiplicity=source.multiplicity
         )
+    elif filename.endswith(".csv"):
+        # CSV batch table: molecule loading and charge/multiplicity come
+        # from the table rows, not from the CLI.  Defer everything to the
+        # subcommand (e.g. pka batch).
+        job_settings = GaussianJobSettings.default()
+        logger.info(
+            f"CSV batch file detected: {filename}. "
+            "Molecule loading deferred to subcommand."
+        )
     elif filename.endswith((".com", ".gjf", ".inp", ".out", ".log")):
         # filename supplied - we would want to use the settings from here
         #  and do not use any defaults!
@@ -660,9 +669,9 @@ def gaussian(
             "skipping filetype validation and using default Gaussian settings"
         )
     else:
-        logger.debug(
-            f"Falling back to default Gaussian job settings for file {filename}."
-        )
+        # Other inputs (.xyz, .npz, .sdf, ...) only provide a geometry;
+        # reading the structure rejects unsupported formats.
+        logger.info(f"Using default Gaussian settings for file {filename}.")
         job_settings = GaussianJobSettings.default()
 
     # Update keywords
@@ -727,6 +736,7 @@ def gaussian(
 
     # obtain molecule structure
     molecules = None
+    molecule_indices = None
 
     # Skip molecule loading for pKa table files (handled by pKa batch)
     if is_pka_table_input:
@@ -772,8 +782,8 @@ def gaussian(
                 f"Obtained database molecule {molecules} from {filename}"
             )
         else:
-            molecules = Molecule.from_filepath(
-                filepath=filename, index=":", return_list=True
+            molecules, molecule_indices = Molecule.from_filepath_with_indices(
+                filepath=filename, index=index
             )
             assert (
                 molecules is not None
@@ -798,42 +808,23 @@ def gaussian(
         ), f"Could not obtain molecule from CCDC deposition {ccdc}!"
         logger.debug(f"Obtained molecule {molecules} from CCDC {ccdc}")
 
-    # Preserve the default base for subcommands that supply a full suffix.
-    default_label_base = None
-    # update labels
-    if label is not None and append_label is not None:
-        raise ValueError(
-            "Only give Gaussian input filename or name to be be appended,"
-            "but not both!"
-        )
-    if label is None:
-        # -a/--append-label replaces the subcommand suffix on the same base.
-        if filename:
-            label = os.path.splitext(os.path.basename(filename))[0]
-        elif ccdc:
-            label = f"ccdc_{ccdc}"
-        else:
-            label = "output"
-        if is_chemsmart_db:
-            if structure_id is not None:
-                label = f"{label}_SID-{structure_id}"
-            elif record_id is not None:
-                label = f"{label}_RID-{record_id}"
-            elif record_index is not None:
-                label = f"{label}_RI-{record_index}"
-        if append_label is not None:
-            label = f"{label}_{append_label}"
-        else:
-            default_label_base = clean_label(label)
-            # The fragment command adds its own suffix after the job type.
-            if ctx.invoked_subcommand != "fragment":
-                label = f"{label}_{ctx.invoked_subcommand}"
-    label = clean_label(label)
+    source = JobLabel.source_name(
+        filename,
+        ccdc=ccdc,
+        **(
+            dict(
+                structure_id=structure_id,
+                record_id=record_id,
+                record_index=record_index,
+            )
+            if is_chemsmart_db
+            else {}
+        ),
+    )
 
     # if user has specified an index to use to access particular structure
     # then return that structure as a list and track the original indices
-    molecule_indices = None
-    if index is not None and not is_chemsmart_db:
+    if index is not None and not filename and not is_chemsmart_db:
         molecules, molecule_indices = (
             return_objects_and_indices_from_string_index(
                 list_of_objects=molecules, index=index
@@ -846,6 +837,33 @@ def gaussian(
             molecule_indices, list
         ):
             molecule_indices = [molecule_indices]
+
+    # Preserve the default base for subcommands that supply a full suffix.
+    default_label_base = (
+        str(
+            JobLabel.from_cli(
+                label=None,
+                append_label=None,
+                source=source,
+                index=JobLabel.selected_index(molecule_indices),
+            )
+        )
+        if label is None and append_label is None
+        else None
+    )
+    # The fragment command adds its own suffix after the job type.
+    job_label = JobLabel.from_cli(
+        label=label,
+        append_label=append_label,
+        source=source,
+        subcommand=(
+            None
+            if ctx.invoked_subcommand == "fragment"
+            else ctx.invoked_subcommand
+        ),
+        index=JobLabel.selected_index(molecule_indices),
+    )
+    label = str(job_label)
 
     logger.debug(f"Obtained molecules: {molecules}")
     logger.debug(f"Molecule indices: {molecule_indices}")
@@ -903,6 +921,7 @@ def gaussian(
         molecule_indices  # Store original 1-based indices
     )
     ctx.obj["label"] = label
+    ctx.obj["job_label"] = job_label
     ctx.obj["default_label_base"] = default_label_base
     ctx.obj["filename"] = filename
 

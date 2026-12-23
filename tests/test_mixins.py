@@ -3,13 +3,20 @@ from types import SimpleNamespace
 
 import pytest
 
+from chemsmart.io.gaussian.output import Gaussian16Output
+from chemsmart.io.orca.output import ORCAOutput
+from chemsmart.io.pyscf.output import PySCFOutput
+from chemsmart.io.xtb.file import XTBMainOut
+from chemsmart.utils.constants import joule_per_mol_to_hartree
 from chemsmart.utils.mixins import (
     GaussianFileMixin,
     ORCAFileMixin,
+    ThermochemistryMixin,
     XTBFileMixin,
 )
 from tests.helpers import (
     BaseRegistry,
+    DummyThermochemistryOutput,
     SubRegistry1,
     SubRegistry2,
     make_dummy_file,
@@ -1028,3 +1035,54 @@ class TestFolderOutputMixin:
         output = make_dummy_folder_output()
         with pytest.raises(AttributeError, match="no attribute 'missing'"):
             _ = output.missing
+
+
+class TestThermochemistryMixin:
+    ENTROPIES = (
+        "electronic_entropy",
+        "vibrational_entropy",
+        "rotational_entropy",
+        "translational_entropy",
+        "entropy",
+    )
+
+    @pytest.mark.parametrize("name", ENTROPIES)
+    @pytest.mark.parametrize("value", [200.0, 0.0])
+    def test_converts_entropy_to_hartree_per_kelvin(self, name, value):
+        output = DummyThermochemistryOutput(value)
+        assert getattr(output, name) == pytest.approx(
+            value * joule_per_mol_to_hartree
+        )
+
+    @pytest.mark.parametrize("name", ENTROPIES)
+    def test_missing_entropy_is_none(self, name):
+        output = DummyThermochemistryOutput(None)
+        assert getattr(output, name) is None
+        assert output.entropy_times_temperature is None
+
+    def test_entropy_times_temperature(self):
+        output = DummyThermochemistryOutput(200.0, temperature_in_K=300.0)
+        assert output.entropy_times_temperature == pytest.approx(
+            200.0 * 300.0 * joule_per_mol_to_hartree
+        )
+
+    def test_entropy_times_temperature_without_temperature(self):
+        output = DummyThermochemistryOutput(200.0, temperature_in_K=None)
+        assert output.entropy_times_temperature is None
+
+    @pytest.mark.parametrize(
+        "output_class",
+        [Gaussian16Output, ORCAOutput, XTBMainOut, PySCFOutput],
+    )
+    def test_output_classes_supply_required_properties(self, output_class):
+        """Every program using the mixin defines the values it converts."""
+        assert issubclass(output_class, ThermochemistryMixin)
+        for name in (
+            "electronic_entropy_in_si_units",
+            "vibrational_entropy_in_si_units",
+            "rotational_entropy_in_si_units",
+            "translational_entropy_in_si_units",
+            "entropy_in_J_per_mol_per_K",
+            "temperature_in_K",
+        ):
+            assert hasattr(output_class, name), name

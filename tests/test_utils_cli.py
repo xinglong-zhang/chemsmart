@@ -534,3 +534,31 @@ class TestCreateSpLabel:
         )
         label = create_sp_label("mol", sp_settings)
         assert label == "mol"
+
+    @pytest.mark.parametrize(
+        ("solvent_model", "solvent_id", "label"),
+        [
+            (None, None, "mol_sp_gas_phase"),
+            # an array task replays its final label, index included
+            (None, None, "mol_sp_gas_phase_idx1"),
+            ("smd", "water", "mol_sp_smd_water_idx3"),
+        ],
+    )
+    def test_label_with_its_suffix_is_unchanged(
+        self, solvent_model, solvent_id, label
+    ):
+        sp_settings = MagicMock(
+            solvent_model=solvent_model,
+            solvent_id=solvent_id,
+            custom_solvent=None,
+        )
+        assert create_sp_label(label, sp_settings) == label
+
+    def test_suffix_must_match_whole_label_parts(self):
+        sp_settings = MagicMock(
+            solvent_model=None, solvent_id=None, custom_solvent=None
+        )
+        assert (
+            create_sp_label("mol_gas_phases", sp_settings)
+            == "mol_gas_phases_gas_phase"
+        )

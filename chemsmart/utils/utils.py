@@ -20,7 +20,7 @@ import time
 from functools import lru_cache, wraps
 from itertools import groupby
 from pathlib import Path
-from typing import Tuple, Union
+from typing import Optional, Tuple, Union
 
 import numpy as np
 
@@ -227,6 +227,61 @@ def is_float(string):
         return True
     except ValueError:
         return False
+
+
+def is_int(value):
+    """
+    Test if a value is an integer and not a boolean.
+
+    Checks the type only: unlike :func:`is_float`, strings are not parsed,
+    so ``"4"`` is not an integer. NumPy integers are not accepted either.
+
+    Args:
+        value: Value to test.
+
+    Returns:
+        bool: True if value is an ``int`` other than True/False.
+    """
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_number(value):
+    """
+    Test if a value is an integer or float and not a boolean.
+
+    Checks the type only: unlike :func:`is_float`, strings are not parsed,
+    so ``"4.5"`` is not a number. NaN and infinity are floats and pass.
+
+    Args:
+        value: Value to test.
+
+    Returns:
+        bool: True if value is an ``int`` or ``float`` other than True/False.
+    """
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def positive_int_or_none(value) -> Optional[int]:
+    """
+    Convert a value to a positive integer, or None if that is not possible.
+
+    Intended for optional settings such as environment variables, where
+    missing, malformed and non-positive values all mean "unset". Invalid
+    input is not reported, so do not use this to validate user input.
+
+    Args:
+        value: Value to convert using ``int()``; may be None.
+
+    Returns:
+        int or None: The integer if it is greater than zero, None otherwise.
+    """
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed <= 0:
+        return None
+    return parsed
 
 
 def strip_out_comments(string):
@@ -631,7 +686,7 @@ def convert_string_index_from_1_based_to_0_based(
                                 0-based indexing.
 
     Raises:
-        ValueError: If index is 0 or has invalid format.
+        ValueError: If index is 0 (invalid for 1-based indexing).
     """
     # If already an int or slice, handle directly
     if isinstance(index, int):
@@ -1149,40 +1204,27 @@ def return_objects_and_indices_from_string_index(list_of_objects, index):
     """
     # convert index from 1-based (user input) to 0-based (python code-needed)
     index_0based = convert_string_index_from_1_based_to_0_based(index)
+    total = len(list_of_objects)
+
+    def _to_1based(i):
+        # Resolve a negative 0-based index against the list length, as
+        # Python indexing does, so the reported position is the real one.
+        return (i + total if i < 0 else i) + 1
 
     if isinstance(index_0based, list):
         # if index is a list, use it to select objects
         objects = [list_of_objects[i] for i in index_0based]
-        # Convert back to 1-based for tracking
-        indices_1based = [i + 1 for i in index_0based]
+        indices_1based = [_to_1based(i) for i in index_0based]
     elif isinstance(index_0based, int):
         # if index is a single integer, use it to select a single object
         objects = list_of_objects[index_0based]
-        # Handle negative indices: convert to
-        # positive 0-based first, then to 1-based
-        if index_0based < 0:
-            indices_1based = len(list_of_objects) + index_0based + 1
-        else:
-            indices_1based = index_0based + 1
+        indices_1based = _to_1based(index_0based)
     else:
-        # index is a Slice
+        # index is a slice: slice.indices() resolves negative, missing and
+        # out-of-range bounds exactly as slicing does, so the indices
+        # always correspond one-to-one with the selected objects.
         objects = list_of_objects[index_0based]
-        # Convert slice to list of indices
-        if isinstance(objects, list):
-            # Figure out which indices were actually selected
-            start = index_0based.start if index_0based.start is not None else 0
-            stop = (
-                index_0based.stop
-                if index_0based.stop is not None
-                else len(list_of_objects)
-            )
-            step = index_0based.step if index_0based.step is not None else 1
-            indices_0based = list(range(start, stop, step))
-            indices_1based = [i + 1 for i in indices_0based]
-        else:
-            # Single object from slice
-            start = index_0based.start if index_0based.start is not None else 0
-            indices_1based = start + 1
+        indices_1based = [i + 1 for i in range(*index_0based.indices(total))]
 
     return objects, indices_1based
 
@@ -2101,3 +2143,41 @@ def deduplicate_string_keywords(route_string, keywords):
         new_tokens.append(token)
 
     return " ".join(new_tokens)
+
+
+def sum_time_hours(line):
+    """
+    Convert an xTB/CREST timing line to a total time in hours.
+
+    Args:
+        line (str): Line containing a time such as
+            ``wall-time:     0 d,  0 h,  1 min, 30.000 sec``.
+
+    Returns:
+        float: Total time in hours.
+    """
+    n_days = float(line.split(" d,")[0].split()[-1])
+    n_hours = float(line.split(" h,")[0].split()[-1])
+    n_minutes = float(line.split(" min,")[0].split()[-1])
+    n_seconds = float(line.split(" sec")[0].split()[-1])
+    total_seconds = (
+        n_days * 24 * 60 * 60 + n_hours * 60 * 60 + n_minutes * 60 + n_seconds
+    )
+    return total_seconds / 3600
+
+
+def format_walltime(hours, *, include_seconds=True):
+    """Format an hour limit as ``H:MM:SS`` (SLURM/PBS) or ``H:MM`` (LSF).
+
+    Avoids invalid scheduler directives such as ``48.0:00:00`` when
+    ``-t/--time-hours`` supplies a float, and rounds fractional hours to
+    the nearest second or minute.
+    """
+    if include_seconds:
+        total_seconds = round(float(hours) * 3600)
+        whole_hours, remainder = divmod(total_seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return f"{whole_hours}:{minutes:02d}:{seconds:02d}"
+    total_minutes = round(float(hours) * 60)
+    whole_hours, minutes = divmod(total_minutes, 60)
+    return f"{whole_hours}:{minutes:02d}"

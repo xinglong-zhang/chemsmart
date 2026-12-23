@@ -24,7 +24,7 @@ from chemsmart.utils.repattern import (
     allxyz_filename_pattern,
     solventfilename_block_pattern,
 )
-from chemsmart.utils.utils import quote_path
+from chemsmart.utils.utils import positive_int_or_none, quote_path
 
 logger = logging.getLogger(__name__)
 
@@ -412,6 +412,50 @@ class ORCAJobRunner(JobRunner):
         command = f"{quote_path(exe)} {quote_path(self.job_inputfile)}"
         return command
 
+    def _update_os_environ(self, job):
+        """Build the child environment for ORCA execution.
+
+        Inside a single-task multi-core SLURM step or allocation (such as
+        ``srun --exact --nodes=1 --ntasks=1 --cpus-per-task=N`` used by
+        ``chemsmart sub -N``), SLURM enforces core isolation via cgroups but
+        exports ``SLURM_NTASKS=1``. Slurm-aware OpenMPI treats that as a
+        single MPI slot and aborts ``%pal nprocs N`` runs unless inherited
+        ``SLURM_*`` variables are stripped from the ORCA subprocess.
+        """
+        env = super()._update_os_environ(job)
+        if self._has_conflicting_slurm_mpi_env(env):
+            configured = (
+                set(self.executable.env)
+                if self.executable and self.executable.env
+                else set()
+            )
+            stripped = [
+                key
+                for key in list(env)
+                if key.startswith("SLURM_") and key not in configured
+            ]
+            for key in stripped:
+                env.pop(key)
+            logger.debug(
+                "Stripped %s inherited SLURM_* variable(s) for multi-core "
+                "ORCA subprocess inside single-task SLURM allocation "
+                "(num_cores=%s).",
+                len(stripped),
+                self.num_cores,
+            )
+        return env
+
+    def _has_conflicting_slurm_mpi_env(self, env):
+        """Return True when SLURM allocates one task with multiple CPUs."""
+        cores = self.num_cores or 1
+        if cores <= 1:
+            return False
+        ntasks = positive_int_or_none(
+            env.get("SLURM_NTASKS") or env.get("SLURM_NPROCS")
+        )
+        cpus_per_task = positive_int_or_none(env.get("SLURM_CPUS_PER_TASK"))
+        return ntasks == 1 and (cpus_per_task or 0) >= cores
+
     def _create_process(self, job, command, env):
         """
         Create subprocess for job execution.
@@ -614,6 +658,9 @@ class FakeORCA:
         atomic_coordinates (array): Cartesian coordinates of atoms.
         empirical_formula (str): Empirical chemical formula string.
     """
+
+    # Placeholder energy (Eh) written to every fake output.
+    FAKE_ENERGY = -76.32331101
 
     def __init__(self, file_to_run):
         """
@@ -842,16 +889,30 @@ class FakeORCA:
             g.write(
                 "                  *******************************************************\n"
             )
+            # Like a converged ORCA optimization's final evaluation: one
+            # coordinate block, then the energy line that pairs with it.
+            # The geometry comes from the parsed input molecule, since the
+            # input file also holds route, %pal, %maxcore and * xyz lines.
             g.write(" ---------------------------------\n")
             g.write(" CARTESIAN COORDINATES (ANGSTROEM)\n")
             g.write(" ---------------------------------\n")
-            for line in input_lines[2:-2]:
-                g.write(f"{line}")
+            for symbol, (x, y, z) in zip(
+                self.atomic_symbols, self.atomic_coordinates
+            ):
+                g.write(f"  {symbol:<2s} {x:14.6f}{y:14.6f}{z:14.6f}\n")
+            g.write("\n")
             g.write(" ----------------\n")
             g.write(" TOTAL SCF ENERGY\n")
             g.write(" ----------------\n")
             g.write(
-                " Total Energy       :          -76.32331101 Eh           -2076.86288 eV\n"
+                f" Total Energy       :          {self.FAKE_ENERGY:.8f} Eh"
+                "           -2076.86288 eV\n"
+            )
+            g.write("\n")
+            g.write(
+                "-------------------------   --------------------\n"
+                f"FINAL SINGLE POINT ENERGY      {self.FAKE_ENERGY:.12f}\n"
+                "-------------------------   --------------------\n"
             )
             g.write(
                 "                              ****ORCA TERMINATED NORMALLY****\n"

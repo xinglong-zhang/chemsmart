@@ -106,9 +106,16 @@ SCHEDULER
 
 **Type:** String
 
-**Options:** ``SLURM``, ``PBS``, ``Null``
+**Options:** ``SLURM``, ``PBS``, ``LSF``, ``Null``
 
 **Description:** The job scheduler system used by your cluster. Set to ``Null`` for local execution without a scheduler.
+
+Batch array submission (``chemsmart sub`` on a ``BatchJob``, for example multi-molecule pKa batches) requires **SLURM**,
+**PBS/Torque**, or **LSF**. Other schedulers must submit child jobs individually. For CLI flags (``--run-in-parallel``,
+``-M`` / ``--max-tasks``, ``--test``), see :ref:`cli-batch-array-submission`.
+
+Array email: SLURM notifies once when the whole array ends or fails. PBS array scripts disable mail (``#PBS -m n``) to
+avoid per-task spam.
 
 **Examples:**
 
@@ -328,6 +335,23 @@ set environment variables, or activate conda environments. Use the pipe (``|``) 
        export PYTHONPATH=$HOME/bin/chemsmart:$PYTHONPATH
        source ~/miniconda3/etc/profile.d/conda.sh
        conda activate chemsmart
+
+NODE_LAUNCHER
+-------------
+
+**Type:** String (optional)
+
+**Description:** Command that starts one job on a named host inside a ``chemsmart sub -N`` node batch on PBS/Torque or
+LSF; ``{host}`` is replaced by the host name. Without it, CHEMSMART uses the first available of ``pbs_tmrsh``, ``pbsdsh
+-h`` and ``ssh`` (PBS) or ``blaunch`` and ``ssh`` (LSF). SLURM always uses ``srun --exact`` and ignores this setting.
+The setting changes only how a job is started; the hosts still come from the allocation (``PBS_NODEFILE`` or
+``LSB_DJOB_HOSTFILE``). See :ref:`cli-node-batch-submission` for the limits of node batches outside SLURM.
+
+**Examples:**
+
+.. code:: yaml
+
+   NODE_LAUNCHER: ssh -o BatchMode=yes {host}
 
 Program-Specific Sections
 =========================
