@@ -56,6 +56,7 @@ from chemsmart.jobs.gaussian.settings import (
 )
 from chemsmart.jobs.grouper.base import MatrixGrouper, MoleculeGrouper
 from chemsmart.jobs.job import Job
+from chemsmart.jobs.nodes import NodeBatch
 from chemsmart.jobs.orca.settings import ORCAMECPJobSettings
 from chemsmart.jobs.pyscf.settings import PySCFJobSettings
 from chemsmart.jobs.runner import JobRunner
@@ -2649,6 +2650,21 @@ def make_node_server(scheduler="SLURM", **overrides):
     }
     settings.update(overrides)
     return Server(f"node-{scheduler.lower()}", **settings)
+
+
+def make_node_batch(**overrides):
+    """Return a one-task SLURM :class:`NodeBatch` with the default resources."""
+    values = {
+        "manifest_path": "mols_nodes.json",
+        "num_nodes": 1,
+        "node": NODE_BATCH_DEFAULT_NODE,
+        "task": NODE_BATCH_DEFAULT_TASK,
+        "placement": {"kind": "slurm"},
+        "task_script": "chemsmart_task_mols_nodes.sh",
+        "labels": ["mol_idx0_opt"],
+    }
+    values.update(overrides)
+    return NodeBatch(**values)
 
 
 def write_node_batch_manifest(

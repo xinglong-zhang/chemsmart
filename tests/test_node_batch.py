@@ -9,15 +9,9 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from chemsmart.jobs.batch import (
-    BatchJob,
-    node_batch_hosts,
-    node_batch_step_command,
-    node_batch_tasks_per_node,
-    run_node_batch,
-    select_node_launcher,
-)
+from chemsmart.jobs.batch import BatchJob
 from chemsmart.jobs.job import Job
+from chemsmart.jobs.nodes import NodeBatch, run_node_batch
 from chemsmart.settings.server import (
     NodeBatchPolicy,
     SchedulerArrayPolicy,
@@ -36,6 +30,7 @@ from tests.helpers import (
     invoke_sub_node_batch_cli,
     invoke_sub_process_pipeline_directly,
     make_fake_node_batch_launch,
+    make_node_batch,
     make_node_server,
     parse_array_task_cli,
     write_node_batch_for_submitter,
@@ -47,14 +42,14 @@ class TestTasksPerNode:
     def test_cores_set_the_count(self):
         # 128 cores / 2 cores per job = 64 jobs on each node.
         task = {"cores": 2, "mem_gb": 4, "gpus": 0}
-        assert node_batch_tasks_per_node(NODE_BATCH_DEFAULT_NODE, task) == 64
+        assert make_node_batch(task=task).tasks_per_node == 64
 
     def test_scarcest_resource_sets_the_count(self):
         task = {"cores": 2, "mem_gb": 64, "gpus": 0}
-        assert node_batch_tasks_per_node(NODE_BATCH_DEFAULT_NODE, task) == 4
+        assert make_node_batch(task=task).tasks_per_node == 4
         gpu_node = {**NODE_BATCH_DEFAULT_NODE, "gpus": 4}
         task = {"cores": 2, "mem_gb": 4, "gpus": 1}
-        assert node_batch_tasks_per_node(gpu_node, task) == 4
+        assert make_node_batch(node=gpu_node, task=task).tasks_per_node == 4
 
     @pytest.mark.parametrize(
         "task, message",
@@ -67,10 +62,12 @@ class TestTasksPerNode:
     )
     def test_task_larger_than_a_node_is_rejected(self, task, message):
         with pytest.raises(ValueError, match=message):
-            node_batch_tasks_per_node(NODE_BATCH_DEFAULT_NODE, task)
+            make_node_batch(task=task).tasks_per_node
 
     def test_step_command_requests_only_the_task_resources(self):
-        command = node_batch_step_command({"cores": 2, "mem_gb": 4, "gpus": 1})
+        command = make_node_batch(
+            task={"cores": 2, "mem_gb": 4, "gpus": 1}
+        ).step_command
         assert command == [
             "srun",
             "--exact",
@@ -82,12 +79,23 @@ class TestTasksPerNode:
         ]
 
 
+class TestManifest:
+    def test_manifest_round_trip(self, tmp_path):
+        batch = make_node_batch(
+            manifest_path=(tmp_path / "mols_nodes.json").resolve(),
+            num_nodes=3,
+            labels=["a", "b"],
+        )
+        batch.write_manifest()
+        assert NodeBatch.from_manifest(batch.manifest_path) == batch
+
+
 class TestRunNodeBatch:
     def test_slurm_runs_nodes_times_tasks_per_node_at_once(self, tmp_path):
         manifest = write_node_batch_manifest(tmp_path, num_tasks=20)
         fake, record = make_fake_node_batch_launch(overlap_count=6)
 
-        with patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake):
+        with patch("chemsmart.jobs.nodes.subprocess.run", side_effect=fake):
             assert run_node_batch(manifest) == 0
 
         # 2 nodes x 3 tasks per node, all placed by srun --exact.
@@ -115,7 +123,7 @@ class TestRunNodeBatch:
             blocked_tasks=(2, 3), release_on_task=4
         )
 
-        with patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake):
+        with patch("chemsmart.jobs.nodes.subprocess.run", side_effect=fake):
             assert run_node_batch(manifest) == 0
 
         assert record["start"][4] < min(record["end"][2], record["end"][3])
@@ -124,7 +132,7 @@ class TestRunNodeBatch:
         manifest = write_node_batch_manifest(tmp_path, num_tasks=3)
         fake, _ = make_fake_node_batch_launch(failing={2})
 
-        with patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake):
+        with patch("chemsmart.jobs.nodes.subprocess.run", side_effect=fake):
             assert run_node_batch(manifest) == 1
 
         out = capsys.readouterr().out
@@ -139,7 +147,7 @@ class TestRunNodeBatch:
         manifest = write_node_batch_manifest(tmp_path, num_tasks=1)
         fake, _ = make_fake_node_batch_launch(newline=False)
 
-        with patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake):
+        with patch("chemsmart.jobs.nodes.subprocess.run", side_effect=fake):
             run_node_batch(manifest)
 
         out = capsys.readouterr().out
@@ -150,7 +158,7 @@ class TestRunNodeBatch:
         manifest = write_node_batch_manifest(tmp_path, num_tasks=1)
         fake, _ = make_fake_node_batch_launch(write_status=False)
 
-        with patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake):
+        with patch("chemsmart.jobs.nodes.subprocess.run", side_effect=fake):
             assert run_node_batch(manifest) == 1
         assert "(exit=1)" in capsys.readouterr().out
 
@@ -167,7 +175,7 @@ class TestRunNodeBatch:
         (stale_dir / "earlier_run.txt").write_text("keep\n")
         fake, _ = make_fake_node_batch_launch(write_status=False)
 
-        with patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake):
+        with patch("chemsmart.jobs.nodes.subprocess.run", side_effect=fake):
             assert run_node_batch(manifest) == 1
         assert "(exit=1)" in capsys.readouterr().out
         assert (stale_dir / "earlier_run.txt").read_text() == "keep\n"
@@ -182,7 +190,7 @@ class TestRunNodeBatch:
         manifest = write_node_batch_manifest(tmp_path, num_tasks=1)
         fake, record = make_fake_node_batch_launch()
 
-        with patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake):
+        with patch("chemsmart.jobs.nodes.subprocess.run", side_effect=fake):
             assert run_node_batch(manifest) == 0
 
         env = record["env"][1]
@@ -212,12 +220,12 @@ class TestRunNodeBatch:
         # Only Torque's pbsdsh is installed, so the first launcher is skipped.
         with (
             patch(
-                "chemsmart.jobs.batch.shutil.which",
+                "chemsmart.jobs.nodes.shutil.which",
                 side_effect=lambda name: (
                     "/usr/bin/pbsdsh" if name == "pbsdsh" else None
                 ),
             ),
-            patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake),
+            patch("chemsmart.jobs.nodes.subprocess.run", side_effect=fake),
         ):
             assert run_node_batch(manifest) == 0
 
@@ -246,10 +254,10 @@ class TestRunNodeBatch:
 
         with (
             patch(
-                "chemsmart.jobs.batch.shutil.which",
+                "chemsmart.jobs.nodes.shutil.which",
                 return_value="/usr/bin/ssh",
             ),
-            patch("chemsmart.jobs.batch.subprocess.run", side_effect=fake),
+            patch("chemsmart.jobs.nodes.subprocess.run", side_effect=fake),
         ):
             assert run_node_batch(manifest) == 0
 
@@ -316,20 +324,22 @@ class TestNodeLaunchHelpers:
     def test_hosts_are_listed_once_in_order(self, tmp_path):
         host_file = tmp_path / "hosts"
         host_file.write_text("n2\nn2\nn1\n\nn2\nn3 slots=4\n")
-        assert node_batch_hosts(str(host_file)) == ["n2", "n1", "n3"]
+        assert NodeBatch.read_hosts(str(host_file)) == ["n2", "n1", "n3"]
 
     def test_empty_host_file_is_rejected(self, tmp_path):
         host_file = tmp_path / "hosts"
         host_file.write_text("\n")
         with pytest.raises(ValueError, match="No hosts"):
-            node_batch_hosts(str(host_file))
+            NodeBatch.read_hosts(str(host_file))
 
     def test_missing_launchers_point_to_node_launcher(self):
         with (
-            patch("chemsmart.jobs.batch.shutil.which", return_value=None),
+            patch("chemsmart.jobs.nodes.shutil.which", return_value=None),
             pytest.raises(RuntimeError, match="NODE_LAUNCHER"),
         ):
-            select_node_launcher([["blaunch", "{host}"], ["ssh", "{host}"]])
+            NodeBatch.select_launcher(
+                [["blaunch", "{host}"], ["ssh", "{host}"]]
+            )
 
 
 class TestNodeBatchRunScript:
@@ -363,6 +373,7 @@ class TestNodeBatchSubmitter:
         assert "#SBATCH --job-name=mol_batch_nodes\n" in text
         assert "#SBATCH --nodes=5 --ntasks-per-node=128 --mem=256G\n" in text
         assert "#SBATCH --time=12:00:00\n" in text
+        assert "from chemsmart.jobs.nodes import run_node_batch;" in text
         assert "run_node_batch('mol_batch_nodes.json')" in text
         manifest = json.loads(
             (node_batch_scripts / "mol_batch_nodes.json").read_text()
@@ -799,7 +810,10 @@ class TestSubNodeBatchCli:
         assert manifest["node"] == NODE_BATCH_DEFAULT_NODE
         assert manifest["task"] == {"cores": 2, "mem_gb": 4, "gpus": 0}
         assert (
-            node_batch_tasks_per_node(manifest["node"], manifest["task"]) == 64
+            make_node_batch(
+                node=manifest["node"], task=manifest["task"]
+            ).tasks_per_node
+            == 64
         )
         assert manifest["labels"] == [
             f"5PQ_Me_ts1_no_pd_opt_idx{i}_opt" for i in (1, 2, 3)
@@ -863,7 +877,10 @@ class TestSubNodeBatchCli:
         assert manifest["node"]["gpus"] == 4
         assert manifest["task"]["gpus"] == 0
         assert (
-            node_batch_tasks_per_node(manifest["node"], manifest["task"]) == 64
+            make_node_batch(
+                node=manifest["node"], task=manifest["task"]
+            ).tasks_per_node
+            == 64
         )
         task_cli = parse_array_task_cli(run_script)
         assert task_cli[1][task_cli[1].index("--num-gpus") + 1] == "0"
@@ -889,7 +906,10 @@ class TestSubNodeBatchCli:
 
         assert manifest["task"]["gpus"] == 1
         assert (
-            node_batch_tasks_per_node(manifest["node"], manifest["task"]) == 4
+            make_node_batch(
+                node=manifest["node"], task=manifest["task"]
+            ).tasks_per_node
+            == 4
         )
         task_cli = parse_array_task_cli(run_script)
         assert task_cli[1][task_cli[1].index("--num-gpus") + 1] == "1"

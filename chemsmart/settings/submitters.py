@@ -1,5 +1,4 @@
 import inspect
-import json
 import logging
 import os
 import shlex
@@ -7,6 +6,7 @@ import sys
 from abc import abstractmethod
 from typing import Optional
 
+from chemsmart.jobs.nodes import NODE_BATCH_TASK_ID_ENV_VAR, NodeBatch
 from chemsmart.settings.executable import (  # noqa: F401
     CRESTExecutable,
     Executable,
@@ -562,8 +562,6 @@ class Submitter(RegistryMixin):
             task: Resources of one task.
             cli_args: Shared CLI args, or one CLI list per child.
         """
-        from chemsmart.jobs.batch import node_batch_tasks_per_node
-
         if not self.SUPPORTS_NODE_BATCH:
             raise ValueError(
                 f"Node-limited batch submission (-N) is not supported for "
@@ -575,14 +573,22 @@ class Submitter(RegistryMixin):
             return
         self.batch_job = batch_job
         self.jobs = list(batch_job.jobs)
-        node = {
-            "cores": self.server.num_cores,
-            "mem_gb": self.server.mem_gb,
-            "gpus": self.server.num_gpus or 0,
-        }
-        per_node = node_batch_tasks_per_node(node, task)
-        placement = self._node_batch_placement()
-        if placement["kind"] != "slurm" and task.get("gpus"):
+        node_batch = NodeBatch(
+            manifest_path=self.node_batch_manifest,
+            num_nodes=num_nodes,
+            node={
+                "cores": self.server.num_cores,
+                "mem_gb": self.server.mem_gb,
+                "gpus": self.server.num_gpus or 0,
+            },
+            task=task,
+            placement=self._node_batch_placement(),
+            task_script=self.node_batch_task_script,
+            labels=[str(job.label) for job in self.jobs],
+        )
+        # Checked before anything is written: raises if a task cannot fit.
+        per_node = node_batch.tasks_per_node
+        if not node_batch.uses_slurm and task.get("gpus"):
             raise ValueError(
                 "GPU jobs in a node batch need SLURM, which binds each job "
                 f"to its own GPUs; {self.NAME} cannot."
@@ -591,19 +597,7 @@ class Submitter(RegistryMixin):
         task_cli = self._normalize_array_task_cli(self.jobs, cli_args)
         ArrayRunScript(task_cli, self.node_batch_run_script).write()
         self._write_node_batch_task_script()
-        with open(self.node_batch_manifest, "w") as f:
-            json.dump(
-                {
-                    "num_nodes": num_nodes,
-                    "node": node,
-                    "task": dict(task),
-                    "placement": placement,
-                    "task_script": self.node_batch_task_script,
-                    "labels": [str(job.label) for job in self.jobs],
-                },
-                f,
-                indent=2,
-            )
+        node_batch.write_manifest()
         with open(self.node_batch_submit_script, "w") as f:
             self._write_bash_header(f)
             self._write_node_batch_scheduler_options(f, num_nodes)
@@ -611,7 +605,7 @@ class Submitter(RegistryMixin):
             self._write_extra_commands(f)
             self._write_change_to_job_directory(f)
             f.write(
-                'python -c "from chemsmart.jobs.batch import run_node_batch; '
+                'python -c "from chemsmart.jobs.nodes import run_node_batch; '
                 f'raise SystemExit(run_node_batch({self.node_batch_manifest!r}))"\n'
             )
         logger.info(
@@ -634,7 +628,7 @@ class Submitter(RegistryMixin):
             f.write('cd "$(dirname "$0")"\n\n')
             self._write_program_specifics(f)
             self._write_extra_commands(f)
-            f.write('export CHEMSMART_TASK_ID="$1"\n')
+            f.write(f'export {NODE_BATCH_TASK_ID_ENV_VAR}="$1"\n')
             f.write(
                 f"python {shlex.quote(self.node_batch_run_script)} "
                 '>"$2.out" 2>"$2.err"\n'
@@ -1349,7 +1343,7 @@ class SLURMSubmitter(Submitter):
         """Write SLURM directives for one allocation of whole nodes.
 
         Tasks run as ``srun --exact`` steps inside it (see
-        ``chemsmart.jobs.batch.run_node_batch``).
+        ``chemsmart.jobs.nodes.NodeBatch.run``).
         """
         f.write(f"#SBATCH --job-name={self.node_batch_stem}\n")
         f.write(f"#SBATCH --output={self.node_batch_stdout_file}\n")
