@@ -954,7 +954,7 @@ Complete example for a PBS/Torque-based HPC cluster:
        NUM_GPUS: 0
        NUM_THREADS: 64
        SUBMIT_COMMAND: qsub
-       PROJECT: 13003611
+       ##PROJECT: 13003611
        SCRATCH_DIR: null
        USE_HOSTS: true
        EXTRA_COMMANDS: |
@@ -1308,6 +1308,9 @@ files (``source <conda>/etc/profile.d/conda.sh`` and ``conda activate <conda>/en
 detected conda installation, whether the file had ``~/miniconda3``, ``~/anaconda3`` or another folder. Conda is taken
 from the environment running CHEMSMART, then ``$CONDA_EXE``, then ``conda`` on ``PATH``. The environment is skipped if
 it is kept outside the conda installation, e.g. in ``~/.conda/envs``. Re-running the command changes nothing further.
+
+Without ``-s``, settings missing from ``~/.chemsmart/usersettings.yaml``, such as ``PROJECT``, ``EMAIL`` or ``CCDC``,
+are also added to that file as comments; see :doc:`configuration-user-settings`.
 
 Use ``-s`` / ``--server`` to select an existing YAML file from ``~/.chemsmart/server/``; the value may be given with or
 without ``.yaml``. Repeat the option to select multiple files. Without ``-s``, all existing ``*.yaml`` files in the
