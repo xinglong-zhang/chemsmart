@@ -19,7 +19,8 @@ from chemsmart.cli.config import (
     set_program_exefolder,
     update_yaml_files,
 )
-from chemsmart.utils.io import update_powershell_profiles, update_windows_env
+from chemsmart.utils.environment import update_windows_env
+from chemsmart.utils.io import update_powershell_profiles
 from tests.helpers import (
     invoke_config_server,
     invoke_update_server,
@@ -1237,7 +1238,7 @@ class TestConfig:
                 new_callable=lambda: property(lambda self: site_pkg),
             ),
             patch(
-                "chemsmart.cli.config.update_windows_env"
+                "chemsmart.cli.config.environment.update_windows_env"
             ) as mock_update_win,
         ):
             cfg._update_windows_env()
@@ -1264,7 +1265,7 @@ class TestConfig:
                 new_callable=lambda: property(lambda self: checkout),
             ),
             patch(
-                "chemsmart.cli.config.update_windows_env"
+                "chemsmart.cli.config.environment.update_windows_env"
             ) as mock_update_win,
         ):
             cfg._update_windows_env()
