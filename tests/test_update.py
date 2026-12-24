@@ -11,8 +11,6 @@ from click.testing import CliRunner
 
 import chemsmart.cli.update as update_module
 from chemsmart.cli.update import (
-    COMMENTED_KEYS_NOTE,
-    EXTRA_COMMANDS_MARKER,
     DependencyUpdater,
     ProjectUpdateError,
     ProjectUpdater,
@@ -24,10 +22,14 @@ from chemsmart.cli.update import (
     Updater,
     UserSettingsUpdater,
     VersionUpdater,
-    _PreparedConfig,
     update,
 )
 from chemsmart.io.yaml import YAMLSection
+from chemsmart.settings.server_file import (
+    COMMENTED_KEYS_NOTE,
+    EXTRA_COMMANDS_MARKER,
+    ServerFile,
+)
 from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from tests.helpers import (
     FakeYamlParser,
@@ -1112,8 +1114,9 @@ class TestServerUpdaterExtraCommandsMarker:
     def test_no_marker_without_a_server_section_or_commands(
         self, text, commands
     ):
-        updater = ServerUpdater(extra_commands=commands)
-        assert updater._mark_extra_commands(text) == text
+        server_file = ServerFile(Path("A.yaml"), text, {}, "local", {})
+        assert not server_file.update(extra_commands=commands).changed
+        assert server_file.text == text
 
 
 class TestTemplateUpdater:
@@ -1569,67 +1572,55 @@ class TestIsInteractive:
     ):
         updater = ServerUpdater()
         template_data = {"FAKE": {"EXEFOLDER": None}}
-        prepared = _PreparedConfig(
+        server_file = ServerFile(
             path=Path("A.yaml"),
-            original_text="SERVER: {}\n",
+            text="SERVER: {}\n",
             data={},
             template="local",
             template_data=template_data,
-            missing_programs=("FAKE",),
         )
-        assert updater._prompt_program_exefolders([prepared]) == {}
+        assert updater._prompt_program_exefolders([server_file]) == {}
 
 
-class TestApplyUpdatePlanExefolderBranches:
+class TestServerFileExefolder:
     def test_missing_program_section_without_exefolder_key(self):
-        updater = ServerUpdater()
         template_data = {"FAKE": {"LOCAL_RUN": True}}
-        prepared = _PreparedConfig(
+        server_file = ServerFile(
             path=Path("A.yaml"),
-            original_text="SERVER: {}\n",
+            text="SERVER: {}\n",
             data={},
             template="local",
             template_data=template_data,
-            missing_programs=("FAKE",),
         )
-        reports, _ = updater._apply_update_plan([prepared], {})
-        assert prepared.data["FAKE"] == {"LOCAL_RUN": True}
-        assert reports[0].added_programs == ("FAKE",)
+        report = server_file.update()
+        assert server_file.data["FAKE"] == {"LOCAL_RUN": True}
+        assert report.added_programs == ("FAKE",)
 
     def test_missing_program_section_with_non_none_exefolder_kept_as_is(
         self,
     ):
-        updater = ServerUpdater()
         template_data = {"FAKE": {"EXEFOLDER": "/opt/fake"}}
-        prepared = _PreparedConfig(
+        server_file = ServerFile(
             path=Path("A.yaml"),
-            original_text="SERVER: {}\n",
+            text="SERVER: {}\n",
             data={},
             template="local",
             template_data=template_data,
-            missing_programs=("FAKE",),
         )
-        updater._apply_update_plan([prepared], {})
-        assert prepared.data["FAKE"]["EXEFOLDER"] == "/opt/fake"
+        server_file.update()
+        assert server_file.data["FAKE"]["EXEFOLDER"] == "/opt/fake"
 
 
-class TestApplyUpdatePlanWriting:
+class TestServerFileWriting:
     def test_rejects_symlinked_server_yaml(self, tmp_path):
+        """A linked file that was selected by name is an error."""
         real_file = write_text_file(tmp_path / "real.yaml", "SERVER: {}\n")
         link = tmp_path / "link.yaml"
         link.symlink_to(real_file)
 
-        updater = ServerUpdater("link")
-        prepared = _PreparedConfig(
-            path=link,
-            original_text="SERVER: {}\n",
-            data={"SERVER": {}},
-            template="local",
-            template_data={"FAKE": {"LOCAL_RUN": True}},
-            missing_programs=("FAKE",),
-        )
         with pytest.raises(ServerUpdateError, match="symlinked"):
-            updater._apply_update_plan([prepared], {})
+            ServerUpdater("link", server_dir=tmp_path).update()
+        assert real_file.read_text(encoding="utf-8") == "SERVER: {}\n"
 
     def test_symlinked_file_does_not_stop_the_others(self, tmp_path):
         text = "SERVER:\n    NUM_CORES: 1\n"
@@ -1646,45 +1637,38 @@ class TestApplyUpdatePlanWriting:
         assert link.is_symlink()
         assert real_file.read_text(encoding="utf-8") == text
 
-    def test_dump_failure_wrapped_in_config_update_error(self, tmp_path):
-        yaml_file = write_text_file(tmp_path / "A.yaml", "SERVER: {}\n")
+    def test_dump_failure_wrapped_in_config_update_error(self):
+        from ruamel.yaml.error import YAMLError
 
-        updater = ServerUpdater()
-
-        def failing_dump_yaml(data):
-            raise OSError("dump failed")
-
-        updater._dump_yaml = failing_dump_yaml
-        prepared = _PreparedConfig(
-            path=yaml_file,
-            original_text="SERVER: {}\n",
+        server_file = ServerFile(
+            path=Path("A.yaml"),
+            text="SERVER: {}\n",
             data={"SERVER": {}},
             template="local",
             template_data={"FAKE": {"LOCAL_RUN": True}},
-            missing_programs=("FAKE",),
         )
-        with pytest.raises(ServerUpdateError, match="Could not update"):
-            updater._apply_update_plan([prepared], {})
+        with (
+            patch.object(ServerFile, "_dump_yaml", side_effect=YAMLError()),
+            pytest.raises(ServerUpdateError, match="Could not update A.yaml"),
+        ):
+            server_file.update()
 
-    def test_no_actual_text_change_is_not_written(self, tmp_path):
-        """Planned additions whose dumped YAML equals the original text
-        leave the file out of the texts to write."""
-        yaml_file = write_text_file(tmp_path / "A.yaml", "SERVER: {}\n")
-
-        updater = ServerUpdater()
-        updater._dump_yaml = lambda data: "SERVER: {}\n"
-        prepared = _PreparedConfig(
-            path=yaml_file,
-            original_text="SERVER: {}\n",
+    def test_no_actual_text_change_is_up_to_date(self):
+        """Additions whose dumped YAML equals the original text."""
+        server_file = ServerFile(
+            path=Path("A.yaml"),
+            text="SERVER: {}\n",
             data={"SERVER": {}},
             template="local",
             template_data={"FAKE": {"LOCAL_RUN": True}},
-            missing_programs=("FAKE",),
         )
-        reports, updated_texts = updater._apply_update_plan([prepared], {})
+        with patch.object(
+            ServerFile, "_dump_yaml", return_value="SERVER: {}\n"
+        ):
+            report = server_file.update()
 
-        assert updated_texts == {}
-        assert reports[0].is_up_to_date
+        assert report.is_up_to_date
+        assert server_file.text == server_file.original_text
 
 
 class TestAtomicWrite:
@@ -1959,12 +1943,30 @@ class TestServerTemplateSync:
         assert "XTB" in report.added_programs
         assert read_yaml_file(yaml_file)["XTB"]["LOCAL_RUN"] is True
 
+    @pytest.mark.parametrize("header", ("#PYSCF:", "## PYSCF:  # unused"))
+    def test_commented_out_program_is_not_added(self, tmp_path, header):
+        yaml_file = write_text_file(
+            tmp_path / "local.yaml",
+            "SERVER:\n    SCHEDULER: null\n"
+            f"{header}\n#    EXEFOLDER: /env/bin\n# ORCA: see the wiki\n",
+        )
+
+        (report,) = ServerUpdater(server_dir=tmp_path).update()
+
+        assert "PYSCF" not in report.added_programs
+        assert "ORCA" in report.added_programs  # a note, not a section
+        text = yaml_file.read_text(encoding="utf-8")
+        assert f"{header}\n#    EXEFOLDER: /env/bin\n" in text
+        assert "PYSCF" not in read_yaml_file(yaml_file)
+        (second,) = ServerUpdater(server_dir=tmp_path).update()
+        assert second.is_up_to_date
+
     def test_non_mapping_program_section_is_left_alone(self):
         """A program section that is a scalar (``GAUSSIAN: g16``) is the
         user's own value: it is neither replaced nor given template keys."""
-        prepared = _PreparedConfig(
+        server_file = ServerFile(
             path=Path("local.yaml"),
-            original_text="GAUSSIAN: g16\nXTB:\n    LOCAL_RUN: True\n",
+            text="GAUSSIAN: g16\nXTB:\n    LOCAL_RUN: True\n",
             data={"GAUSSIAN": "g16", "XTB": {"LOCAL_RUN": True}},
             template="local",
             template_data={
@@ -1973,10 +1975,8 @@ class TestServerTemplateSync:
             },
         )
 
-        ServerUpdater()._plan_additions([prepared])
-
-        assert prepared.missing_programs == ()
-        assert prepared.missing_keys == (("XTB", ("EXEFOLDER",)),)
+        assert server_file.missing_programs == ()
+        assert server_file.missing_keys == (("XTB", ("EXEFOLDER",)),)
 
 
 class TestUpdateCLI:
