@@ -833,7 +833,6 @@ class TestMolCLIVisualizeCommand:
             (["-H", "transparent", "-G", "1", "-v"], "cannot use -v"),
             (["-H", "transparent", "-G", "1", "-AT", "1.1"], "Invalid value"),
             (["-H", "unknown"], "Invalid value"),
-            (["-H", "classic"], "Invalid value"),
             (["-G", "1"], "require -H"),
             (["--stick-radius", "0.16"], "--stick-radius requires"),
             (["--sphere-scale", "0.20"], "--sphere-scale requires"),

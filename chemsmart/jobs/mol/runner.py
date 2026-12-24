@@ -965,7 +965,10 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             f"set_bond stick_transparency, {job.bond_transparency}, "
             "ts_bg, ts_bg\n"
         )
-        self._write_highlighted_region_sizes(job, f, "ts_core")
+        if job.stick_radius is not None:
+            f.write(f"set stick_radius, {job.stick_radius}, ts_core\n")
+        if job.sphere_scale is not None:
+            f.write(f"set sphere_scale, {job.sphere_scale}, ts_core\n")
         f.write("deselect\n")
 
     def _write_group_selections(self, job, f):
@@ -1082,19 +1085,11 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         else:
             stick_radius = job.stick_radius
 
-        selection = f"({self._get_group_selection_str(job)})"
-        f.write(f"set stick_radius, {stick_radius}, {selection}\n")
-        self._write_highlighted_region_sizes(
-            job, f, selection, include_stick_radius=False
+        f.write(
+            f"set stick_radius, {stick_radius}, ({self._get_group_selection_str(job)})\n"
         )
-
-    def _write_highlighted_region_sizes(
-        self, job, f, selection, include_stick_radius=True
-    ):
-        """Apply highlighted stick radius and sphere scale to *selection*."""
-        if include_stick_radius and job.stick_radius is not None:
-            f.write(f"set stick_radius, {job.stick_radius}, {selection}\n")
         if job.sphere_scale is not None:
+            selection = f"({self._get_group_selection_str(job)})"
             f.write(f"show spheres, {selection}\n")
             f.write(f"set sphere_scale, {job.sphere_scale}, {selection}\n")
 

@@ -128,7 +128,7 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
             specifications (parsed from CLI).
             colors (Iterable, optional): Sequence
             of colors corresponding to groups.
-            hybrid_mode (str): ``surface`` or ``transparent``.
+            hybrid_mode (str): Surface or transparent ball-and-stick mode.
             atom_transparency (float): Transparency of background spheres.
             bond_transparency (float): Transparency of background bonds.
             stick_radius (float, optional): Stick radius for the highlighted
