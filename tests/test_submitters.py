@@ -483,7 +483,7 @@ class TestWriteProgramSpecifics:
         self, make_pbs_submitter_with_executable
     ):
         submitter = make_pbs_submitter_with_executable(
-            conda_env=["source activate myenv\n"]
+            conda_env="source activate myenv\n"
         )
         buf = StringIO()
         submitter._write_program_specific_conda_env(buf)
@@ -493,7 +493,7 @@ class TestWriteProgramSpecifics:
         self, make_pbs_submitter_with_executable
     ):
         submitter = make_pbs_submitter_with_executable(
-            modules=["module load gaussian\n"]
+            modules="module load gaussian\n"
         )
         buf = StringIO()
         submitter._write_load_program_specific_modules(buf)
@@ -503,7 +503,7 @@ class TestWriteProgramSpecifics:
         self, make_pbs_submitter_with_executable
     ):
         submitter = make_pbs_submitter_with_executable(
-            scripts=["source /opt/g16/bsd/g16.profile\n"]
+            scripts="source /opt/g16/bsd/g16.profile\n"
         )
         buf = StringIO()
         submitter._write_source_program_specific_script(buf)
@@ -619,38 +619,22 @@ class TestWriteProgramSpecifics:
             assert ld_val.startswith("/users/tester/bin/openmpi/lib:")
             assert scrdir == "/localscratch/slurm_99/g16_99"
 
-    def test_shell_section_normalizes_sequence_and_skips_comments_and_blanks(
+    def test_shell_section_skips_blank_lines(
         self, make_pbs_submitter_with_executable
     ):
         submitter = make_pbs_submitter_with_executable(
-            envars=[
-                "export OMP_NUM_THREADS=4",
-                "   ",
-                "  # comment line",
-                "export MKL_NUM_THREADS=4\nexport OPENBLAS_NUM_THREADS=1\n",
-            ]
+            envars="export A=1\n\n   \nulimit -s unlimited"
         )
         buf = StringIO()
         submitter._write_program_specific_environment_variables(buf)
         assert buf.getvalue() == (
             "# Writing program specific environment variables\n"
-            "export OMP_NUM_THREADS=4\n"
-            "export MKL_NUM_THREADS=4\n"
-            "export OPENBLAS_NUM_THREADS=1\n\n"
+            "export A=1\n"
+            "ulimit -s unlimited\n\n"
         )
 
-    @pytest.mark.parametrize(
-        "empty_block",
-        [
-            None,
-            "",
-            "   \n\t\n",
-            "# commented out\n  # second comment\n",
-            [],
-            ["  ", "# only comment\n"],
-        ],
-    )
-    def test_shell_section_omits_header_when_empty_or_comment_only(
+    @pytest.mark.parametrize("empty_block", [None, "", "   \n\t\n"])
+    def test_shell_section_omits_header_when_empty(
         self, make_pbs_submitter_with_executable, empty_block
     ):
         submitter = make_pbs_submitter_with_executable(envars=empty_block)

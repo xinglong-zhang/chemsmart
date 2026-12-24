@@ -843,37 +843,24 @@ class Submitter(RegistryMixin):
         f.write(f"export PATH={python_dir}:$PATH\n\n")
 
     @staticmethod
-    def _write_shell_section(f, header, block):
+    def _write_shell_section(f, header, commands):
         """
-        Write a headed shell block to *f*, omitting blank or comment lines.
+        Write shell commands from the server file under a comment header.
 
-        Accepts either a multi-line ``str`` or a sequence of line strings so
-        ``CONDA_ENV``, ``MODULES``, ``SCRIPTS`` and ``ENVARS`` are pasted into
-        the submission script unchanged for the compute-node shell to evaluate.
+        The commands are not expanded, so that the shell on the compute node
+        evaluates them. Nothing is written if there are none.
 
         Args:
             f: File handle for writing the script section.
-            header (str): Comment header line written before the commands.
-            block (str | Sequence[str] | None): Raw shell lines to write.
+            header (str): Comment line written before the commands.
+            commands (str | None): Shell commands, one per line.
         """
-        if block is None:
-            return
-        raw_lines = (
-            block.splitlines()
-            if isinstance(block, str)
-            else [
-                subline for item in block for subline in str(item).splitlines()
-            ]
-        )
         lines = [
-            line
-            for line in raw_lines
-            if line.strip() and not line.lstrip().startswith("#")
+            line for line in (commands or "").splitlines() if line.strip()
         ]
         if not lines:
             return
-        section = header.lstrip("# ").lower().removeprefix("writing ")
-        logger.debug(f"Writing {section}: {block}")
+        logger.debug(f"Writing section {header!r}: {lines}")
         f.write(f"{header}\n")
         for line in lines:
             f.write(f"{line}\n")

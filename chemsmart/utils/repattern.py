@@ -331,6 +331,10 @@ shell_safe_path_pattern = r"[\w~/.,:@%+=-]+"
 shell_variable_pattern = (
     r"\$(?:(?P<name>[A-Za-z_]\w*)|{(?P<braced>[A-Za-z_]\w*)})"
 )
+# A line that starts by setting a variable: "export A=1", "A=1"
+shell_variable_line_pattern = r"\s*(?:export\s|[A-Za-z_]\w*=)"
+# One assignment of such a line, without its quotes: "A=1", "PATH=/a b:$PATH"
+shell_assignment_pattern = r"(?s:(?P<name>[A-Za-z_]\w*)=(?P<value>.*))"
 # "~" for the home folder, in a value or in a list of folders:
 #   "~/bin/g16", "/usr/bin:~/bin"; not "/data/run~1"
 shell_home_pattern = r"(?:(?<=:)|^)~(?=/|:|$)"

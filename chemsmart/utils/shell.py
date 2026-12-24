@@ -3,7 +3,7 @@
 Used for the ``export`` lines that put CHEMSMART on ``PATH``/``PYTHONPATH``
 in a shell startup file (``~/.bashrc``, ``~/.zshrc``, ...) and in the
 ``SERVER.EXTRA_COMMANDS`` block of server YAML files, and for the conda
-paths in those files. Also reads the ``export`` lines of ``ENVARS`` blocks.
+paths in those files. Also reads the variables that ``ENVARS`` blocks export.
 """
 
 import logging
@@ -18,9 +18,11 @@ from chemsmart.utils.repattern import (
     chemsmart_tool_path_export_pattern,
     conda_activate_env_path_pattern,
     conda_sh_source_pattern,
+    shell_assignment_pattern,
     shell_home_pattern,
     shell_only_expansion_pattern,
     shell_safe_path_pattern,
+    shell_variable_line_pattern,
     shell_variable_pattern,
 )
 
@@ -155,51 +157,124 @@ def _expanded_folder(folder: str) -> str:
 def exported_variables(
     text: str, environ: Mapping[str, str] | None = None
 ) -> dict[str, str]:
-    """Return the variables that the ``export`` lines in shell text set.
+    """Return the variables that shell text exports.
 
-    Lines are read as a shell does: quotes and comments are removed, and
-    ``~``, ``$NAME`` and ``${NAME}`` are replaced, the last two by the value
-    from an earlier line or from ``environ``, or by nothing if the variable
-    is not set. Unlike in a shell, this is also done within quotes.
+    Reads ``export NAME=value`` lines, and ``NAME=value`` lines for the
+    exports that refer to them, as a shell does: quotes and comments are
+    removed, and ``~``, ``$NAME`` and ``${NAME}`` are replaced, the last two
+    by the value from an earlier line or from ``environ``, or by nothing if
+    the variable is not set. Unlike in a shell, this is also done within
+    single quotes.
 
-    A line is skipped with a warning if only a shell can work it out, such
-    as ``export PATH=$(brew --prefix)/bin:$PATH``, or if it is not valid.
+    An assignment is skipped with a warning if only a shell can work it out,
+    such as ``export PATH=$(brew --prefix)/bin:$PATH``, if it refers to one
+    skipped before, or if it is not valid. Other lines are ignored, so an
+    ``export`` inside an ``if`` block always counts.
 
     Args:
         text: Shell text, such as the ``ENVARS`` block of a server file.
         environ: Variables that are already set; defaults to the
             environment of this process.
     """
-    environ = os.environ if environ is None else environ
-    home = environ.get("HOME") or os.path.expanduser("~")
-    exported: dict[str, str] = {}
-
-    def value_of(match: re.Match) -> str:
-        name = match["name"] or match["braced"]
-        return exported.get(name, environ.get(name, ""))
-
+    variables = _ShellVariables(os.environ if environ is None else environ)
     for line in text.splitlines():
-        if not line.startswith("export"):
-            continue
+        if re.match(shell_variable_line_pattern, line):
+            variables.read(line)
+    return variables.exported
+
+
+class _ShellVariables:
+    """The variables of a shell, while it reads lines that set them."""
+
+    def __init__(self, environ: Mapping[str, str]):
+        self.exported: dict[str, str] = {}
+        self._environ = environ
+        self._home = environ.get("HOME") or os.path.expanduser("~")
+        self._values: dict[str, str] = {}  # set so far, exported or not
+        self._unknown: set[str] = set()  # skipped, so without a value
+
+    def read(self, line: str) -> None:
+        """Read a line of one or more commands."""
         try:
             words = _shell_words(line)
         except ValueError as exc:  # e.g. a quote that is not closed
             logger.warning(f"Skipping invalid line {line!r}: {exc}")
-            continue
-        if any(re.search(shell_only_expansion_pattern, w) for w in words):
+            return
+        command: list[str] = []
+        for word in (*words, ";"):
+            if word not in (";", "&&"):
+                command.append(word)
+            elif command[:1] == ["export"]:
+                self._export(command[1:], line)
+                command = []
+            else:
+                self._assign(command, line)
+                command = []
+
+    def _export(self, words: list[str], line: str) -> None:
+        """Run ``export`` with ``words``, e.g. ``["A=1", "B"]``."""
+        # The shell works out all values before it sets the first.
+        values = self._expanded(words, line)
+        self._values.update(values)
+        self.exported.update(values)
+        for name in words:
+            if name in self._values:  # "export NAME", set before
+                self.exported[name] = self._values[name]
+
+    def _assign(self, words: list[str], line: str) -> None:
+        """Run ``A=1 B=2``, which sets the variables one by one."""
+        if any(map(self._needs_shell, words)):
+            self._expanded(words, line)  # warns and forgets the variables
+            return
+        if not all(re.fullmatch(shell_assignment_pattern, w) for w in words):
+            return  # "A=1 program" sets A for that program only
+        for word in words:
+            values = self._expanded([word], line)
+            self._values.update(values)
+            for name, value in values.items():
+                if name in self.exported or name in self._environ:
+                    self.exported[name] = value
+
+    def _expanded(self, words: list[str], line: str) -> dict[str, str]:
+        """Return the values that ``words`` assign; none if a shell is
+        needed for any of them."""
+        assignments = {
+            match["name"]: match["value"]
+            for word in words
+            if (match := re.fullmatch(shell_assignment_pattern, word))
+        }
+        if any(map(self._needs_shell, words)):
             logger.warning(
                 f"Skipping {line!r}: CHEMSMART cannot run shell commands or "
                 "expressions. Write the value out instead."
             )
-            continue
-        for word in words[1:]:
-            name, has_value, value = word.partition("=")
-            if has_value:
-                value = re.sub(shell_home_pattern, lambda _: home, value)
-                exported[name] = re.sub(
-                    shell_variable_pattern, value_of, value
-                )
-    return exported
+            for name in assignments:
+                self._values.pop(name, None)
+                self.exported.pop(name, None)
+                if name not in self._environ:
+                    self._unknown.add(name)
+            return {}
+        self._unknown.difference_update(assignments)
+        return {
+            name: self._expand(value) for name, value in assignments.items()
+        }
+
+    def _needs_shell(self, word: str) -> bool:
+        """Whether only a shell can work out ``word``."""
+        return bool(re.search(shell_only_expansion_pattern, word)) or any(
+            (match["name"] or match["braced"]) in self._unknown
+            for match in re.finditer(shell_variable_pattern, word)
+        )
+
+    def _expand(self, value: str) -> str:
+        """Replace ``~`` and variables in ``value``."""
+        value = re.sub(shell_home_pattern, lambda _: self._home, value)
+        return re.sub(shell_variable_pattern, self._value_of, value)
+
+    def _value_of(self, match: re.Match) -> str:
+        """Return the value of a matched variable, empty if not set."""
+        name = match["name"] or match["braced"]
+        return self._values.get(name, self._environ.get(name, ""))
 
 
 def _shell_words(line: str) -> list[str]:
