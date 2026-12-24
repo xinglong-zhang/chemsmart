@@ -866,15 +866,49 @@ class TestConfig:
         with self._conda_sources(prefix, shared, "/other/bin/conda"):
             assert Config().conda_folder == str(tmp_path / "shared")
 
-    def test_conda_folder_falls_back_to_path(self, tmp_path):
-        on_path = "/home/user/miniconda3/bin/conda"
-        with self._conda_sources(tmp_path, on_path=on_path):
-            assert Config().conda_folder == "/home/user/miniconda3"
+    @pytest.mark.parametrize("source", ("conda_exe", "on_path"))
+    def test_conda_folder_from_an_executable(self, tmp_path, source):
+        conda = self._conda_installation(tmp_path / "miniconda3")
+        with self._conda_sources(tmp_path, **{source: str(conda)}):
+            assert Config().conda_folder == str(tmp_path / "miniconda3")
 
-    def test_conda_folder_raises_without_any_conda(self, tmp_path):
+    @pytest.mark.parametrize("source", ("conda_exe", "on_path"))
+    def test_conda_folder_follows_a_linked_executable(self, tmp_path, source):
+        """``~/bin/conda`` linking to conda does not make ``~`` its root."""
+        conda = self._conda_installation(tmp_path / "miniconda3")
+        link = tmp_path / "home" / "bin" / "conda"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(conda)
+        with self._conda_sources(tmp_path, **{source: str(link)}):
+            root = Path(Config().conda_folder)
+        assert root == (tmp_path / "miniconda3").resolve()
+
+    def test_conda_folder_keeps_the_name_of_a_linked_installation(
+        self, tmp_path
+    ):
+        self._conda_installation(tmp_path / "disk2" / "conda")
+        link = tmp_path / "miniconda3"
+        link.symlink_to(tmp_path / "disk2" / "conda")
+        on_path = str(link / "bin" / "conda")
+        with self._conda_sources(tmp_path, on_path=on_path):
+            assert Config().conda_folder == str(link)
+
+    def test_conda_folder_skips_an_executable_outside_conda(self, tmp_path):
+        """A wrapper script in ``$CONDA_EXE`` gives way to ``PATH``."""
+        wrapper = write_text_file(tmp_path / "tools" / "bin" / "conda", "")
+        conda = self._conda_installation(tmp_path / "miniconda3")
+        with self._conda_sources(tmp_path, wrapper, str(conda)):
+            assert Config().conda_folder == str(tmp_path / "miniconda3")
+
+    @pytest.mark.parametrize("with_wrapper", (False, True))
+    def test_conda_folder_raises_without_any_conda(
+        self, tmp_path, with_wrapper
+    ):
+        wrapper = str(write_text_file(tmp_path / "bin" / "conda", ""))
+        sources = (wrapper, wrapper) if with_wrapper else ()
         with (
-            self._conda_sources(tmp_path),
-            pytest.raises(FileNotFoundError, match="Conda not found from"),
+            self._conda_sources(tmp_path, *sources),
+            pytest.raises(FileNotFoundError, match="No conda installation"),
         ):
             Config().conda_folder
 
