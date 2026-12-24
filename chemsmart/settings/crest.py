@@ -21,11 +21,6 @@ class CRESTProjectSettings(ProjectSettings):
     PROJECT_NAME = "general"
     gfn_version = "gfn2"
 
-    @classmethod
-    def _project_settings_manager(cls, filename):
-        """Return the manager that loads one crest project YAML."""
-        return CRESTProjectSettingsManager(filename=filename)
-
     def main_settings(self):
         settings = CRESTJobSettings.default()
         settings.gfn_version = self.gfn_version
@@ -87,3 +82,6 @@ class CRESTProjectSettingsManager(ProjectSettingsManager):
     """Loads CREST project settings from a YAML file."""
 
     YAML_SETTINGS_CLASS = YamlCRESTProjectSettings
+
+
+CRESTProjectSettings.MANAGER_CLASS = CRESTProjectSettingsManager

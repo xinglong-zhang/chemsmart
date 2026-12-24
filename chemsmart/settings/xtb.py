@@ -21,11 +21,6 @@ class XTBProjectSettings(ProjectSettings):
     PROJECT_NAME = "general"
     gfn_version = "gfn2"
 
-    @classmethod
-    def _project_settings_manager(cls, filename):
-        """Return the manager that loads one xtb project YAML."""
-        return XTBProjectSettingsManager(filename=filename)
-
     def main_settings(self):
         settings = XTBJobSettings.default()
         settings.gfn_version = self.gfn_version
@@ -110,3 +105,6 @@ class XTBProjectSettingsManager(ProjectSettingsManager):
     """Loads xTB project settings from a YAML file."""
 
     YAML_SETTINGS_CLASS = YamlXTBProjectSettings
+
+
+XTBProjectSettings.MANAGER_CLASS = XTBProjectSettingsManager

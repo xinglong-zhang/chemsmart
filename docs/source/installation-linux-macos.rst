@@ -104,10 +104,10 @@ What ``make configure`` does on Linux and macOS:
    config ccdc --folder <CCDC_FOLDER>`` does. A CCDC folder that does not exist or has no ``ccdc-software`` is reported
    and skipped. These prompts use Python's ``click.prompt()`` and work correctly on all platforms.
 
-#. **Configures the conda path** — auto-detects your conda installation via ``which conda`` and, when ``chemsmart config
-   server`` sets up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the conda
-   paths of existing server YAML files, run ``chemsmart update server``. If conda is not found, a message is logged —
-   add conda to your PATH and re-run ``chemsmart update server``.
+#. **Configures the conda path** — auto-detects the conda installation in use and, when ``chemsmart config server`` sets
+   up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the conda paths of existing
+   server YAML files, run ``chemsmart update server``. If conda is not found, a message is logged — add conda to your
+   PATH and re-run ``chemsmart update server``.
 
 #. **Automatically sources your shell config** — after writing the ``export`` lines, ``make configure`` sources every
    shell rc file that exists (``~/.bashrc``, ``~/.zshrc``, ``~/.profile``) so that ``chemsmart`` is active for the rest

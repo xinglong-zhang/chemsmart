@@ -15,7 +15,11 @@ import click
 import tomlkit
 import yaml
 
-from chemsmart.io.yaml import YAMLSection, leading_whitespace
+from chemsmart.io.yaml import (
+    YAMLSection,
+    commented_yaml_keys,
+    leading_whitespace,
+)
 from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from chemsmart.utils import environment
 from chemsmart.utils.logger import create_logger
@@ -91,6 +95,8 @@ class ServerUpdateReport:
         conda_updated: Whether conda paths were pointed at the detected
             conda installation.
         changed: Whether the file content changed.
+        skipped_symlink: Whether an update was needed but not made, since
+            the file is a symbolic link.
     """
 
     path: Path
@@ -101,11 +107,12 @@ class ServerUpdateReport:
     extra_commands_updated: bool = False
     conda_updated: bool = False
     changed: bool = False
+    skipped_symlink: bool = False
 
     @property
     def is_up_to_date(self) -> bool:
         """Return True when the file needed no update."""
-        return not self.changed
+        return not (self.changed or self.skipped_symlink)
 
     def summary_lines(self, conda_folder: str | None = None) -> list[str]:
         """Lines describing what the update did to this file.
@@ -129,6 +136,11 @@ class ServerUpdateReport:
             lines.append("  updated CHEMSMART exports in EXTRA_COMMANDS")
         if self.conda_updated:
             lines.append(f"  updated conda paths to {conda_folder}")
+        if self.skipped_symlink:
+            lines.append(
+                "  not updated: the file is a symbolic link; replace it with "
+                "a copy to have it updated"
+            )
         if self.is_up_to_date:
             lines.append("  already up to date")
         return lines
@@ -168,6 +180,13 @@ class Updater(ABC):
     def update(self):
         """Perform the configured update. Subclasses can implement."""
         pass
+
+    @staticmethod
+    def _config_dir() -> Path:
+        """Return the resolved user configuration directory."""
+        from chemsmart.settings.user import CHEMSMARTUserSettings
+
+        return Path(CHEMSMARTUserSettings.resolve_config_dir())
 
 
 class DependencyUpdater(Updater):
@@ -546,13 +565,6 @@ class TemplateUpdater(Updater):
         return template.name not in self.EXCLUDE
 
     @staticmethod
-    def _config_dir() -> Path:
-        """Return the resolved user configuration directory."""
-        from chemsmart.settings.user import CHEMSMARTUserSettings
-
-        return Path(CHEMSMARTUserSettings.resolve_config_dir())
-
-    @staticmethod
     def _template_config_dir() -> Path:
         """Return the packaged ``.chemsmart`` template directory."""
         return Path(PACKAGED_CONFIG_DIR)
@@ -743,14 +755,14 @@ class UserSettingsUpdater(YAMLUpdater):
         Raises:
             UserSettingsUpdateError: If the file cannot be read or written.
         """
-        path = (self.config_dir or TemplateUpdater._config_dir()) / self.FILE
+        path = (self.config_dir or self._config_dir()) / self.FILE
         if not path.is_file():
             return ()
         text, data = self._load_user_yaml(path)
         template = (Path(PACKAGED_CONFIG_DIR) / self.FILE).read_text(
             encoding="utf-8"
         )
-        known = set(data) | self._commented_keys(text)
+        known = set(data) | commented_yaml_keys(text.splitlines())
         if isinstance(data.get("CCDC"), Mapping):
             known |= set(data["CCDC"])
 
@@ -760,14 +772,6 @@ class UserSettingsUpdater(YAMLUpdater):
         if added:
             self._atomic_write_text(path, new_text)
         return added
-
-    @staticmethod
-    def _commented_keys(text: str) -> set[str]:
-        return {
-            match.group("key")
-            for line in text.splitlines()
-            if (match := re.match(yaml_commented_key_pattern, line))
-        }
 
     @staticmethod
     def _key(line: str) -> str | None:
@@ -961,12 +965,10 @@ class ServerUpdater(YAMLUpdater):
 
         return YAML, YAMLError
 
-    @staticmethod
-    def _server_config_dir() -> Path:
+    @classmethod
+    def _server_config_dir(cls) -> Path:
         """Return the resolved ``server`` config directory."""
-        from chemsmart.settings.user import CHEMSMARTUserSettings
-
-        return Path(CHEMSMARTUserSettings.resolve_config_dir()) / "server"
+        return cls._config_dir() / "server"
 
     def _select_server_yaml_files(
         self, server_dir: Path, servers: Sequence[str]
@@ -1154,6 +1156,8 @@ class ServerUpdater(YAMLUpdater):
         programs: list[str] = []
         seen: set[str] = set()
         for prepared in prepared_configs:
+            if prepared.path.is_symlink():
+                continue  # never updated, so nothing to ask for
             for program in prepared.missing_programs:
                 section = prepared.template_data[program]
                 if (
@@ -1244,10 +1248,20 @@ class ServerUpdater(YAMLUpdater):
             changed = text != prepared.original_text
             if changed:
                 if prepared.path.is_symlink():
-                    raise ServerUpdateError(
-                        "Refusing to update symlinked server YAML: "
-                        f"{prepared.path}"
+                    if self.servers:
+                        raise ServerUpdateError(
+                            "Refusing to update symlinked server YAML: "
+                            f"{prepared.path}"
+                        )
+                    # not asked for by name: update the other files
+                    reports.append(
+                        ServerUpdateReport(
+                            path=prepared.path,
+                            template=prepared.template,
+                            skipped_symlink=True,
+                        )
                     )
+                    continue
                 updated_texts[prepared.path] = text
             reports.append(
                 ServerUpdateReport(

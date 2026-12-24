@@ -450,29 +450,7 @@ class Config:
         return environment.chemsmart_package_path()
 
     # ------------------------------------------------------------------ #
-    # 2. Conda detection                                                    #
-    # ------------------------------------------------------------------ #
-
-    @property
-    def conda_path(self):
-        """The ``conda`` executable on ``PATH``; see
-        :func:`chemsmart.utils.environment.conda_executable`.
-
-        Raises :class:`FileNotFoundError` if conda is not found.
-        """
-        return environment.conda_executable()
-
-    @property
-    def conda_folder(self):
-        """Root folder of the conda installation; see
-        :func:`chemsmart.utils.environment.conda_folder`.
-
-        Raises :class:`FileNotFoundError` if conda is not found.
-        """
-        return environment.conda_folder()
-
-    # ------------------------------------------------------------------ #
-    # 3. POSIX shell management (bash / zsh / sh)                          #
+    # 2. POSIX shell management (bash / zsh / sh)                          #
     # ------------------------------------------------------------------ #
 
     @property
@@ -517,7 +495,7 @@ class Config:
         update_shell_config(shell_file, self.env_vars)
 
     # ------------------------------------------------------------------ #
-    # 4. Windows PowerShell management                                      #
+    # 3. Windows PowerShell management                                      #
     # ------------------------------------------------------------------ #
 
     @property
@@ -593,7 +571,7 @@ class Config:
         update_powershell_profiles(profiles, self.ps_env_vars)
 
     # ------------------------------------------------------------------ #
-    # 5. Windows registry management (CMD / plain Windows fallback)         #
+    # 4. Windows registry management (CMD / plain Windows fallback)         #
     # ------------------------------------------------------------------ #
 
     def _update_windows_env(self) -> None:
@@ -972,8 +950,8 @@ def server(ctx):
     When the folder is missing, the packaged scheduler templates (PBS.yaml,
     SLURM.yaml, local.yaml, ...) are copied into it and configured for this
     machine: the CHEMSMART PATH/PYTHONPATH exports are written into
-    SERVER.EXTRA_COMMANDS and conda paths are pointed at the conda found
-    via ``which conda``. An existing server folder is left as it is; use
+    SERVER.EXTRA_COMMANDS and conda paths are pointed at the conda
+    installation in use. An existing server folder is left as it is; use
     ``chemsmart update server`` to update its YAML files.
 
     Examples:

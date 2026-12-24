@@ -37,6 +37,7 @@ from chemsmart.utils.io import (
     update_shell_config,
     update_windows_env,
 )
+from tests.helpers import write_text_file
 
 
 class TestFileContentBeginsWith:
@@ -1709,6 +1710,33 @@ class TestUpdateShellConfigBranches:
         for line in new:
             assert text.count(line) == 1
         assert "alias ll='ls -l'" in text and "export EDITOR=vim" in text
+        assert shell_file.read_text(encoding="utf-8") == text
+
+    @pytest.mark.parametrize("comment", ("#", "# ", "    #"))
+    def test_commented_out_block_gets_active_exports(self, tmp_path, comment):
+        """A block the user commented out does not put CHEMSMART on PATH."""
+        old = "".join(
+            f"{comment}{line}\n"
+            for line in (
+                "# Added by chemsmart installer",
+                'export PATH="/pkg:$PATH"',
+                'export PATH="/pkg/chemsmart/cli:$PATH"',
+            )
+        )
+        shell_file = write_text_file(tmp_path / ".bashrc", old)
+        new = [
+            'export PATH="/pkg:$PATH"',
+            'export PATH="/pkg/chemsmart/cli:$PATH"',
+        ]
+
+        update_shell_config(shell_file, new)
+        text = shell_file.read_text(encoding="utf-8")
+        update_shell_config(shell_file, new)
+
+        assert text.startswith(old)
+        assert [
+            line for line in text.splitlines() if line.startswith("export")
+        ] == new
         assert shell_file.read_text(encoding="utf-8") == text
 
 

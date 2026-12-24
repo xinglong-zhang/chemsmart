@@ -46,11 +46,6 @@ class ORCAProjectSettings(ProjectSettings):
     small_basis = None
     large_basis = None
 
-    @classmethod
-    def _project_settings_manager(cls, filename):
-        """Return the manager that loads one orca project YAML."""
-        return ORCAProjectSettingsManager(filename=filename)
-
     def main_settings(self):
         """
         Create main ORCA settings with default values.
@@ -540,3 +535,6 @@ class ORCAProjectSettingsManager(ProjectSettingsManager):
     """Loads ORCA project settings from a YAML file."""
 
     YAML_SETTINGS_CLASS = YamlORCAProjectSettings
+
+
+ORCAProjectSettings.MANAGER_CLASS = ORCAProjectSettingsManager
