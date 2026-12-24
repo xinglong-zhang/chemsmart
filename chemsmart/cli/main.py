@@ -17,6 +17,18 @@ from .run import run
 from .sub import sub
 from .update import update
 
+# ASCII art for CHEMSMART
+BANNER_LINES = (
+    "\n",
+    " " * 28 + r"  ____ _   _ _____ __  __ ____  __  __    _    ____ _____ ",
+    " " * 28 + r" / ___| | | | ____|  \/  / ___||  \/  |  / \  |  _ \_   _|",
+    " " * 28 + r"| |   | |_| |  _| | |\/| \___ \| |\/| | / _ \ | |_) || |  ",
+    " " * 28 + r"| |___|  _  | |___| |  | |___) | |  | |/ ___ \|  _ < | |  ",
+    " " * 28
+    + r" \____|_| |_|_____|_|  |_|____/|_|  |_/_/   \_\_| \_\|_|  "
+    + "\n",
+)
+
 
 @click.group(cls=MyGroup)
 @click.pass_context
@@ -24,8 +36,8 @@ from .update import update
 @click.option(
     "--verbose/--no-verbose",
     default=True,
-    help="Show the banner and log messages. --no-verbose hides them; errors "
-    "are still shown.",
+    help="Show log messages. --no-verbose hides them; the banner, results, "
+    "warnings and errors are still shown.",
     show_default=True,
 )
 def entry_point(ctx, verbose):
@@ -38,33 +50,10 @@ def entry_point(ctx, verbose):
 
     logger = create_logger(debug=verbose, stream=verbose)
 
-    # ASCII Arts for CHEMSMART
-    logger.info("\n")
-    logger.info(
-        "   "
-        + " " * 25
-        + "  ____ _   _ _____ __  __ ____  __  __    _    ____ _____ "
-    )
-    logger.info(
-        "   "
-        + " " * 25
-        + " / ___| | | | ____|  \/  / ___||  \/  |  / \  |  _ \_   _|"
-    )
-    logger.info(
-        "   "
-        + " " * 25
-        + "| |   | |_| |  _| | |\/| \___ \| |\/| | / _ \ | |_) || |  "
-    )
-    logger.info(
-        "   "
-        + " " * 25
-        + "| |___|  _  | |___| |  | |___) | |  | |/ ___ \|  _ < | |  "
-    )
-    logger.info(
-        "   "
-        + " " * 25
-        + " \____|_| |_|_____|_|  |_|____/|_|  |_/_/   \_\_| \_\|_|  \n"
-    )
+    # The banner is always shown, as plain text when log messages are hidden
+    show = logger.info if verbose else click.echo
+    for line in BANNER_LINES:
+        show(line)
 
 
 entry_point.add_command(run)

@@ -38,12 +38,13 @@ class TestMainEntryPoint:
         for subcommand in ["run", "sub", "config", "update"]:
             assert subcommand in result.output
 
-    def test_no_verbose_hides_banner(self):
+    def test_no_verbose_keeps_banner_without_log_prefix(self):
         result = CliRunner().invoke(
             entry_point, ["--no-verbose", "update", "--help"]
         )
         assert result.exit_code == 0, result.output
-        assert "____ _   _ _____ __  __ ____" not in result.output
+        assert "____ _   _ _____ __  __ ____" in result.output
+        assert "INFO" not in result.output
         assert "Usage:" in result.output
 
     @pytest.mark.parametrize(

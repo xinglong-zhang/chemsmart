@@ -99,10 +99,25 @@ class TestCreateLogger:
         stream_handlers = [
             h for h in logger.handlers if isinstance(h, logging.StreamHandler)
         ]
-        # Only the always-on stderr error handler should be present.
+        # Only the stderr handler is present. It takes warnings too, as
+        # they no longer go to stdout.
         assert len(stream_handlers) == 1
         assert stream_handlers[0].stream is sys.stderr
-        assert stream_handlers[0].level == logging.ERROR
+        assert stream_handlers[0].level == logging.WARNING
+
+    @pytest.mark.parametrize("stream", (True, False))
+    def test_warning_is_shown_once_on_the_right_stream(
+        self, clean_root_logger, capsys, stream
+    ):
+        create_logger(debug=False, stream=stream)
+        logging.getLogger("chemsmart.test").warning("No structures")
+        logging.getLogger("chemsmart.test").info("Reading file")
+        out, err = capsys.readouterr()
+        shown, other = (out, err) if stream else (err, out)
+        assert shown.count("No structures") == 1
+        assert "No structures" not in other
+        assert ("Reading file" in out) is stream
+        assert "Reading file" not in err
 
     def test_logfile_creates_file_handler_at_configured_level(
         self, clean_root_logger, tmp_path
