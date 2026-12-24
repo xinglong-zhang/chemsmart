@@ -854,6 +854,10 @@ class TestMolCLIVisualizeCommand:
             (["-P", "slate"], "-P/--palette requires --palette-file"),
             (["--palette-file", "palettes.json"], "--palette-file requires"),
             (
+                ["-P", "slate", "--palette-file", "palettes.json"],
+                "require -H/--hybrid",
+            ),
+            (
                 ["-H", "surface", "-C", "cbay", "-P", "slate"],
                 "cannot be used together",
             ),
@@ -1247,8 +1251,13 @@ class TestMolCLIVisualizeCommand:
             ("missing", "Palette file not found"),
             ("invalid-json", "Invalid JSON"),
             ("invalid-schema", "schema is invalid"),
+            ("schemes-not-object", "'schemes' must be an object"),
+            ("empty-name", "palette names must be"),
+            ("scheme-not-object", "must be an object of element colors"),
             ("unknown-name", "Unknown palette name"),
             ("invalid-element", "Invalid element symbol"),
+            ("empty-element", "Invalid element symbol"),
+            ("dummy-element", "Invalid element symbol"),
             ("invalid-color", "Invalid color value"),
             ("count-mismatch", "exactly one -P/--palette"),
         ],
@@ -1280,12 +1289,35 @@ class TestMolCLIVisualizeCommand:
             palette_file.write_text("{", encoding="utf-8")
         elif setup == "invalid-schema":
             palette_file.write_text('{"palette": {}}', encoding="utf-8")
+        elif setup == "schemes-not-object":
+            palette_file.write_text('{"schemes": []}', encoding="utf-8")
+        elif setup == "empty-name":
+            palette_file.write_text(
+                '{"schemes": {"": {"C": [0.1, 0.2, 0.3]}}}',
+                encoding="utf-8",
+            )
+            args = args[:-2]
+        elif setup == "scheme-not-object":
+            palette_file.write_text(
+                '{"schemes": {"slate": []}}', encoding="utf-8"
+            )
+            args = args[:-2]
         elif setup == "unknown-name":
             write_hybrid_palette_file(palette_file)
             args[-1] = "missing"
         elif setup == "invalid-element":
             write_hybrid_palette_file(
                 palette_file, schemes={"slate": {"Xx": [1.0, 1.0, 1.0]}}
+            )
+            args = args[:-2]
+        elif setup == "empty-element":
+            write_hybrid_palette_file(
+                palette_file, schemes={"slate": {"": [1.0, 1.0, 1.0]}}
+            )
+            args = args[:-2]
+        elif setup == "dummy-element":
+            write_hybrid_palette_file(
+                palette_file, schemes={"slate": {"X": [1.0, 1.0, 1.0]}}
             )
             args = args[:-2]
         elif setup == "invalid-color":
