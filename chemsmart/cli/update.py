@@ -1,5 +1,3 @@
-import copy
-import io
 import logging
 import os
 import re
@@ -8,7 +6,6 @@ import subprocess
 import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, MutableMapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 import click
@@ -18,52 +15,22 @@ import yaml
 from chemsmart.io.yaml import (
     YAMLSection,
     commented_yaml_keys,
-    leading_whitespace,
+    round_trip_yaml,
+)
+from chemsmart.settings.server_file import (
+    DEFAULT_SERVER_TEMPLATE,
+    ServerFile,
+    ServerUpdateError,
+    ServerUpdateReport,
 )
 from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from chemsmart.utils import environment
 from chemsmart.utils.logger import create_logger
 from chemsmart.utils.repattern import yaml_commented_key_pattern
-from chemsmart.utils.shell import (
-    is_marker_line,
-    stale_chemsmart_export,
-    update_conda_paths,
-    write_commands_after_marker,
-)
 
 # Initialize logger
 logger = logging.getLogger(__name__)
 create_logger(debug=True, stream=True)
-
-RESERVED_TOP_LEVEL_FIELDS = {"SERVER"}
-# Server template used when a file's SERVER.SCHEDULER has no template of its
-# own, e.g. a local machine with ``SCHEDULER: null``.
-DEFAULT_SERVER_TEMPLATE = "local"
-
-
-# Line of a server template's SERVER.EXTRA_COMMANDS after which the CHEMSMART
-# PATH/PYTHONPATH exports are written.
-EXTRA_COMMANDS_MARKER = (
-    "#extra commands to activate chemsmart environment in submission script"
-)
-
-# Line above the template keys added as comments to an existing section.
-COMMENTED_KEYS_NOTE = (
-    "# Optional settings from the template; uncomment and edit if needed:"
-)
-
-
-class _ExplicitYamlNull:
-    """Marker serialized as an explicit, unquoted YAML ``Null`` value."""
-
-
-def _represent_explicit_yaml_null(representer, _value):
-    """Represent the interactive null marker as a YAML null scalar."""
-    return representer.represent_scalar("tag:yaml.org,2002:null", "Null")
-
-
-class ServerUpdateError(Exception):
-    """Raised when a server YAML update cannot be planned or written safely."""
 
 
 class UserSettingsUpdateError(Exception):
@@ -76,101 +43,6 @@ class TemplateUpdateError(Exception):
 
 class ProjectUpdateError(TemplateUpdateError):
     """Raised when project templates cannot be added safely."""
-
-
-@dataclass(frozen=True)
-class ServerUpdateReport:
-    """Result of processing one server YAML file.
-
-    Attributes:
-        path: Server YAML path that was checked.
-        template: Name of the server template the file was compared with.
-        added_programs: Top-level program sections copied from the template.
-        added_keys: ``(program, keys)`` pairs of template keys added to
-            sections the file already had.
-        commented_keys: ``(program, keys)`` pairs of template keys added to
-            such sections as comments, for the user to uncomment and edit.
-        extra_commands_updated: Whether the CHEMSMART exports in
-            SERVER.EXTRA_COMMANDS were added or de-duplicated.
-        conda_updated: Whether conda paths were pointed at the detected
-            conda installation.
-        changed: Whether the file content changed.
-        skipped_symlink: Whether an update was needed but not made, since
-            the file is a symbolic link.
-    """
-
-    path: Path
-    template: str = DEFAULT_SERVER_TEMPLATE
-    added_programs: tuple[str, ...] = ()
-    added_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
-    commented_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
-    extra_commands_updated: bool = False
-    conda_updated: bool = False
-    changed: bool = False
-    skipped_symlink: bool = False
-
-    @property
-    def is_up_to_date(self) -> bool:
-        """Return True when the file needed no update."""
-        return not (self.changed or self.skipped_symlink)
-
-    def summary_lines(self, conda_folder: str | None = None) -> list[str]:
-        """Lines describing what the update did to this file.
-
-        Args:
-            conda_folder: Conda folder the paths were pointed at, named in
-                the conda line when :attr:`conda_updated`.
-        """
-        lines = [f"{self.path.name} (template {self.template}.yaml):"]
-        lines += [f"  added program: {p}" for p in self.added_programs]
-        lines += [
-            f"  added to {program}: {', '.join(keys)}"
-            for program, keys in self.added_keys
-        ]
-        lines += [
-            f"  added to {program} as comments (uncomment and edit if "
-            f"needed): {', '.join(keys)}"
-            for program, keys in self.commented_keys
-        ]
-        if self.extra_commands_updated:
-            lines.append("  updated CHEMSMART exports in EXTRA_COMMANDS")
-        if self.conda_updated:
-            lines.append(f"  updated conda paths to {conda_folder}")
-        if self.skipped_symlink:
-            lines.append(
-                "  not updated: the file is a symbolic link; replace it with "
-                "a copy to have it updated"
-            )
-        if self.is_up_to_date:
-            lines.append("  already up to date")
-        return lines
-
-
-@dataclass
-class _PreparedConfig:
-    """User config paired with the bundled template before writing.
-
-    Attributes:
-        path: Server YAML path being updated.
-        original_text: Raw file content before any in-memory changes.
-        data: Round-trip YAML mapping loaded from the user file.
-        template: Name of the scheduler template matched to the file.
-        template_data: Round-trip YAML mapping loaded from that template.
-        missing_programs: Template program sections absent from the user file.
-        missing_keys: ``(program, keys)`` pairs of template keys absent from
-            sections the user file already has, to be added as they
-            are (a null ``EXEFOLDER``, which means "use ``PATH``").
-        commented_keys: The other absent keys, to be added as comments.
-    """
-
-    path: Path
-    original_text: str
-    data: MutableMapping
-    template: str
-    template_data: Mapping
-    missing_programs: tuple[str, ...] = ()
-    missing_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
-    commented_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 class Updater(ABC):
@@ -657,16 +529,7 @@ class YAMLUpdater(Updater):
     @staticmethod
     def _yaml():
         """Create the round-trip YAML parser/emitter used for config files."""
-        from chemsmart.io.yaml import round_trip_yaml
-
-        yaml_parser = round_trip_yaml()
-        # ruamel writes a null mapping value as nothing ("EXEFOLDER:"), so a
-        # file's "EXEFOLDER: Null  # note" would lose its Null on rewrite.
-        for null_type in (_ExplicitYamlNull, type(None)):
-            yaml_parser.representer.add_representer(
-                null_type, _represent_explicit_yaml_null
-            )
-        return yaml_parser
+        return round_trip_yaml(explicit_null=True)
 
     def _load_user_yaml(self, path: Path) -> tuple[str, MutableMapping]:
         """Load a user YAML file as round-trip text and mapping."""
@@ -862,7 +725,7 @@ class ServerUpdater(YAMLUpdater):
             conda_folder: Conda installation folder to point all conda paths
                 at; conda paths are left unchanged when omitted.
             extra_commands: Lines written once into ``SERVER.EXTRA_COMMANDS``
-                after :data:`EXTRA_COMMANDS_MARKER` (see
+                after :data:`~chemsmart.settings.server_file.EXTRA_COMMANDS_MARKER` (see
                 :func:`chemsmart.utils.shell.write_commands_after_marker`),
                 e.g. the CHEMSMART
                 PATH/PYTHONPATH exports.
@@ -930,40 +793,28 @@ class ServerUpdater(YAMLUpdater):
         yaml_files = self._select_server_yaml_files(server_dir, self.servers)
 
         templates: dict[str, Mapping] = {}
-        prepared_configs: list[_PreparedConfig] = []
+        files: list[ServerFile] = []
         for yaml_file in yaml_files:
-            original_text, data = self._load_user_yaml(yaml_file)
-            template = self._template_name(data)
-            if template not in templates:
-                templates[template] = self._load_server_template(template)
-            prepared_configs.append(
-                _PreparedConfig(
-                    path=yaml_file,
-                    original_text=original_text,
-                    data=data,
-                    template=template,
-                    template_data=templates[template],
-                )
+            text, data = self._load_user_yaml(yaml_file)
+            name = self._template_name(data)
+            if name not in templates:
+                templates[name] = self._load_server_template(name)
+            files.append(
+                ServerFile(yaml_file, text, data, name, templates[name])
             )
 
-        self._plan_additions(prepared_configs)
-        program_exefolders = self._prompt_program_exefolders(prepared_configs)
-        reports, updated_texts = self._apply_update_plan(
-            prepared_configs, program_exefolders
-        )
-        for prepared in prepared_configs:
-            if prepared.path in updated_texts:
-                self._atomic_write_text(
-                    prepared.path, updated_texts[prepared.path]
-                )
+        exefolders = self._prompt_program_exefolders(files)
+        reports = [self._update_file(file, exefolders) for file in files]
+        # written only once every file could be updated
+        for file, report in zip(files, reports):
+            if report.changed:
+                self._atomic_write_text(file.path, file.text)
         return reports
 
     @staticmethod
     def _require_yaml_dependency():
-        from ruamel.yaml import YAML
-        from ruamel.yaml.error import YAMLError
-
-        return YAML, YAMLError
+        """Raise ModuleNotFoundError early when ruamel.yaml is missing."""
+        import ruamel.yaml  # noqa: F401
 
     @classmethod
     def _server_config_dir(cls) -> Path:
@@ -1068,125 +919,49 @@ class ServerUpdater(YAMLUpdater):
             )
         return data
 
-    def _plan_additions(self, prepared_configs: list[_PreparedConfig]) -> None:
-        """Record each config's missing template sections and keys.
-
-        A program present in the file but empty (``PYSCF:``) counts as
-        missing, so it receives the whole template section. ``SERVER``
-        describes the user's machine, so it is never added as a whole.
-        """
-        for prepared in prepared_configs:
-            missing_programs: list[str] = []
-            missing_keys: list[tuple[str, tuple[str, ...]]] = []
-            commented_keys: list[tuple[str, tuple[str, ...]]] = []
-            for name in prepared.template_data:
-                if prepared.data.get(name) is None:
-                    if str(name).upper() not in RESERVED_TOP_LEVEL_FIELDS:
-                        missing_programs.append(name)
-                    continue
-                active, commented = self._missing_keys(prepared, name)
-                if active:
-                    missing_keys.append((name, active))
-                if commented:
-                    commented_keys.append((name, commented))
-            prepared.missing_programs = tuple(missing_programs)
-            prepared.missing_keys = tuple(missing_keys)
-            prepared.commented_keys = tuple(commented_keys)
-
-    @staticmethod
-    def _missing_keys(
-        prepared: _PreparedConfig, name: str
-    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        """Return the template keys missing from a section of the file: those
-        to add as they are, and those to add as comments.
-
-        Keys the user has commented out count as present.
-        """
-        data = prepared.data[name]
-        template = prepared.template_data[name]
-        section = YAMLSection.find(prepared.original_text, name)
-        if section is None or not (
-            isinstance(data, Mapping) and isinstance(template, Mapping)
-        ):
-            return (), ()
-        known = set(data) | section.commented_keys
-        missing = [key for key in template if key not in known]
-        active = tuple(
-            key
-            for key in missing
-            if key == "EXEFOLDER"
-            and template[key] is None
-            and not section.is_flow
-        )
-        return active, tuple(key for key in missing if key not in active)
-
-    def _mark_extra_commands(self, text: str) -> str:
-        """Add :data:`EXTRA_COMMANDS_MARKER` to a block that lacks it.
-
-        It goes above the first CHEMSMART export in
-        ``SERVER.EXTRA_COMMANDS``, so that the exports of an older file are
-        replaced in place. A block without such exports is the user's own
-        and is left alone, as is a file that has the marker.
-        """
-        section = YAMLSection.find(text, "SERVER")
-        if (
-            not self.extra_commands
-            or section is None
-            or any(
-                is_marker_line(line, EXTRA_COMMANDS_MARKER)
-                for line in text.splitlines()
-            )
-        ):
-            return text
-        block = section.literal_block("EXTRA_COMMANDS")
-        is_export = stale_chemsmart_export(block)
-        export = next((line for line in block if is_export(line)), None)
-        if export is None:
-            return text
-        section.insert_before(
-            export, leading_whitespace(export) + EXTRA_COMMANDS_MARKER
-        )
-        return section.text
-
-    @staticmethod
-    def _programs_with_exefolder(
-        prepared_configs: list[_PreparedConfig],
-    ) -> tuple[str, ...]:
-        """Return unique missing programs whose template has EXEFOLDER."""
-        programs: list[str] = []
-        seen: set[str] = set()
-        for prepared in prepared_configs:
-            if prepared.path.is_symlink():
-                continue  # never updated, so nothing to ask for
-            for program in prepared.missing_programs:
-                section = prepared.template_data[program]
-                if (
-                    program not in seen
-                    and isinstance(section, Mapping)
-                    and "EXEFOLDER" in section
-                ):
-                    seen.add(program)
-                    programs.append(program)
-        return tuple(programs)
-
     @staticmethod
     def _is_interactive() -> bool:
         """Return whether stdin is an interactive terminal."""
         return click.get_text_stream("stdin").isatty()
 
+    def _update_file(
+        self, file: ServerFile, exefolders: Mapping[str, str | None]
+    ) -> ServerUpdateReport:
+        """Update the text of one file; a symbolic link is refused when it
+        was selected by name, and skipped otherwise."""
+        report = file.update(
+            exefolders, self.extra_commands, self.conda_folder
+        )
+        if not (report.changed and file.is_symlink):
+            return report
+        if self.servers:
+            raise ServerUpdateError(
+                f"Refusing to update symlinked server YAML: {file.path}"
+            )
+        return ServerUpdateReport(
+            path=file.path, template=file.template, skipped_symlink=True
+        )
+
     def _prompt_program_exefolders(
-        self, prepared_configs: list[_PreparedConfig]
-    ) -> dict[str, str | _ExplicitYamlNull]:
+        self, files: Sequence[ServerFile]
+    ) -> dict[str, str | None]:
         """Collect one normalized EXEFOLDER override per missing program.
 
-        Case-insensitive ``null`` input becomes an explicit YAML null value;
+        Case-insensitive ``null`` input becomes None, a YAML null value;
         all other non-empty input has its user-home marker expanded.
         """
         if not self._is_interactive():
             return {}
 
-        overrides: dict[str, str | _ExplicitYamlNull] = {}
-        for program in self._programs_with_exefolder(prepared_configs):
+        # each program once, in order; a symlink is never updated
+        programs = dict.fromkeys(
+            program
+            for file in files
+            if not file.is_symlink
+            for program in file.missing_programs_with_exefolder
+        )
+        overrides: dict[str, str | None] = {}
+        for program in programs:
             folder = click.prompt(
                 f"{program} EXEFOLDER "
                 "(press Enter to use the bundled template value)",
@@ -1195,169 +970,13 @@ class ServerUpdater(YAMLUpdater):
             ).strip()
             if folder:
                 overrides[program] = (
-                    _ExplicitYamlNull()
+                    None
                     if folder.casefold() == "null"
                     # normpath gives one separator style on Windows,
                     # where "~/a/b" expands to "C:\Users\me/a/b".
                     else os.path.normpath(os.path.expanduser(folder))
                 )
         return overrides
-
-    def _apply_update_plan(
-        self,
-        prepared_configs: list[_PreparedConfig],
-        program_exefolders: Mapping[str, str | _ExplicitYamlNull],
-    ) -> tuple[list[ServerUpdateReport], dict[Path, str]]:
-        """Apply planned additions, optional paths and conda paths.
-
-        Returns:
-            The per-file reports, and the new text of each file that
-            changed, keyed by path.
-        """
-        reports: list[ServerUpdateReport] = []
-        updated_texts: dict[Path, str] = {}
-        for prepared in prepared_configs:
-            for program in prepared.missing_programs:
-                section = copy.deepcopy(prepared.template_data[program])
-                if (
-                    isinstance(section, MutableMapping)
-                    and "EXEFOLDER" in section
-                ):
-                    if program in program_exefolders:
-                        section["EXEFOLDER"] = program_exefolders[program]
-                    elif section["EXEFOLDER"] is None:
-                        section["EXEFOLDER"] = _ExplicitYamlNull()
-                prepared.data[program] = section
-
-            text = prepared.original_text
-            if prepared.missing_programs:
-                text = self._render(prepared)
-            text = self._add_template_keys(prepared, text)
-            extra_text = write_commands_after_marker(
-                self._mark_extra_commands(text),
-                EXTRA_COMMANDS_MARKER,
-                self.extra_commands,
-            )
-            extra_commands_updated = extra_text != text
-            text = extra_text
-            conda_updated = False
-            if self.conda_folder:
-                conda_text = update_conda_paths(text, self.conda_folder)
-                conda_updated = conda_text != text
-                text = conda_text
-            changed = text != prepared.original_text
-            if changed:
-                if prepared.path.is_symlink():
-                    if self.servers:
-                        raise ServerUpdateError(
-                            "Refusing to update symlinked server YAML: "
-                            f"{prepared.path}"
-                        )
-                    # not asked for by name: update the other files
-                    reports.append(
-                        ServerUpdateReport(
-                            path=prepared.path,
-                            template=prepared.template,
-                            skipped_symlink=True,
-                        )
-                    )
-                    continue
-                updated_texts[prepared.path] = text
-            reports.append(
-                ServerUpdateReport(
-                    path=prepared.path,
-                    template=prepared.template,
-                    added_programs=prepared.missing_programs,
-                    added_keys=prepared.missing_keys,
-                    commented_keys=prepared.commented_keys,
-                    extra_commands_updated=extra_commands_updated,
-                    conda_updated=conda_updated,
-                    changed=changed,
-                )
-            )
-        return reports, updated_texts
-
-    def _add_template_keys(self, prepared: _PreparedConfig, text: str) -> str:
-        """Add the planned template keys to the sections ``text`` already has.
-
-        Works on the text, so the rest of the file stays as it was written.
-        """
-        active_keys = dict(prepared.missing_keys)
-        commented_keys = dict(prepared.commented_keys)
-        for name in {**active_keys, **commented_keys}:
-            section = YAMLSection.find(text, name)
-            added = self._template_key_lines(
-                prepared, name, active_keys.get(name, ())
-            )
-            commented = self._template_key_lines(
-                prepared, name, commented_keys.get(name, ())
-            )
-            if commented and COMMENTED_KEYS_NOTE not in map(
-                str.strip, section.lines
-            ):
-                added.append(COMMENTED_KEYS_NOTE)
-            section.append(added + [f"# {line}" for line in commented])
-            text = section.text
-        return text
-
-    def _template_key_lines(
-        self, prepared: _PreparedConfig, program: str, keys: Sequence[str]
-    ) -> list[str]:
-        """Return the unindented YAML lines of template ``keys``.
-
-        The template's placeholder folders are replaced by the user's own:
-        the program's ``EXEFOLDER`` (``~/bin/g16``), so that ``export
-        g16root=...`` is right, and that of CHEMSMART in ``EXTRA_COMMANDS``.
-        """
-        from ruamel.yaml.comments import CommentedMap
-        from ruamel.yaml.scalarstring import LiteralScalarString
-
-        template_section = prepared.template_data[program]
-        template_comments = getattr(
-            getattr(template_section, "ca", None), "items", {}
-        )
-        lines: list[str] = []
-        for key in keys:
-            value = copy.deepcopy(template_section[key])
-            if key == "EXTRA_COMMANDS" and isinstance(value, str):
-                value = LiteralScalarString(
-                    write_commands_after_marker(
-                        value, EXTRA_COMMANDS_MARKER, self.extra_commands
-                    )
-                )
-            entry = CommentedMap({key: value})
-            key_lines = self._dump_yaml(entry).splitlines()
-            slots = template_comments.get(key)
-            if len(key_lines) == 1 and slots and slots[2]:
-                # keep "# note", not the lines before the next section
-                note = slots[2].value.split("\n", 1)[0].strip()
-                key_lines[0] += f"  {note}" if note else ""
-            lines += key_lines
-        placeholder = template_section.get("EXEFOLDER")
-        folder = prepared.data[program].get("EXEFOLDER")
-        if placeholder and folder:
-            lines = [
-                line.replace(str(placeholder), str(folder)) for line in lines
-            ]
-        return lines
-
-    def _render(self, prepared: _PreparedConfig) -> str:
-        """Serialize a prepared config, wrapping emitter errors."""
-        from ruamel.yaml.error import YAMLError
-
-        try:
-            return self._dump_yaml(prepared.data)
-        except (OSError, UnicodeError, YAMLError) as exc:
-            raise ServerUpdateError(
-                f"Could not update {prepared.path.name}: "
-                f"{self._format_error(exc)}"
-            ) from exc
-
-    def _dump_yaml(self, data: Mapping) -> str:
-        """Serialize a round-trip YAML mapping to text."""
-        stream = io.StringIO()
-        self._yaml().dump(data, stream)
-        return stream.getvalue()
 
 
 @click.group(name="update")
