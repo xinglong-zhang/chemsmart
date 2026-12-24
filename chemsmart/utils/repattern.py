@@ -327,6 +327,17 @@ conda_activate_env_path_pattern = (
 # "/opt/Conda Root" or "C:\Users\me".
 shell_safe_path_pattern = r"[\w~/.,:@%+=-]+"
 
+# A variable in shell text: "$HOME" or "${HOME}" -> name "HOME"
+shell_variable_pattern = (
+    r"\$(?:(?P<name>[A-Za-z_]\w*)|{(?P<braced>[A-Za-z_]\w*)})"
+)
+# "~" for the home folder, in a value or in a list of folders:
+#   "~/bin/g16", "/usr/bin:~/bin"; not "/data/run~1"
+shell_home_pattern = r"(?:(?<=:)|^)~(?=/|:|$)"
+# Shell text that only a shell can work out: "$(which orca)", "`pwd`" or
+# "${HOME:-/tmp}"
+shell_only_expansion_pattern = r"`|\$\(|\${(?![A-Za-z_]\w*})"
+
 # CHEMSMART server YAML, SERVER.EXTRA_COMMANDS: the PATH export of
 # chemsmart's cli/ or scripts/ folder, quoted or not; "root" is the
 # chemsmart installation folder it was written for:
