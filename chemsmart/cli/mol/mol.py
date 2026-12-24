@@ -208,6 +208,7 @@ def click_pymol_hybrid_visualization_options(f):
         "e.g. -NP [1.0, 0.85, 0.6]",
     )
     @click.option(
+        "-SR",
         "--stick-radius",
         type=float,
         default=None,
@@ -215,6 +216,7 @@ def click_pymol_hybrid_visualization_options(f):
         "Background sticks use this value minus 0.05.",
     )
     @click.option(
+        "-SS",
         "--sphere-scale",
         type=float,
         default=None,

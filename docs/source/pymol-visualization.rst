@@ -150,11 +150,11 @@ Shared Options
       -  string
       -  One-based atom indices or ranges, e.g. ``-G '1-4,7'``. Repeat ``-G`` for multiple groups.
 
-   -  -  ``--stick-radius``
+   -  -  ``-SR, --stick-radius``
       -  float
       -  Stick radius for the highlighted hybrid region. Background sticks use this value minus 0.05.
 
-   -  -  ``--sphere-scale``
+   -  -  ``-SS, --sphere-scale``
       -  float
       -  Sphere scale for the highlighted hybrid region. Background spheres use this value minus 0.05.
 
