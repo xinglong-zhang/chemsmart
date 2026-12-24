@@ -1720,11 +1720,30 @@ class TestPyMOLJobRunnerBaseHelpers:
         assert "show sticks, all" in commands
         assert "show spheres, all" in commands
         assert "set sphere_scale, 0.20, all" in commands
-        assert "set stick_radius, 0.1, all" in commands
+        assert "set stick_radius, 0.085, all" in commands
+        assert "set stick_radius, 0.135, (group1 or group2)" in commands
         assert "show surface" not in commands
         assert "color light_" not in commands
         assert "util.cba" not in commands
         assert "set sphere_transparency, 0.4" not in commands
+
+    def test_classic_hybrid_without_groups_uses_uniform_stick_radius(
+        self, tmp_path
+    ):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            hybrid_mode="classic",
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert "set stick_radius, 0.135, all" in commands
+        assert "set stick_radius, 0.085, all" not in commands
 
     @pytest.mark.parametrize("mode", ["classic", "surface", "transparent"])
     def test_hybrid_custom_stick_radius(self, tmp_path, mode):
@@ -1743,6 +1762,9 @@ class TestPyMOLJobRunnerBaseHelpers:
             encoding="utf-8"
         )
         if mode == "surface":
+            assert "set stick_radius, 0.16, (group1)" in commands
+        elif mode == "classic":
+            assert "set stick_radius, 0.085, all" in commands
             assert "set stick_radius, 0.16, (group1)" in commands
         else:
             assert "set stick_radius, 0.16, all" in commands

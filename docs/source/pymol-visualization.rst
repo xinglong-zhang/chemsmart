@@ -175,10 +175,11 @@ Classic
 =======
 
 Use ``-H classic`` for opaque ball-and-stick rendering of the whole molecule. No molecular surface is drawn and
-background atoms are not faded. The default sphere scale is 0.20 and the default stick radius is 0.10. Sticks are
-colored by the atoms they connect, so a bond between differently colored atoms is split between those two colors. Group
-colors from ``-C`` or ``-P`` are applied when those options are supplied. The session is saved as
-``<label>_classic_hybrid_visualization.pse``.
+background atoms are not faded. The default sphere scale is 0.20. When ``-G`` groups are given, highlighted atoms use a
+default stick radius of 0.135, or the value from ``--stick-radius``, and background atoms use 0.085. Without groups, the
+whole molecule uses 0.135. Sticks are colored by the atoms they connect, so a bond between differently colored atoms is
+split between those two colors. Group colors from ``-C`` or ``-P`` are applied when those options are supplied. The
+session is saved as ``<label>_classic_hybrid_visualization.pse``.
 
 .. code:: bash
 

@@ -973,23 +973,31 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
 
     def _write_classic_settings(self, job, f):
         """Write opaque ball-and-stick commands with no surface or fading."""
-        radius = job.stick_radius if job.stick_radius is not None else 0.10
+        radius = job.stick_radius if job.stick_radius is not None else 0.135
         f.write(
             "unset stick_color, all\n"
             "show sticks, all\n"
             "show spheres, all\n"
             "set sphere_scale, 0.20, all\n"
-            f"set stick_radius, {radius}, all\n"
-            "set stick_transparency, 0, all\n"
-            "set sphere_transparency, 0, all\n"
         )
         if job.groups:
+            f.write("set stick_radius, 0.085, all\n")
             self._write_group_selections(job, f)
+            f.write(
+                f"set stick_radius, {radius}, "
+                f"({self._get_group_selection_str(job)})\n"
+            )
             if job.group_palettes:
                 self._write_palette_colors(job, f)
             elif job.colors:
                 self._write_group_cba_colors(job, f)
-        f.write("deselect\n")
+        else:
+            f.write(f"set stick_radius, {radius}, all\n")
+        f.write(
+            "set stick_transparency, 0, all\n"
+            "set sphere_transparency, 0, all\n"
+            "deselect\n"
+        )
 
     def _write_group_selections(self, job, f):
         """Select the atom IDs for each hybrid group."""
