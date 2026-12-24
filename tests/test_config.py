@@ -1645,7 +1645,8 @@ class TestServerCommands:
         data = read_yaml_file(yaml_file)
         assert {"GAUSSIAN", "ORCA", "CREST", "NCIPLOT"} <= set(data)
         assert data["PYSCF"]["EXEFOLDER"] == "/env/bin"
-        assert data["PYSCF"]["LOCAL_RUN"] is True
+        assert "LOCAL_RUN" not in data["PYSCF"]
+        assert "    # LOCAL_RUN: true" in text
         assert text.count('export PATH="/pkg:$PATH"') == 1
         assert "anaconda3" not in text and "~/miniconda3" not in text
         assert "conda activate /home/user/miniconda3/envs/chemsmart" in text
