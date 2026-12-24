@@ -259,7 +259,7 @@ class TestProjectSettingsBase:
         from_yaml.assert_called_once_with(gaussian_yaml_settings_gas_solv)
 
     def test_base_class_requires_a_manager(self):
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(NotImplementedError, match="MANAGER_CLASS"):
             ProjectSettings._project_settings_manager("x.yaml")
 
     @pytest.mark.parametrize("project_cls, yaml_cls", PROGRAMS)

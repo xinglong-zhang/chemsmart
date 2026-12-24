@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from textwrap import dedent
 from types import SimpleNamespace
@@ -2820,3 +2821,28 @@ class DummyThermochemistryOutput(ThermochemistryMixin):
         self.translational_entropy_in_si_units = entropy_in_si
         self.entropy_in_J_per_mol_per_K = entropy_in_si
         self.temperature_in_K = temperature_in_K
+
+
+@contextmanager
+def conda_sources(prefix, conda_exe="", on_path=None):
+    """Set the running environment, ``$CONDA_EXE`` and the conda on
+    ``PATH``; the last two are absent by default."""
+    with (
+        patch("chemsmart.utils.environment.sys.prefix", str(prefix)),
+        patch.dict("os.environ", {"CONDA_EXE": str(conda_exe)}),
+        patch(
+            "chemsmart.utils.environment.conda_executable",
+            **(
+                {"return_value": on_path}
+                if on_path
+                else {"side_effect": FileNotFoundError()}
+            ),
+        ),
+    ):
+        yield
+
+
+def make_conda_installation(root):
+    """Create a conda root; return its ``conda`` executable."""
+    write_text_file(root / "etc" / "profile.d" / "conda.sh", "")
+    return write_text_file(root / "bin" / "conda", "")

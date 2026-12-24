@@ -57,11 +57,6 @@ class PySCFProjectSettings(ProjectSettings):
     functional = None
     basis = None
 
-    @classmethod
-    def _project_settings_manager(cls, filename):
-        """Return the manager that loads one pyscf project YAML."""
-        return PySCFProjectSettingsManager(filename=filename)
-
     def main_settings(self):
         """Return the base settings all jobtypes derive from."""
         settings = PySCFJobSettings.default()
@@ -204,3 +199,6 @@ class PySCFProjectSettingsManager(ProjectSettingsManager):
     """Loads PySCF project settings from a YAML file."""
 
     YAML_SETTINGS_CLASS = YamlPySCFProjectSettings
+
+
+PySCFProjectSettings.MANAGER_CLASS = PySCFProjectSettingsManager

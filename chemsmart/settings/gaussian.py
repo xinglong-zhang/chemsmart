@@ -46,11 +46,6 @@ class GaussianProjectSettings(ProjectSettings):
     small_basis = None
     large_basis = None
 
-    @classmethod
-    def _project_settings_manager(cls, filename):
-        """Return the manager that loads one gaussian project YAML."""
-        return GaussianProjectSettingsManager(filename=filename)
-
     def main_settings(self):
         """
         Get main Gaussian settings with key default values.
@@ -392,3 +387,6 @@ class GaussianProjectSettingsManager(ProjectSettingsManager):
     """Loads Gaussian project settings from a YAML file."""
 
     YAML_SETTINGS_CLASS = YamlGaussianProjectSettings
+
+
+GaussianProjectSettings.MANAGER_CLASS = GaussianProjectSettingsManager

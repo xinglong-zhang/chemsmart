@@ -28,7 +28,7 @@ from rdkit import Chem
 
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.repattern import float_pattern_with_exponential
-from chemsmart.utils.shell import write_commands_after_marker
+from chemsmart.utils.shell import is_marker_line, write_commands_after_marker
 
 logger = logging.getLogger(__name__)
 
@@ -1734,7 +1734,8 @@ def update_shell_config(shell_file: Path, env_vars: list) -> None:
 
     This is the POSIX equivalent of writing ``$env:PATH`` lines to a
     PowerShell profile or updating the Windows registry. Without the
-    :data:`SHELL_CONFIG_MARKER` line, a marked block is appended. With it,
+    :data:`SHELL_CONFIG_MARKER` line, or with that line commented out, a
+    marked block is appended. With it,
     the lines are rewritten after the marker: earlier copies and CHEMSMART
     exports written for another install folder (a moved or re-cloned
     checkout) are replaced, so the file always points at the running
@@ -1750,7 +1751,9 @@ def update_shell_config(shell_file: Path, env_vars: list) -> None:
         shell_file.touch()
 
     text = shell_file.read_text(encoding="utf-8")
-    if SHELL_CONFIG_MARKER not in text:
+    if not any(
+        is_marker_line(line, SHELL_CONFIG_MARKER) for line in text.splitlines()
+    ):
         block = "".join(f"{var}\n" for var in env_vars)
         with shell_file.open("a", encoding="utf-8") as f:
             f.write(f"\n{SHELL_CONFIG_MARKER}\n{block}\n")

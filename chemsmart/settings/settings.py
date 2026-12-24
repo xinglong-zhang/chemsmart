@@ -38,13 +38,14 @@ class ProjectSettings(RegistryMixin):
       ``"gaussian"``; also selects ``CHEMSMARTUserSettings.user_<PROGRAM>_
       settings_dir``.
     - ``PROGRAM_NAME``: the program's name in messages, e.g. ``"Gaussian"``.
-
-    and implement :meth:`_project_settings_manager`, which returns the
-    program's :class:`ProjectSettingsManager` for one project YAML file.
+    - ``MANAGER_CLASS``: the program's :class:`ProjectSettingsManager`, which
+      loads one project YAML file. It is set below the manager's definition,
+      since the manager refers back to the settings class.
     """
 
     PROGRAM = None
     PROGRAM_NAME = None
+    MANAGER_CLASS = None
 
     @classmethod
     def from_project(cls, project):
@@ -95,7 +96,9 @@ class ProjectSettings(RegistryMixin):
     @classmethod
     def _project_settings_manager(cls, filename):
         """Return the manager that loads the project YAML ``filename``."""
-        raise NotImplementedError
+        if cls.MANAGER_CLASS is None:
+            raise NotImplementedError(f"{cls.__name__} sets no MANAGER_CLASS")
+        return cls.MANAGER_CLASS(filename=filename)
 
     @classmethod
     def _from_projects_manager(cls, manager):
