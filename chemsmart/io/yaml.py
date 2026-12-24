@@ -129,18 +129,20 @@ class YAMLSection:
         """Insert ``new_line`` above the first ``line`` of the section."""
         self._insert(self.lines.index(line), [new_line])
 
-    def append(self, new_lines: Iterable[str]) -> None:
+    def append(self, new_lines: Iterable[str], comment: str = "") -> None:
         """Add lines, given without indentation, at the end of the section.
 
         They go above any unindented comment, as that introduces the next
-        section.
+        section. ``comment`` is put before the indentation of each line.
         """
         last = max(
             i
             for i, line in enumerate(self.lines)
             if line.strip() and not line.startswith("#")
         )
-        self._insert(last + 1, [self.indent + line for line in new_lines])
+        self._insert(
+            last + 1, [comment + self.indent + line for line in new_lines]
+        )
 
     def _insert(self, position: int, new_lines: Sequence[str]) -> None:
         position += self._start

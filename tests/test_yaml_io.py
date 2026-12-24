@@ -90,6 +90,11 @@ class TestYAMLSection:
         )
         assert section.commented_keys >= {"K", "L"}
 
+    def test_append_puts_the_comment_before_the_indent(self):
+        section = YAMLSection.find(self.TEXT, "A")
+        section.append(["K: 1"], comment="#")
+        assert "  LAST: 9\n#  K: 1\n" in section.text
+
     def test_insert_before(self):
         section = YAMLSection.find(self.TEXT, "A")
         section.insert_before("    first", "    zeroth")
