@@ -295,6 +295,9 @@ yaml_top_level_key_pattern = r"^[\"']?{}[\"']?[ \t]*:"
 # A commented-out key; "key" is its name:
 #   "    # ENVARS: |" or "#    ENVARS: |" -> "ENVARS"
 yaml_commented_key_pattern = r"^[ \t]*#[# \t]*(?P<key>\w+)[ \t]*:(?:\s|$)"
+# A commented-out top-level section; "key" is its name:
+#   "#PYSCF:" or "# PYSCF:  # note" -> "PYSCF"; not "# ORCA: see the wiki".
+yaml_commented_section_pattern = r"^#[# \t]*(?P<key>\w+)[ \t]*:[ \t]*(?:#.*)?$"
 
 # An indented key opening a "|" block, with the key filled into "{}":
 #   "    EXTRA_COMMANDS: |  # note" -> indent "    "

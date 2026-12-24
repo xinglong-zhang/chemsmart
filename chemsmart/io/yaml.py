@@ -6,6 +6,7 @@ from collections.abc import Iterable, Sequence
 from chemsmart.utils.mixins import YAMLFileMixin
 from chemsmart.utils.repattern import (
     yaml_commented_key_pattern,
+    yaml_commented_section_pattern,
     yaml_literal_block_key_pattern,
     yaml_top_level_key_pattern,
 )
@@ -13,11 +14,30 @@ from chemsmart.utils.repattern import (
 logger = logging.getLogger(__name__)
 
 
-def round_trip_yaml():
-    """Create a comment-preserving YAML parser and emitter for configuration."""
+def round_trip_yaml(explicit_null=False):
+    """Create a comment-preserving YAML parser and emitter for configuration.
+
+    Args:
+        explicit_null: Write a null value as ``Null``. ruamel writes nothing
+            (``EXEFOLDER:``), so ``EXEFOLDER: Null  # note`` would lose its
+            ``Null`` on rewrite.
+    """
     from ruamel.yaml import YAML
+    from ruamel.yaml.representer import RoundTripRepresenter
 
     parser = YAML()
+    if explicit_null:
+
+        class ExplicitNullRepresenter(RoundTripRepresenter):
+            """Own subclass, as representers are registered on the class."""
+
+        ExplicitNullRepresenter.add_representer(
+            type(None),
+            lambda representer, _: representer.represent_scalar(
+                "tag:yaml.org,2002:null", "Null"
+            ),
+        )
+        parser.Representer = ExplicitNullRepresenter
     parser.preserve_quotes = True
     parser.indent(mapping=4, sequence=4, offset=2)
     parser.width = 4096
@@ -35,6 +55,15 @@ def commented_yaml_keys(lines: Iterable[str]) -> set[str]:
         match.group("key")
         for line in lines
         if (match := re.match(yaml_commented_key_pattern, line))
+    }
+
+
+def commented_yaml_sections(text: str) -> set[str]:
+    """Return the top-level sections that are commented out (``#PYSCF:``)."""
+    return {
+        match.group("key")
+        for line in text.splitlines()
+        if (match := re.match(yaml_commented_section_pattern, line))
     }
 
 

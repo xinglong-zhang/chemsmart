@@ -1280,8 +1280,8 @@ works as a deprecated alias.
 The command compares each selected YAML file with the bundled template for its scheduler,
 ``chemsmart/settings/templates/.chemsmart/server/<SCHEDULER>.yaml``: ``SCHEDULER: PBS`` uses ``PBS.yaml``, ``SCHEDULER:
 SLURM`` uses ``SLURM.yaml``, and a file without a scheduler (or with one that has no template) uses ``local.yaml``.
-Missing program sections are copied from that template. Values already in the file are kept, and custom top-level fields
-are preserved.
+Missing program sections are copied from that template. A program you have commented out, header included (``#PYSCF:``),
+is left that way. Values already in the file are kept, and custom top-level fields are preserved.
 
 Template keys missing from a section you already have, ``SERVER`` included, are added as comments, so that they cannot
 change a setup that works. Uncomment and edit the ones you need; keep the others commented, as deleted lines are added
