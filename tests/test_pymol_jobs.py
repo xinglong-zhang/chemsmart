@@ -2009,7 +2009,7 @@ class TestPyMOLMOJobRunnerHelpers:
     def test_generate_mo_cube_file_number_zero_spuriously_raises(
         self, tmp_path, monkeypatch, mocker
     ):
-        """See BUGS_FOUND.md: number=0 passes the "exactly one of"
+        """See BUGS_FOUND.md #111: number=0 passes the "exactly one of"
         selection check (job.number is not None) but then fails the
         truthy `if job.number:` check used to resolve mo_type, so MO
         index 0 can never actually be visualized -- it spuriously hits
