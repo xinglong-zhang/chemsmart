@@ -8,10 +8,15 @@ directly (``gaussian``, ``orca``, ...) rather than through
 ``entry_point``.
 """
 
+from unittest.mock import MagicMock
+
 import click
+import pytest
 from click.testing import CliRunner
 
+from chemsmart.cli.logger import VERBOSE_META_KEY, stream_default
 from chemsmart.cli.main import entry_point
+from chemsmart.settings.server import Server
 
 
 class TestMainEntryPoint:
@@ -33,12 +38,83 @@ class TestMainEntryPoint:
         for subcommand in ["run", "sub", "config", "update"]:
             assert subcommand in result.output
 
-    def test_verbose_false_branch_via_direct_callback_invocation(self):
-        """Documents BUGS_FOUND.md #51: --verbose is a plain is_flag
-        option (not --verbose/--no-verbose), so there is no real CLI
-        invocation that produces verbose=False. The else branch is
-        reached here only by calling the callback directly."""
-        ctx = click.Context(entry_point)
-        ctx.ensure_object(dict)
-        with ctx:
-            entry_point.callback(verbose=False)  # should not raise
+    def test_no_verbose_hides_banner(self):
+        result = CliRunner().invoke(
+            entry_point, ["--no-verbose", "update", "--help"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "____ _   _ _____ __  __ ____" not in result.output
+        assert "Usage:" in result.output
+
+    @pytest.mark.parametrize(
+        ("main_options", "run_options", "expected"),
+        (
+            ([], [], True),
+            (["--verbose"], [], True),
+            (["--no-verbose"], [], False),
+            (["--no-verbose"], ["--stream"], True),
+            ([], ["--no-stream"], False),
+        ),
+    )
+    def test_run_follows_main_verbose_option(
+        self, monkeypatch, main_options, run_options, expected
+    ):
+        """``run`` sets up logging again, so it must not undo
+        ``chemsmart --no-verbose``."""
+        logger_kwargs = {}
+        monkeypatch.setattr(
+            "chemsmart.cli.run.create_logger",
+            lambda **kwargs: logger_kwargs.update(kwargs),
+        )
+        monkeypatch.setattr("chemsmart.cli.run.JobRunner", MagicMock())
+
+        result = CliRunner().invoke(
+            entry_point,
+            [*main_options, "run", *run_options, "gaussian", "--help"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert logger_kwargs["stream"] is expected
+
+    @pytest.mark.parametrize(
+        ("sub_options", "expected"),
+        (([], "--stream"), (["--no-stream"], "--no-stream")),
+    )
+    def test_no_verbose_sub_keeps_the_log_of_the_job(
+        self, monkeypatch, single_molecule_xyz_file, sub_options, expected
+    ):
+        """Only the submission is quiet; the job script still logs unless
+        ``--no-stream`` is given."""
+        submitted = {}
+        server = Server(name="dummy")
+        server.submit = lambda job, cli_args=None, **kwargs: submitted.update(
+            cli_args=cli_args
+        )
+        monkeypatch.setattr(
+            "chemsmart.settings.server.Server.from_servername",
+            lambda name: server,
+        )
+
+        result = CliRunner().invoke(
+            entry_point,
+            ["--no-verbose", "sub", "--test", "-s", "dummy", *sub_options]
+            + ["gaussian", "-p", "test", "-f", single_molecule_xyz_file]
+            + ["-c", "0", "-m", "1", "opt"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert expected in submitted["cli_args"]
+
+
+class TestStreamDefault:
+    def test_true_without_a_context_or_setting(self):
+        assert stream_default() is True
+        with click.Context(click.Command("run")):
+            assert stream_default() is True
+
+    @pytest.mark.parametrize("verbose", (True, False))
+    def test_subcommand_follows_the_main_command(self, verbose):
+        parent = click.Context(click.Group("chemsmart"))
+        parent.meta[VERBOSE_META_KEY] = verbose
+        with click.Context(click.Command("run"), parent=parent):
+            assert stream_default() is verbose
