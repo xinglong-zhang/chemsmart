@@ -3,6 +3,8 @@ import logging
 import re
 from collections.abc import Iterable, Sequence
 
+import yaml
+
 from chemsmart.utils.mixins import YAMLFileMixin
 from chemsmart.utils.repattern import (
     yaml_commented_key_pattern,
@@ -67,6 +69,22 @@ def commented_yaml_sections(text: str) -> set[str]:
     }
 
 
+def yaml_scalar(value):
+    """
+    Return ``value`` as a YAML scalar for one ``key: value`` line.
+
+    The value is written plain when YAML reads it back unchanged (e.g.
+    ``/Applications/CCDC`` or ``C:\\Program Files\\CCDC``), otherwise
+    single-quoted with embedded quotes doubled.
+    """
+    try:
+        if yaml.safe_load(f"key: {value}") == {"key": value}:
+            return value
+    except yaml.YAMLError:
+        pass
+    return "'" + value.replace("'", "''") + "'"
+
+
 class YAMLSection:
     """The lines of one top-level section (``GAUSSIAN:``) in YAML text.
 
@@ -75,6 +93,9 @@ class YAMLSection:
     Use :meth:`find` to locate a section, and :attr:`text` for the whole
     text after editing.
     """
+
+    # Indentation of keys added to a section that has none.
+    DEFAULT_INDENT = " " * 4
 
     def __init__(self, lines: list[str], start: int, stop: int):
         """
@@ -135,7 +156,7 @@ class YAMLSection:
                 and line.strip()
                 and not line.lstrip().startswith("#")
             ),
-            " " * 4,
+            self.DEFAULT_INDENT,
         )
 
     @property

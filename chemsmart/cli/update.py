@@ -13,10 +13,10 @@ import tomlkit
 import yaml
 
 from chemsmart.io.yaml import (
-    YAMLSection,
     commented_yaml_keys,
     round_trip_yaml,
 )
+from chemsmart.settings.ccdc import CCDCSection
 from chemsmart.settings.server_file import (
     DEFAULT_SERVER_TEMPLATE,
     ServerFile,
@@ -626,8 +626,6 @@ class UserSettingsUpdater(YAMLUpdater):
             encoding="utf-8"
         )
         known = set(data) | commented_yaml_keys(text.splitlines())
-        if isinstance(data.get("CCDC"), Mapping):
-            known |= set(data["CCDC"])
 
         new_text, added = self._add_settings(text, template, known)
         new_text, added_ccdc = self._add_ccdc(new_text, template, known)
@@ -669,32 +667,25 @@ class UserSettingsUpdater(YAMLUpdater):
         ]
         return "\n".join(lines) + "\n", missing
 
+    @staticmethod
     def _add_ccdc(
-        self, text: str, template: str, known: set[str]
+        text: str, template: str, known: set[str]
     ) -> tuple[str, tuple[str, ...]]:
         """Add missing variables to the ``CCDC`` section, or the whole
-        section at the end of the file.
-
-        The ``#`` goes before the indentation, as in the template and as
-        ``chemsmart config ccdc`` expects.
-        """
-        variables = {
-            self._key(line): line.lstrip("# ")
-            for line in YAMLSection.find(template, "CCDC").lines[1:]
-        }
-        section = YAMLSection.find(text, "CCDC")
+        section at the end of the file, as comments."""
+        template_section = CCDCSection.find(template)
+        section = CCDCSection.find(text)
         if section is None:
-            if "CCDC" in known:
+            if CCDCSection.NAME in known:
                 return text, ()
-            block = ["CCDC:", *(f"  {line}" for line in variables.values())]
             if text and not text.endswith("\n"):
                 text += "\n"
-            return text + "".join(f"#{line}\n" for line in block), ("CCDC",)
-        missing = tuple(key for key in variables if key not in known)
-        if not missing or section.is_flow:
+            text += template_section.new_section(commented=True)
+            return text, (CCDCSection.NAME,)
+        if not section.is_block:
             return text, ()
-        section.append([variables[key] for key in missing], comment="#")
-        return section.text, missing
+        added = section.add_missing(template_section, commented=True)
+        return (section.text if added else text), added
 
 
 class ServerUpdater(YAMLUpdater):
