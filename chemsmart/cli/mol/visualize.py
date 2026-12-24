@@ -61,7 +61,7 @@ def visualize(
     vhr_ox_modred_ts10_visualize.pse and add in additional coordinates
     (bonds, angles and dihedrals) for labelling.
 
-    Use -H classic, -H surface, or -H transparent for hybrid visualization,
+    Use -H surface or -H transparent for hybrid visualization,
     which allows the user to draw different groups in different styles.
     A bare -H selects surface. Example usage:
     chemsmart run mol -f 'structure_file' visualize
@@ -143,12 +143,11 @@ def visualize(
     palettes = kwargs.pop("palette")
     palette_file = kwargs.pop("palette_file")
     stick_radius = kwargs.pop("stick_radius")
+    sphere_scale = kwargs.pop("sphere_scale")
 
     if colors:
-        if hybrid not in ("classic", "surface"):
-            raise click.UsageError(
-                "-C/--colors requires -H/--hybrid classic or surface."
-            )
+        if hybrid != "surface":
+            raise click.UsageError("-C/--colors requires -H/--hybrid surface.")
         kwargs["colors"] = colors
     if palettes and colors:
         raise click.UsageError(
@@ -168,6 +167,12 @@ def visualize(
         if stick_radius <= 0:
             raise click.UsageError("--stick-radius must be greater than 0.")
         kwargs["stick_radius"] = stick_radius
+    if sphere_scale is not None:
+        if not hybrid:
+            raise click.UsageError("--sphere-scale requires -H/--hybrid.")
+        if sphere_scale <= 0:
+            raise click.UsageError("--sphere-scale must be greater than 0.")
+        kwargs["sphere_scale"] = sphere_scale
 
     if not hybrid and kwargs["groups"]:
         raise click.UsageError("Groups require -H/--hybrid.")

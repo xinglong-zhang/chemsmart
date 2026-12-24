@@ -760,25 +760,6 @@ class TestMolCLIVisualizeCommand:
             kwargs is not None
         ), "PyMOLVisualizationJob was never instantiated"
 
-    def test_visualize_classic_hybrid_job_creation(
-        self, single_molecule_xyz_file
-    ):
-        result, kwargs = run_mol_and_capture_kwargs(
-            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
-            [
-                "-f",
-                single_molecule_xyz_file,
-                "visualize",
-                "-H",
-                "classic",
-                "-G",
-                "1,2-5",
-            ],
-        )
-        assert result.exit_code == 0, result.output
-        assert kwargs["hybrid_mode"] == "classic"
-        assert kwargs["groups"] == ("1,2-5",)
-
     @pytest.mark.parametrize("mode", [[], ["surface"]])
     def test_visualize_hybrid_job_creation(
         self, single_molecule_xyz_file, mode
@@ -852,12 +833,15 @@ class TestMolCLIVisualizeCommand:
             (["-H", "transparent", "-G", "1", "-v"], "cannot use -v"),
             (["-H", "transparent", "-G", "1", "-AT", "1.1"], "Invalid value"),
             (["-H", "unknown"], "Invalid value"),
+            (["-H", "classic"], "Invalid value"),
             (["-G", "1"], "require -H"),
             (["--stick-radius", "0.16"], "--stick-radius requires"),
+            (["--sphere-scale", "0.20"], "--sphere-scale requires"),
+            (["-H", "surface", "--sphere-scale", "0"], "greater than 0"),
             (["-P", "slate"], "-P/--palette requires --palette-file"),
             (["--palette-file", "palettes.json"], "--palette-file requires"),
             (
-                ["-H", "classic", "-C", "cbay", "-P", "slate"],
+                ["-H", "surface", "-C", "cbay", "-P", "slate"],
                 "cannot be used together",
             ),
         ],
@@ -1017,14 +1001,14 @@ class TestMolCLIVisualizeCommand:
                 single_molecule_xyz_file,
                 "visualize",
                 "-H",
-                "classic",
+                "surface",
                 "--hide-hydrogens",
             ],
         )
         assert result.exit_code == 0, result.output
         assert kwargs["hide_hydrogens"] is True
 
-    def test_visualize_hybrid_stick_radius_is_forwarded(
+    def test_visualize_hybrid_region_sizes_are_forwarded(
         self, single_molecule_xyz_file
     ):
         result, kwargs = run_mol_and_capture_kwargs(
@@ -1034,13 +1018,18 @@ class TestMolCLIVisualizeCommand:
                 single_molecule_xyz_file,
                 "visualize",
                 "-H",
-                "classic",
+                "surface",
+                "-G",
+                "1-2",
                 "--stick-radius",
-                "0.16",
+                "0.135",
+                "--sphere-scale",
+                "0.20",
             ],
         )
         assert result.exit_code == 0, result.output
-        assert kwargs["stick_radius"] == 0.16
+        assert kwargs["stick_radius"] == 0.135
+        assert kwargs["sphere_scale"] == 0.20
 
     def test_visualize_hybrid_palette_options_are_forwarded(
         self, tmp_path, single_molecule_xyz_file
@@ -1065,7 +1054,7 @@ class TestMolCLIVisualizeCommand:
                     single_molecule_xyz_file,
                     "visualize",
                     "-H",
-                    "classic",
+                    "surface",
                     "-G",
                     "1-12",
                     "-G",
@@ -1130,7 +1119,7 @@ class TestMolCLIVisualizeCommand:
             single_molecule_xyz_file,
             "visualize",
             "-H",
-            "classic",
+            "surface",
             "-G",
             "1-2",
             "-G",
