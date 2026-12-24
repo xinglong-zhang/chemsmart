@@ -1,6 +1,8 @@
 import os
 
-from chemsmart.io.yaml import YAMLFile
+import pytest
+
+from chemsmart.io.yaml import YAMLFile, YAMLSection
 
 
 class TestYAMLFile:
@@ -32,3 +34,64 @@ class TestYAMLFile:
         )
         assert server_yaml.yaml_contents_dict["XTB"]["EXEFOLDER"] is None
         assert server_yaml.yaml_contents_dict["CREST"]["EXEFOLDER"] is None
+
+
+class TestYAMLSection:
+    TEXT = (
+        "A:\n"
+        "  ONE: 1\n"
+        "  # TWO: 2\n"
+        "  RUN: |  # note\n"
+        "    first\n"
+        "\n"
+        "    # THREE: 3\n"
+        "  LAST: 9\n"
+        "\n"
+        "# about B\n"
+        "'B': {X: 1}\n"
+        "C:"
+    )
+
+    def test_find_stops_at_the_next_section(self):
+        section = YAMLSection.find(self.TEXT, "A")
+        assert section.lines[0] == "A:"
+        assert section.lines[-1] == "# about B"
+        assert YAMLSection.find(self.TEXT, "B").lines == ("'B': {X: 1}",)
+        assert YAMLSection.find(self.TEXT, "ONE") is None
+
+    def test_properties(self):
+        section = YAMLSection.find(self.TEXT, "A")
+        assert section.indent == "  "
+        assert section.commented_keys == {"TWO", "THREE"}
+        assert not section.is_flow
+        assert YAMLSection.find(self.TEXT, "B").is_flow
+        assert YAMLSection.find(self.TEXT, "C").indent == " " * 4
+
+    def test_literal_block(self):
+        section = YAMLSection.find(self.TEXT, "A")
+        assert section.literal_block("RUN") == (
+            "    first",
+            "",
+            "    # THREE: 3",
+        )
+        assert section.literal_block("ONE") == ()
+
+    @pytest.mark.parametrize(
+        ("name", "after"),
+        (("A", "  LAST: 9\n"), ("B", "'B': {X: 1}\n"), ("C", "C:\n")),
+    )
+    def test_append_changes_nothing_else(self, name, after):
+        section = YAMLSection.find(self.TEXT, name)
+        section.append(["# K: 1", "# L: 2"])
+        indent = section.indent
+        text = self.TEXT + "\n"
+        assert section.text == text.replace(
+            after, f"{after}{indent}# K: 1\n{indent}# L: 2\n"
+        )
+        assert section.commented_keys >= {"K", "L"}
+
+    def test_insert_before(self):
+        section = YAMLSection.find(self.TEXT, "A")
+        section.insert_before("    first", "    zeroth")
+        assert "note\n    zeroth\n    first\n" in section.text
+        assert section.lines[-1] == "# about B"

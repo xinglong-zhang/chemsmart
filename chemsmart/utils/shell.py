@@ -20,7 +20,7 @@ from chemsmart.utils.repattern import (
 def write_commands_after_marker(
     text: str, marker: str, commands: Sequence[str]
 ) -> str:
-    """Write ``commands`` once after the first line containing ``marker``.
+    """Write ``commands`` once after the first line starting with ``marker``.
 
     Lines that ``commands`` supersede are removed first: earlier copies of
     the commands (compared without surrounding whitespace), and CHEMSMART
@@ -28,14 +28,15 @@ def write_commands_after_marker(
     such as a template's ``~/bin/chemsmart`` placeholder or a previous
     checkout (see :func:`stale_chemsmart_export`). Re-running therefore
     never piles them up, and the exports always follow the running
-    CHEMSMART. The commands take the marker line's indentation.
+    CHEMSMART. The commands take the marker line's indentation. A marker
+    that is itself commented out (``#     #marker``) does not count.
 
     Text without the marker, or an empty ``commands``, is returned
     unchanged.
     """
     lines = text.splitlines(keepends=True)
     marker_index = next(
-        (i for i, line in enumerate(lines) if marker in line),
+        (i for i, line in enumerate(lines) if is_marker_line(line, marker)),
         None,
     )
     if marker_index is None or not commands:
@@ -53,6 +54,11 @@ def write_commands_after_marker(
         if i == marker_index:
             updated.extend(f"{indent}{command}\n" for command in commands)
     return "".join(updated)
+
+
+def is_marker_line(line: str, marker: str) -> bool:
+    """Whether a line starts with ``marker``, after any indentation."""
+    return line.lstrip().startswith(marker)
 
 
 def stale_chemsmart_export(lines: Sequence[str]):
