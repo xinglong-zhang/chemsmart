@@ -766,7 +766,7 @@ class ServerUpdater(YAMLUpdater):
         ``EXEFOLDER`` is added as it is. Values in the file are kept.
         ``extra_commands`` are then
         written into ``SERVER.EXTRA_COMMANDS`` and, with ``conda_folder``
-        set, every conda path is pointed at that installation
+        set, the conda installation in use is replaced by that one
         (see :func:`update_conda_paths`).
 
         When ``servers`` is empty, all existing ``*.yaml`` files in the
