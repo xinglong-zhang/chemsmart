@@ -1100,6 +1100,21 @@ class TestServerUpdaterExtraCommandsMarker:
         assert not report.extra_commands_updated
         assert server == before
 
+    def test_exports_in_other_sections_are_kept(self, tmp_path):
+        """Only ``SERVER.EXTRA_COMMANDS`` is CHEMSMART's to clean up."""
+        old = 'export PATH="/old/chemsmart/cli:$PATH"'
+        yaml_file = write_text_file(
+            tmp_path / "local.yaml",
+            f"SERVER:\n    EXTRA_COMMANDS: |\n        {old}\n"
+            f"GAUSSIAN:\n    ENVARS: |\n        {old}\n",
+        )
+
+        report, server = self._update(yaml_file)
+
+        assert report.extra_commands_updated
+        assert "/old/" not in server["EXTRA_COMMANDS"]
+        assert read_yaml_file(yaml_file)["GAUSSIAN"]["ENVARS"] == f"{old}\n"
+
     @pytest.mark.parametrize(
         ("text", "commands"),
         (

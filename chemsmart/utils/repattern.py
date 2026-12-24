@@ -306,19 +306,26 @@ yaml_literal_block_key_pattern = (
 )
 
 # CHEMSMART server YAML (~/.chemsmart/server/*.yaml), conda paths in the
-# program CONDA_ENV blocks. Both capture "lead" (text kept as it is) and
-# "root" (the conda installation folder to be replaced):
+# program CONDA_ENV blocks. Both capture "lead" (text kept as it is), "quote"
+# (None if the path is not quoted; if it is, it may contain spaces) and "root"
+# (the conda installation folder to be replaced):
 #   "source ~/anaconda3/etc/profile.d/conda.sh" -> root "~/anaconda3"
 #   "conda activate ~/miniconda3/envs/chemsmart" -> root "~/miniconda3",
 #   tail "/envs/chemsmart"; not "conda activate chemsmart" (an env name).
 conda_sh_source_pattern = (
-    r"(?P<lead>\bsource[ \t]+)(?P<root>[^\s'\"#]+?)"
-    r"(?P<tail>[/\\]etc[/\\]profile\.d[/\\]conda\.sh)"
+    r"(?P<lead>\bsource[ \t]+)(?P<quote>[\"'])?"
+    r"(?P<root>(?(quote)(?:(?!(?P=quote))[^\r\n])+?|[^\s'\"#]+?))"
+    r"(?P<tail>[/\\]etc[/\\]profile\.d[/\\]conda\.sh)(?(quote)(?P=quote))"
 )
 conda_activate_env_path_pattern = (
-    r"(?P<lead>\bconda[ \t]+activate[ \t]+)(?P<root>[^\s'\"#]+?)"
-    r"(?P<tail>[/\\]envs[/\\][^\s'\"#]+)"
+    r"(?P<lead>\bconda[ \t]+activate[ \t]+)(?P<quote>[\"'])?"
+    r"(?P<root>(?(quote)(?:(?!(?P=quote))[^\r\n])+?|[^\s'\"#]+?))"
+    r"(?P<tail>[/\\]envs[/\\]"
+    r"(?(quote)(?:(?!(?P=quote))[^\r\n])+|[^\s'\"#]+))(?(quote)(?P=quote))"
 )
+# A path that the shell reads as it is, without quotes: "~/miniconda3"; not
+# "/opt/Conda Root" or "C:\Users\me".
+shell_safe_path_pattern = r"[\w~/.,:@%+=-]+"
 
 # CHEMSMART server YAML, SERVER.EXTRA_COMMANDS: the PATH export of
 # chemsmart's cli/ or scripts/ folder, quoted or not; "root" is the

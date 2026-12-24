@@ -1740,6 +1740,7 @@ def update_shell_config(shell_file: Path, env_vars: list) -> None:
     exports written for another install folder (a moved or re-cloned
     checkout) are replaced, so the file always points at the running
     CHEMSMART (see :func:`chemsmart.utils.shell.write_commands_after_marker`).
+    Only the block, from the marker to the next blank line, is changed.
 
     Creates the file if it does not yet exist.
 
@@ -1751,17 +1752,29 @@ def update_shell_config(shell_file: Path, env_vars: list) -> None:
         shell_file.touch()
 
     text = shell_file.read_text(encoding="utf-8")
-    if not any(
-        is_marker_line(line, SHELL_CONFIG_MARKER) for line in text.splitlines()
-    ):
+    lines = text.splitlines(keepends=True)
+    start = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if is_marker_line(line, SHELL_CONFIG_MARKER)
+        ),
+        None,
+    )
+    if start is None:
         block = "".join(f"{var}\n" for var in env_vars)
         with shell_file.open("a", encoding="utf-8") as f:
             f.write(f"\n{SHELL_CONFIG_MARKER}\n{block}\n")
         logger.info(f"Updated shell config: {shell_file}")
     else:
-        updated = write_commands_after_marker(
-            text, SHELL_CONFIG_MARKER, env_vars
+        stop = next(
+            (i for i in range(start, len(lines)) if not lines[i].strip()),
+            len(lines),
         )
+        block = write_commands_after_marker(
+            "".join(lines[start:stop]), SHELL_CONFIG_MARKER, env_vars
+        )
+        updated = "".join(lines[:start]) + block + "".join(lines[stop:])
         if updated != text:
             shell_file.write_text(updated, encoding="utf-8")
             logger.info(f"Updated shell config: {shell_file}")

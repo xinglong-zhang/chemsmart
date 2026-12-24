@@ -15,6 +15,7 @@ from chemsmart.utils.repattern import (
     chemsmart_tool_path_export_pattern,
     conda_activate_env_path_pattern,
     conda_sh_source_pattern,
+    shell_safe_path_pattern,
 )
 
 
@@ -23,14 +24,18 @@ def write_commands_after_marker(
 ) -> str:
     """Write ``commands`` once after the first line starting with ``marker``.
 
-    Lines that ``commands`` supersede are removed first: earlier copies of
+    ``text`` should be only the block that CHEMSMART manages, because lines
+    that ``commands`` supersede are removed throughout it: earlier copies of
     the commands (compared without surrounding whitespace), and CHEMSMART
-    PATH/PYTHONPATH exports written for any other installation folder,
-    such as a template's ``~/bin/chemsmart`` placeholder or a previous
-    checkout (see :func:`stale_chemsmart_export`). Re-running therefore
-    never piles them up, and the exports always follow the running
-    CHEMSMART. The commands take the marker line's indentation. A marker
-    that is itself commented out (``#     #marker``) does not count.
+    PATH/PYTHONPATH exports written for any other installation folder, such
+    as a template's ``~/bin/chemsmart`` placeholder or a previous checkout
+    (see :func:`stale_chemsmart_export`). Re-running therefore never piles
+    them up, and the exports always follow the running CHEMSMART.
+
+    The commands take the marker line's indentation, and only lines with
+    that indentation are removed: a deeper one may be all that an ``if``
+    holds, which is invalid without it. A marker that is itself commented
+    out (``#     #marker``) does not count.
 
     Text without the marker, or an empty ``commands``, is returned
     unchanged.
@@ -44,17 +49,26 @@ def write_commands_after_marker(
         return text
 
     marker_line = lines[marker_index]
-    indent = marker_line[: len(marker_line) - len(marker_line.lstrip())]
+    indent = leading_whitespace(marker_line)
     wanted = {command.strip() for command in commands}
     is_stale = stale_chemsmart_export(lines)
     updated: list[str] = []
     for i, line in enumerate(lines):
-        if i != marker_index and (line.strip() in wanted or is_stale(line)):
+        if (
+            i != marker_index
+            and leading_whitespace(line) == indent
+            and (line.strip() in wanted or is_stale(line))
+        ):
             continue  # superseded; the commands follow the marker
         updated.append(line if line.endswith("\n") else line + "\n")
         if i == marker_index:
             updated.extend(f"{indent}{command}\n" for command in commands)
     return "".join(updated)
+
+
+def leading_whitespace(line: str) -> str:
+    """Return the indentation of a line."""
+    return line[: len(line) - len(line.lstrip())]
 
 
 def is_marker_line(line: str, marker: str) -> bool:
@@ -95,6 +109,10 @@ def update_conda_paths(text: str, conda_folder: str) -> str:
     against whichever conda was sourced, and those kept outside the
     installation (``~/.conda/envs/<env>``, ``/scratch/me/envs/<env>``),
     which do not move with it.
+
+    Quoted paths stay quoted, and others are quoted if the new folder needs
+    it (``/opt/Conda Root``). A path inside a longer quoted string, which
+    cannot be quoted again, is then left alone.
     """
     installations = {
         _expanded_folder(match["root"])
@@ -104,7 +122,17 @@ def update_conda_paths(text: str, conda_folder: str) -> str:
     def replace(match: re.Match) -> str:
         if _expanded_folder(match["root"]) not in installations:
             return match.group()
-        return match["lead"] + conda_folder + match["tail"]
+        quote = match["quote"] or ""
+        folder = conda_folder
+        if not re.fullmatch(shell_safe_path_pattern, folder):
+            before = match.string[: match.start()].rpartition("\n")[2]
+            if not quote and any(before.count(q) % 2 for q in "\"'"):
+                return match.group()
+            if quote != "'" or "'" in folder:
+                # not "'", which would stop "$NAME" in the rest of the path
+                quote = '"'
+                folder = re.sub(r'([$`"])', r"\\\1", folder)
+        return match["lead"] + quote + folder + match["tail"] + quote
 
     for pattern in (conda_sh_source_pattern, conda_activate_env_path_pattern):
         text = re.sub(pattern, replace, text)

@@ -58,11 +58,47 @@ class TestUpdateCondaPaths:
             f"conda activate {environment}\n"
         )
 
-    def test_windows_folder_is_inserted_literally(self):
-        text = "source ~/miniconda3/etc/profile.d/conda.sh"
-        assert update_conda_paths(text, "C:\\Users\\u\\miniconda3") == (
-            "source C:\\Users\\u\\miniconda3/etc/profile.d/conda.sh"
+    @pytest.mark.parametrize(
+        "folder, source_path",
+        (
+            ("/opt/Conda Root", '"/opt/Conda Root/etc/profile.d/conda.sh"'),
+            ("/home/O'Brien/c", '"/home/O\'Brien/c/etc/profile.d/conda.sh"'),
+            ("C:\\Users\\u\\c", '"C:\\Users\\u\\c/etc/profile.d/conda.sh"'),
+        ),
+    )
+    def test_folder_the_shell_would_split_or_change_is_quoted(
+        self, folder, source_path
+    ):
+        text = (
+            "source ~/miniconda3/etc/profile.d/conda.sh  # note\n"
+            "conda activate ~/miniconda3/envs/$ENV\n"
         )
+
+        result = update_conda_paths(text, folder)
+
+        assert result == (
+            f"source {source_path}  # note\n"
+            f'conda activate "{folder}/envs/$ENV"\n'
+        )
+        assert update_conda_paths(result, folder) == result
+
+    @pytest.mark.parametrize("quote", ('"', "'"))
+    @pytest.mark.parametrize("folder", ("/c/conda", "/opt/Conda Root"))
+    def test_quoted_paths_are_replaced(self, quote, folder):
+        text = (
+            "source {0}{1}/etc/profile.d/conda.sh{0}\n"
+            "conda activate {0}{1}/envs/chemsmart{0}\n"
+        )
+        assert update_conda_paths(
+            text.format(quote, "/my conda"), folder
+        ) == text.format(quote, folder)
+
+    def test_path_inside_a_quoted_string(self):
+        """It cannot be quoted again, so it is replaced only when it needs
+        no quotes."""
+        text = 'CONDA_ENV: "source ~/m/etc/profile.d/conda.sh"\n'
+        assert "source /c/conda/etc" in update_conda_paths(text, "/c/conda")
+        assert update_conda_paths(text, "/opt/Conda Root") == text
 
 
 class TestWriteCommandsAfterMarker:
@@ -153,6 +189,16 @@ class TestWriteCommandsAfterMarker:
         assert write_commands_after_marker(
             text, self.MARKER, ["export X=1"]
         ) == (f"{self.MARKER}\nexport X=1\n{line}\n")
+
+    def test_keeps_the_only_command_of_a_conditional(self):
+        body = (
+            "if [ -d /old ]; then\n"
+            '    export PATH="/old/chemsmart/cli:$PATH"\n'
+            "fi\n"
+        )
+        assert write_commands_after_marker(
+            f"{self.MARKER}\n{body}", self.MARKER, ["export X=1"]
+        ) == (f"{self.MARKER}\nexport X=1\n{body}")
 
     def test_without_marker_or_commands_text_is_unchanged(self):
         assert (
