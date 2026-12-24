@@ -22,7 +22,6 @@ from chemsmart.utils import environment
 from chemsmart.utils.io import (
     update_powershell_profiles,
     update_shell_config,
-    update_windows_env,
 )
 from chemsmart.utils.logger import create_logger
 
@@ -383,13 +382,13 @@ class Config:
 
         This is the fallback for plain CMD sessions that have neither a
         POSIX shell (Git Bash) nor an active PowerShell session.
-        Delegates to :func:`chemsmart.utils.io.update_windows_env`.
+        Delegates to :func:`chemsmart.utils.environment.update_windows_env`.
         """
         pkg_path = str(self.chemsmart_package_path)
         cli_path = str(Path(pkg_path) / "chemsmart" / "cli")
         scripts_path = str(Path(pkg_path) / "chemsmart" / "scripts")
         if environment.is_site_packages_path(pkg_path):
-            update_windows_env(
+            environment.update_windows_env(
                 [scripts_path],
                 None,
                 stale_path_entries=(pkg_path, cli_path),
@@ -401,7 +400,7 @@ class Config:
             cli_path,
             scripts_path,
         ]
-        update_windows_env(paths_to_add, pkg_path)
+        environment.update_windows_env(paths_to_add, pkg_path)
 
     # ------------------------------------------------------------------ #
     # High-level orchestration                                              #

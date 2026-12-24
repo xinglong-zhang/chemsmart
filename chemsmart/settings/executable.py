@@ -7,6 +7,7 @@ from typing import Optional
 from chemsmart.io.yaml import YAMLFile
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.utils.mixins import RegistryMixin
+from chemsmart.utils.shell import exported_variables
 from chemsmart.utils.utils import strip_out_comments
 
 user_settings = CHEMSMARTUserSettings()
@@ -192,42 +193,29 @@ class Executable(RegistryMixin):
     @property
     def scratch_dir(self):
         """
-        Extract scratch directory path from environment variables.
-
-        Parses the envars configuration to find SCRATCH directory definition.
+        Scratch directory set by ``export SCRATCH=...`` in ``ENVARS``.
 
         Returns:
             str or None: Path to scratch directory if defined, None otherwise.
         """
-        if self.envars is not None:
-            for line in self.envars.split("\n"):
-                line = line.split("#")[0].strip()  # Remove comments
-                if "SCRATCH" in line:
-                    return line.split("=")[1]
-        return None
+        return (self.env or {}).get("SCRATCH")
 
     @property
     def env(self):
         """
-        Parse environment variables from envars configuration.
+        Environment variables that ``ENVARS`` exports, for running the program.
 
-        Extracts export statements from the envars string and returns them
-        as a dictionary of environment variables.
+        ``$VARIABLES`` are replaced by their values, as the shell does in a
+        submission script (see
+        :func:`chemsmart.utils.shell.exported_variables`).
 
         Returns:
             dict or None: Dictionary of environment variables if envars is set,
                          None otherwise.
         """
-        if self.envars is not None:
-            env = {}
-            for line in self.envars.split("\n"):
-                if line.startswith("export"):
-                    line = line.split("#")[0].strip()  # Remove comments
-                    line = line[7:]  # Remove 'export ' prefix
-                    key, value = line.split("=")
-                    env[key] = value
-            return env
-        return None
+        if self.envars is None:
+            return None
+        return exported_variables(self.envars)
 
 
 class GaussianExecutable(Executable):

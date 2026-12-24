@@ -2,7 +2,9 @@
 
 import os
 import shutil
+import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -223,3 +225,29 @@ def no_config_dir_override(monkeypatch):
     test isolating ``~/.chemsmart`` by patching ``Path.home`` really uses
     its temporary home."""
     monkeypatch.delenv("CHEMSMART_CONFIG_DIR", raising=False)
+
+
+@pytest.fixture()
+def windows_registry(monkeypatch):
+    """Simulated Windows user environment: ``{name: (value, type)}``."""
+    variables = {}
+
+    def query(key, name):
+        if name not in variables:
+            raise FileNotFoundError(name)
+        return variables[name]
+
+    def store(key, name, reserved, value_type, value):
+        variables[name] = (value, value_type)
+
+    winreg = MagicMock(
+        KEY_READ=1,
+        KEY_WRITE=2,
+        REG_SZ="REG_SZ",
+        REG_EXPAND_SZ="REG_EXPAND_SZ",
+        QueryValueEx=query,
+        SetValueEx=store,
+    )
+    monkeypatch.setitem(sys.modules, "winreg", winreg)
+    monkeypatch.setitem(sys.modules, "ctypes", MagicMock())
+    return variables

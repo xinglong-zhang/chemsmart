@@ -78,6 +78,10 @@ paths that contain spaces.
    The SCRATCH folder prompt in ``make configure`` writes into such a line, so choose a scratch path without spaces
    there, or add the quotes afterwards.
 
+   CHEMSMART also reads the ``export`` lines in ``ENVARS`` itself, to pass the variables to the program it runs. It
+   replaces ``~`` and variables such as ``$HOME`` and ``$PATH``, but does not run commands: a line such as ``export
+   ORCA_DIR=$(which orca)`` is skipped with a warning, so write the value out instead.
+
 -  **~** is expanded to your home folder when the job runs, so a configuration copied to another account still points at
    that account's home folder.
 
