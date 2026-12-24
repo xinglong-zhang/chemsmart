@@ -836,7 +836,8 @@ class TestMolCLIVisualizeCommand:
             (["-G", "1"], "require -H"),
             (["--stick-radius", "0.16"], "--stick-radius requires"),
             (["--sphere-scale", "0.20"], "--sphere-scale requires"),
-            (["-H", "surface", "--sphere-scale", "0"], "greater than 0"),
+            (["-H", "surface", "--sphere-scale", "0"], "greater than 0.05"),
+            (["-H", "surface", "--stick-radius", "0.05"], "greater than 0.05"),
             (["-P", "slate"], "-P/--palette requires --palette-file"),
             (["--palette-file", "palettes.json"], "--palette-file requires"),
             (

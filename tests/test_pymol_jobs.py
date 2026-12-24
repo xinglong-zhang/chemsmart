@@ -1719,9 +1719,10 @@ class TestPyMOLJobRunnerBaseHelpers:
             encoding="utf-8"
         )
         if mode == "surface":
+            assert "set stick_radius, 0.11, all" in commands
             assert "set stick_radius, 0.16, (group1)" in commands
         else:
-            assert "set stick_radius, 0.07, all" in commands
+            assert "set stick_radius, 0.11, all" in commands
             assert "set stick_radius, 0.16, ts_core" in commands
 
     @pytest.mark.parametrize("mode", ["surface", "transparent"])
@@ -1741,9 +1742,10 @@ class TestPyMOLJobRunnerBaseHelpers:
             encoding="utf-8"
         )
         if mode == "surface":
+            assert "show spheres, all" in commands
+            assert "set sphere_scale, 0.15, all" in commands
             assert "show spheres, (group1)" in commands
             assert "set sphere_scale, 0.2, (group1)" in commands
-            assert "set sphere_scale, 0.2, all" not in commands
         else:
             assert "set sphere_scale, 0.15, all" in commands
             assert "set sphere_scale, 0.2, ts_core" in commands
