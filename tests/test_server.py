@@ -4,8 +4,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from chemsmart.jobs.batch import BatchJob
 from chemsmart.jobs import runner
+from chemsmart.jobs.batch import BatchJob
 from chemsmart.jobs.gaussian.batch import GaussianBatchJob
 from chemsmart.jobs.job import Job
 from chemsmart.settings import executable
