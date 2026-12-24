@@ -14,11 +14,13 @@ Key functionality includes:
 from __future__ import annotations
 
 import logging
+import ntpath
 import os
 import re
 import shutil
 import string
 import subprocess
+from collections.abc import Sequence
 from io import BytesIO
 from pathlib import Path
 from typing import List
@@ -1863,8 +1865,45 @@ def update_powershell_profiles(profiles: list, ps_env_vars: list) -> None:
     )
 
 
+def _normalize_windows_env_path(entry: str) -> str:
+    """Normalize a non-empty Windows PATH/PYTHONPATH entry for comparison."""
+    return ntpath.normcase(ntpath.normpath(entry.strip()))
+
+
+def _find_stale_windows_entries(
+    current_entries: Sequence[str],
+    stale_candidates: Sequence[str],
+) -> list[str]:
+    """Return entries in ``current_entries`` matching ``stale_candidates``
+    under Windows case- and separator-insensitive path normalization."""
+    targets = {
+        _normalize_windows_env_path(entry)
+        for entry in stale_candidates
+        if entry and entry.strip()
+    }
+    if not targets:
+        return []
+    return [
+        entry
+        for entry in current_entries
+        if _normalize_windows_env_path(entry) in targets
+    ]
+
+
+def _read_windows_env_parts(winreg_mod, key, name: str) -> list[str]:
+    """Read a semicolon-separated Windows user environment registry value."""
+    try:
+        raw_value, _ = winreg_mod.QueryValueEx(key, name)
+    except FileNotFoundError:
+        return []
+    return [part for part in raw_value.split(";") if part.strip()]
+
+
 def update_windows_env(
-    paths_to_add: list, pythonpath_entry: str | None = None
+    paths_to_add: list,
+    pythonpath_entry: str | None = None,
+    stale_path_entries: Sequence[str] = (),
+    stale_pythonpath_entries: Sequence[str] = (),
 ) -> None:
     """
     Add directories to the Windows user PATH and optionally PYTHONPATH via
@@ -1878,12 +1917,24 @@ def update_windows_env(
         $env:PATH = [System.Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' +
                     [System.Environment]::GetEnvironmentVariable('PATH', 'User')
 
+    Existing registry entries are never removed or deleted. When
+    ``stale_path_entries`` or ``stale_pythonpath_entries`` are supplied, the
+    corresponding registry variable is inspected read-only and a warning
+    naming any matching stale entry is logged so the user can remove it
+    manually.
+
     Args:
         paths_to_add: List of directory paths to append to the user PATH (only
             entries that are not already present will be added).
         pythonpath_entry: Single directory to append to the user PYTHONPATH
             (no-op if already present). When ``None`` or empty, ``PYTHONPATH``
             is left unchanged.
+        stale_path_entries: Optional directory paths that should no longer
+            appear in the Windows user ``PATH``; any match is reported via
+            ``logger.warning`` without modifying existing entries.
+        stale_pythonpath_entries: Optional directory paths that should no
+            longer appear in the Windows user ``PYTHONPATH``; any match is
+            reported via ``logger.warning`` without modifying ``PYTHONPATH``.
     """
     try:
         import winreg  # noqa: PLC0415 — Windows-only stdlib module
@@ -1899,12 +1950,7 @@ def update_windows_env(
             winreg.KEY_READ | winreg.KEY_WRITE,
         ) as key:
             # ---- PATH ----
-            try:
-                current_path, _ = winreg.QueryValueEx(key, "PATH")
-            except FileNotFoundError:
-                current_path = ""
-
-            path_parts = [p for p in current_path.split(";") if p.strip()]
+            path_parts = _read_windows_env_parts(winreg, key, "PATH")
             new_paths = [p for p in paths_to_add if p not in path_parts]
             if new_paths:
                 winreg.SetValueEx(
@@ -1920,16 +1966,22 @@ def update_windows_env(
                     "Windows user PATH already contains all required paths."
                 )
 
+            stale_in_path = _find_stale_windows_entries(
+                path_parts, stale_path_entries
+            )
+            if stale_in_path:
+                entries = ", ".join(stale_in_path)
+                logger.warning(
+                    "Stale CHEMSMART entry found in Windows user PATH: "
+                    f"{entries}. Please remove it from your Windows user "
+                    "PATH environment variable manually."
+                )
+
             # ---- PYTHONPATH ----
             if pythonpath_entry:
-                try:
-                    current_pypath, _ = winreg.QueryValueEx(key, "PYTHONPATH")
-                except FileNotFoundError:
-                    current_pypath = ""
-
-                pypath_parts = [
-                    p for p in current_pypath.split(";") if p.strip()
-                ]
+                pypath_parts = _read_windows_env_parts(
+                    winreg, key, "PYTHONPATH"
+                )
                 if pythonpath_entry not in pypath_parts:
                     winreg.SetValueEx(
                         key,
@@ -1946,6 +1998,21 @@ def update_windows_env(
                     logger.info(
                         "Windows PYTHONPATH already contains the required "
                         "path."
+                    )
+            elif stale_pythonpath_entries:
+                pypath_parts = _read_windows_env_parts(
+                    winreg, key, "PYTHONPATH"
+                )
+                stale_in_pypath = _find_stale_windows_entries(
+                    pypath_parts, stale_pythonpath_entries
+                )
+                if stale_in_pypath:
+                    entries = ", ".join(stale_in_pypath)
+                    logger.warning(
+                        "Stale CHEMSMART entry found in Windows user "
+                        f"PYTHONPATH: {entries}. Please remove it from your "
+                        "Windows user PYTHONPATH environment variable "
+                        "manually."
                     )
 
         # Notify running applications about the environment change so

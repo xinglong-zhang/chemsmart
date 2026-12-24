@@ -98,9 +98,11 @@ What ``make configure`` does on Git Bash:
    files. A newly copied ``server`` folder is configured for your machine (CHEMSMART exports and conda paths), as
    ``chemsmart config server`` does.
 
-#. **Updates** ``~/.bashrc`` — writes ``export PATH=...`` (and ``export PYTHONPATH=...`` for editable / source-checkout
-   installs; omitted for standard ``site-packages`` installs) so that the ``chemsmart`` command and scripts are
-   available in new Git Bash sessions.
+#. **Updates** ``~/.bashrc`` — writes CHEMSMART environment exports: for editable / source-checkout installs (``make
+   install-dev``), it exports the checkout directory, ``chemsmart/cli`` and ``chemsmart/scripts`` on ``PATH`` together
+   with ``PYTHONPATH``; for standard ``site-packages`` installs (``make install``), ``PYTHONPATH`` is omitted (only the
+   ``chemsmart/scripts`` ``PATH`` entry is written) and the ``chemsmart`` command is available after running ``conda
+   activate chemsmart``.
 
 #. **Prompts for software paths** — after setting up the shell environment, ``make configure`` interactively asks for
    the installation folders of the following software:

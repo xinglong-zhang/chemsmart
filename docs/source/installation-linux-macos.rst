@@ -88,9 +88,11 @@ What ``make configure`` does on Linux and macOS:
    files. A newly copied ``server`` folder is configured for your machine (CHEMSMART exports and conda paths), as
    ``chemsmart config server`` does.
 
-#. **Updates your shell rc file** — writes ``export PATH=...`` (and ``export PYTHONPATH=...`` for editable /
-   source-checkout installs; omitted for standard ``site-packages`` installs) to ``~/.bashrc`` (bash) or ``~/.zshrc``
-   (zsh) so that the ``chemsmart`` command and scripts are available in new terminal sessions.
+#. **Updates your shell rc file** — writes CHEMSMART environment exports to ``~/.bashrc`` (bash) or ``~/.zshrc`` (zsh):
+   for editable / source-checkout installs (``make install-dev``), it exports the checkout directory, ``chemsmart/cli``
+   and ``chemsmart/scripts`` on ``PATH`` together with ``PYTHONPATH``; for standard ``site-packages`` installs (``make
+   install``), ``PYTHONPATH`` is omitted (only the ``chemsmart/scripts`` ``PATH`` entry is written) and the
+   ``chemsmart`` command is available after running ``conda activate chemsmart``.
 
 #. **Prompts for software paths** — after setting up the shell environment, ``make configure`` interactively asks for
    the installation folders of the following software:
