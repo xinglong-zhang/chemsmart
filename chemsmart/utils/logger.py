@@ -105,6 +105,8 @@ def create_logger(
 
     Stream behavior:
     - Errors are always sent to stderr.
+    - If `stream=False`, warnings are sent to stderr too, so that they are
+    not lost.
     - If `stream=True`, all messages
     (including errors) are also sent to stdout.
 
@@ -145,9 +147,9 @@ def create_logger(
     log_once_filter = LogOnceFilter()
     logger.addFilter(log_once_filter)
 
-    # Stream errors always
+    # Stream errors always, and warnings when they are not sent to stdout
     err_stream_handler = logging.StreamHandler(stream=sys.stderr)
-    err_stream_handler.setLevel(logging.ERROR)
+    err_stream_handler.setLevel(logging.ERROR if stream else logging.WARNING)
     err_stream_handler.setFormatter(formatter)
     logger.addHandler(err_stream_handler)
 

@@ -141,7 +141,8 @@ Single and double quotes both work for these values.
 ****************
 
 By default, every ``chemsmart`` command prints a banner and its log messages. Put ``--no-verbose`` right after
-``chemsmart``, before the subcommand, to hide them. Errors are still shown.
+``chemsmart``, before the subcommand, to hide the log messages. The banner, results, warnings and errors are still
+shown.
 
 .. code:: bash
 
@@ -276,7 +277,8 @@ Debugging and Logging Options
 
    -  -  ``--stream/--no-stream``
       -  bool
-      -  Enable logging to stdout (default: enabled, unless ``chemsmart --no-verbose`` is used)
+      -  Enable logging to stdout (default: enabled, unless ``chemsmart --no-verbose`` is used). When disabled, warnings
+         and errors go to stderr
 
 *****************************
  Submission-Specific Options

@@ -255,7 +255,7 @@ def read_molecular_job_yaml(
             f"Using the following pre-set defaults: \n{default_config}"
         )
     else:
-        logger.warning("Default file settings does not exist.\n")
+        logger.debug("No defaults.yaml found; using the built-in defaults.")
         if program == "gaussian":
             from chemsmart.settings.gaussian import GaussianJobSettings
 
