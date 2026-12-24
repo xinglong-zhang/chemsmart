@@ -14,6 +14,7 @@ from chemsmart.jobs.mol.runner import (
     normalize_pymol_style,
 )
 from chemsmart.utils.cli import MyCommand
+from chemsmart.utils.utils import get_list_from_string_range
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,7 @@ def visualize(
         "surface": {
             "surface_color": "-SC/--surface-color",
             "surface_transparency": "-ST/--surface-transparency",
+            "surface_atoms": "-SA/--surface-atoms",
         },
         "transparent": {
             "atom_transparency": "-AT/--atom-transparency",
@@ -201,6 +203,17 @@ def visualize(
             )
         except ValueError as exc:
             raise click.UsageError(str(exc)) from exc
+    surface_atoms = kwargs.get("surface_atoms")
+    if surface_atoms is not None:
+        molecule = molecules[0] if isinstance(molecules, list) else molecules
+        try:
+            get_list_from_string_range(
+                surface_atoms, max_index=molecule.num_atoms
+            )
+        except (TypeError, ValueError) as exc:
+            raise click.UsageError(
+                f"Invalid -SA/--surface-atoms selection: {exc}"
+            ) from exc
     if hybrid:
         kwargs["hybrid_mode"] = hybrid
 

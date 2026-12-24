@@ -108,6 +108,7 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         sphere_scale=None,
         surface_color=None,
         surface_transparency=None,
+        surface_atoms=None,
         new_color_carbon=None,
         new_color_nitrogen=None,
         new_color_oxygen=None,
@@ -139,6 +140,8 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
             surface_color (str or tuple, optional): Surface color override.
             surface_transparency (float, optional):
             Surface transparency override.
+            surface_atoms (str, optional): Atom indices copied into a
+            separate surface object. Defaults to a whole-molecule surface.
             new_color_* (tuple, optional): RGB triplets for element recoloring.
             **kwargs: Additional arguments passed to parent PyMOLJob.
         """
@@ -166,6 +169,7 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         self.sphere_scale = sphere_scale
         self.surface_color = surface_color
         self.surface_transparency = surface_transparency
+        self.surface_atoms = surface_atoms
         self.new_color_carbon = new_color_carbon
         self.new_color_nitrogen = new_color_nitrogen
         self.new_color_oxygen = new_color_oxygen

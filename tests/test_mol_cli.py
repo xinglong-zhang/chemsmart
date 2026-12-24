@@ -782,6 +782,7 @@ class TestMolCLIVisualizeCommand:
         ), "PyMOLHybridVisualizationJob was never instantiated"
         assert kwargs["groups"] == ("1,2-5",)
         assert kwargs["hybrid_mode"] == "surface"
+        assert "surface_atoms" not in kwargs
 
     def test_transparent_hybrid(self, single_molecule_xyz_file):
         result, kwargs = run_mol_and_capture_kwargs(
@@ -827,6 +828,11 @@ class TestMolCLIVisualizeCommand:
                 ["-H", "transparent", "-ST", "0"],
                 "requires -H/--hybrid surface",
             ),
+            (
+                ["-H", "transparent", "-SA", "1-2"],
+                "requires -H/--hybrid surface",
+            ),
+            (["-SA", "1-2"], "requires -H/--hybrid surface"),
             (["-C", "cbay"], "-C/--colors requires -H/--hybrid"),
             (
                 ["-NC", "[1,1,0]"],
@@ -1146,6 +1152,54 @@ class TestMolCLIVisualizeCommand:
         assert result.exit_code == 0, result.output
         assert kwargs["colors"] == ("cbay",)
         assert kwargs["hybrid_mode"] == "surface"
+
+    def test_visualize_surface_atoms_are_forwarded(
+        self, single_molecule_xyz_file
+    ):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-G",
+                "1-2",
+                "-SA",
+                "27-55,61,64-68",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["hybrid_mode"] == "surface"
+        assert kwargs["surface_atoms"] == "27-55,61,64-68"
+
+    @pytest.mark.parametrize(
+        "selection, message",
+        [
+            ("0", "out of bounds"),
+            ("abc", "Invalid atom index token"),
+            ("10-1", "range start 10 exceeds its end 1"),
+            ("1-100", "out of bounds"),
+        ],
+    )
+    def test_visualize_surface_atoms_rejects_invalid_selection(
+        self, single_molecule_xyz_file, selection, message
+    ):
+        result = invoke_mol_cli(
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-SA",
+                selection,
+            ]
+        )
+        assert result.exit_code == 2
+        assert "Invalid -SA/--surface-atoms selection" in result.output
+        assert message in result.output
 
     @pytest.mark.parametrize(
         "setup, message",

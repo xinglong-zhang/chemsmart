@@ -168,6 +168,14 @@ def click_pymol_hybrid_visualization_options(f):
         help="Surface transparency for -H surface.",
     )
     @click.option(
+        "-SA",
+        "--surface-atoms",
+        type=str,
+        default=None,
+        help="Atom indices for a separate -H surface object, "
+        "e.g. -SA '27-55,61,64-68'. Defaults to a whole-molecule surface.",
+    )
+    @click.option(
         "-NC",
         "--new-color-carbon",
         type=str,
