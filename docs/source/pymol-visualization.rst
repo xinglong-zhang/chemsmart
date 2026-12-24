@@ -214,6 +214,14 @@ Use ``-H`` or ``-H surface`` to color each group and display a molecular surface
       -  string
       -  Surface transparency (default: 0.7)
 
+   -  -  ``-SA, --surface-atoms``
+
+      -  string
+
+      -  One-based atom indices for a separate surface object, e.g. ``-SA '27-55,61,64-68'``. The selected atoms are
+         copied from the input molecule and shown as a surface. The original molecule keeps its ball-and-stick view.
+         ``-SC`` and ``-ST`` apply to this object. Defaults to a whole-molecule surface.
+
 .. code:: bash
 
    chemsmart run mol -f molecule.xyz visualize -H -G "417-418,422-424" -G "336,397-412"
@@ -229,6 +237,7 @@ To customize group colors or the background, use the surface options together wi
 
    chemsmart run mol -f molecule.log visualize -H surface -G "1,2,3" -G "4,5,6" -C cbay -C cbak
    chemsmart run mol -f structure.xyz visualize -H surface -G "1,2,3" -ST 0.8 -NC "[0.8, 0.8, 0.9]"
+   chemsmart run mol -f structure.xyz visualize -H surface -G "1-10" -G "11-20" -SA "27-55" -SC grey -ST 0.62
 
 Transparent
 ===========

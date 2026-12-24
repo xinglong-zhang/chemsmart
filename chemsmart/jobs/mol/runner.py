@@ -1183,6 +1183,18 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             surface_transparency = job.surface_transparency
         else:
             surface_transparency = "0.7"
+        if job.surface_atoms:
+            selection = convert_string_indices_to_pymol_id_indices(
+                job.surface_atoms
+            )
+            f.write(
+                f"create surface_atoms, {job.label} and ({selection})\n"
+                "hide everything, surface_atoms\n"
+                "show surface, surface_atoms\n"
+                f"set surface_color, {surface_color}, surface_atoms\n"
+                f"set transparency, {surface_transparency}, surface_atoms\n"
+            )
+            return
         f.write(
             "show surface, all\n"
             f"set surface_color, {surface_color}, all\n"

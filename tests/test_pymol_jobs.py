@@ -1653,6 +1653,30 @@ class TestPyMOLJobRunnerBaseHelpers:
         assert "util.cbak group2" in commands
         assert "show surface" not in commands
 
+    def test_surface_hybrid_pml_uses_selected_surface_atoms(self, tmp_path):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2"],
+            hybrid_mode="surface",
+            surface_atoms="1-2,4",
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert (
+            "create surface_atoms, mol_surface_hybrid_visualization "
+            "and (id 1-2 or id 4)"
+        ) in commands
+        assert "hide everything, surface_atoms" in commands
+        assert "show surface, surface_atoms" in commands
+        assert "show surface, all" not in commands
+        assert "util.cbap group1" in commands
+
     def test_write_hybrid_pml_overwrites_existing_file(self, tmp_path, mocker):
         runner = PyMOLHybridVisualizationJobRunner.__new__(
             PyMOLHybridVisualizationJobRunner
@@ -1724,7 +1748,11 @@ class TestPyMOLJobRunnerBaseHelpers:
         runner = PyMOLHybridVisualizationJobRunner.__new__(
             PyMOLHybridVisualizationJobRunner
         )
-        job = SimpleNamespace(surface_color="blue", surface_transparency="0.5")
+        job = SimpleNamespace(
+            surface_color="blue",
+            surface_transparency="0.5",
+            surface_atoms=None,
+        )
         buf = io.StringIO()
         runner._write_surface_settings(job, buf)
         content = buf.getvalue()
@@ -1735,12 +1763,39 @@ class TestPyMOLJobRunnerBaseHelpers:
         runner = PyMOLHybridVisualizationJobRunner.__new__(
             PyMOLHybridVisualizationJobRunner
         )
-        job = SimpleNamespace(surface_color=None, surface_transparency=None)
+        job = SimpleNamespace(
+            surface_color=None,
+            surface_transparency=None,
+            surface_atoms=None,
+        )
         buf = io.StringIO()
         runner._write_surface_settings(job, buf)
         content = buf.getvalue()
         assert "set surface_color, grey, all" in content
         assert "set transparency, 0.7, all" in content
+
+    def test_write_surface_settings_uses_selected_atoms(self):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = SimpleNamespace(
+            label="mol_surface_hybrid_visualization",
+            surface_color="blue",
+            surface_transparency="0.62",
+            surface_atoms="1-2,4",
+        )
+        buf = io.StringIO()
+        runner._write_surface_settings(job, buf)
+        content = buf.getvalue()
+        assert (
+            "create surface_atoms, mol_surface_hybrid_visualization "
+            "and (id 1-2 or id 4)"
+        ) in content
+        assert "hide everything, surface_atoms" in content
+        assert "show surface, surface_atoms" in content
+        assert "set surface_color, blue, surface_atoms" in content
+        assert "set transparency, 0.62, surface_atoms" in content
+        assert "show surface, all" not in content
 
     @pytest.mark.parametrize("mode", ["surface", "transparent"])
     def test_hybrid_custom_stick_radius(self, tmp_path, mode):
