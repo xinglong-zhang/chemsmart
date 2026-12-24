@@ -124,3 +124,26 @@ class TestStreamDefault:
         parent.meta[VERBOSE_META_KEY] = verbose
         with click.Context(click.Command("run"), parent=parent):
             assert stream_default() is verbose
+
+    @pytest.mark.parametrize(
+        ("options", "expected"),
+        (
+            (["--no-verbose", "run", "--stream"], True),
+            (["run", "--no-stream"], False),
+            (["--no-verbose", "run"], False),
+            (["run"], True),
+        ),
+    )
+    def test_nested_command_keeps_the_stream_setting_of_run(
+        self, mocker, tmp_path, single_molecule_xyz_file, options, expected
+    ):
+        """``convert`` sets up logging again after ``run``."""
+        create_logger = mocker.patch("chemsmart.cli.convert.create_logger")
+        output = str(tmp_path / "molecule.pdb")
+        result = CliRunner().invoke(
+            entry_point,
+            [*options, "convert", "-i", single_molecule_xyz_file]
+            + ["-o", output],
+        )
+        assert result.exit_code == 0, result.output
+        assert create_logger.call_args.kwargs["stream"] is expected

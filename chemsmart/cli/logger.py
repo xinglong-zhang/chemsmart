@@ -13,14 +13,24 @@ def stream_default():
     """
     Return the default of the ``--stream`` option of a subcommand.
 
-    An explicit ``--stream`` or ``--no-stream`` overrides it, so this does
-    not tell whether logging is on.
+    It follows the nearest parent command with a ``--stream`` option, such
+    as ``run`` for ``run convert``, or else ``chemsmart --no-verbose``. An
+    explicit ``--stream`` or ``--no-stream`` overrides it, so this does not
+    tell whether logging is on.
 
     Returns:
-        bool: False if ``chemsmart --no-verbose`` was given, else True.
+        bool: The parent's ``--stream`` value if it has one; otherwise
+            False if ``chemsmart --no-verbose`` was given, else True.
     """
     ctx = click.get_current_context(silent=True)
-    return True if ctx is None else ctx.meta.get(VERBOSE_META_KEY, True)
+    if ctx is None:
+        return True
+    parent = ctx.parent
+    while parent is not None:
+        if "stream" in parent.params:
+            return parent.params["stream"]
+        parent = parent.parent
+    return ctx.meta.get(VERBOSE_META_KEY, True)
 
 
 def logger_options(f):
@@ -34,8 +44,8 @@ def logger_options(f):
     @click.option(
         "--stream/--no-stream",
         default=stream_default,
-        help="Turn on logging to stdout. On by default, unless "
-        "'chemsmart --no-verbose' is used.",
+        help="Turn on logging to stdout. On by default, unless turned off "
+        "earlier in the command, e.g. by 'chemsmart --no-verbose'.",
     )
     @functools.wraps(f)
     def wrapper_common_options(*args, **kwargs):
