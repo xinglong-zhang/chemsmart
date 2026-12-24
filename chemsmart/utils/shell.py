@@ -3,20 +3,28 @@
 Used for the ``export`` lines that put CHEMSMART on ``PATH``/``PYTHONPATH``
 in a shell startup file (``~/.bashrc``, ``~/.zshrc``, ...) and in the
 ``SERVER.EXTRA_COMMANDS`` block of server YAML files, and for the conda
-paths in those files.
+paths in those files. Also reads the ``export`` lines of ``ENVARS`` blocks.
 """
 
+import logging
 import os
+import platform
 import re
-from collections.abc import Sequence
+import shlex
+from collections.abc import Mapping, Sequence
 
 from chemsmart.utils.repattern import (
     chemsmart_export_line_pattern,
     chemsmart_tool_path_export_pattern,
     conda_activate_env_path_pattern,
     conda_sh_source_pattern,
+    shell_home_pattern,
+    shell_only_expansion_pattern,
     shell_safe_path_pattern,
+    shell_variable_pattern,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def write_commands_after_marker(
@@ -142,3 +150,62 @@ def update_conda_paths(text: str, conda_folder: str) -> str:
 def _expanded_folder(folder: str) -> str:
     """Return a folder with ``~`` and ``$HOME`` expanded, to compare it."""
     return os.path.normpath(os.path.expanduser(os.path.expandvars(folder)))
+
+
+def exported_variables(
+    text: str, environ: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Return the variables that the ``export`` lines in shell text set.
+
+    Lines are read as a shell does: quotes and comments are removed, and
+    ``~``, ``$NAME`` and ``${NAME}`` are replaced, the last two by the value
+    from an earlier line or from ``environ``, or by nothing if the variable
+    is not set. Unlike in a shell, this is also done within quotes.
+
+    A line is skipped with a warning if only a shell can work it out, such
+    as ``export PATH=$(brew --prefix)/bin:$PATH``, or if it is not valid.
+
+    Args:
+        text: Shell text, such as the ``ENVARS`` block of a server file.
+        environ: Variables that are already set; defaults to the
+            environment of this process.
+    """
+    environ = os.environ if environ is None else environ
+    home = environ.get("HOME") or os.path.expanduser("~")
+    exported: dict[str, str] = {}
+
+    def value_of(match: re.Match) -> str:
+        name = match["name"] or match["braced"]
+        return exported.get(name, environ.get(name, ""))
+
+    for line in text.splitlines():
+        if not line.startswith("export"):
+            continue
+        try:
+            words = _shell_words(line)
+        except ValueError as exc:  # e.g. a quote that is not closed
+            logger.warning(f"Skipping invalid line {line!r}: {exc}")
+            continue
+        if any(re.search(shell_only_expansion_pattern, w) for w in words):
+            logger.warning(
+                f"Skipping {line!r}: CHEMSMART cannot run shell commands or "
+                "expressions. Write the value out instead."
+            )
+            continue
+        for word in words[1:]:
+            name, has_value, value = word.partition("=")
+            if has_value:
+                value = re.sub(shell_home_pattern, lambda _: home, value)
+                exported[name] = re.sub(
+                    shell_variable_pattern, value_of, value
+                )
+    return exported
+
+
+def _shell_words(line: str) -> list[str]:
+    """Split a shell line into words, without quotes and comments."""
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=";")
+    lexer.whitespace_split = True
+    if platform.system() == "Windows":
+        lexer.escape = ""  # keep the backslashes of Windows paths
+    return list(lexer)

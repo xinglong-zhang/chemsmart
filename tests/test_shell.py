@@ -1,8 +1,14 @@
 """Tests for chemsmart.utils.shell."""
 
+import os
+import shutil
+import subprocess
+from unittest.mock import patch
+
 import pytest
 
 from chemsmart.utils.shell import (
+    exported_variables,
     update_conda_paths,
     write_commands_after_marker,
 )
@@ -242,3 +248,67 @@ class TestWriteCommandsAfterMarker:
         )
         text = f"E: |\n  {self.MARKER}\n"
         assert write_commands_after_marker(text, self.MARKER, []) == text
+
+
+class TestExportedVariables:
+    ENVIRON = {"HOME": "/home/me", "PATH": "/usr/bin:/bin"}
+
+    @pytest.mark.skipif(
+        os.name == "nt" or shutil.which("bash") is None, reason="needs bash"
+    )
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "export PATH=$HOME/openmpi/bin:$PATH",
+            "export LD_LIBRARY_PATH=/opt/lib:$LD_LIBRARY_PATH",
+            "export A=/x\nexport B=${A}/bin:$A_B\nexport A=/y",
+            'export A="two words" B=2; export C=3  # comment',
+            "export A='x#y' B=\"k=v\" C=",
+            r"export A=/scratch/my\ user",
+            "export A=~/g16\nexport B=/x:~/y:$A C=/data/run~1",
+            "# export A=1\nexport PATH\necho export B=1",
+        ],
+    )
+    def test_same_values_as_bash(self, text):
+        exported = exported_variables(text, self.ENVIRON)
+        names = [name for name in ("PATH", "LD_LIBRARY_PATH", *"ABC")]
+        script = "".join(
+            f'\nprintf "%s\\n" "{name}=${{{name}-unset}}"' for name in names
+        )
+        shown = subprocess.run(
+            [
+                shutil.which("bash"),
+                "--noprofile",
+                "--norc",
+                "-c",
+                text + script,
+            ],
+            env=self.ENVIRON,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+        values = {**self.ENVIRON, **exported}
+        assert shown[-len(names) :] == [
+            f"{name}={values.get(name, 'unset')}" for name in names
+        ]
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "export A=$(which orca)",
+            "export A=`pwd`",
+            "export A=${B:-/tmp}",
+            "export A='not closed",
+        ],
+    )
+    def test_skips_lines_that_need_a_shell(self, line, caplog):
+        text = f"{line}\nexport B=1"
+        assert exported_variables(text, self.ENVIRON) == {"B": "1"}
+        assert line in caplog.text.replace('"', "'").replace("\\", "")
+
+    def test_keeps_backslashes_on_windows(self):
+        with patch("platform.system", return_value="Windows"):
+            assert exported_variables(r"export g16root=C:\g16", {}) == {
+                "g16root": r"C:\g16"
+            }
