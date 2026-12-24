@@ -218,10 +218,10 @@ Use ``-H`` or ``-H surface`` to color each group and display a molecular surface
 
       -  string
 
-      -  One-based atom indices for a separate surface object, e.g. ``-SA '27-55,61,64-68'``. Comma or whitespace
-         separators are accepted. The selected atoms are copied from the input molecule and shown as a surface. The
-         original molecule keeps its ball-and-stick view. ``-SC`` and ``-ST`` apply to this object. Defaults to a
-         whole-molecule surface. Every visualized structure must contain the selected indices.
+      -  One-based atom indices for a separate surface object. Comma or whitespace separators are accepted. The selected
+         atoms are copied from the input molecule and shown as a surface. The original molecule keeps its ball-and-stick
+         view. ``-SC`` and ``-ST`` apply to this object. Defaults to a whole-molecule surface. Every visualized
+         structure must contain the selected indices.
 
 .. code:: bash
 
@@ -238,7 +238,25 @@ To customize group colors or the background, use the surface options together wi
 
    chemsmart run mol -f molecule.log visualize -H surface -G "1,2,3" -G "4,5,6" -C cbay -C cbak
    chemsmart run mol -f structure.xyz visualize -H surface -G "1,2,3" -ST 0.8 -NC "[0.8, 0.8, 0.9]"
-   chemsmart run mol -f structure.xyz visualize -H surface -G "1-10" -G "11-20" -SA "27-55" -SC grey -ST 0.62
+
+``-SA/--surface-atoms`` copies the selected atoms into a separate surface object. The figure below shows atoms ``27-55``
+as a translucent ligand surface while the original molecule remains in ball-and-stick.
+
+.. code:: bash
+
+   chemsmart run mol -f fe_terpy.xyz visualize --hide-hydrogens -H surface \\
+     -SA "27-55" \\
+     -G "1-2" -G "3-19" -G "20-26" \\
+     --palette-file palettes.json \\
+     -P metal-halide -P teal -P orange \\
+     -NC '[0.42, 0.46, 0.52]' \\
+     -NN '[0.20, 0.32, 0.78]' \\
+     --stick-radius 0.135 --sphere-scale 0.20
+
+.. image:: _static/fe_terpy_surface_hybrid_visualization.png
+   :width: 80%
+   :align: center
+   :alt: Fe terpyridine complex with a translucent surface on the selected ligand atoms.
 
 Transparent
 ===========
@@ -292,6 +310,10 @@ per ``-G`` group, in the same order. Palette colors apply only to matching eleme
 
    {
      "schemes": {
+       "metal-halide": {
+         "Br": [0.65098, 0.321569, 0.168627],
+         "Fe": [0.8, 0.360784, 0.141176]
+       },
        "slate": {
          "Br": [0.65098, 0.321569, 0.168627],
          "C": [0.419608, 0.458824, 0.521569],
