@@ -258,8 +258,7 @@ required.
 
 .. code:: yaml
 
-   PROJECT: 13003611
-   ##PROJECT: 13002374   # Commented out alternative project
+   PROJECT: 13002374
    PROJECT: Null         # No project specification
 
 SCRATCH_DIR
