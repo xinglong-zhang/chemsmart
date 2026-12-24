@@ -107,6 +107,9 @@ class TestWriteCommandsAfterMarker:
         [
             ("~/bin/chemsmart", '"'),  # bundled template placeholder
             ("$HOME/old/checkout", ""),  # earlier install, unquoted
+            ("/old checkout", '"'),
+            ("/old checkout", "'"),
+            ("C:\\My Files\\chemsmart", '"'),
         ],
     )
     def test_replaces_exports_of_other_install_folders(self, root, quote):
@@ -135,6 +138,21 @@ class TestWriteCommandsAfterMarker:
             + "".join(f"    {line}\n" for line in commands)
             + "    export PATH=/other/tool:$PATH\n"
         )
+
+    @pytest.mark.parametrize(
+        "line",
+        (
+            "export PATH=/my/tool:/old/chemsmart/cli:$PATH",
+            'export PATH="/my tool:/old/chemsmart/cli:$PATH"',
+            "export PATH=/old checkout/chemsmart/cli:$PATH",
+        ),
+    )
+    def test_keeps_exports_that_are_not_only_chemsmart(self, line):
+        """Such as a line that also adds the user's own folder."""
+        text = f"{self.MARKER}\n{line}\n"
+        assert write_commands_after_marker(
+            text, self.MARKER, ["export X=1"]
+        ) == (f"{self.MARKER}\nexport X=1\n{line}\n")
 
     def test_without_marker_or_commands_text_is_unchanged(self):
         assert (

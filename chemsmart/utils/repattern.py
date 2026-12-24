@@ -326,9 +326,15 @@ conda_activate_env_path_pattern = (
 #   'export PATH="~/bin/chemsmart/chemsmart/cli:$PATH"' -> "~/bin/chemsmart"
 #   "export PATH=$HOME/bin/chemsmart/chemsmart/scripts:$PATH"
 #   -> "$HOME/bin/chemsmart"
+# A quoted folder may contain spaces. One with ":" (other than a drive,
+# "C:\\") is a list of folders, so the line is the user's own; no match:
+#   "export PATH=/my/tool:/old/chemsmart/cli:$PATH"
 chemsmart_tool_path_export_pattern = (
-    r"^[ \t]*export[ \t]+PATH=(?P<quote>[\"']?)(?P<root>[^\s\"']+?)"
-    r"[/\\]chemsmart[/\\](?:cli|scripts):\$PATH(?P=quote)[ \t]*$"
+    r"^[ \t]*export[ \t]+PATH=(?P<quote>[\"'])?"
+    r"(?P<root>(?:[A-Za-z]:(?=[/\\]))?"
+    r"(?(quote)[^\r\n\"':]+?|[^\s\"':]+?))"
+    r"[/\\]chemsmart[/\\](?:cli|scripts):\$PATH"
+    r"(?(quote)(?P=quote))[ \t]*$"
 )
 # Any of the four chemsmart exports written for the installation folder
 # {root} (filled in with re.escape): PATH to {root}, {root}/chemsmart/cli
