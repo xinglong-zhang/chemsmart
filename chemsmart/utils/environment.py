@@ -12,11 +12,8 @@ import logging
 import ntpath
 import os
 import platform
-import posixpath
 import shutil
-import site
 import sys
-import sysconfig
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -35,82 +32,14 @@ def chemsmart_package_path() -> str:
     return path
 
 
-def _normalize_site_compare_path(raw_path: str) -> str | None:
-    """Normalize a non-empty path for cross-platform site-directory checks."""
-    if not raw_path or not raw_path.strip():
-        return None
-    if os.name != "nt" and (
-        "\\" in raw_path
-        or (
-            len(raw_path) >= 2 and raw_path[0].isalpha() and raw_path[1] == ":"
-        )
-    ):
-        if not ntpath.isabs(raw_path):
-            return None
-        return (
-            ntpath.normcase(ntpath.normpath(raw_path))
-            .replace("\\", "/")
-            .rstrip("/")
-        )
-    if (
-        os.name == "nt"
-        and raw_path.startswith("/")
-        and not raw_path.startswith("//")
-    ):
-        return posixpath.normpath(raw_path).rstrip("/")
-    return (
-        os.path.normcase(os.path.realpath(os.path.abspath(raw_path)))
-        .replace("\\", "/")
-        .rstrip("/")
-    )
-
-
 def is_site_packages_path(path: str | os.PathLike) -> bool:
-    """Whether ``path`` is a Python ``site-packages`` or ``dist-packages``
-    directory.
+    """Whether ``path`` is a ``site-packages`` or ``dist-packages`` folder,
+    where Python finds CHEMSMART without ``PYTHONPATH``.
 
-    Recognizes both Unix (``/``) and Windows (``\\``) separators on any host
-    OS by checking the final path segment, and cross-checks against the
-    running Python's ``purelib``, ``platlib``, and ``site`` package
-    directories.
+    Both ``/`` and ``\\`` separate folders, on any system.
     """
-    raw = os.fsdecode(os.fspath(path))
-    normalized = raw.replace("\\", "/").rstrip("/")
-    if not normalized:
-        return False
-    if normalized.rsplit("/", 1)[-1].lower() in _SITE_PACKAGES_DIR_NAMES:
-        return True
-
-    target = _normalize_site_compare_path(raw)
-    if not target:
-        return False
-
-    candidates: list[str] = []
-    for scheme_key in ("purelib", "platlib"):
-        candidate = sysconfig.get_path(scheme_key)
-        if isinstance(candidate, str) and candidate:
-            candidates.append(candidate)
-    try:
-        site_dirs = site.getsitepackages()
-    except AttributeError:
-        site_dirs = ()
-    if site_dirs:
-        candidates.extend(
-            directory
-            for directory in site_dirs
-            if isinstance(directory, str) and directory
-        )
-    try:
-        user_site = site.getusersitepackages()
-    except AttributeError:
-        user_site = None
-    if isinstance(user_site, str) and user_site:
-        candidates.append(user_site)
-
-    return any(
-        _normalize_site_compare_path(candidate) == target
-        for candidate in candidates
-    )
+    name = ntpath.basename(os.fspath(path).rstrip("/\\"))
+    return name.lower() in _SITE_PACKAGES_DIR_NAMES
 
 
 def posix_shell_active() -> bool:

@@ -54,28 +54,6 @@ class TestIsSitePackagesPath:
         assert user_site
         assert environment.is_site_packages_path(user_site) is True
 
-    @pytest.mark.parametrize("target_kind", ["purelib", "platlib", "usersite"])
-    def test_recognizes_custom_named_sysconfig_or_usersite_directory(
-        self, tmp_path, monkeypatch, target_kind
-    ):
-        """Even when a distribution names its library folder something other
-        than ``site-packages`` or ``dist-packages``, matching ``sysconfig``
-        or ``site.getusersitepackages()`` identifies it."""
-        custom_dir = tmp_path / f"custom_{target_kind}"
-        custom_dir.mkdir()
-        monkeypatch.setattr(
-            sysconfig,
-            "get_path",
-            lambda key: str(custom_dir) if key == target_kind else None,
-        )
-        monkeypatch.setattr(site, "getsitepackages", lambda: [])
-        monkeypatch.setattr(
-            site,
-            "getusersitepackages",
-            lambda: str(custom_dir) if target_kind == "usersite" else "",
-        )
-        assert environment.is_site_packages_path(custom_dir) is True
-
     @pytest.mark.parametrize(
         "path",
         [
@@ -94,48 +72,6 @@ class TestIsSitePackagesPath:
     )
     def test_false_for_source_checkouts_and_non_site_paths(self, path):
         assert environment.is_site_packages_path(path) is False
-
-    def test_posix_and_unc_paths_under_simulated_windows_os_name(
-        self, monkeypatch
-    ):
-        """When ``os.name == 'nt'``, single-slash POSIX paths normalize via
-        ``posixpath`` while ``//server/share`` paths take the default branch.
-        """
-        monkeypatch.setattr(environment.os, "name", "nt")
-        monkeypatch.setattr(
-            sysconfig,
-            "get_path",
-            lambda key: "/posix/custom_purelib" if key == "purelib" else None,
-        )
-        monkeypatch.setattr(site, "getsitepackages", lambda: [])
-        monkeypatch.setattr(site, "getusersitepackages", lambda: "")
-
-        assert environment.is_site_packages_path("/posix/checkout") is False
-        assert (
-            environment.is_site_packages_path("/posix/custom_purelib/") is True
-        )
-        assert (
-            environment.is_site_packages_path("//server/share/checkout")
-            is False
-        )
-
-    def test_falls_back_cleanly_when_site_helpers_are_unavailable(
-        self, tmp_path, monkeypatch
-    ):
-        """Minimal or embedded Python builds lacking ``site.getsitepackages``
-        or ``site.getusersitepackages`` still match ``sysconfig`` paths."""
-        custom_purelib = tmp_path / "embedded_purelib"
-        custom_purelib.mkdir()
-        monkeypatch.setattr(
-            sysconfig,
-            "get_path",
-            lambda key: str(custom_purelib) if key == "purelib" else None,
-        )
-        monkeypatch.delattr(site, "getsitepackages", raising=False)
-        monkeypatch.delattr(site, "getusersitepackages", raising=False)
-
-        assert environment.is_site_packages_path(custom_purelib) is True
-        assert environment.is_site_packages_path(tmp_path / "repo") is False
 
 
 class TestCHEMSMARTExportLines:
