@@ -1,27 +1,113 @@
 """The machine and the running CHEMSMART installation.
 
-Where CHEMSMART is installed, which conda the machine uses, and the
-``export`` lines that put CHEMSMART on ``PATH``/``PYTHONPATH``. Used by
-``chemsmart config`` and ``chemsmart update``, and by anything else that
+Where CHEMSMART is installed, whether it lives in ``site-packages``, which
+conda the machine uses, and the ``export`` lines that put CHEMSMART on
+``PATH`` (and ``PYTHONPATH`` for source-checkout / editable installs). Used
+by ``chemsmart config`` and ``chemsmart update``, and by anything else that
 writes these values into user files.
 """
 
 import logging
+import ntpath
 import os
 import platform
+import posixpath
 import shutil
+import site
 import sys
+import sysconfig
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+_SITE_PACKAGES_DIR_NAMES = frozenset({"site-packages", "dist-packages"})
+
 
 def chemsmart_package_path() -> str:
     """Root folder of the running CHEMSMART installation: the folder that
-    holds the ``chemsmart`` package (a checkout's top-level folder)."""
+    holds the ``chemsmart`` package (a checkout's top-level folder, or
+    ``site-packages`` for a non-editable install)."""
     path = os.path.abspath(Path(__file__).resolve().parent / ".." / "..")
     logger.debug(f"CHEMSMART package path: {path}")
     return path
+
+
+def _normalize_site_compare_path(raw_path: str) -> str | None:
+    """Normalize a non-empty path for cross-platform site-directory checks."""
+    if not raw_path or not raw_path.strip():
+        return None
+    if os.name != "nt" and (
+        "\\" in raw_path
+        or (
+            len(raw_path) >= 2 and raw_path[0].isalpha() and raw_path[1] == ":"
+        )
+    ):
+        if not ntpath.isabs(raw_path):
+            return None
+        return (
+            ntpath.normcase(ntpath.normpath(raw_path))
+            .replace("\\", "/")
+            .rstrip("/")
+        )
+    if (
+        os.name == "nt"
+        and raw_path.startswith("/")
+        and not raw_path.startswith("//")
+    ):
+        return posixpath.normpath(raw_path).rstrip("/")
+    return (
+        os.path.normcase(os.path.realpath(os.path.abspath(raw_path)))
+        .replace("\\", "/")
+        .rstrip("/")
+    )
+
+
+def is_site_packages_path(path: str | os.PathLike) -> bool:
+    """Whether ``path`` is a Python ``site-packages`` or ``dist-packages``
+    directory.
+
+    Recognizes both Unix (``/``) and Windows (``\\``) separators on any host
+    OS by checking the final path segment, and cross-checks against the
+    running Python's ``purelib``, ``platlib``, and ``site`` package
+    directories.
+    """
+    raw = os.fsdecode(os.fspath(path))
+    normalized = raw.replace("\\", "/").rstrip("/")
+    if not normalized:
+        return False
+    if normalized.rsplit("/", 1)[-1].lower() in _SITE_PACKAGES_DIR_NAMES:
+        return True
+
+    target = _normalize_site_compare_path(raw)
+    if not target:
+        return False
+
+    candidates: list[str] = []
+    for scheme_key in ("purelib", "platlib"):
+        candidate = sysconfig.get_path(scheme_key)
+        if isinstance(candidate, str) and candidate:
+            candidates.append(candidate)
+    try:
+        site_dirs = site.getsitepackages()
+    except AttributeError:
+        site_dirs = ()
+    if site_dirs:
+        candidates.extend(
+            directory
+            for directory in site_dirs
+            if isinstance(directory, str) and directory
+        )
+    try:
+        user_site = site.getusersitepackages()
+    except AttributeError:
+        user_site = None
+    if isinstance(user_site, str) and user_site:
+        candidates.append(user_site)
+
+    return any(
+        _normalize_site_compare_path(candidate) == target
+        for candidate in candidates
+    )
 
 
 def posix_shell_active() -> bool:
@@ -31,19 +117,28 @@ def posix_shell_active() -> bool:
 
 
 def chemsmart_export_lines(package_path: str | None = None) -> list[str]:
-    """The ``export`` lines that put CHEMSMART on ``PATH``/``PYTHONPATH``.
+    """The ``export`` lines that put CHEMSMART on ``PATH`` (and
+    ``PYTHONPATH`` for source-checkout / editable installs).
+
+    When CHEMSMART is installed in ``site-packages`` or ``dist-packages``,
+    Python already imports ``chemsmart`` without ``PYTHONPATH`` and pip's
+    entry-point wrapper provides ``chemsmart`` on ``PATH``, so only
+    ``chemsmart/scripts`` is exported to ``PATH``.
 
     Args:
         package_path: CHEMSMART installation folder; defaults to
             :func:`chemsmart_package_path`.
 
     Returns:
-        The four export lines, or ``[]`` on native Windows (no POSIX
-        shell).
+        The export lines for a POSIX shell (one line for a
+        ``site-packages`` install, four lines for a source checkout or
+        editable install), or ``[]`` on native Windows (no POSIX shell).
     """
     if not posix_shell_active():
         return []
     root = package_path or chemsmart_package_path()
+    if is_site_packages_path(root):
+        return [f'export PATH="{root}/chemsmart/scripts:$PATH"']
     return [
         f'export PATH="{root}:$PATH"',
         f'export PATH="{root}/chemsmart/cli:$PATH"',

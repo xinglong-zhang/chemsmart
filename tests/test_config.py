@@ -1182,6 +1182,95 @@ class TestConfig:
             for p in profiles
         )
 
+    def test_ps_env_vars_includes_pythonpath_for_source_checkout(self):
+        """For a source-checkout or editable install, ``ps_env_vars`` sets
+        ``$env:PYTHONPATH`` and the ``chemsmart`` alias."""
+        cfg = Config()
+        checkout_path = r"C:\Users\user\Project\chemsmart"
+        with patch.object(
+            type(cfg),
+            "chemsmart_package_path",
+            new_callable=lambda: property(lambda self: checkout_path),
+        ):
+            assert cfg.ps_env_vars == [
+                f'$env:PYTHONPATH = "{checkout_path};$env:PYTHONPATH"',
+                "Set-Alias -Name chemsmart -Value chemsmart.exe",
+            ]
+
+    @pytest.mark.parametrize(
+        "site_pkg_path",
+        [
+            r"C:\Users\user\miniconda3\envs\chemsmart\Lib\site-packages",
+            "/home/user/miniconda3/envs/chemsmart/lib/python3.10/site-packages",
+        ],
+    )
+    def test_ps_env_vars_omits_pythonpath_for_site_packages(
+        self, site_pkg_path
+    ):
+        """When CHEMSMART is installed in ``site-packages``, ``ps_env_vars``
+        omits ``$env:PYTHONPATH`` and writes only the ``Set-Alias`` line."""
+        cfg = Config()
+        with patch.object(
+            type(cfg),
+            "chemsmart_package_path",
+            new_callable=lambda: property(lambda self: site_pkg_path),
+        ):
+            lines = cfg.ps_env_vars
+        assert lines == ["Set-Alias -Name chemsmart -Value chemsmart.exe"]
+        assert all("PYTHONPATH" not in line for line in lines)
+
+    def test_update_windows_env_passes_scripts_only_for_site_packages(
+        self, tmp_path
+    ):
+        """When ``chemsmart_package_path`` is in ``site-packages``,
+        ``_update_windows_env`` adds only ``chemsmart/scripts`` to ``PATH``
+        and passes ``None`` for ``pythonpath_entry``."""
+        cfg = Config()
+        site_pkg = str(tmp_path / "Lib" / "site-packages")
+        expected_scripts = str(Path(site_pkg) / "chemsmart" / "scripts")
+        with (
+            patch.object(
+                type(cfg),
+                "chemsmart_package_path",
+                new_callable=lambda: property(lambda self: site_pkg),
+            ),
+            patch(
+                "chemsmart.cli.config.update_windows_env"
+            ) as mock_update_win,
+        ):
+            cfg._update_windows_env()
+
+        mock_update_win.assert_called_once_with([expected_scripts], None)
+
+    def test_update_windows_env_passes_all_paths_for_source_checkout(
+        self, tmp_path
+    ):
+        """For a source checkout, ``_update_windows_env`` passes root,
+        ``chemsmart/cli``, and ``chemsmart/scripts`` plus ``pkg_path`` as
+        ``pythonpath_entry``."""
+        cfg = Config()
+        checkout = str(tmp_path / "chemsmart_checkout")
+        with (
+            patch.object(
+                type(cfg),
+                "chemsmart_package_path",
+                new_callable=lambda: property(lambda self: checkout),
+            ),
+            patch(
+                "chemsmart.cli.config.update_windows_env"
+            ) as mock_update_win,
+        ):
+            cfg._update_windows_env()
+
+        mock_update_win.assert_called_once_with(
+            [
+                checkout,
+                str(Path(checkout) / "chemsmart" / "cli"),
+                str(Path(checkout) / "chemsmart" / "scripts"),
+            ],
+            checkout,
+        )
+
     def test_update_windows_env_adds_paths(self, tmp_path):
         """_update_windows_env should write chemsmart paths into the registry."""
         cfg = Config()

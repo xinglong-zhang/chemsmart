@@ -1863,9 +1863,12 @@ def update_powershell_profiles(profiles: list, ps_env_vars: list) -> None:
     )
 
 
-def update_windows_env(paths_to_add: list, pythonpath_entry: str) -> None:
+def update_windows_env(
+    paths_to_add: list, pythonpath_entry: str | None = None
+) -> None:
     """
-    Add directories to the Windows user PATH and PYTHONPATH via the registry.
+    Add directories to the Windows user PATH and optionally PYTHONPATH via
+    the registry.
 
     This is the Windows equivalent of appending ``export PATH=...`` lines to
     ``~/.bashrc``.  Changes take effect in **new** terminal sessions; users
@@ -1878,8 +1881,9 @@ def update_windows_env(paths_to_add: list, pythonpath_entry: str) -> None:
     Args:
         paths_to_add: List of directory paths to append to the user PATH (only
             entries that are not already present will be added).
-        pythonpath_entry: Single directory to append to the user PYTHONPATH (no-op
-            if already present).
+        pythonpath_entry: Single directory to append to the user PYTHONPATH
+            (no-op if already present). When ``None`` or empty, ``PYTHONPATH``
+            is left unchanged.
     """
     try:
         import winreg  # noqa: PLC0415 — Windows-only stdlib module
@@ -1917,27 +1921,32 @@ def update_windows_env(paths_to_add: list, pythonpath_entry: str) -> None:
                 )
 
             # ---- PYTHONPATH ----
-            try:
-                current_pypath, _ = winreg.QueryValueEx(key, "PYTHONPATH")
-            except FileNotFoundError:
-                current_pypath = ""
+            if pythonpath_entry:
+                try:
+                    current_pypath, _ = winreg.QueryValueEx(key, "PYTHONPATH")
+                except FileNotFoundError:
+                    current_pypath = ""
 
-            pypath_parts = [p for p in current_pypath.split(";") if p.strip()]
-            if pythonpath_entry not in pypath_parts:
-                winreg.SetValueEx(
-                    key,
-                    "PYTHONPATH",
-                    0,
-                    winreg.REG_SZ,
-                    ";".join(pypath_parts + [pythonpath_entry]),
-                )
-                logger.info(
-                    f"Updated Windows PYTHONPATH to include: {pythonpath_entry}"
-                )
-            else:
-                logger.info(
-                    "Windows PYTHONPATH already contains the required path."
-                )
+                pypath_parts = [
+                    p for p in current_pypath.split(";") if p.strip()
+                ]
+                if pythonpath_entry not in pypath_parts:
+                    winreg.SetValueEx(
+                        key,
+                        "PYTHONPATH",
+                        0,
+                        winreg.REG_SZ,
+                        ";".join(pypath_parts + [pythonpath_entry]),
+                    )
+                    logger.info(
+                        "Updated Windows PYTHONPATH to include: "
+                        f"{pythonpath_entry}"
+                    )
+                else:
+                    logger.info(
+                        "Windows PYTHONPATH already contains the required "
+                        "path."
+                    )
 
         # Notify running applications about the environment change so
         # that new terminal windows inherit the updated PATH immediately.

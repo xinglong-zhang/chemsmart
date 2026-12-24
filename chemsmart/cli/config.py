@@ -277,8 +277,9 @@ class Config:
     @property
     def env_vars(self):
         """
-        Unix-style ``export`` lines that put CHEMSMART on ``PATH`` and
-        ``PYTHONPATH``; ``[]`` on native Windows (no POSIX shell). See
+        Unix-style ``export`` lines that put CHEMSMART on ``PATH`` (and
+        ``PYTHONPATH`` for source-checkout / editable installs); ``[]`` on
+        native Windows (no POSIX shell). See
         :func:`chemsmart.utils.environment.chemsmart_export_lines`.
         """
         return environment.chemsmart_export_lines(self.chemsmart_package_path)
@@ -333,9 +334,10 @@ class Config:
         """
         PowerShell profile lines written by ``make configure``.
 
-        Returns a ``$env:PYTHONPATH`` line for editable installs and a
-        ``Set-Alias`` declaration that maps the bare ``chemsmart`` command to
-        ``chemsmart.exe``.
+        Returns a ``Set-Alias`` declaration that maps the bare ``chemsmart``
+        command to ``chemsmart.exe``, preceded by a ``$env:PYTHONPATH`` line
+        for source-checkout or editable installs (omitted when installed in
+        ``site-packages``).
 
         .. note::
             We use ``Set-Alias`` rather than adding directories to
@@ -353,9 +355,12 @@ class Config:
               ``pip install``.
         """
         pkg_path = str(self.chemsmart_package_path)
+        alias_line = "Set-Alias -Name chemsmart -Value chemsmart.exe"
+        if environment.is_site_packages_path(pkg_path):
+            return [alias_line]
         return [
             f'$env:PYTHONPATH = "{pkg_path};$env:PYTHONPATH"',
-            "Set-Alias -Name chemsmart -Value chemsmart.exe",
+            alias_line,
         ]
 
     def _update_powershell_profiles(self, profiles) -> None:
@@ -373,18 +378,23 @@ class Config:
 
     def _update_windows_env(self) -> None:
         """
-        Add chemsmart paths to the Windows user PATH and PYTHONPATH via
-        the registry.
+        Add CHEMSMART paths to the Windows user PATH (and PYTHONPATH for
+        source-checkout or editable installs) via the registry.
 
         This is the fallback for plain CMD sessions that have neither a
         POSIX shell (Git Bash) nor an active PowerShell session.
         Delegates to :func:`chemsmart.utils.io.update_windows_env`.
         """
         pkg_path = str(self.chemsmart_package_path)
+        scripts_path = str(Path(pkg_path) / "chemsmart" / "scripts")
+        if environment.is_site_packages_path(pkg_path):
+            paths_to_add = [scripts_path]
+            update_windows_env(paths_to_add, None)
+            return
         paths_to_add = [
             pkg_path,
-            str(Path(self.chemsmart_package_path) / "chemsmart" / "cli"),
-            str(Path(self.chemsmart_package_path) / "chemsmart" / "scripts"),
+            str(Path(pkg_path) / "chemsmart" / "cli"),
+            scripts_path,
         ]
         update_windows_env(paths_to_add, pkg_path)
 

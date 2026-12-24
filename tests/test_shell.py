@@ -200,6 +200,41 @@ class TestWriteCommandsAfterMarker:
             f"{self.MARKER}\n{body}", self.MARKER, ["export X=1"]
         ) == (f"{self.MARKER}\nexport X=1\n{body}")
 
+    def test_self_heals_legacy_four_line_site_packages_block(self):
+        """Re-running with the 1-line ``site-packages`` export purges a
+        pre-existing 4-line ``site-packages`` block (including stale
+        ``PYTHONPATH``, root ``PATH``, and ``chemsmart/cli`` ``PATH``)."""
+        site_pkg = (
+            "/home/user/miniconda3/envs/chemsmart/lib/python3.10/site-packages"
+        )
+        legacy_lines = [
+            f'export PATH="{site_pkg}:$PATH"',
+            f'export PATH="{site_pkg}/chemsmart/cli:$PATH"',
+            f'export PATH="{site_pkg}/chemsmart/scripts:$PATH"',
+            f'export PYTHONPATH="{site_pkg}:$PYTHONPATH"',
+        ]
+        text = (
+            f"EXTRA_COMMANDS: |\n    {self.MARKER}\n"
+            + "".join(f"    {line}\n" for line in legacy_lines)
+            + "    export PATH=/other/tool:$PATH\n"
+        )
+        scripts_only = [f'export PATH="{site_pkg}/chemsmart/scripts:$PATH"']
+
+        healed = write_commands_after_marker(text, self.MARKER, scripts_only)
+
+        assert healed == (
+            f"EXTRA_COMMANDS: |\n    {self.MARKER}\n"
+            f'    export PATH="{site_pkg}/chemsmart/scripts:$PATH"\n'
+            "    export PATH=/other/tool:$PATH\n"
+        )
+        assert "PYTHONPATH" not in healed
+        assert f'export PATH="{site_pkg}:$PATH"' not in healed
+        assert "chemsmart/cli" not in healed
+        assert (
+            write_commands_after_marker(healed, self.MARKER, scripts_only)
+            == healed
+        )
+
     def test_without_marker_or_commands_text_is_unchanged(self):
         assert (
             write_commands_after_marker("A: 1\n", self.MARKER, ["export X=1"])
