@@ -108,9 +108,11 @@ What ``make configure`` does on Linux and macOS:
    and skipped. These prompts use Python's ``click.prompt()`` and work correctly on all platforms.
 
 #. **Configures the conda path** — auto-detects the conda installation in use and, when ``chemsmart config server`` sets
-   up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the conda paths of existing
-   server YAML files, run ``chemsmart update server``. If conda is not found, a message is logged — add conda to your
-   PATH and re-run ``chemsmart update server``.
+   up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the CHEMSMART exports and
+   conda paths of existing server YAML files, run ``chemsmart update server``. Do this too if you used ``make install``
+   with an older version: it removes the old ``PYTHONPATH`` export of ``site-packages``, which can break other Python
+   environments. If conda is not found, a message is logged — add conda to your PATH and re-run ``chemsmart update
+   server``.
 
 #. **Automatically sources your shell config** — after writing the ``export`` lines, ``make configure`` sources every
    shell rc file that exists (``~/.bashrc``, ``~/.zshrc``, ``~/.profile``) so that ``chemsmart`` is active for the rest

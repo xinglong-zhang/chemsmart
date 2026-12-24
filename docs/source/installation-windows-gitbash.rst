@@ -123,9 +123,11 @@ What ``make configure`` does on Git Bash:
    ``export SCRATCH=...`` shell lines. See :ref:`config-paths` for editing paths in the YAML files by hand.
 
 #. **Configures the conda path** — auto-detects the conda installation in use and, when ``chemsmart config server`` sets
-   up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the conda paths of existing
-   server YAML files, run ``chemsmart update server``. If conda is not found, a message is logged — add conda to your
-   PATH and re-run ``chemsmart update server``.
+   up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the CHEMSMART exports and
+   conda paths of existing server YAML files, run ``chemsmart update server``. Do this too if you used ``make install``
+   with an older version: it removes the old ``PYTHONPATH`` export of ``site-packages``, which can break other Python
+   environments. If conda is not found, a message is logged — add conda to your PATH and re-run ``chemsmart update
+   server``.
 
 #. **Automatically sources** ``~/.bashrc`` — after writing to ``~/.bashrc``, ``make configure`` automatically runs ``.
    ~/.bashrc`` so that ``chemsmart`` is active for the rest of the current make session.

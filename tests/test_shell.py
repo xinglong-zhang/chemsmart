@@ -267,14 +267,25 @@ class TestExportedVariables:
             r"export A=/scratch/my\ user",
             "export A=~/g16\nexport B=/x:~/y:$A C=/data/run~1",
             "# export A=1\nexport PATH\necho export B=1",
+            "ROOT=/opt/orca\nexport A=$ROOT/bin",
+            "A=/x\nB=/y\nexport B",
+            "A=1 B=$A\nexport A B",
+            "export A=1\nA=2",
+            "PATH=/x:$PATH",
+            "export A=/old\nexport A=/new B=$A",
+            "export A=1; export B=$A && export C=$B",
+            "A=1 true\nexport B=$A",
+            "  export A=1",
         ],
     )
     def test_same_values_as_bash(self, text):
         exported = exported_variables(text, self.ENVIRON)
         names = [name for name in ("PATH", "LD_LIBRARY_PATH", *"ABC")]
-        script = "".join(
-            f'\nprintf "%s\\n" "{name}=${{{name}-unset}}"' for name in names
+        # Ask a program that the shell starts, which sees only exports.
+        show = "; ".join(
+            f'printf "%s\\n" "{name}=${{{name}-unset}}"' for name in names
         )
+        script = f"\n\"$BASH\" --noprofile --norc -c '{show}'"
         shown = subprocess.run(
             [
                 shutil.which("bash"),
@@ -306,6 +317,25 @@ class TestExportedVariables:
         text = f"{line}\nexport B=1"
         assert exported_variables(text, self.ENVIRON) == {"B": "1"}
         assert line in caplog.text.replace('"', "'").replace("\\", "")
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "ROOT=$(dirname /opt/orca/orca)\nexport A=$ROOT/bin",
+            "export A=/old\nexport A=$(pwd)",
+            "export A=$(pwd) && export C=$A/bin",
+        ],
+    )
+    def test_skips_values_that_depend_on_a_skipped_one(self, text, caplog):
+        text += "\nexport B=1"
+        assert exported_variables(text, self.ENVIRON) == {"B": "1"}
+        assert "cannot run shell commands" in caplog.text
+
+    def test_skipped_value_is_known_from_the_environment(self):
+        """In a submitted job, the script has already run the command."""
+        environ = {**self.ENVIRON, "ROOT": "/opt/orca"}
+        text = "export ROOT=$(find_orca)\nexport A=$ROOT/bin"
+        assert exported_variables(text, environ) == {"A": "/opt/orca/bin"}
 
     def test_keeps_backslashes_on_windows(self):
         with patch("platform.system", return_value="Windows"):
