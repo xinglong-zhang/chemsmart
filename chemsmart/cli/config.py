@@ -3,13 +3,11 @@ import json
 import logging
 import os
 import platform
-import re
 import shutil
 from collections.abc import MutableMapping
 from pathlib import Path
 
 import click
-import yaml
 
 from chemsmart.cli.update import (
     ServerUpdateError,
@@ -17,6 +15,7 @@ from chemsmart.cli.update import (
     TemplateUpdateError,
     TemplateUpdater,
 )
+from chemsmart.settings.ccdc import CCDCSection, ccdc_path
 from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.utils import environment
@@ -26,14 +25,6 @@ from chemsmart.utils.io import (
     update_windows_env,
 )
 from chemsmart.utils.logger import create_logger
-from chemsmart.utils.repattern import (
-    ccdc_any_key_line_pattern,
-    ccdc_block_header_pattern,
-    ccdc_commented_key_line_pattern,
-    ccdc_key_line_pattern,
-    ccdc_live_key_line_pattern,
-    ccdc_placeholder_line_pattern,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -110,15 +101,15 @@ class Config:
         ``folder`` is the CCDC installation folder (e.g. ``~/CCDC``), which
         contains ``ccdc-software`` and ``ccdc-data``. With it, template
         lines missing from the ``CCDC`` block are added first (commented as
-        in the template, see :meth:`_add_template_ccdc_lines`); then every
+        in the template, see :meth:`CCDCSection.add_missing`); then every
         ``/path/to/CCDC`` placeholder in the block is replaced by ``folder``
-        (see :meth:`_fill_ccdc_placeholders`) and ``CSDHOME`` is set to
+        (see :meth:`CCDCSection.fill_placeholders`) and ``CSDHOME`` is set to
         ``<folder>/ccdc-software``. Filled paths that do not exist are
         reported. The rest of the file is kept as it is.
 
         ``mogul_ini`` sets ``CCDC_MOGUL_INITIALISATION_FILE`` and
         ``licensing`` sets ``CCDC_LICENSING_CONFIGURATION``, each written
-        uncommented after the live CCDC keys (see :meth:`_set_ccdc_key`).
+        uncommented after the live CCDC keys (see :meth:`CCDCSection.set_key`).
         Without them, the template's commented lines are left as they are
         for manual editing.
 
@@ -169,18 +160,18 @@ class Config:
             raise ValueError(f"CCDC in {path} must be a YAML mapping")
 
         text = original
+        template_section = CCDCSection.find(template)
         if folder is not None and "CCDC" not in data:
             # No CCDC section yet: start from the template's.
             if text and not text.endswith("\n"):
                 text += "\n"
-            text += "CCDC:\n" + self._ccdc_block(template)[1]
-        if self._ccdc_block(text) is not None:
+            text += template_section.new_section()
+        section = CCDCSection.find(text)
+        if section is not None and section.is_block:
             if folder is not None:
-                text = self._add_template_ccdc_lines(text, template)
-                text, missing = self._fill_ccdc_placeholders(text, folder)
-                text = self._set_ccdc_key(
-                    text, "CSDHOME", _ccdc_path(folder, "/ccdc-software")
-                )
+                section.add_missing(template_section)
+                missing = section.fill_placeholders(folder)
+                section.set_key("CSDHOME", ccdc_path(folder, "/ccdc-software"))
                 if missing:
                     logger.warning(
                         "These CCDC paths do not exist, so they are left "
@@ -190,7 +181,9 @@ class Config:
                         + "; ".join(f"{k}: {v}" for k, v in missing.items())
                     )
             for key, value in explicit.items():
-                text = self._set_ccdc_key(text, key, value)
+                section.set_key(key, value)
+            if folder is not None or explicit:
+                text = section.text
             if text != original or not path.exists():
                 self.chemsmart_dest.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
@@ -201,7 +194,7 @@ class Config:
         if data.get("CCDC") is None:
             data["CCDC"] = {}
         if folder is not None:
-            data["CCDC"]["CSDHOME"] = _ccdc_path(folder, "/ccdc-software")
+            data["CCDC"]["CSDHOME"] = ccdc_path(folder, "/ccdc-software")
         for key, value in explicit.items():
             data["CCDC"][key] = value
         output = io.StringIO()
@@ -246,202 +239,6 @@ class Config:
         if os.path.isabs(os.path.expanduser(folder)):
             return folder
         return root
-
-    @staticmethod
-    def _ccdc_block(text):
-        """
-        Split ``text`` around the body of its top-level ``CCDC:`` block.
-
-        The body is the run of indented, commented or blank lines after a
-        block-style ``CCDC:`` line.
-
-        Returns:
-            tuple or None: ``(before, body, after)`` strings that join back
-                to ``text`` (with a final newline added if it was missing),
-                or None if ``text`` has no block-style ``CCDC:`` line, e.g.
-                a flow-style ``CCDC: {...}`` mapping.
-        """
-        if text and not text.endswith("\n"):
-            text += "\n"
-        lines = text.splitlines(keepends=True)
-        header = re.compile(ccdc_block_header_pattern)
-        start = next(
-            (n for n, line in enumerate(lines) if header.match(line.rstrip())),
-            None,
-        )
-        if start is None:
-            return None
-        end = start + 1
-        while end < len(lines) and (
-            lines[end].startswith((" ", "\t", "#")) or not lines[end].strip()
-        ):
-            end += 1
-        return (
-            "".join(lines[: start + 1]),
-            "".join(lines[start + 1 : end]),
-            "".join(lines[end:]),
-        )
-
-    @classmethod
-    def _add_template_ccdc_lines(cls, text, template):
-        """
-        Add the template's ``CCDC`` lines whose keys are missing from the
-        ``CCDC`` block of ``text``.
-
-        Settings written before the template listed the optional CCDC
-        variables have a ``CCDC`` block without them, so ``--folder`` would
-        have nothing to fill. Each missing line is copied as in the template,
-        commented or not, using the block's indentation: live lines after
-        the block's live keys, commented lines at the end of the block.
-        Keys already present, commented or not, are left alone.
-
-        Returns:
-            str: ``text`` with the missing lines added.
-        """
-        key_line = re.compile(ccdc_key_line_pattern)
-        before, body, after = cls._ccdc_block(text)
-        lines = body.splitlines(keepends=True)
-        present = {
-            match.group(2)
-            for match in map(key_line.match, lines)
-            if match is not None
-        }
-        blank = []
-        while lines and not lines[-1].strip():
-            blank.insert(0, lines.pop())
-        indent = next(
-            (
-                line[: len(line) - len(line.lstrip())]
-                for line in lines
-                if line.strip() and line.startswith((" ", "\t"))
-            ),
-            "  ",
-        )
-        live = 0
-        while live < len(lines) and lines[live].startswith((" ", "\t")):
-            live += 1
-
-        added_live, added_commented = [], []
-        for line in cls._ccdc_block(template)[1].splitlines(keepends=True):
-            match = key_line.match(line)
-            if match is None or match.group(2) in present:
-                continue
-            new = match.group(1) + indent + line[match.start(2) :]
-            if match.group(1):
-                added_commented.append(new)
-            else:
-                added_live.append(new)
-        lines = lines[:live] + added_live + lines[live:] + added_commented
-        return before + "".join(lines + blank) + after
-
-    @classmethod
-    def _fill_ccdc_placeholders(cls, text, folder):
-        """
-        Replace the template's ``/path/to/CCDC`` placeholder in the
-        ``CCDC`` block of ``text``, which must have a block-style ``CCDC:``
-        section.
-
-        In every ``KEY: value`` line of the block, commented or not, a value
-        starting with ``/path/to/CCDC`` gets ``folder`` in its place, e.g.
-        ``/path/to/CCDC/ccdc-software/gold/GOLD`` becomes
-        ``<folder>/ccdc-software/gold/GOLD``. A commented line is
-        uncommented if its new path exists, so the variable is exported;
-        otherwise it stays commented, since exporting a nonexistent path
-        would override the CSD Python API's own defaults. Lines a previous
-        run filled with the same ``folder`` are checked again, so a re-run
-        after installing a component uncomments its line. Lines outside the
-        block are left alone.
-
-        Returns:
-            tuple: ``(text, missing)``, where ``missing`` maps each filled
-                key whose path does not exist to that path.
-        """
-        from chemsmart.io.molecules.ccdc import CCDC_FOLDER_PLACEHOLDER
-
-        before, body, after = cls._ccdc_block(text)
-        # Also match lines a previous run already filled with this folder,
-        # so a re-run uncomments those whose path now exists.
-        roots = (CCDC_FOLDER_PLACEHOLDER, folder.rstrip("/\\") or folder)
-        line = re.compile(
-            ccdc_placeholder_line_pattern.format(
-                placeholder="(?:" + "|".join(map(re.escape, roots)) + ")"
-            ),
-            re.MULTILINE,
-        )
-        indent = next(
-            (
-                body_line[: len(body_line) - len(body_line.lstrip())]
-                for body_line in body.splitlines()
-                if body_line.strip() and body_line.startswith((" ", "\t"))
-            ),
-            "  ",
-        )
-        missing = {}
-
-        def fill(match):
-            lead = match.group("lead")
-            value = _ccdc_path(folder, match.group("rest") or "")
-            if not os.path.exists(os.path.expanduser(value)):
-                missing[match.group("key")] = value
-            elif lead.startswith("#"):
-                lead = indent + lead.lstrip("#").lstrip()
-            return lead + _yaml_scalar(value)
-
-        return before + line.sub(fill, body) + after, missing
-
-    @classmethod
-    def _set_ccdc_key(cls, text, key, value):
-        """
-        Write ``<key>: <value>`` uncommented in the ``CCDC`` block of
-        ``text``.
-
-        Used for values only the user can give, such as
-        ``CCDC_MOGUL_INITIALISATION_FILE`` (``mogul.ini`` ships in the
-        ``ccdc`` package of whichever Python holds the CSD Python API, which
-        need not be CHEMSMART's) and ``CCDC_LICENSING_CONFIGURATION``, and
-        for ``CSDHOME``. A live ``key`` line is replaced where it stands;
-        otherwise the new line is placed after the block's live keys and
-        before its first commented line, with the indentation of those keys
-        (two spaces if there are none). Commented ``key`` lines are removed.
-        The rest of ``text`` is kept as it is.
-
-        ``text`` must have a block-style ``CCDC:`` section.
-
-        Returns:
-            str: ``text`` with the key set.
-        """
-        before, body, after = cls._ccdc_block(text)
-        new_value = _yaml_scalar(value)
-        live_line = re.compile(
-            ccdc_live_key_line_pattern.format(key=re.escape(key))
-        )
-        lines = body.splitlines(keepends=True)
-        for n, line in enumerate(lines):
-            match = live_line.match(line)
-            if match:
-                lines[n] = f"{match.group('indent')}{key}: {new_value}\n"
-                commented = re.compile(
-                    ccdc_commented_key_line_pattern.format(key=re.escape(key))
-                )
-                lines = [line for line in lines if not commented.match(line)]
-                return before + "".join(lines) + after
-        existing = re.compile(
-            ccdc_any_key_line_pattern.format(key=re.escape(key))
-        )
-        lines = [line for line in lines if not existing.match(line)]
-        indent = next(
-            (
-                line[: len(line) - len(line.lstrip())]
-                for line in lines
-                if line.strip() and line.startswith((" ", "\t"))
-            ),
-            "  ",
-        )
-        insert = 0
-        while insert < len(lines) and lines[insert].startswith((" ", "\t")):
-            insert += 1
-        lines.insert(insert, f"{indent}{key}: {new_value}\n")
-        return before + "".join(lines) + after
 
     @property
     def chemsmart_package_path(self):
@@ -811,27 +608,6 @@ def check_ccdc_licensing(value):
             "Replace SERVER-NAME:PORT with your licence server, e.g. "
             "'lf-server;http://licence.example.org:8090'"
         )
-
-
-def _ccdc_path(folder, rest):
-    """Join the CCDC installation ``folder`` and a ``/``-led ``rest``."""
-    return (folder.rstrip("/\\") or folder) + rest
-
-
-def _yaml_scalar(value):
-    """
-    Return ``value`` as a YAML scalar for one ``key: value`` line.
-
-    The value is written plain when YAML reads it back unchanged (e.g.
-    ``/Applications/CCDC`` or ``C:\\Program Files\\CCDC``), otherwise
-    single-quoted with embedded quotes doubled.
-    """
-    try:
-        if yaml.safe_load(f"key: {value}") == {"key": value}:
-            return value
-    except yaml.YAMLError:
-        pass
-    return "'" + value.replace("'", "''") + "'"
 
 
 def update_yaml_files(target_directory, value_in_file, user_value):
