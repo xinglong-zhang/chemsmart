@@ -12,6 +12,7 @@ from chemsmart import __version__
 from chemsmart.utils.cli import MyGroup
 
 from .config import config
+from .logger import VERBOSE_META_KEY
 from .run import run
 from .sub import sub
 from .update import update
@@ -20,21 +21,22 @@ from .update import update
 @click.group(cls=MyGroup)
 @click.pass_context
 @click.version_option(version=__version__, prog_name="CHEMSMART")
-@click.option("--verbose", is_flag=True, default=True)
+@click.option(
+    "--verbose/--no-verbose",
+    default=True,
+    help="Show the banner and log messages. --no-verbose hides them; errors "
+    "are still shown.",
+    show_default=True,
+)
 def entry_point(ctx, verbose):
     """
     Main entry point for the chemsmart CLI.
     """
-    if verbose:
-        debug = True
-        stream = True
-    else:
-        debug = False
-        stream = False
+    ctx.meta[VERBOSE_META_KEY] = verbose
     # Set up logging
     from chemsmart.utils.logger import create_logger
 
-    logger = create_logger(debug=debug, stream=stream)
+    logger = create_logger(debug=verbose, stream=verbose)
 
     # ASCII Arts for CHEMSMART
     logger.info("\n")
