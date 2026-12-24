@@ -117,10 +117,8 @@ def click_pymol_hybrid_visualization_options(f):
         is_flag=False,
         flag_value="surface",
         default=None,
-        help="Hybrid render preset. A bare -H selects surface. "
-        "surface: highlight groups on a molecular surface. "
-        "transparent: opaque groups on a faded ball-and-stick background. "
-        "Only surface accepts --new-color-* options.",
+        help="A bare -H selects surface. Only surface accepts -C and "
+        "--new-color-* options. Transparent keeps the template colors.",
     )
     @click.option(
         "-AT",

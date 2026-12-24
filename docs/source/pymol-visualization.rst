@@ -129,10 +129,7 @@ Basic Usage
  Hybrid Visualization
 **********************
 
-Use ``-H`` to select a complete hybrid render preset. A bare ``-H`` keeps the default ``surface`` preset.
-
--  ``surface``: highlight selected groups on a molecular surface.
--  ``transparent``: keep selected groups opaque against a faded ball-and-stick background.
+Use ``-H`` to highlight selected atoms on a molecular surface or against a transparent ball-and-stick background.
 
 Shared Options
 ==============
@@ -178,9 +175,7 @@ Surface
 =======
 
 Use ``-H`` or ``-H surface`` to color each group and display a molecular surface. The session is saved as
-``<label>_surface_hybrid_visualization.pse``. Highlighted groups keep a default stick radius of 0.25 unless
-``--stick-radius`` is given. ``--sphere-scale`` shows spheres on the highlighted groups at the requested scale.
-Background stick and sphere sizes stay at the template defaults.
+``<label>_surface_hybrid_visualization.pse``.
 
 .. list-table::
    :header-rows: 1
@@ -233,16 +228,13 @@ To customize group colors or the background, use the surface options together wi
 
    chemsmart run mol -f molecule.log visualize -H surface -G "1,2,3" -G "4,5,6" -C cbay -C cbak
    chemsmart run mol -f structure.xyz visualize -H surface -G "1,2,3" -ST 0.8 -NC "[0.8, 0.8, 0.9]"
-   chemsmart run mol -f ni_li.xyz visualize -H surface -G "48-74" -G "75-83" \\
-     --palette-file palettes.json -P teal -P violet --stick-radius 0.135 --sphere-scale 0.20 --hide-hydrogens
 
 Transparent
 ===========
 
 Use ``-H transparent`` with at least one ``-G`` group. The selected atoms and all bonds touching them stay opaque. The
 remaining atoms and bonds fade while retaining the template colors. The session is saved as
-``<label>_transparent_hybrid_visualization.pse``. Background atoms keep stick radius 0.07 and sphere scale 0.15.
-``--stick-radius`` and ``--sphere-scale`` resize only the highlighted groups.
+``<label>_transparent_hybrid_visualization.pse``.
 
 Both transparency values range from 0 (opaque) to 1 (invisible).
 
@@ -265,8 +257,6 @@ Both transparency values range from 0 (opaque) to 1 (invisible).
 .. code:: bash
 
    chemsmart run mol -f case7_opt_c1.log visualize -H transparent -G "1-4,69,71,94,97,103,109" -AT 0.4 -BT 0.8
-   chemsmart run mol -f ni_li.xyz visualize -H transparent -G "48-74" -G "75-83" \\
-     --palette-file palettes.json -P teal -P violet --stick-radius 0.135 --sphere-scale 0.20 --hide-hydrogens
 
 .. image:: _static/pymol_hybrid_transparent.png
    :width: 80%
