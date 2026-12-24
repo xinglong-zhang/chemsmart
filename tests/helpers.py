@@ -278,69 +278,6 @@ class SubRegistry2(BaseRegistry):
     pass
 
 
-class FakeIterateQueue:
-    """Stand-in for a ``multiprocessing.Manager().Queue()``.
-
-    ``get_nowait_plan`` is a list consumed one entry per call to
-    ``get_nowait``: ``None`` means "return the next queued item (or
-    raise ``queue.Empty`` if none)", and any exception instance/class
-    means "raise this instead". Once the plan is exhausted, falls back
-    to the "return next item or raise Empty" behavior.
-    """
-
-    def __init__(self, get_nowait_plan=None):
-        self._items = []
-        self._plan = list(get_nowait_plan or [])
-
-    def put(self, item):
-        self._items.append(item)
-
-    def get_nowait(self):
-        import queue
-
-        if self._plan:
-            effect = self._plan.pop(0)
-            if effect is not None:
-                raise effect
-        if self._items:
-            return self._items.pop(0)
-        raise queue.Empty()
-
-
-class FakeIterateProcess:
-    """Stand-in for a ``multiprocessing.Process``.
-
-    ``alive`` controls every ``is_alive()`` call for this process
-    (kept simple: a process is either always "still running" or
-    already "finished", which is all the watchdog logic needs).
-    """
-
-    def __init__(self, target=None, args=(), daemon=False, alive=False):
-        self.target = target
-        self.args = args
-        self.daemon = daemon
-        self.pid = 4242
-        self._alive = alive
-        self.terminated = False
-        self.killed = False
-        self.joined_timeouts = []
-
-    def start(self):
-        pass
-
-    def is_alive(self):
-        return self._alive
-
-    def join(self, timeout=None):
-        self.joined_timeouts.append(timeout)
-
-    def terminate(self):
-        self.terminated = True
-
-    def kill(self):
-        self.killed = True
-
-
 class ConcreteJob(Job):
     """Minimal concrete subclass for exercising base ``Job`` behavior.
 
@@ -954,50 +891,6 @@ def make_thermo_with_output(**output_attrs):
         setattr(output, key, value)
     thermo.file_object = output
     return thermo
-
-
-def make_scripted_minimize(*script, default=None):
-    """Factory for a ``minimize`` ``side_effect`` that follows a per-call
-    script, e.g. ``make_scripted_minimize(None, RuntimeError("boom"))``.
-
-    Each positional entry handles one call, in order: ``None`` delegates to
-    the real ``scipy.optimize.minimize``, an exception is raised, and any
-    other object is returned as the result. Once the script is used up,
-    every later call is handled by ``default`` (same rules).
-    """
-    from scipy.optimize import minimize as real_minimize
-
-    remaining = list(script)
-
-    def _side_effect(*args, **kwargs):
-        step = remaining.pop(0) if remaining else default
-        if step is None:
-            return real_minimize(*args, **kwargs)
-        if isinstance(step, BaseException):
-            raise step
-        return step
-
-    return _side_effect
-
-
-def make_iterate_combination(**overrides):
-    """Factory for an ``IterateCombination`` pairing skeleton ``s`` and
-    substituent ``sub`` at link index 1 (label ``s_1_sub_1``); any field
-    can be overridden by keyword.
-    """
-    from chemsmart.jobs.iterate.runner import IterateCombination
-
-    fields = dict(
-        skeleton_idx=0,
-        skeleton_label="s",
-        skeleton_link_index=1,
-        skeleton_indices=None,
-        substituent_idx=0,
-        substituent_label="sub",
-        substituent_link_index=1,
-    )
-    fields.update(overrides)
-    return IterateCombination(**fields)
 
 
 def dummy_job(program, folder, label, settings=None, molecule=None):
@@ -2307,6 +2200,20 @@ def submit_for_test(server_yaml_file, *args):
     return CliRunner().invoke(
         sub, ["-s", server_yaml_file, "--test", *map(str, args)]
     )
+
+
+def extract_run_script_cli_args(run_script):
+    """Extract the CLI arg list passed to ``run([...])`` in a run script."""
+    run_tree = ast.parse(Path(run_script).read_text(encoding="utf-8"))
+    run_call = next(
+        node
+        for node in ast.walk(run_tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "run"
+        and len(node.args) == 1
+    )
+    return ast.literal_eval(run_call.args[0])
 
 
 def run_generated_script_command(run_script):
