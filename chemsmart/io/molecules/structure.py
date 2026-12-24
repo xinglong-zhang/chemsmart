@@ -12,8 +12,6 @@ from functools import lru_cache
 import networkx as nx
 import numpy as np
 from ase import units
-from ase.io import read as ase_read
-from ase.io.formats import UnknownFileTypeError
 from ase.symbols import Symbols
 from rdkit import Chem
 from rdkit.Chem import (
@@ -24,7 +22,6 @@ from rdkit.Chem import (
     rdMolHash,
 )
 from rdkit.Geometry import Point3D
-from scipy.spatial.distance import cdist
 
 from chemsmart.io.molecules import get_bond_cutoff
 from chemsmart.utils.geometry import canonicalize_positions, is_collinear
@@ -2073,6 +2070,10 @@ class Molecule:
         because Open Babel either cannot read them or silently drops cell /
         PBC data.
         """
+        # ase.io costs ~0.2 s to import and only this fallback reader uses it.
+        from ase.io import read as ase_read
+        from ase.io.formats import UnknownFileTypeError
+
         from .atoms import AtomsChargeMultiplicity
 
         ext = os.path.splitext(filepath)[1].lstrip(".").lower()
@@ -2764,6 +2765,8 @@ class Molecule:
         """
         Compute pairwise distance matrix.
         """
+        from scipy.spatial.distance import cdist
+
         return cdist(self.positions, self.positions)
 
     def determine_bond_order_one_bond(self, bond_length, bond_cutoff):

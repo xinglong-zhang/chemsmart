@@ -604,7 +604,7 @@ class TestGaussianCrestGroupingForwarding:
         mock_grouper.unique.return_value = molecules[:1]
 
         with patch(
-            "chemsmart.jobs.gaussian.crest.StructureGrouperFactory.create",
+            "chemsmart.utils.grouper.StructureGrouperFactory.create",
             return_value=mock_grouper,
         ) as mock_create:
             GaussianCrestJob(
@@ -695,7 +695,7 @@ class TestGaussianTrajJobs:
         mock_grouper.group.return_value = ([molecules], [[0]])
 
         with patch(
-            "chemsmart.jobs.gaussian.traj.StructureGrouperFactory.create",
+            "chemsmart.utils.grouper.StructureGrouperFactory.create",
             return_value=mock_grouper,
         ) as mock_create:
             GaussianTrajJob(

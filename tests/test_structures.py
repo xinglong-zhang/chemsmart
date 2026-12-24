@@ -17,7 +17,6 @@ from rdkit import Chem
 from rdkit.Chem import rdMolTransforms
 from rdkit.Chem.rdchem import Mol as RDKitMolecule
 
-import chemsmart.io.molecules.structure as structure_module
 from chemsmart.io.file import CDXFile, PKaCDXFile
 from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.io.molecules.ccdc import CCDCReader
@@ -2268,7 +2267,10 @@ class TestToRdkitConnectivity:
         symbols, positions = sterimol_halo_chain_geometry
         mol = Molecule(symbols=symbols, positions=positions)
         empty = rdkit_mol_without_bonds(symbols)
-        spy = mocker.spy(structure_module, "cdist")
+        # distance_matrix imports cdist at call time, so spy on its source.
+        import scipy.spatial.distance
+
+        spy = mocker.spy(scipy.spatial.distance, "cdist")
         mol._add_bonds_to_rdkit_mol_vectorized(empty)
         assert spy.call_count == 1
 
@@ -7380,9 +7382,9 @@ H       1.0 0.0 0.0
         mol = Molecule.from_filepath(sdf)
         assert mol is not None and mol.num_atoms >= 1
 
-        # ASE list path via mocked ase_read
+        # ASE list path via mocked ase.io.read (imported inside _read_other)
         with patch(
-            "chemsmart.io.molecules.structure.ase_read",
+            "ase.io.read",
             return_value=[mol.to_ase(), mol.to_ase()],
         ):
             result = Molecule._read_other(

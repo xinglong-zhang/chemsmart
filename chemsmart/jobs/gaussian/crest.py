@@ -11,8 +11,6 @@ import logging
 
 from chemsmart.jobs.batch import NestableJobMixin, run_nestable_job
 from chemsmart.jobs.gaussian.job import GaussianGeneralJob, GaussianJob
-from chemsmart.jobs.grouper.base import check_groups_found
-from chemsmart.utils.grouper import StructureGrouperFactory
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +122,11 @@ class GaussianCrestJob(NestableJobMixin, GaussianJob):
             representative_strategy = representative_strategy
 
             logger.info(f"Total structures to group: {len(molecules)}")
+            # The grouper package pulls in pandas and scipy.cluster; import
+            # it only when grouping is requested, not with every Gaussian job.
+            from chemsmart.jobs.grouper.base import check_groups_found
+            from chemsmart.utils.grouper import StructureGrouperFactory
+
             grouper = StructureGrouperFactory.create(
                 molecules,
                 strategy=grouping_strategy,

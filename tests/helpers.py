@@ -2823,6 +2823,49 @@ class DummyThermochemistryOutput(ThermochemistryMixin):
         self.temperature_in_K = temperature_in_K
 
 
+def run_cli_in_new_process(args, config_dir, after=""):
+    """Run ``chemsmart <args>`` in a fresh interpreter, where nothing is
+    imported yet, then the code ``after``; return the completed process.
+
+    ``config_dir`` is its ``CHEMSMART_CONFIG_DIR``; ``chemsmart run`` needs
+    one with ``server/local.yaml`` (the ``local_server_config_dir`` fixture).
+    """
+    script = (
+        "import sys\n"
+        "from chemsmart.cli.main import main\n"
+        f"sys.argv = {['chemsmart', *args]!r}\n"
+        "try:\n"
+        "    main()\n"
+        "except SystemExit as error:\n"
+        "    if error.code:\n"
+        "        raise\n"
+        f"{after}\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "CHEMSMART_CONFIG_DIR": str(config_dir)},
+    )
+    assert result.returncode == 0, result.stderr
+    return result
+
+
+def modules_loaded_by_cli(args, modules, config_dir):
+    """Return which of ``modules`` ``chemsmart <args>`` imports; see
+    :func:`run_cli_in_new_process`::
+
+        assert modules_loaded_by_cli(["--help"], {"numpy"}, tmp_path) == []
+    """
+    result = run_cli_in_new_process(
+        args,
+        config_dir,
+        after=f"print(*sorted(set(sys.modules) & {set(modules)!r}), "
+        "file=sys.stderr)",
+    )
+    return result.stderr.splitlines()[-1].split()
+
+
 @contextmanager
 def conda_sources(prefix, conda_exe="", on_path=None):
     """Set the running environment, ``$CONDA_EXE`` and the conda on

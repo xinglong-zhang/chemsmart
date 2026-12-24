@@ -129,6 +129,61 @@ class MyGroup(click.Group):
         return super().invoke(ctx)
 
 
+class LazyGroup(click.Group):
+    """
+    Click Group whose subcommands are imported only when dispatched.
+
+    ``lazy_subcommands`` maps a command name to ``"package.module:attr"``.
+    Resolving a name imports that module and caches the command in
+    ``self.commands``, so a CLI call loads only the subcommand chain it uses
+    instead of every program's job modules and their dependencies.
+
+    ``lazy_help`` maps a command name to the one-line description shown when
+    this group lists its commands (``--help``), so that listing them imports
+    nothing either. It must match the command's own; a command without an
+    entry is imported to read it.
+    """
+
+    def __init__(self, *args, lazy_subcommands=None, lazy_help=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.lazy_subcommands = dict(lazy_subcommands or {})
+        self.lazy_help = dict(lazy_help or {})
+
+    def list_commands(self, ctx: Context) -> list[str]:
+        return sorted({*super().list_commands(ctx), *self.lazy_subcommands})
+
+    def get_command(self, ctx: Context, cmd_name: str):
+        if cmd_name not in self.commands and cmd_name in self.lazy_subcommands:
+            self.add_command(self._load(cmd_name), cmd_name)
+        return super().get_command(ctx, cmd_name)
+
+    def format_commands(self, ctx: Context, formatter) -> None:
+        """List the commands, with stand-ins for those not imported yet."""
+        listed = {}
+        for name in self.list_commands(ctx):
+            if name not in self.commands and name in self.lazy_help:
+                listed[name] = click.Command(name, help=self.lazy_help[name])
+            else:
+                listed[name] = self.get_command(ctx, name)
+        click.Group(commands=listed).format_commands(ctx, formatter)
+
+    def _load(self, cmd_name: str) -> click.Command:
+        import importlib
+
+        module_name, attr = self.lazy_subcommands[cmd_name].split(":")
+        command = getattr(importlib.import_module(module_name), attr)
+        if not isinstance(command, click.Command):
+            raise TypeError(
+                f"Lazy subcommand {cmd_name!r} resolved to "
+                f"{type(command).__name__}, not a click.Command."
+            )
+        return command
+
+
+class LazyMyGroup(LazyGroup, MyGroup):
+    """`LazyGroup` that also records invocation metadata like `MyGroup`."""
+
+
 class MyCommand(click.Command):
     """
     Click Command that records invocation metadata in the context.
