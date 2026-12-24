@@ -109,7 +109,7 @@ def assemble(
             basis=basis,
         )
         count = db.insert_records(assembler.assemble())
-        logger.info(f"Imported {count} NPZ record(s) into database: {output}")
+        click.echo(f"Imported {count} NPZ record(s) into database: {output}")
         if assembler.failed_structures:
             logger.warning(
                 f"Skipped {len(assembler.failed_structures)} structure(s) "
@@ -237,5 +237,5 @@ def assemble(
             f"record(s) were stored ({attempted - actual} duplicates were "
             f"replaced)."
         )
-    logger.info(f"Assembled {actual} record(s) into database: {output}")
+    click.echo(f"Assembled {actual} record(s) into database: {output}")
     return None

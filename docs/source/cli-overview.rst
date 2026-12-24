@@ -18,7 +18,7 @@ The basic command structure is:
 
 .. code:: bash
 
-   chemsmart run/sub [OPTIONS] <CMD> [CMD_OPTIONS] <SUBCMD> [SUBCMD_OPTIONS]
+   chemsmart [--no-verbose] run/sub [OPTIONS] <CMD> [CMD_OPTIONS] <SUBCMD> [SUBCMD_OPTIONS]
 
 .. _file-and-folder-names:
 
@@ -135,6 +135,22 @@ Without quotes, the shell tries to interpret these characters itself before CHEM
 -  Unquoted parentheses, as in ``CCSD(T)``, are an error in both.
 
 Single and double quotes both work for these values.
+
+****************
+ Quieter Output
+****************
+
+By default, every ``chemsmart`` command prints a banner and its log messages. Put ``--no-verbose`` right after
+``chemsmart``, before the subcommand, to hide the log messages. The banner, results, warnings and errors are still
+shown.
+
+.. code:: bash
+
+   chemsmart --no-verbose run gaussian -p project -f molecule.xyz -c 0 -m 1 opt
+
+An explicit ``--stream`` after ``run`` or ``sub`` turns the log messages back on, and ``--debug`` adds debug messages.
+With ``chemsmart --no-verbose sub``, only the submission is quiet: the submitted job still writes its log. To turn that
+off too, use ``sub --no-stream``.
 
 *****************************
  Common Options for All Jobs
@@ -255,13 +271,14 @@ Debugging and Logging Options
       -  Type
       -  Description
 
-   -  -  ``-d, --debug/--no-debug``
+   -  -  ``--debug/--no-debug``
       -  bool
       -  Enable debug logging (default: disabled)
 
    -  -  ``--stream/--no-stream``
       -  bool
-      -  Enable logging to stdout (default: enabled)
+      -  Enable logging to stdout (default: enabled, unless ``chemsmart --no-verbose`` is used). When disabled, warnings
+         and errors go to stderr
 
 *****************************
  Submission-Specific Options
@@ -289,10 +306,6 @@ These options are only available with ``chemsmart sub``:
       -  int
       -  Run all jobs in one scheduler allocation (SLURM, PBS/Torque or LSF) of this many nodes, packing as many jobs
          onto each node as ``-n``/``-m``/``-g`` allow (see :ref:`cli-node-batch-submission`)
-
-   -  -  ``-v, --verbose/--no-verbose``
-      -  bool
-      -  Enable verbose output and debug logging (default: disabled)
 
    -  -  ``--test/--no-test``
       -  bool

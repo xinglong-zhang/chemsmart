@@ -58,8 +58,8 @@ All three are in Å.
 This measures the group on the atom 4 side of the bond between atoms 2 and 4. Always check the ``Substituent`` line: it
 lists the atoms that were actually measured.
 
-The same values are saved in ``molecule_2_4_sterimol.json`` (see `JSON Output`_). To keep only the report on the
-terminal, turn off log messages with ``chemsmart run --no-stream sterimol ...``.
+The same values are saved in ``molecule_2_4_sterimol.json`` (see `JSON Output`_). To hide the log messages and show only
+the banner and the report, use ``chemsmart --no-verbose run sterimol ...``.
 
 Submitting to a Compute Node
 ============================
