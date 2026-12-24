@@ -1,5 +1,6 @@
 import copy
 import io
+import itertools
 import logging
 import os
 import re
@@ -20,9 +21,11 @@ from chemsmart.utils import environment
 from chemsmart.utils.logger import create_logger
 from chemsmart.utils.repattern import (
     yaml_commented_key_pattern,
+    yaml_literal_block_key_pattern,
     yaml_top_level_key_pattern,
 )
 from chemsmart.utils.shell import (
+    stale_chemsmart_export,
     update_conda_paths,
     write_commands_after_marker,
 )
@@ -978,6 +981,43 @@ class ServerUpdater(Updater):
         )
         return start, stop
 
+    def _mark_extra_commands(self, text: str) -> str:
+        """Add :data:`EXTRA_COMMANDS_MARKER` to a block that lacks it.
+
+        It goes above the first CHEMSMART export in
+        ``SERVER.EXTRA_COMMANDS``, so that the exports of an older file are
+        replaced in place. A block without such exports is the user's own
+        and is left alone, as is a file that has the marker.
+        """
+        if not self.extra_commands or EXTRA_COMMANDS_MARKER in text:
+            return text
+        lines = text.splitlines()
+        span = self._section_span(lines, "SERVER")
+        if span is None:
+            return text
+        header = re.compile(
+            yaml_literal_block_key_pattern.format("EXTRA_COMMANDS")
+        )
+        for start in range(*span):
+            if match := header.match(lines[start]):
+                break
+        else:
+            return text
+        block = list(
+            itertools.takewhile(
+                lambda line: not line.strip()
+                or len(line) - len(line.lstrip()) > len(match["indent"]),
+                lines[start + 1 : span[1]],
+            )
+        )
+        is_export = stale_chemsmart_export(block)
+        for i, line in enumerate(block, start + 1):
+            if is_export(line):
+                indent = line[: len(line) - len(line.lstrip())]
+                lines.insert(i, indent + EXTRA_COMMANDS_MARKER)
+                return "\n".join(lines) + "\n"
+        return text
+
     @staticmethod
     def _commented_out_keys(section_lines: Sequence[str]) -> set[str]:
         """Return the keys commented out in a section (``# ENVARS: |``)."""
@@ -1071,7 +1111,9 @@ class ServerUpdater(Updater):
                 text = self._render(prepared)
             text = self._add_template_keys(prepared, text)
             extra_text = write_commands_after_marker(
-                text, EXTRA_COMMANDS_MARKER, self.extra_commands
+                self._mark_extra_commands(text),
+                EXTRA_COMMANDS_MARKER,
+                self.extra_commands,
             )
             extra_commands_updated = extra_text != text
             text = extra_text

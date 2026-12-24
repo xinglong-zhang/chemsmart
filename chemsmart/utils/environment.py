@@ -77,34 +77,36 @@ def conda_folder() -> str:
 
     Found, in order, from:
 
-    1. the ``conda`` executable on ``PATH`` (:func:`conda_executable`);
-    2. ``$CONDA_EXE``, set by ``conda activate`` even where conda's own
-       directory is not on ``PATH``;
-    3. the Python running CHEMSMART, when it belongs to a conda environment
-       (``sys.prefix`` holds ``conda-meta``): the root is ``sys.prefix``
-       itself for ``base``, or two levels up for ``<root>/envs/<name>``.
+    1. the conda environment running CHEMSMART (``sys.prefix`` holds
+       ``conda-meta``), since jobs activate that environment: the root is
+       ``sys.prefix`` itself for ``base``, or two levels up for
+       ``<root>/envs/<name>``. It must hold ``etc/profile.d/conda.sh``, the
+       file that jobs source; environments kept elsewhere, such as
+       ``~/.conda/envs/<name>`` of a shared installation, do not tell where
+       conda is;
+    2. ``$CONDA_EXE``, set by the conda initialised in the current shell;
+    3. the ``conda`` executable on ``PATH`` (:func:`conda_executable`).
 
     Raises:
         FileNotFoundError: If none of them finds conda.
     """
-    try:
-        return os.path.dirname(os.path.dirname(conda_executable()))
-    except FileNotFoundError:
-        pass
+    prefix = Path(sys.prefix)
+    if (prefix / "conda-meta").is_dir():
+        root = prefix.parent.parent if prefix.parent.name == "envs" else prefix
+        if (root / "etc" / "profile.d" / "conda.sh").is_file():
+            return str(root)
 
     conda_exe = os.environ.get("CONDA_EXE")
     if conda_exe and os.path.exists(conda_exe):
         return os.path.dirname(os.path.dirname(conda_exe))
 
-    prefix = Path(sys.prefix)
-    if (prefix / "conda-meta").is_dir():
-        root = prefix.parent.parent if prefix.parent.name == "envs" else prefix
-        return str(root)
-
-    raise FileNotFoundError(
-        "Conda not found in PATH, $CONDA_EXE or the running Python "
-        "environment."
-    )
+    try:
+        return os.path.dirname(os.path.dirname(conda_executable()))
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            "Conda not found from the running Python environment, "
+            "$CONDA_EXE or PATH."
+        ) from exc
 
 
 def find_conda_folder() -> str | None:
@@ -114,7 +116,7 @@ def find_conda_folder() -> str | None:
         return conda_folder()
     except FileNotFoundError:
         logger.info(
-            "Conda not found in PATH; conda paths in server YAML files are "
+            "Conda not found; conda paths in server YAML files are "
             "left unchanged. Add conda to your PATH and re-run, or edit the "
             "conda paths in the server YAML files manually."
         )
