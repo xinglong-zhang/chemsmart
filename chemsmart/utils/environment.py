@@ -71,6 +71,27 @@ def conda_executable() -> str:
     return path
 
 
+def _is_conda_root(folder: Path) -> bool:
+    """Whether a folder holds ``etc/profile.d/conda.sh``, the file that job
+    scripts source."""
+    return (folder / "etc" / "profile.d" / "conda.sh").is_file()
+
+
+def _conda_root_of(executable: str) -> str | None:
+    """Return the conda installation that a ``conda`` executable, or a link
+    to it, belongs to; None when it is not inside one.
+
+    The path is tried as given first, so that an installation reached
+    through a linked folder keeps the name the user knows it by.
+    """
+    path = Path(executable)
+    for candidate in (path, path.resolve()):
+        root = candidate.parent.parent
+        if _is_conda_root(root):
+            return str(root)
+    return None
+
+
 def conda_folder() -> str:
     """Root folder of the conda installation, e.g. ``~/miniconda3``,
     ``~/anaconda3`` or ``/opt/conda``.
@@ -80,12 +101,15 @@ def conda_folder() -> str:
     1. the conda environment running CHEMSMART (``sys.prefix`` holds
        ``conda-meta``), since jobs activate that environment: the root is
        ``sys.prefix`` itself for ``base``, or two levels up for
-       ``<root>/envs/<name>``. It must hold ``etc/profile.d/conda.sh``, the
-       file that jobs source; environments kept elsewhere, such as
-       ``~/.conda/envs/<name>`` of a shared installation, do not tell where
-       conda is;
+       ``<root>/envs/<name>``;
     2. ``$CONDA_EXE``, set by the conda initialised in the current shell;
-    3. the ``conda`` executable on ``PATH`` (:func:`conda_executable`).
+    3. the ``conda`` executable on ``PATH``, as ``which conda`` finds it
+       (:func:`conda_executable`).
+
+    A folder counts only if it holds ``etc/profile.d/conda.sh``, which jobs
+    source. This rules out environments kept outside the installation, as
+    with a shared conda that users cannot write to, and wrapper scripts
+    named ``conda``.
 
     Raises:
         FileNotFoundError: If none of them finds conda.
@@ -93,20 +117,23 @@ def conda_folder() -> str:
     prefix = Path(sys.prefix)
     if (prefix / "conda-meta").is_dir():
         root = prefix.parent.parent if prefix.parent.name == "envs" else prefix
-        if (root / "etc" / "profile.d" / "conda.sh").is_file():
+        if _is_conda_root(root):
             return str(root)
 
     conda_exe = os.environ.get("CONDA_EXE")
-    if conda_exe and os.path.exists(conda_exe):
-        return os.path.dirname(os.path.dirname(conda_exe))
+    if conda_exe and (root := _conda_root_of(conda_exe)):
+        return root
 
     try:
-        return os.path.dirname(os.path.dirname(conda_executable()))
-    except FileNotFoundError as exc:
+        root = _conda_root_of(conda_executable())
+    except FileNotFoundError:
+        root = None
+    if root is None:
         raise FileNotFoundError(
-            "Conda not found from the running Python environment, "
-            "$CONDA_EXE or PATH."
-        ) from exc
+            "No conda installation with etc/profile.d/conda.sh found from "
+            "the running Python environment, $CONDA_EXE or PATH."
+        )
+    return root
 
 
 def find_conda_folder() -> str | None:
