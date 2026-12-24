@@ -1712,6 +1712,24 @@ class TestUpdateShellConfigBranches:
         assert "alias ll='ls -l'" in text and "export EDITOR=vim" in text
         assert shell_file.read_text(encoding="utf-8") == text
 
+    def test_exports_outside_the_installer_block_are_kept(self, tmp_path):
+        """Removing one could empty a conditional or undo the user's own
+        setup."""
+        old = 'export PATH="/old/chemsmart/cli:$PATH"\n'
+        before = f'if [ "$HOST" = lab ]; then\n{old}fi\n\n'
+        after = f"\n# my own\n{old}"
+        marker = "# Added by chemsmart installer\n"
+        shell_file = write_text_file(
+            tmp_path / ".bashrc", before + marker + old + after
+        )
+        new = 'export PATH="/new/chemsmart/cli:$PATH"'
+
+        update_shell_config(shell_file, [new])
+
+        assert shell_file.read_text(encoding="utf-8") == (
+            f"{before}{marker}{new}\n{after}"
+        )
+
     @pytest.mark.parametrize("comment", ("#", "# ", "    #"))
     def test_commented_out_block_gets_active_exports(self, tmp_path, comment):
         """A block the user commented out does not put CHEMSMART on PATH."""

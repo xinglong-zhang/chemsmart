@@ -15,11 +15,11 @@ from pathlib import Path
 from chemsmart.io.yaml import (
     YAMLSection,
     commented_yaml_sections,
-    leading_whitespace,
     round_trip_yaml,
 )
 from chemsmart.utils.shell import (
     is_marker_line,
+    leading_whitespace,
     stale_chemsmart_export,
     update_conda_paths,
     write_commands_after_marker,
@@ -193,11 +193,7 @@ class ServerFile:
         self._add_template_keys(extra_commands)
 
         before = self.text
-        if extra_commands:
-            self._mark_extra_commands()
-        self.text = write_commands_after_marker(
-            self.text, EXTRA_COMMANDS_MARKER, extra_commands
-        )
+        self._write_extra_commands(extra_commands)
         extra_commands_updated = self.text != before
 
         before = self.text
@@ -345,29 +341,35 @@ class ServerFile:
             ]
         return lines
 
-    def _mark_extra_commands(self) -> None:
-        """Add :data:`EXTRA_COMMANDS_MARKER` to a block that lacks it.
+    def _write_extra_commands(self, commands: Sequence[str]) -> None:
+        """Write the CHEMSMART exports into ``SERVER.EXTRA_COMMANDS``,
+        replacing earlier ones there; the rest of the file is left alone.
 
-        It goes above the first CHEMSMART export in
-        ``SERVER.EXTRA_COMMANDS``, so that the exports of an older file are
-        replaced in place. A block without such exports is the user's own
-        and is left alone, as is a file that has the marker.
+        They go below :data:`EXTRA_COMMANDS_MARKER`. A block of an older
+        file may lack it; it is then added above the first CHEMSMART export,
+        so that the exports are replaced in place. A block with neither is
+        the user's own and is left alone.
         """
         section = YAMLSection.find(self.text, "SERVER")
-        if section is None or any(
-            is_marker_line(line, EXTRA_COMMANDS_MARKER)
-            for line in self.text.splitlines()
-        ):
+        if section is None or not commands:
             return
-        block = section.literal_block("EXTRA_COMMANDS")
-        is_export = stale_chemsmart_export(block)
-        export = next((line for line in block if is_export(line)), None)
-        if export is None:
-            return
-        section.insert_before(
-            export, leading_whitespace(export) + EXTRA_COMMANDS_MARKER
-        )
-        self.text = section.text
+        block = list(section.literal_block("EXTRA_COMMANDS"))
+        if not any(is_marker_line(x, EXTRA_COMMANDS_MARKER) for x in block):
+            is_export = stale_chemsmart_export(block)
+            first = next(
+                (i for i, x in enumerate(block) if is_export(x)), None
+            )
+            if first is None:
+                return
+            marker = leading_whitespace(block[first]) + EXTRA_COMMANDS_MARKER
+            block.insert(first, marker)
+        text = "".join(f"{line}\n" for line in block)
+        updated = write_commands_after_marker(
+            text, EXTRA_COMMANDS_MARKER, commands
+        ).splitlines()
+        if updated != list(section.literal_block("EXTRA_COMMANDS")):
+            section.replace_literal_block("EXTRA_COMMANDS", updated)
+            self.text = section.text
 
     @staticmethod
     def _dump_yaml(data: Mapping) -> str:

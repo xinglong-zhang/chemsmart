@@ -12,6 +12,7 @@ from chemsmart.utils.repattern import (
     yaml_literal_block_key_pattern,
     yaml_top_level_key_pattern,
 )
+from chemsmart.utils.shell import leading_whitespace
 
 logger = logging.getLogger(__name__)
 
@@ -44,11 +45,6 @@ def round_trip_yaml(explicit_null=False):
     parser.indent(mapping=4, sequence=4, offset=2)
     parser.width = 4096
     return parser
-
-
-def leading_whitespace(line: str) -> str:
-    """Return the indentation of a line."""
-    return line[: len(line) - len(line.lstrip())]
 
 
 def commented_yaml_keys(lines: Iterable[str]) -> set[str]:
@@ -167,22 +163,28 @@ class YAMLSection:
     def literal_block(self, key: str) -> tuple[str, ...]:
         """Return the indented lines below ``key: |``; empty when the
         section has no such block."""
-        header = re.compile(yaml_literal_block_key_pattern.format(key))
-        for i, line in enumerate(self.lines, 1):
-            if match := header.match(line):
-                return tuple(
-                    itertools.takewhile(
-                        lambda line: not line.strip()
-                        or len(leading_whitespace(line))
-                        > len(match["indent"]),
-                        self.lines[i:],
-                    )
-                )
-        return ()
+        start, stop = self._literal_block_range(key)
+        return self.lines[start:stop]
 
-    def insert_before(self, line: str, new_line: str) -> None:
-        """Insert ``new_line`` above the first ``line`` of the section."""
-        self._insert(self.lines.index(line), [new_line])
+    def replace_literal_block(self, key: str, lines: Sequence[str]) -> None:
+        """Replace the lines below ``key: |``, given with indentation."""
+        start, stop = self._literal_block_range(key)
+        self._lines[self._start + start : self._start + stop] = lines
+        self._stop += len(lines) - (stop - start)
+
+    def _literal_block_range(self, key: str) -> tuple[int, int]:
+        """Return where the block of ``key`` starts and stops in
+        :attr:`lines`; the same index twice when there is none."""
+        header = re.compile(yaml_literal_block_key_pattern.format(key))
+        for start, line in enumerate(self.lines, 1):
+            if match := header.match(line):
+                block = itertools.takewhile(
+                    lambda line: not line.strip()
+                    or len(leading_whitespace(line)) > len(match["indent"]),
+                    self.lines[start:],
+                )
+                return start, start + len(tuple(block))
+        return 0, 0
 
     def append(self, new_lines: Iterable[str], comment: str = "") -> None:
         """Add lines, given without indentation, at the end of the section.

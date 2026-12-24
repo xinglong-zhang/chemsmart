@@ -95,8 +95,12 @@ class TestYAMLSection:
         section.append(["K: 1"], comment="#")
         assert "  LAST: 9\n#  K: 1\n" in section.text
 
-    def test_insert_before(self):
+    def test_replace_literal_block(self):
         section = YAMLSection.find(self.TEXT, "A")
-        section.insert_before("    first", "    zeroth")
+        block = section.literal_block("RUN")
+        section.replace_literal_block("RUN", ("    zeroth", *block))
         assert "note\n    zeroth\n    first\n" in section.text
+        assert section.literal_block("RUN") == ("    zeroth", *block)
         assert section.lines[-1] == "# about B"
+        section.replace_literal_block("RUN", block)
+        assert section.text == self.TEXT + "\n"
