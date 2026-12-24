@@ -26,6 +26,13 @@ logger = logging.getLogger(__name__)
 @click_job_options
 @click_pymol_visualization_options(include_visualize_styles=True)
 @click_pymol_hybrid_visualization_options
+@click.option(
+    "--hide-hydrogens",
+    is_flag=True,
+    default=False,
+    help="Hide all PyMOL representations of hydrogen atoms. "
+    "Defaults to False.",
+)
 @click.pass_context
 def visualize(
     ctx,
@@ -38,6 +45,7 @@ def visualize(
     coordinates,
     skip_completed,
     hybrid,
+    hide_hydrogens,
     **kwargs,
 ):
     """CLI subcommand for running automatic
@@ -53,9 +61,9 @@ def visualize(
     vhr_ox_modred_ts10_visualize.pse and add in additional coordinates
     (bonds, angles and dihedrals) for labelling.
 
-    Use -H surface or -H transparent for hybrid visualization,
+    Use -H classic, -H surface, or -H transparent for hybrid visualization,
     which allows the user to draw different groups in different styles.
-    Example usage:
+    A bare -H selects surface. Example usage:
     chemsmart run mol -f 'structure_file' visualize
     -H transparent -G '233,468-512' -G '308,397-414,416-423'
 
@@ -109,7 +117,6 @@ def visualize(
 
     mode_options = {
         "surface": {
-            "colors": "-C/--colors",
             "new_color_carbon": "-NC/--new-color-carbon",
             "new_color_nitrogen": "-NN/--new-color-nitrogen",
             "new_color_oxygen": "-NO/--new-color-oxygen",
@@ -132,6 +139,36 @@ def visualize(
                     f"{option} requires -H/--hybrid {mode}."
                 )
 
+    colors = kwargs.pop("colors")
+    palettes = kwargs.pop("palette")
+    palette_file = kwargs.pop("palette_file")
+    stick_radius = kwargs.pop("stick_radius")
+
+    if colors:
+        if hybrid not in ("classic", "surface"):
+            raise click.UsageError(
+                "-C/--colors requires -H/--hybrid classic or surface."
+            )
+        kwargs["colors"] = colors
+    if palettes and colors:
+        raise click.UsageError(
+            "-C/--colors and -P/--palette cannot be used together."
+        )
+    if palettes and not palette_file:
+        raise click.UsageError("-P/--palette requires --palette-file.")
+    if palette_file and not palettes:
+        raise click.UsageError("--palette-file requires -P/--palette.")
+    if (palettes or palette_file) and not hybrid:
+        raise click.UsageError(
+            "-P/--palette and --palette-file require -H/--hybrid."
+        )
+    if stick_radius is not None:
+        if not hybrid:
+            raise click.UsageError("--stick-radius requires -H/--hybrid.")
+        if stick_radius <= 0:
+            raise click.UsageError("--stick-radius must be greater than 0.")
+        kwargs["stick_radius"] = stick_radius
+
     if not hybrid and kwargs["groups"]:
         raise click.UsageError("Groups require -H/--hybrid.")
     if hybrid == "transparent":
@@ -139,6 +176,18 @@ def visualize(
             raise click.UsageError("-H transparent requires -G/--groups.")
         if vdw:
             raise click.UsageError("-H transparent cannot use -v/--vdw.")
+    if palettes:
+        try:
+            schemes = PyMOLHybridVisualizationJob.load_palette_schemes(
+                palette_file
+            )
+            kwargs["group_palettes"] = (
+                PyMOLHybridVisualizationJob.resolve_group_palettes(
+                    palettes, schemes, len(kwargs["groups"])
+                )
+            )
+        except ValueError as exc:
+            raise click.UsageError(str(exc)) from exc
     if hybrid:
         kwargs["hybrid_mode"] = hybrid
 
@@ -152,6 +201,7 @@ def visualize(
         command_line_only=command_line_only,
         coordinates=coordinates,
         skip_completed=skip_completed,
+        hide_hydrogens=hide_hydrogens,
         **kwargs,
     )
 

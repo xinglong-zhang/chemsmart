@@ -7,10 +7,14 @@ rendering options. Jobs in this module rely on the shared PyMOLJob
 infrastructure for file management and execution via job runners.
 """
 
+import json
 import logging
+from pathlib import Path
 
 from chemsmart.jobs.mol.job import PyMOLJob
 from chemsmart.jobs.mol.runner import normalize_pymol_style
+from chemsmart.utils.periodictable import PeriodicTable
+from chemsmart.utils.utils import is_number
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +98,7 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
     """
 
     TYPE = "pymol_hybrid_visualization"
+    _PERIODIC_TABLE = PeriodicTable()
 
     def __init__(
         self,
@@ -110,6 +115,7 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         hybrid_mode="surface",
         atom_transparency=0.4,
         bond_transparency=0.8,
+        group_palettes=None,
         **kwargs,
     ):
         """
@@ -121,10 +127,11 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
             specifications (parsed from CLI).
             colors (Iterable, optional): Sequence
             of colors corresponding to groups.
-            hybrid_mode (str): Surface or transparent ball-and-stick mode.
+            hybrid_mode (str): ``classic``, ``surface``, or ``transparent``.
             atom_transparency (float): Transparency of background spheres.
             bond_transparency (float): Transparency of background bonds.
             stick_radius (float, optional): Stick radius for rendering.
+            group_palettes (Iterable, optional): Per-group element RGB maps.
             surface_color (str or tuple, optional): Surface color override.
             surface_transparency (float, optional):
             Surface transparency override.
@@ -144,6 +151,9 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         logger.debug(f"Obtained groups: {groups}")
         self.colors = list(colors) if colors is not None else []
         logger.debug(f"Obtained colors: {colors}")
+        self.group_palettes = (
+            list(group_palettes) if group_palettes is not None else []
+        )
 
         # Expose number of groups for convenience
         self.group_count = len(self.groups)
@@ -156,6 +166,134 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         self.new_color_oxygen = new_color_oxygen
         self.new_color_phosphorus = new_color_phosphorus
         self.new_color_sulfur = new_color_sulfur
+
+    @classmethod
+    def load_palette_schemes(cls, palette_file):
+        """Load and validate named element-color schemes from *palette_file*.
+
+        The JSON file must contain a ``schemes`` object mapping palette names
+        to dictionaries of element symbols and 0-1 RGB colors. Partial
+        palettes are allowed.
+
+        Returns:
+            dict[str, dict[str, list[float]]]: Scheme name to element RGB maps.
+
+        Raises:
+            ValueError: If the file is missing, unreadable, or fails schema
+                or color validation.
+        """
+        path = Path(palette_file)
+        if not path.is_file():
+            raise ValueError(f"Palette file not found: {palette_file}")
+
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"Invalid JSON in palette file {palette_file}: {exc}"
+            ) from exc
+        except OSError as exc:
+            raise ValueError(
+                f"Could not read palette file {palette_file}: {exc}"
+            ) from exc
+
+        if not isinstance(payload, dict) or "schemes" not in payload:
+            raise ValueError(
+                "Palette file schema is invalid: expected a JSON object "
+                "with a 'schemes' mapping."
+            )
+
+        schemes = payload["schemes"]
+        if not isinstance(schemes, dict):
+            raise ValueError(
+                "Palette file schema is invalid: 'schemes' must be an object "
+                "of named palettes."
+            )
+
+        loaded = {}
+        for name, scheme in schemes.items():
+            if not isinstance(name, str) or not name:
+                raise ValueError(
+                    "Palette file schema is invalid: palette names must be "
+                    "non-empty strings."
+                )
+            loaded[name] = cls._load_palette_scheme(name, scheme)
+        return loaded
+
+    @staticmethod
+    def resolve_group_palettes(palette_names, schemes, group_count):
+        """Return one resolved palette per atom group.
+
+        Args:
+            palette_names: Palette names in ``-G/--groups`` order.
+            schemes: Mapping returned by :meth:`load_palette_schemes`.
+            group_count: Number of atom groups.
+
+        Returns:
+            list[dict[str, list[float]]]: Palettes aligned with the groups.
+        """
+        if len(palette_names) != group_count:
+            raise ValueError(
+                "Provide exactly one -P/--palette name per -G/--groups group."
+            )
+
+        resolved = []
+        for name in palette_names:
+            if name not in schemes:
+                raise ValueError(f"Unknown palette name '{name}'.")
+            resolved.append(schemes[name])
+        return resolved
+
+    @classmethod
+    def _load_palette_scheme(cls, name, scheme):
+        """Validate one named palette and its 0-1 RGB colors."""
+        if not isinstance(scheme, dict):
+            raise ValueError(
+                f"Palette file schema is invalid: palette '{name}' must be "
+                "an object of element colors."
+            )
+
+        loaded = {}
+        for symbol, color in scheme.items():
+            element = cls._validated_element_symbol(symbol, name)
+            loaded[element] = cls._validated_rgb_color(color, element, name)
+        return loaded
+
+    @classmethod
+    def _validated_element_symbol(cls, symbol, palette_name):
+        """Return *symbol* when it is a canonical element symbol."""
+        if not isinstance(symbol, str) or not symbol:
+            raise ValueError(
+                f"Invalid element symbol {symbol!r} in palette "
+                f"'{palette_name}'."
+            )
+        if symbol not in cls._PERIODIC_TABLE.PERIODIC_TABLE:
+            raise ValueError(
+                f"Invalid element symbol '{symbol}' in palette "
+                f"'{palette_name}'."
+            )
+        if cls._PERIODIC_TABLE.to_atomic_number(symbol) < 1:
+            raise ValueError(
+                f"Invalid element symbol '{symbol}' in palette "
+                f"'{palette_name}'."
+            )
+        return symbol
+
+    @staticmethod
+    def _validated_rgb_color(color, element, palette_name):
+        """Return a 0-1 RGB triplet for a palette color."""
+        if (
+            not isinstance(color, list)
+            or len(color) != 3
+            or not all(is_number(component) for component in color)
+            or not all(0 <= component <= 1 for component in color)
+        ):
+            raise ValueError(
+                f"Invalid color value {color!r} for element {element} in "
+                f"palette '{palette_name}'. Use a 0-1 RGB list, "
+                "e.g. [0.42, 0.46, 0.52]."
+            )
+        return [float(component) for component in color]
 
 
 class PyMOLScientificStyleVisualizationJob(PyMOLVisualizationJob):

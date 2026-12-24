@@ -113,12 +113,17 @@ def click_pymol_hybrid_visualization_options(f):
     @click.option(
         "-H",
         "--hybrid",
-        type=click.Choice(["surface", "transparent"], case_sensitive=False),
+        type=click.Choice(
+            ["classic", "surface", "transparent"], case_sensitive=False
+        ),
         is_flag=False,
         flag_value="surface",
         default=None,
-        help="A bare -H selects surface. Only surface accepts -C and "
-        "--new-color-* options. Transparent keeps the template colors.",
+        help="Hybrid render preset. A bare -H selects surface. "
+        "classic: opaque ball-and-stick with no surface or fading. "
+        "surface: highlight groups on a molecular surface. "
+        "transparent: opaque groups on a faded ball-and-stick background. "
+        "Only surface accepts --new-color-* options.",
     )
     @click.option(
         "-AT",
@@ -206,6 +211,27 @@ def click_pymol_hybrid_visualization_options(f):
         default=None,
         help="Color phosphorus atoms with user-specified color."
         "e.g. -NP [1.0, 0.85, 0.6]",
+    )
+    @click.option(
+        "--stick-radius",
+        type=float,
+        default=None,
+        help="Stick radius for hybrid ball-and-stick rendering. "
+        "Defaults depend on the selected -H/--hybrid preset.",
+    )
+    @click.option(
+        "--palette-file",
+        type=str,
+        default=None,
+        help="JSON file of named element-color palettes for -P/--palette.",
+    )
+    @click.option(
+        "-P",
+        "--palette",
+        multiple=True,
+        type=str,
+        help="Palette name for each -G/--groups group. Repeatable and "
+        "ordered to match -G. Requires --palette-file.",
     )
     @functools.wraps(f)
     def wrapper_common_options(*args, **kwargs):

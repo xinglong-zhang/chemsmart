@@ -804,8 +804,15 @@ class PyMOLJobRunner(JobRunner):
         command = self._add_vdw(job, command)
         command = self._add_zoom_command(job, command)
         command = self._job_specific_commands(job, command)
+        command = self._add_hide_hydrogens(job, command)
         command = self._save_pse_command(job, command)
         command = self._quit_command(job, command)
+        return command
+
+    def _add_hide_hydrogens(self, job, command):
+        """Hide hydrogen representations after molecular views are shown."""
+        if job.hide_hydrogens:
+            command += "; hide everything, elem H"
         return command
 
     def _hide_labels(self, job, command):
@@ -899,7 +906,7 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             str: Command string with visualization-specific commands.
         """
         hybrid_pml = self._write_hybrid_pml(job)
-        if job.hybrid_mode == "transparent":
+        if job.hybrid_mode in ("transparent", "classic"):
             return super()._job_specific_commands(
                 job, f"{command}; @{hybrid_pml}"
             )
@@ -928,6 +935,10 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             logger.info(f"Writing pml file to {pml_file}")
             if job.hybrid_mode == "transparent":
                 self._write_transparent_settings(job, f)
+                self._write_palette_colors(job, f)
+            elif job.hybrid_mode == "classic":
+                logger.debug("Writing classic hybrid style..")
+                self._write_classic_settings(job, f)
             else:
                 logger.debug("Writing default pymol style..")
                 self._write_default_pymol_style(job, f)
@@ -937,6 +948,8 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
                 self._write_highlighted_colors(job, f)
                 logger.debug("Writing surface settings..")
                 self._write_surface_settings(job, f)
+            if job.hide_hydrogens:
+                f.write("hide everything, elem H\n")
         return pml_file
 
     def _write_transparent_settings(self, job, f):
@@ -957,6 +970,26 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             "ts_bg, ts_bg\n"
             "deselect\n"
         )
+
+    def _write_classic_settings(self, job, f):
+        """Write opaque ball-and-stick commands with no surface or fading."""
+        radius = job.stick_radius if job.stick_radius is not None else 0.10
+        f.write(
+            "unset stick_color, all\n"
+            "show sticks, all\n"
+            "show spheres, all\n"
+            "set sphere_scale, 0.20, all\n"
+            f"set stick_radius, {radius}, all\n"
+            "set stick_transparency, 0, all\n"
+            "set sphere_transparency, 0, all\n"
+        )
+        if job.groups:
+            self._write_group_selections(job, f)
+            if job.group_palettes:
+                self._write_palette_colors(job, f)
+            elif job.colors:
+                self._write_group_cba_colors(job, f)
+        f.write("deselect\n")
 
     def _write_group_selections(self, job, f):
         """Select the atom IDs for each hybrid group."""
@@ -1055,31 +1088,12 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             "cbak",
         ]
 
-        groups = job.groups
-
         self._write_group_selections(job, f)
 
-        if len(job.colors) == 0:
-            # no user-specified colors, use defaults
-            colors = color_schemes
+        if job.group_palettes:
+            self._write_palette_colors(job, f)
         else:
-            # use user-specified colors first
-            colors = list(job.colors) + [
-                c for c in color_schemes if c not in job.colors
-            ]
-
-        if len(groups) > len(colors):
-            logger.warning(
-                f"More groups ({len(groups)}) than colors "
-                f"defined ({len(colors)}) for {job}.\n"
-                f"Will reuse color schemes."
-            )
-            multiplier = math.ceil(len(groups) / len(colors))
-            colors = colors * multiplier
-
-        for i, group in enumerate(job.groups):
-            # Write the PyMOL command to apply the color scheme to the group
-            f.write(f"util.{colors[i]} group{i+1}\n")
+            self._write_group_cba_colors(job, f, color_schemes)
 
         # Set transparency for all sticks to 0 (fully opaque)
         f.write("set stick_transparency, 0, all\n")
@@ -1097,6 +1111,53 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         f.write(
             f"set stick_radius, {stick_radius}, ({self._get_group_selection_str(job)})\n"
         )
+
+    def _write_group_cba_colors(self, job, f, color_schemes=None):
+        """Apply CBA color schemes to hybrid groups."""
+        if color_schemes is None:
+            color_schemes = [
+                "cbap",
+                "cbac",
+                "cbay",
+                "cbag",
+                "cbam",
+                "cbas",
+                "cbaw",
+                "cbab",
+                "cbao",
+                "cbak",
+            ]
+
+        groups = job.groups
+        if len(job.colors) == 0:
+            colors = color_schemes
+        else:
+            colors = list(job.colors) + [
+                c for c in color_schemes if c not in job.colors
+            ]
+
+        if len(groups) > len(colors):
+            logger.warning(
+                f"More groups ({len(groups)}) than colors "
+                f"defined ({len(colors)}) for {job}.\n"
+                f"Will reuse color schemes."
+            )
+            multiplier = math.ceil(len(groups) / len(colors))
+            colors = colors * multiplier
+
+        for i, group in enumerate(job.groups):
+            f.write(f"util.{colors[i]} group{i+1}\n")
+
+    def _write_palette_colors(self, job, f):
+        """Apply palette colors to matching elements in each group."""
+        if not job.group_palettes:
+            return
+        for i, palette in enumerate(job.group_palettes, start=1):
+            for element in sorted(palette):
+                color_name = f"palette_g{i}_{element}"
+                rgb = palette[element]
+                f.write(f"set_color {color_name}, {rgb}\n")
+                f.write(f"color {color_name}, group{i} and elem {element}\n")
 
     def _write_surface_settings(self, job, f):
         """Write PyMOL commands to display and style the molecular surface."""
@@ -1177,6 +1238,7 @@ class PyMOLScientificStyleVisualizationJobRunner(PyMOLVisualizationJobRunner):
         command = self._add_vdw(job, command)
         command = self._add_zoom_command(job, command)
         command = self._job_specific_commands(job, command)
+        command = self._add_hide_hydrogens(job, command)
         command = self._save_pse_command(job, command)
         command = self._quit_command(job, command)
         return command

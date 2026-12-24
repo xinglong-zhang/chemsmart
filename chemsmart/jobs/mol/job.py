@@ -54,6 +54,7 @@ class PyMOLJob(Job):
         quiet_mode=True,
         command_line_only=True,
         coordinates=None,
+        hide_hydrogens=False,
         isosurface_value=None,
         transparency_value=None,
         surface_quality=None,
@@ -85,6 +86,8 @@ class PyMOLJob(Job):
             quiet_mode: Run PyMOL in quiet mode (default: True).
             command_line_only: Use command line interface only (default: True).
             coordinates: Coordinates for atom labeling (default: None).
+            hide_hydrogens: Hide hydrogen atom representations
+                (default: False).
             isosurface_value: Isosurface value
             for NCI visualization (optional).
             transparency_value: Transparency value for surfaces (optional).
@@ -107,6 +110,7 @@ class PyMOLJob(Job):
         self.quiet_mode = quiet_mode
         self.command_line_only = command_line_only
         self.coordinates = coordinates  # coordinates for labelling
+        self.hide_hydrogens = hide_hydrogens
 
         # Set defaults for pml files
         if isosurface_value is None:

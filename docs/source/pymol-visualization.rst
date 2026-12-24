@@ -59,6 +59,10 @@ Visualization Options
       -  string
       -  Coordinates for labeling (1-indexed)
 
+   -  -  ``--hide-hydrogens``
+      -  bool
+      -  Hide all PyMOL representations of hydrogen atoms (default: disabled)
+
 Basic Usage
 ===========
 
@@ -125,7 +129,11 @@ Basic Usage
  Hybrid Visualization
 **********************
 
-Use ``-H`` to highlight selected atoms on a molecular surface or against a transparent ball-and-stick background.
+Use ``-H`` to select a complete hybrid render preset. A bare ``-H`` keeps the default ``surface`` preset.
+
+-  ``classic``: opaque ball-and-stick rendering with no molecular surface and no background fading.
+-  ``surface``: highlight selected groups on a molecular surface.
+-  ``transparent``: keep selected groups opaque against a faded ball-and-stick background.
 
 Shared Options
 ==============
@@ -140,11 +148,42 @@ Shared Options
 
    -  -  ``-H, --hybrid``
       -  choice
-      -  ``surface`` (default when ``-H`` is used alone) or ``transparent``
+      -  ``classic``, ``surface`` (default when ``-H`` is used alone), or ``transparent``
 
    -  -  ``-G, --groups``
       -  string
       -  One-based atom indices or ranges, e.g. ``-G '1-4,7'``. Repeat ``-G`` for multiple groups.
+
+   -  -  ``--stick-radius``
+      -  float
+      -  Stick radius for hybrid ball-and-stick rendering. When omitted, each preset keeps its current default.
+
+   -  -  ``--palette-file``
+      -  path
+      -  JSON file of named element-color palettes used with ``-P/--palette``.
+
+   -  -  ``-P, --palette``
+      -  string
+      -  Palette name for the matching ``-G/--groups`` group. Repeat once per group. Requires ``--palette-file``.
+
+   -  -  ``-C, --colors``
+      -  string
+      -  CBA color scheme for each group (repeatable). Available for ``classic`` and ``surface``. Mutually exclusive
+         with ``-P/--palette``.
+
+Classic
+=======
+
+Use ``-H classic`` for opaque ball-and-stick rendering of the whole molecule. No molecular surface is drawn and
+background atoms are not faded. The default sphere scale is 0.20 and the default stick radius is 0.10. Sticks are
+colored by the atoms they connect, so a bond between differently colored atoms is split between those two colors. Group
+colors from ``-C`` or ``-P`` are applied when those options are supplied. The session is saved as
+``<label>_classic_hybrid_visualization.pse``.
+
+.. code:: bash
+
+   chemsmart run mol -f structure.xyz visualize -H classic -G "1-12" -G "13-24" \\
+     --palette-file palettes.json -P slate -P teal --stick-radius 0.16 --hide-hydrogens
 
 Surface
 =======
@@ -159,10 +198,6 @@ Use ``-H`` or ``-H surface`` to color each group and display a molecular surface
    -  -  Option
       -  Type
       -  Description
-
-   -  -  ``-C, --colors``
-      -  string
-      -  Color for each group (repeatable)
 
    -  -  ``-SC, --surface-color``
       -  string
@@ -243,6 +278,132 @@ Both transparency values range from 0 (opaque) to 1 (invisible).
    :alt: Ball-and-stick view of a molecular complex with yellow dashed contacts near the phosphorus center.
 
 In PyMOL, edit the highlighted atoms via ``ts_core`` and the background via ``ts_bg``.
+
+Custom Element-Color Palettes
+=============================
+
+``--palette-file`` loads a JSON object whose ``schemes`` mapping names each palette. Each palette maps element symbols
+to 0-1 RGB colors. A palette may omit elements; omitted elements keep their current color. ``-P`` selects one palette
+per ``-G`` group, in the same order. Palette colors apply only to matching elements inside that group.
+
+``-C/--colors`` and ``-P/--palette`` cannot be used together. Existing ``-C`` CBA presets are unchanged.
+
+.. code:: json
+
+   {
+     "schemes": {
+       "slate": {
+         "Br": [0.65098, 0.321569, 0.168627],
+         "C": [0.419608, 0.458824, 0.521569],
+         "Cl": [0.34902, 0.698039, 0.45098],
+         "F": [0.34902, 0.698039, 0.45098],
+         "Fe": [0.8, 0.360784, 0.141176],
+         "H": [0.929412, 0.929412, 0.941176],
+         "N": [0.2, 0.321569, 0.780392],
+         "Ni": [0.180392, 0.6, 0.301961],
+         "O": [1.0, 0.0, 0.0],
+         "P": [0.929412, 0.54902, 0.129412],
+         "S": [1.0, 1.0, 0.0]
+       },
+       "teal": {
+         "Br": [0.65098, 0.321569, 0.168627],
+         "C": [0.019608, 0.501961, 0.580392],
+         "Cl": [0.34902, 0.698039, 0.45098],
+         "F": [0.34902, 0.698039, 0.45098],
+         "Fe": [0.8, 0.360784, 0.141176],
+         "H": [0.929412, 0.929412, 0.941176],
+         "N": [0.2, 0.321569, 0.780392],
+         "Ni": [0.180392, 0.6, 0.301961],
+         "O": [1.0, 0.0, 0.0],
+         "P": [0.929412, 0.54902, 0.129412],
+         "S": [1.0, 1.0, 0.0]
+       },
+       "violet": {
+         "Br": [0.65098, 0.321569, 0.168627],
+         "C": [0.419608, 0.239216, 0.6],
+         "Cl": [0.34902, 0.698039, 0.45098],
+         "F": [0.34902, 0.698039, 0.45098],
+         "Fe": [0.8, 0.360784, 0.141176],
+         "H": [0.929412, 0.929412, 0.941176],
+         "N": [0.2, 0.321569, 0.780392],
+         "Ni": [0.180392, 0.6, 0.301961],
+         "O": [1.0, 0.0, 0.0],
+         "P": [0.929412, 0.54902, 0.129412],
+         "S": [1.0, 1.0, 0.0]
+       },
+       "orange": {
+         "Br": [0.65098, 0.321569, 0.168627],
+         "C": [0.819608, 0.341176, 0.109804],
+         "Cl": [0.34902, 0.698039, 0.45098],
+         "F": [0.34902, 0.698039, 0.45098],
+         "Fe": [0.8, 0.360784, 0.141176],
+         "H": [0.929412, 0.929412, 0.941176],
+         "N": [0.2, 0.321569, 0.780392],
+         "Ni": [0.180392, 0.6, 0.301961],
+         "O": [1.0, 0.0, 0.0],
+         "P": [0.929412, 0.54902, 0.129412],
+         "S": [1.0, 1.0, 0.0]
+       },
+       "light-context": {
+         "C": [0.807843, 0.807843, 0.807843],
+         "Cl": [0.807843, 0.807843, 0.807843],
+         "H": [0.807843, 0.807843, 0.807843],
+         "N": [0.807843, 0.807843, 0.807843],
+         "P": [0.807843, 0.807843, 0.807843]
+       }
+     }
+   }
+
+The figures below use that palette file with ``-H surface``, ``--stick-radius 0.085``, and ``--hide-hydrogens``. Each
+``-G`` group is paired with one ``-P`` palette, in the same order.
+
+.. code:: bash
+
+   chemsmart run mol -f fe_terpy.xyz visualize -H surface \\
+     -G "27-55" -G "3-26" -G "1-2" \\
+     --palette-file palettes.json -P slate -P teal -P orange \\
+     --stick-radius 0.085 --hide-hydrogens
+
+.. image:: _static/pymol_palette_fe_terpy.png
+   :width: 80%
+   :align: center
+   :alt: Fe terpyridine complex with slate ligand, teal substrate, and orange metal and bromide.
+
+.. code:: bash
+
+   chemsmart run mol -f fe_dppf.xyz visualize -H surface \\
+     -G "2-65" -G "68-91" -G "1,66,67" \\
+     --palette-file palettes.json -P slate -P teal -P orange \\
+     --stick-radius 0.085 --hide-hydrogens
+
+.. image:: _static/pymol_palette_fe_dppf.png
+   :width: 80%
+   :align: center
+   :alt: Fe dppf complex with slate phosphine ligand, teal substrate, and orange iron and bromide.
+
+.. code:: bash
+
+   chemsmart run mol -f ni_br.xyz visualize -H surface \\
+     -G "1-47" -G "48-75" -G "76-85" \\
+     --palette-file palettes.json -P slate -P teal -P violet \\
+     --stick-radius 0.085 --hide-hydrogens
+
+.. image:: _static/pymol_palette_ni_br.png
+   :width: 80%
+   :align: center
+   :alt: Ni complex with slate phosphine ligand, teal substrate, and violet aryl fragment.
+
+.. code:: bash
+
+   chemsmart run mol -f ni_li.xyz visualize -H surface \\
+     -G "1-47" -G "48-74" -G "75-83" \\
+     --palette-file palettes.json -P slate -P teal -P violet \\
+     --stick-radius 0.085 --hide-hydrogens
+
+.. image:: _static/pymol_palette_ni_li.png
+   :width: 80%
+   :align: center
+   :alt: Ni complex with slate phosphine ligand, teal substrate, and violet difluoroaryl fragment.
 
 .. _visualization-styles:
 
