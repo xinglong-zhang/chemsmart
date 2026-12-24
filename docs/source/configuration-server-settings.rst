@@ -1301,10 +1301,12 @@ The exception is an ``EXEFOLDER`` that is ``null`` in the template (xTB and CRES
 ``PATH``", so it is added without a comment.
 
 The CHEMSMART ``export`` lines are written once into ``SERVER.EXTRA_COMMANDS``, replacing earlier copies, including ones
-for an older install folder. Every conda path in the files (``source <conda>/etc/profile.d/conda.sh`` and ``conda
-activate <conda>/envs/<env>``) is then pointed at the detected conda installation, whether the file had
-``~/miniconda3``, ``~/anaconda3`` or another folder. Conda is found from ``conda`` on ``PATH``, then ``$CONDA_EXE``,
-then the conda environment running CHEMSMART. Re-running the command changes nothing further.
+for an older install folder; your other commands there are kept. A block without any CHEMSMART ``export`` lines or the
+template's ``#extra commands to activate chemsmart environment ...`` comment is left as it is. Every conda path in the
+files (``source <conda>/etc/profile.d/conda.sh`` and ``conda activate <conda>/envs/<env>``) is then pointed at the
+detected conda installation, whether the file had ``~/miniconda3``, ``~/anaconda3`` or another folder. Conda is taken
+from the environment running CHEMSMART, then ``$CONDA_EXE``, then ``conda`` on ``PATH``. The environment is skipped if
+it is kept outside the conda installation, e.g. in ``~/.conda/envs``. Re-running the command changes nothing further.
 
 Use ``-s`` / ``--server`` to select an existing YAML file from ``~/.chemsmart/server/``; the value may be given with or
 without ``.yaml``. Repeat the option to select multiple files. Without ``-s``, all existing ``*.yaml`` files in the

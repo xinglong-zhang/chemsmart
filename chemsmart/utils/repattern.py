@@ -296,6 +296,12 @@ yaml_top_level_key_pattern = r"^[\"']?{}[\"']?[ \t]*:"
 #   "    # ENVARS: |" or "#    ENVARS: |" -> "ENVARS"
 yaml_commented_key_pattern = r"^[ \t]*#[# \t]*(?P<key>\w+)[ \t]*:(?:\s|$)"
 
+# An indented key opening a "|" block, with the key filled into "{}":
+#   "    EXTRA_COMMANDS: |  # note" -> indent "    "
+yaml_literal_block_key_pattern = (
+    r"^(?P<indent>[ \t]+){}[ \t]*:[ \t]*\|[-+0-9]*[ \t]*(?:#.*)?$"
+)
+
 # CHEMSMART server YAML (~/.chemsmart/server/*.yaml), conda paths in the
 # program CONDA_ENV blocks. Both capture "lead" (text kept as it is) and
 # "root" (the conda installation folder to be replaced):

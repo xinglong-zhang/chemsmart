@@ -11,6 +11,7 @@ from click.testing import CliRunner
 import chemsmart.cli.update as update_module
 from chemsmart.cli.update import (
     COMMENTED_KEYS_NOTE,
+    EXTRA_COMMANDS_MARKER,
     DependencyUpdater,
     ProjectUpdateError,
     ProjectUpdater,
@@ -979,6 +980,97 @@ class TestServerUpdaterCommentedKeys:
         assert [line for line in lines if line not in added] == (
             original.splitlines()
         )
+
+
+class TestServerUpdaterExtraCommandsMarker:
+    """Older files have CHEMSMART exports without the marker comment."""
+
+    EXPORTS = (
+        'export PATH="/new:$PATH"',
+        'export PATH="/new/chemsmart/cli:$PATH"',
+        'export PATH="/new/chemsmart/scripts:$PATH"',
+        'export PYTHONPATH="/new:$PYTHONPATH"',
+    )
+
+    def _update(self, yaml_file, **kwargs):
+        kwargs.setdefault("extra_commands", self.EXPORTS)
+        (report,) = ServerUpdater(
+            server_dir=yaml_file.parent, **kwargs
+        ).update()
+        return report, read_yaml_file(yaml_file)["SERVER"]
+
+    def test_old_exports_are_replaced_in_place(
+        self, tmp_path, server_yaml_file
+    ):
+        original = Path(server_yaml_file).read_text(encoding="utf-8")
+        original = original.replace(
+            "    EXTRA_COMMANDS: |\n",
+            "    EXTRA_COMMANDS: |\n        module load first\n",
+        ).replace(
+            "$HOME/bin/chemsmart:$PYTHONPATH\n",
+            "$HOME/bin/chemsmart:$PYTHONPATH\n"
+            "        export PATH=/my/tool:$PATH\n",
+        )
+        yaml_file = write_text_file(
+            tmp_path / "server" / "server.yaml", original
+        )
+        before = read_yaml_file(yaml_file)["SERVER"]
+
+        report, server = self._update(yaml_file)
+
+        assert report.extra_commands_updated
+        assert server.pop("EXTRA_COMMANDS").splitlines() == [
+            "module load first",
+            EXTRA_COMMANDS_MARKER,
+            *self.EXPORTS,
+            "export PATH=/my/tool:$PATH",
+        ]
+        before.pop("EXTRA_COMMANDS")
+        assert server == before
+
+        text = yaml_file.read_text(encoding="utf-8")
+        second, _ = self._update(yaml_file)
+        assert second.is_up_to_date
+        assert yaml_file.read_text(encoding="utf-8") == text
+
+    @pytest.mark.parametrize(
+        "extra_commands",
+        (
+            "    EXTRA_COMMANDS: |\n        module load mine\n",
+            "    EXTRA_COMMANDS: Null\n",
+            "    EXTRA_COMMANDS: |\n        module load mine\n"
+            "    NOTE: |\n        export PATH=/old/chemsmart/cli:$PATH\n",
+            "",
+        ),
+    )
+    def test_block_without_chemsmart_exports_is_left_alone(
+        self, tmp_path, extra_commands
+    ):
+        yaml_file = write_text_file(
+            tmp_path / "server" / "local.yaml",
+            f"SERVER:\n    SCHEDULER: Null\n{extra_commands}",
+        )
+        before = read_yaml_file(yaml_file)["SERVER"]
+        report, server = self._update(yaml_file)
+        assert not report.extra_commands_updated
+        assert server == before
+
+    @pytest.mark.parametrize(
+        ("text", "commands"),
+        (
+            ("GAUSSIAN:\n    EXEFOLDER: /g16\n", EXPORTS),
+            (
+                "SERVER:\n    EXTRA_COMMANDS: |\n"
+                "        export PATH=/old/chemsmart/cli:$PATH\n",
+                (),
+            ),
+        ),
+    )
+    def test_no_marker_without_a_server_section_or_commands(
+        self, text, commands
+    ):
+        updater = ServerUpdater(extra_commands=commands)
+        assert updater._mark_extra_commands(text) == text
 
 
 class TestTemplateUpdater:

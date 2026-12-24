@@ -106,8 +106,8 @@ What ``make configure`` does on Linux and macOS:
 
 #. **Configures the conda path** — auto-detects your conda installation via ``which conda`` and, when ``chemsmart config
    server`` sets up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the conda
-   paths of existing server YAML files, run ``chemsmart update server``. If conda is not found in PATH, a message is
-   logged — add conda to your PATH and re-run ``chemsmart update server``.
+   paths of existing server YAML files, run ``chemsmart update server``. If conda is not found, a message is logged —
+   add conda to your PATH and re-run ``chemsmart update server``.
 
 #. **Automatically sources your shell config** — after writing the ``export`` lines, ``make configure`` sources every
    shell rc file that exists (``~/.bashrc``, ``~/.zshrc``, ``~/.profile``) so that ``chemsmart`` is active for the rest
