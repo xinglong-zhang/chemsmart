@@ -1174,6 +1174,46 @@ class TestMolCLIVisualizeCommand:
         assert kwargs["hybrid_mode"] == "surface"
         assert kwargs["surface_atoms"] == "27-55,61,64-68"
 
+    def test_visualize_surface_atoms_accepts_whitespace_selection(
+        self, single_molecule_xyz_file
+    ):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-SA",
+                "1 2",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["surface_atoms"] == "1 2"
+
+    def test_visualize_surface_atoms_checks_every_directory_molecule(
+        self, tmp_path, single_molecule_xyz_file, visualized_1_mer_xyz_file
+    ):
+        shutil.copy(single_molecule_xyz_file, tmp_path / "large.xyz")
+        shutil.copy(visualized_1_mer_xyz_file, tmp_path / "small.xyz")
+        result = invoke_mol_cli(
+            [
+                "-d",
+                str(tmp_path),
+                "-t",
+                "xyz",
+                "visualize",
+                "-H",
+                "surface",
+                "-SA",
+                "50",
+            ]
+        )
+        assert result.exit_code == 2
+        assert "Invalid -SA/--surface-atoms selection" in result.output
+        assert "out of bounds" in result.output
+
     @pytest.mark.parametrize(
         "selection, message",
         [

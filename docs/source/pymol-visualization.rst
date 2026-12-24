@@ -218,9 +218,10 @@ Use ``-H`` or ``-H surface`` to color each group and display a molecular surface
 
       -  string
 
-      -  One-based atom indices for a separate surface object, e.g. ``-SA '27-55,61,64-68'``. The selected atoms are
-         copied from the input molecule and shown as a surface. The original molecule keeps its ball-and-stick view.
-         ``-SC`` and ``-ST`` apply to this object. Defaults to a whole-molecule surface.
+      -  One-based atom indices for a separate surface object, e.g. ``-SA '27-55,61,64-68'``. Comma or whitespace
+         separators are accepted. The selected atoms are copied from the input molecule and shown as a surface. The
+         original molecule keeps its ball-and-stick view. ``-SC`` and ``-ST`` apply to this object. Defaults to a
+         whole-molecule surface. Every visualized structure must contain the selected indices.
 
 .. code:: bash
 

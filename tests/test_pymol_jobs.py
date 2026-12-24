@@ -1797,6 +1797,50 @@ class TestPyMOLJobRunnerBaseHelpers:
         assert "set transparency, 0.62, surface_atoms" in content
         assert "show surface, all" not in content
 
+    def test_write_surface_settings_accepts_whitespace_selection(self):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = SimpleNamespace(
+            label="mol_surface_hybrid_visualization",
+            surface_color=None,
+            surface_transparency=None,
+            surface_atoms="1 2",
+        )
+        buf = io.StringIO()
+        runner._write_surface_settings(job, buf)
+        content = buf.getvalue()
+        assert (
+            "create surface_atoms, mol_surface_hybrid_visualization "
+            "and (id 1-2)"
+        ) in content
+
+    def test_hybrid_job_rejects_undersized_stick_radius(self):
+        with pytest.raises(ValueError, match="stick_radius must be greater"):
+            PyMOLHybridVisualizationJob(
+                molecule=None,
+                label="mol",
+                groups=["1-2"],
+                hybrid_mode="surface",
+                stick_radius=0.05,
+            )
+
+    def test_hybrid_job_rejects_surface_atoms_missing_from_any_molecule(
+        self, visualized_1_mer_xyz_file, single_molecule_xyz_file
+    ):
+        molecules = [
+            Molecule.from_filepath(single_molecule_xyz_file),
+            Molecule.from_filepath(visualized_1_mer_xyz_file),
+        ]
+        with pytest.raises(ValueError, match="out of bounds"):
+            PyMOLHybridVisualizationJob(
+                molecule=molecules,
+                label="mol",
+                groups=["1-2"],
+                hybrid_mode="surface",
+                surface_atoms="50",
+            )
+
     @pytest.mark.parametrize("mode", ["surface", "transparent"])
     def test_hybrid_custom_stick_radius(self, tmp_path, mode):
         runner = PyMOLHybridVisualizationJobRunner.__new__(
