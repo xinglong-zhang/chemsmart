@@ -19,6 +19,7 @@ from chemsmart.io.yaml import YAMLSection, leading_whitespace
 from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from chemsmart.utils import environment
 from chemsmart.utils.logger import create_logger
+from chemsmart.utils.repattern import yaml_commented_key_pattern
 from chemsmart.utils.shell import (
     is_marker_line,
     stale_chemsmart_export,
@@ -59,6 +60,10 @@ def _represent_explicit_yaml_null(representer, _value):
 
 class ServerUpdateError(Exception):
     """Raised when a server YAML update cannot be planned or written safely."""
+
+
+class UserSettingsUpdateError(Exception):
+    """Raised when usersettings.yaml cannot be updated safely."""
 
 
 class TemplateUpdateError(Exception):
@@ -628,7 +633,204 @@ class ProjectUpdater(TemplateUpdater):
         return template.is_dir() and super()._includes(template)
 
 
-class ServerUpdater(Updater):
+class YAMLUpdater(Updater):
+    """Base for updaters of the user's own YAML files: loads them with their
+    comments, and replaces them in one step."""
+
+    # Raised for a file that cannot be read or written.
+    ERROR: type[Exception]
+    # Whether a file without any YAML, such as only comments, is accepted.
+    EMPTY_FILE_OK = False
+
+    @staticmethod
+    def _yaml():
+        """Create the round-trip YAML parser/emitter used for config files."""
+        from chemsmart.io.yaml import round_trip_yaml
+
+        yaml_parser = round_trip_yaml()
+        # ruamel writes a null mapping value as nothing ("EXEFOLDER:"), so a
+        # file's "EXEFOLDER: Null  # note" would lose its Null on rewrite.
+        for null_type in (_ExplicitYamlNull, type(None)):
+            yaml_parser.representer.add_representer(
+                null_type, _represent_explicit_yaml_null
+            )
+        return yaml_parser
+
+    def _load_user_yaml(self, path: Path) -> tuple[str, MutableMapping]:
+        """Load a user YAML file as round-trip text and mapping."""
+        from ruamel.yaml.error import YAMLError
+
+        try:
+            original_text = path.read_text(encoding="utf-8")
+            data = self._yaml().load(original_text)
+        except YAMLError as exc:
+            raise self.ERROR(f"{path.name} is not valid YAML: {exc}") from exc
+        except (OSError, UnicodeError) as exc:
+            raise self.ERROR(
+                f"Could not read {path.name}: {self._format_error(exc)}"
+            ) from exc
+
+        if data is None and self.EMPTY_FILE_OK:
+            data = {}
+        if not isinstance(data, MutableMapping):
+            raise self.ERROR(
+                f"{path.name} must contain a YAML mapping at the top level."
+            )
+        return original_text, data
+
+    def _atomic_write_text(self, path: Path, text: str) -> None:
+        """Replace one file with same-directory temporary output."""
+        if path.is_symlink():
+            raise self.ERROR(f"Refusing to update symlinked YAML: {path}")
+
+        tmp_name: str | None = None
+        try:
+            stat_result = path.stat()
+            fd, tmp_name = tempfile.mkstemp(
+                prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+            )
+            with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
+                tmp_file.write(text)
+            os.chmod(tmp_name, stat_result.st_mode)
+            os.replace(tmp_name, path)
+        except OSError as exc:
+            if tmp_name is not None:
+                try:
+                    os.unlink(tmp_name)
+                except FileNotFoundError:
+                    pass
+            raise self.ERROR(
+                f"Could not update {path.name}: {self._format_error(exc)}"
+            ) from exc
+
+    @staticmethod
+    def _format_error(exc: BaseException) -> str:
+        """Return a concise message for expected filesystem-style errors."""
+        if isinstance(exc, OSError) and exc.strerror:
+            return exc.strerror
+        return str(exc)
+
+
+class UserSettingsUpdater(YAMLUpdater):
+    """Add settings missing from ``~/.chemsmart/usersettings.yaml``, as
+    comments.
+
+    Compares the file with the bundled template by line, since most of the
+    template's settings (``##EMAIL: ...``) are comments themselves. A
+    setting that the file has, commented out or not, is left alone.
+    """
+
+    ERROR = UserSettingsUpdateError
+    EMPTY_FILE_OK = True
+    FILE = "usersettings.yaml"
+
+    def __init__(self, config_dir: str | os.PathLike | None = None):
+        """
+        Args:
+            config_dir: Configuration folder; defaults to the resolved
+                CHEMSMART configuration folder.
+        """
+        self.config_dir = None if config_dir is None else Path(config_dir)
+
+    def update(self) -> tuple[str, ...]:
+        """Add the missing settings.
+
+        A missing file is not created; ``chemsmart config`` does that.
+
+        Returns:
+            Names of the settings added.
+
+        Raises:
+            UserSettingsUpdateError: If the file cannot be read or written.
+        """
+        path = (self.config_dir or TemplateUpdater._config_dir()) / self.FILE
+        if not path.is_file():
+            return ()
+        text, data = self._load_user_yaml(path)
+        template = (Path(PACKAGED_CONFIG_DIR) / self.FILE).read_text(
+            encoding="utf-8"
+        )
+        known = set(data) | self._commented_keys(text)
+        if isinstance(data.get("CCDC"), Mapping):
+            known |= set(data["CCDC"])
+
+        new_text, added = self._add_settings(text, template, known)
+        new_text, added_ccdc = self._add_ccdc(new_text, template, known)
+        added += added_ccdc
+        if added:
+            self._atomic_write_text(path, new_text)
+        return added
+
+    @staticmethod
+    def _commented_keys(text: str) -> set[str]:
+        return {
+            match.group("key")
+            for line in text.splitlines()
+            if (match := re.match(yaml_commented_key_pattern, line))
+        }
+
+    @staticmethod
+    def _key(line: str) -> str | None:
+        """Return the key of a line, commented out or not."""
+        match = re.match(yaml_commented_key_pattern, f"#{line}")
+        return match.group("key") if match else None
+
+    def _add_settings(
+        self, text: str, template: str, known: set[str]
+    ) -> tuple[str, tuple[str, ...]]:
+        """Add missing top-level settings (``PROJECT``, ``EMAIL``, ...)
+        below those the file has, or else at its top."""
+        settings = {
+            key: line
+            for line in template.split("\nCCDC:")[0].splitlines()
+            if (key := self._key(line))
+        }
+        missing = tuple(key for key in settings if key not in known)
+        if not missing:
+            return text, ()
+        lines = text.splitlines()
+        position = max(
+            (
+                i
+                for i, line in enumerate(lines, 1)
+                if not line[:1].isspace() and self._key(line) in settings
+            ),
+            default=0,
+        )
+        lines[position:position] = [
+            f"##{settings[key].lstrip('#')}" for key in missing
+        ]
+        return "\n".join(lines) + "\n", missing
+
+    def _add_ccdc(
+        self, text: str, template: str, known: set[str]
+    ) -> tuple[str, tuple[str, ...]]:
+        """Add missing variables to the ``CCDC`` section, or the whole
+        section at the end of the file.
+
+        The ``#`` goes before the indentation, as in the template and as
+        ``chemsmart config ccdc`` expects.
+        """
+        variables = {
+            self._key(line): line.lstrip("# ")
+            for line in YAMLSection.find(template, "CCDC").lines[1:]
+        }
+        section = YAMLSection.find(text, "CCDC")
+        if section is None:
+            if "CCDC" in known:
+                return text, ()
+            block = ["CCDC:", *(f"  {line}" for line in variables.values())]
+            if text and not text.endswith("\n"):
+                text += "\n"
+            return text + "".join(f"#{line}\n" for line in block), ("CCDC",)
+        missing = tuple(key for key in variables if key not in known)
+        if not missing or section.is_flow:
+            return text, ()
+        section.append([variables[key] for key in missing], comment="#")
+        return section.text, missing
+
+
+class ServerUpdater(YAMLUpdater):
     """Bring ``~/.chemsmart/server/*.yaml`` in line with bundled templates.
 
     Used by ``chemsmart update server`` on existing files, and by
@@ -638,6 +840,8 @@ class ServerUpdater(Updater):
     ``SERVER.EXTRA_COMMANDS`` and conda paths are pointed at the active
     conda; the file is then written once.
     """
+
+    ERROR = ServerUpdateError
 
     def __init__(
         self,
@@ -813,20 +1017,6 @@ class ServerUpdater(Updater):
         return server if server.endswith(".yaml") else f"{server}.yaml"
 
     @staticmethod
-    def _yaml():
-        """Create the round-trip YAML parser/emitter used for config files."""
-        from chemsmart.io.yaml import round_trip_yaml
-
-        yaml_parser = round_trip_yaml()
-        # ruamel writes a null mapping value as nothing ("EXEFOLDER:"), so a
-        # file's "EXEFOLDER: Null  # note" would lose its Null on rewrite.
-        for null_type in (_ExplicitYamlNull, type(None)):
-            yaml_parser.representer.add_representer(
-                null_type, _represent_explicit_yaml_null
-            )
-        return yaml_parser
-
-    @staticmethod
     def _server_templates() -> Path:
         """Return the packaged ``templates/.chemsmart/server`` directory."""
         return Path(PACKAGED_CONFIG_DIR) / "server"
@@ -875,28 +1065,6 @@ class ServerUpdater(Updater):
                 f"Bundled template {template.name} must contain a mapping."
             )
         return data
-
-    def _load_user_yaml(self, path: Path) -> tuple[str, MutableMapping]:
-        """Load a user server YAML file as round-trip text and mapping."""
-        from ruamel.yaml.error import YAMLError
-
-        try:
-            original_text = path.read_text(encoding="utf-8")
-            data = self._yaml().load(original_text)
-        except YAMLError as exc:
-            raise ServerUpdateError(
-                f"{path.name} is not valid YAML: {exc}"
-            ) from exc
-        except (OSError, UnicodeError) as exc:
-            raise ServerUpdateError(
-                f"Could not read {path.name}: {self._format_error(exc)}"
-            ) from exc
-
-        if not isinstance(data, MutableMapping):
-            raise ServerUpdateError(
-                f"{path.name} must contain a YAML mapping at the top level."
-            )
-        return original_text, data
 
     def _plan_additions(self, prepared_configs: list[_PreparedConfig]) -> None:
         """Record each config's missing template sections and keys.
@@ -1177,40 +1345,6 @@ class ServerUpdater(Updater):
         self._yaml().dump(data, stream)
         return stream.getvalue()
 
-    def _atomic_write_text(self, path: Path, text: str) -> None:
-        """Replace one file with same-directory temporary output."""
-        if path.is_symlink():
-            raise ServerUpdateError(
-                f"Refusing to update symlinked server YAML: {path}"
-            )
-
-        tmp_name: str | None = None
-        try:
-            stat_result = path.stat()
-            fd, tmp_name = tempfile.mkstemp(
-                prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-            )
-            with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
-                tmp_file.write(text)
-            os.chmod(tmp_name, stat_result.st_mode)
-            os.replace(tmp_name, path)
-        except OSError as exc:
-            if tmp_name is not None:
-                try:
-                    os.unlink(tmp_name)
-                except FileNotFoundError:
-                    pass
-            raise ServerUpdateError(
-                f"Could not update {path.name}: {self._format_error(exc)}"
-            ) from exc
-
-    @staticmethod
-    def _format_error(exc: BaseException) -> str:
-        """Return a concise message for expected filesystem-style errors."""
-        if isinstance(exc, OSError) and exc.strerror:
-            return exc.strerror
-        return str(exc)
-
 
 @click.group(name="update")
 def update():
@@ -1307,12 +1441,32 @@ def click_server_files_option(f):
 
 
 def update_server_files(server: Sequence[str] = (), command: str = ""):
-    """Update existing server YAML files for this machine; see
-    :func:`server`. Returns the per-file reports."""
-    return run_server_update(
+    """Update existing server YAML files for this machine, and
+    ``usersettings.yaml`` unless files are selected; see :func:`server`.
+    Returns the per-file reports."""
+    reports = run_server_update(
         ServerUpdater.for_this_machine(server),
         command or "chemsmart update server",
     )
+    if not server:
+        update_user_settings()
+    return reports
+
+
+def update_user_settings():
+    """Add missing settings to ``usersettings.yaml`` as comments and echo
+    them; warn when that is not possible, as the settings are optional."""
+    try:
+        added = UserSettingsUpdater().update()
+    except UserSettingsUpdateError as exc:
+        logger.warning(f"Could not update {UserSettingsUpdater.FILE}: {exc}")
+        return
+    if added:
+        click.echo(f"{UserSettingsUpdater.FILE}:")
+        click.echo(
+            "  added as comments (uncomment and edit if needed): "
+            f"{', '.join(added)}"
+        )
 
 
 @update.command(name="server")
@@ -1331,6 +1485,8 @@ def server(server: tuple[str, ...]):
       SERVER.EXTRA_COMMANDS, replacing earlier copies;
     - conda paths are pointed at the active conda installation (left
       unchanged, with a message, when conda is not found).
+    Without -s, settings missing from ~/.chemsmart/usersettings.yaml are
+    also added to it as comments.
 
     \b
     Examples:

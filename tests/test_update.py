@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 import chemsmart.cli.update as update_module
@@ -21,11 +22,13 @@ from chemsmart.cli.update import (
     TemplateUpdateError,
     TemplateUpdater,
     Updater,
+    UserSettingsUpdater,
     VersionUpdater,
     _PreparedConfig,
     update,
 )
 from chemsmart.io.yaml import YAMLSection
+from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from tests.helpers import (
     FakeYamlParser,
     invoke_update_projects,
@@ -1147,6 +1150,106 @@ class TestTemplateUpdater:
             TemplateUpdater(target).update()
         with pytest.raises(ProjectUpdateError):
             ProjectUpdater(target).update()
+
+
+class TestUserSettingsUpdater:
+    TEMPLATE = Path(PACKAGED_CONFIG_DIR) / "usersettings.yaml"
+
+    def _update(self, tmp_path, text):
+        path = write_text_file(tmp_path / "usersettings.yaml", text)
+        added = UserSettingsUpdater(tmp_path).update()
+        return added, path.read_text(encoding="utf-8")
+
+    def test_missing_settings_are_added_as_comments(self, tmp_path):
+        original = (
+            "# mine\nPROJECT: 42  # keep\n"
+            "CCDC:\n    CSDHOME: /ccdc\n    GOLD_DIR: /gold\n"
+            "#    CCDC_MOGUL_DATA: /mogul\nOTHER: 1\n"
+        )
+        added, text = self._update(tmp_path, original)
+
+        assert added[:2] == ("SCRATCH", "EMAIL")
+        assert not {"PROJECT", "CSDHOME", "GOLD_DIR", "CCDC_MOGUL_DATA"} & set(
+            added
+        )
+        assert "CCDC_CROSSMINER_DATABASE" in added
+        assert yaml.safe_load(text) == yaml.safe_load(original)
+        lines = text.splitlines()
+        assert lines[2].startswith("##SCRATCH: ")
+        assert lines[3].startswith("##EMAIL: ")
+        assert [
+            line for line in lines if line in original.splitlines()
+        ] == original.splitlines()
+        # uncommenting, by removing the "#", gives valid settings
+        uncommented = yaml.safe_load(text.replace("\n#  ", "\n  "))
+        assert set(added[2:]) <= set(uncommented["CCDC"])
+
+        assert self._update(tmp_path, text) == ((), text)
+
+    @pytest.mark.parametrize("original", ("", "# note\n", "EMAIL: a@b.c"))
+    def test_file_without_ccdc_gains_it_as_comments(self, tmp_path, original):
+        added, text = self._update(tmp_path, original)
+
+        assert added[-1] == "CCDC"
+        assert yaml.safe_load(text) == yaml.safe_load(original)
+        block = text[text.index("#CCDC:") :]
+        uncommented = "".join(
+            line[1:] for line in block.splitlines(keepends=True)
+        )
+        assert "CSDHOME" in yaml.safe_load(uncommented)["CCDC"]
+        assert self._update(tmp_path, text) == ((), text)
+
+    @pytest.mark.parametrize(
+        "ccdc", ("CCDC: {CSDHOME: /ccdc}\n", "# CCDC:\n#   CSDHOME: /x\n")
+    )
+    def test_ccdc_in_braces_or_commented_out_is_left_alone(
+        self, tmp_path, ccdc
+    ):
+        added, text = self._update(tmp_path, ccdc)
+        assert added == ("PROJECT", "SCRATCH", "EMAIL")
+        assert text.endswith(ccdc)
+
+    def test_template_is_up_to_date_and_sets_nothing_personal(self, tmp_path):
+        template = self.TEMPLATE.read_text(encoding="utf-8")
+        assert self._update(tmp_path, template) == ((), template)
+        assert list(yaml.safe_load(template)) == ["CCDC"]
+
+    def test_missing_file_is_not_created(self, tmp_path):
+        assert UserSettingsUpdater(tmp_path).update() == ()
+        assert not list(tmp_path.iterdir())
+
+    def test_command_updates_it_unless_files_are_selected(self, tmp_path):
+        write_server_yaml(tmp_path, "A.yaml", "SERVER:\n    NUM_CORES: 1\n")
+        settings = write_text_file(
+            tmp_path / "usersettings.yaml", "EMAIL: a@b.c\n"
+        )
+
+        selected = invoke_update_server(tmp_path, ["-s", "A"])
+        assert selected.exit_code == 0, selected.output
+        assert settings.read_text(encoding="utf-8") == "EMAIL: a@b.c\n"
+
+        result = invoke_update_server(tmp_path)
+        assert result.exit_code == 0, result.output
+        assert (
+            "usersettings.yaml:\n  added as comments (uncomment and edit if "
+            "needed): PROJECT, SCRATCH, CCDC\n"
+        ) in result.output
+
+    def test_command_warns_about_an_invalid_file(self, tmp_path, caplog):
+        write_server_yaml(tmp_path, "A.yaml", "SERVER:\n    NUM_CORES: 1\n")
+        settings = write_text_file(tmp_path / "usersettings.yaml", "- a\n")
+        with caplog.at_level("WARNING"):
+            result = invoke_update_server(tmp_path)
+        assert result.exit_code == 0, result.output
+        assert "Could not update usersettings.yaml" in caplog.text
+        assert settings.read_text(encoding="utf-8") == "- a\n"
+
+
+@pytest.mark.parametrize("name", ("PBS", "SLURM", "local", "small"))
+def test_server_templates_set_no_project(name):
+    """PROJECT is read from usersettings.yaml, not from a server file."""
+    path = Path(PACKAGED_CONFIG_DIR) / "server" / f"{name}.yaml"
+    assert "PROJECT" not in read_yaml_file(path)["SERVER"]
 
 
 class TestServerUpdaterForThisMachine:

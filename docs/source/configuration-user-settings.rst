@@ -35,6 +35,9 @@ when they are needed, are described under *CCDC Database Integration* in :doc:`m
 The ``CCDC`` mapping lives here rather than in a server file because the CSD Python API is imported by the ``chemsmart``
 process itself, not run as a job; see :ref:`where-program-settings-live`.
 
+Settings that newer versions of CHEMSMART add to the template are not in an existing file. ``chemsmart update server``
+adds the missing ones as comments, without changing your settings; uncomment and edit those you need.
+
 Email Notifications
 ===================
 
