@@ -1744,6 +1744,15 @@ class TestPyMOLJobRunnerBaseHelpers:
         runner._write_highlighted_colors(job, buf)
         assert "set stick_radius, 0.5," in buf.getvalue()
 
+    def test_write_group_cba_colors_uses_provided_schemes(self):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = SimpleNamespace(groups=["1-2"], colors=[])
+        buf = io.StringIO()
+        runner._write_group_cba_colors(job, buf, color_schemes=["cbay"])
+        assert buf.getvalue() == "util.cbay group1\n"
+
     def test_write_surface_settings_uses_job_overrides(self):
         runner = PyMOLHybridVisualizationJobRunner.__new__(
             PyMOLHybridVisualizationJobRunner
@@ -1823,6 +1832,37 @@ class TestPyMOLJobRunnerBaseHelpers:
                 groups=["1-2"],
                 hybrid_mode="surface",
                 stick_radius=0.05,
+            )
+
+    def test_load_palette_schemes_rejects_unreadable_file(
+        self, tmp_path, monkeypatch
+    ):
+        palette_file = tmp_path / "palettes.json"
+        write_hybrid_palette_file(palette_file)
+
+        def _raise_oserror(*_args, **_kwargs):
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(Path, "read_text", _raise_oserror)
+        with pytest.raises(ValueError, match="Could not read palette file"):
+            PyMOLHybridVisualizationJob.load_palette_schemes(palette_file)
+
+    def test_load_palette_schemes_rejects_non_string_name(
+        self, tmp_path, monkeypatch
+    ):
+        palette_file = tmp_path / "palettes.json"
+        write_hybrid_palette_file(palette_file)
+        monkeypatch.setattr(
+            "chemsmart.jobs.mol.visualize.json.loads",
+            lambda *_args, **_kwargs: {"schemes": {1: {"C": [0.1, 0.2, 0.3]}}},
+        )
+        with pytest.raises(ValueError, match="palette names must be"):
+            PyMOLHybridVisualizationJob.load_palette_schemes(palette_file)
+
+    def test_palette_scheme_rejects_non_string_element(self):
+        with pytest.raises(ValueError, match="Invalid element symbol"):
+            PyMOLHybridVisualizationJob._load_palette_scheme(
+                "slate", {1: [0.1, 0.2, 0.3]}
             )
 
     def test_hybrid_job_rejects_surface_atoms_missing_from_any_molecule(
