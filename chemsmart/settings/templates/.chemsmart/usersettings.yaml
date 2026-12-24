@@ -1,6 +1,6 @@
-##PROJECT: 1234567  # alias ACCOUNT FOR SLURM
+##PROJECT: 1234567               # PROJECT key for PBS; alias ACCOUNT for SLURM (keep PROJECT key)
 ##SCRATCH: /scratch/abc/1234567  # SCRATCH DIRECTORY
-EMAIL: abc@gmail.com
+##EMAIL: abc@gmail.com           # uncomment and set your email address to receive job notifications
 CCDC:
   CSDHOME: /path/to/CCDC/ccdc-software
 #  CCDC_ISOSTAR_DATA_DIRECTORY: /path/to/CCDC/ccdc-data/isostar

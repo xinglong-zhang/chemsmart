@@ -82,7 +82,12 @@ class TestMainEntryPoint:
         (([], "--stream"), (["--no-stream"], "--no-stream")),
     )
     def test_no_verbose_sub_keeps_the_log_of_the_job(
-        self, monkeypatch, single_molecule_xyz_file, sub_options, expected
+        self,
+        monkeypatch,
+        single_molecule_xyz_file,
+        gaussian_yaml_settings_gas_solv_project_name,
+        sub_options,
+        expected,
     ):
         """Only the submission is quiet; the job script still logs unless
         ``--no-stream`` is given."""
@@ -99,8 +104,8 @@ class TestMainEntryPoint:
         result = CliRunner().invoke(
             entry_point,
             ["--no-verbose", "sub", "--test", "-s", "dummy", *sub_options]
-            + ["gaussian", "-p", "test", "-f", single_molecule_xyz_file]
-            + ["-c", "0", "-m", "1", "opt"],
+            + ["gaussian", "-p", gaussian_yaml_settings_gas_solv_project_name]
+            + ["-f", single_molecule_xyz_file, "-c", "0", "-m", "1", "opt"],
         )
 
         assert result.exit_code == 0, result.output
