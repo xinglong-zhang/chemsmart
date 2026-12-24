@@ -164,14 +164,14 @@ def visualize(
     if stick_radius is not None:
         if not hybrid:
             raise click.UsageError("--stick-radius requires -H/--hybrid.")
-        if stick_radius <= 0:
-            raise click.UsageError("--stick-radius must be greater than 0.")
+        if stick_radius <= 0.05:
+            raise click.UsageError("--stick-radius must be greater than 0.05.")
         kwargs["stick_radius"] = stick_radius
     if sphere_scale is not None:
         if not hybrid:
             raise click.UsageError("--sphere-scale requires -H/--hybrid.")
-        if sphere_scale <= 0:
-            raise click.UsageError("--sphere-scale must be greater than 0.")
+        if sphere_scale <= 0.05:
+            raise click.UsageError("--sphere-scale must be greater than 0.05.")
         kwargs["sphere_scale"] = sphere_scale
 
     if not hybrid and kwargs["groups"]:

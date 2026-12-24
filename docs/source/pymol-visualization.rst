@@ -152,11 +152,11 @@ Shared Options
 
    -  -  ``--stick-radius``
       -  float
-      -  Stick radius for the highlighted hybrid region. Background stick size is unchanged.
+      -  Stick radius for the highlighted hybrid region. Background sticks use this value minus 0.05.
 
    -  -  ``--sphere-scale``
       -  float
-      -  Sphere scale for the highlighted hybrid region. Background sphere size is unchanged.
+      -  Sphere scale for the highlighted hybrid region. Background spheres use this value minus 0.05.
 
    -  -  ``--palette-file``
       -  path

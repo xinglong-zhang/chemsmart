@@ -966,8 +966,14 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             "ts_bg, ts_bg\n"
         )
         if job.stick_radius is not None:
+            f.write(
+                f"set stick_radius, {round(job.stick_radius - 0.05, 10)}, all\n"
+            )
             f.write(f"set stick_radius, {job.stick_radius}, ts_core\n")
         if job.sphere_scale is not None:
+            f.write(
+                f"set sphere_scale, {round(job.sphere_scale - 0.05, 10)}, all\n"
+            )
             f.write(f"set sphere_scale, {job.sphere_scale}, ts_core\n")
         f.write("deselect\n")
 
@@ -1085,11 +1091,19 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         else:
             stick_radius = job.stick_radius
 
+        if job.stick_radius is not None:
+            f.write(
+                f"set stick_radius, {round(job.stick_radius - 0.05, 10)}, all\n"
+            )
         f.write(
             f"set stick_radius, {stick_radius}, ({self._get_group_selection_str(job)})\n"
         )
         if job.sphere_scale is not None:
             selection = f"({self._get_group_selection_str(job)})"
+            f.write("show spheres, all\n")
+            f.write(
+                f"set sphere_scale, {round(job.sphere_scale - 0.05, 10)}, all\n"
+            )
             f.write(f"show spheres, {selection}\n")
             f.write(f"set sphere_scale, {job.sphere_scale}, {selection}\n")
 

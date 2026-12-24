@@ -212,14 +212,14 @@ def click_pymol_hybrid_visualization_options(f):
         type=float,
         default=None,
         help="Stick radius for the highlighted hybrid region. "
-        "Background stick size is unchanged.",
+        "Background sticks use this value minus 0.05.",
     )
     @click.option(
         "--sphere-scale",
         type=float,
         default=None,
         help="Sphere scale for the highlighted hybrid region. "
-        "Background sphere size is unchanged.",
+        "Background spheres use this value minus 0.05.",
     )
     @click.option(
         "--palette-file",
