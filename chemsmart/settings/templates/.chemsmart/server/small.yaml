@@ -7,7 +7,6 @@ SERVER:
     NUM_GPUS: Null
     NUM_THREADS: 64
     SUBMIT_COMMAND: sbatch
-    ##PROJECT: 13003611
     ##PROJECT: 13002374
     SCRATCH_DIR: null
     USE_HOSTS: true
