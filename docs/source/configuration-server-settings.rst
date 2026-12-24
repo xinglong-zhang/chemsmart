@@ -1306,8 +1306,9 @@ for an older install folder; your other commands there are kept. A block without
 template's ``#extra commands to activate chemsmart environment ...`` comment is left as it is. Every conda path in the
 files (``source <conda>/etc/profile.d/conda.sh`` and ``conda activate <conda>/envs/<env>``) is then pointed at the
 detected conda installation, whether the file had ``~/miniconda3``, ``~/anaconda3`` or another folder. Conda is taken
-from the environment running CHEMSMART, then ``$CONDA_EXE``, then ``conda`` on ``PATH``. The environment is skipped if
-it is kept outside the conda installation, e.g. in ``~/.conda/envs``. Re-running the command changes nothing further.
+from the environment running CHEMSMART, then ``$CONDA_EXE``, then ``conda`` on ``PATH``. Links are followed, and only a
+folder with ``etc/profile.d/conda.sh``, which the job scripts source, is accepted; if there is none, conda paths are
+left unchanged. Re-running the command changes nothing further.
 
 Without ``-s``, settings missing from ``~/.chemsmart/usersettings.yaml``, such as ``PROJECT``, ``EMAIL`` or ``CCDC``,
 are also added to that file as comments; see :doc:`configuration-user-settings`.
