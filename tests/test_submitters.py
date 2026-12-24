@@ -10,12 +10,15 @@ subprocess execution, so most tests just run inside ``tmp_path`` (via
 """
 
 import os
+import shutil
+import subprocess
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from chemsmart.jobs.batch import BatchJob
+from chemsmart.settings.executable import GaussianExecutable
 from chemsmart.settings.server import Server
 from chemsmart.settings.submitters import (
     FUGAKUSubmitter,
@@ -509,18 +512,151 @@ class TestWriteProgramSpecifics:
     def test_envars_written_when_present(
         self, make_pbs_submitter_with_executable
     ):
-        # `.env` (a separate property, parsed from `.envars`) is what
-        # _write_program_specific_environment_variables actually
-        # iterates over -- set it directly since our mock executable
-        # isn't a real Executable instance that would parse it itself.
         submitter = make_pbs_submitter_with_executable(
             envars="export GAUSS_SCRDIR=/tmp/scratch\n",
-            env={"GAUSS_SCRDIR": "/tmp/scratch"},
+            env={"GAUSS_SCRDIR": "/wrong/expanded/on/login/node"},
         )
         buf = StringIO()
         submitter._write_program_specific_environment_variables(buf)
-        content = buf.getvalue()
-        assert "export GAUSS_SCRDIR=/tmp/scratch" in content
+        assert buf.getvalue() == (
+            "# Writing program specific environment variables\n"
+            "export GAUSS_SCRDIR=/tmp/scratch\n\n"
+        )
+
+    def test_envars_preserves_dynamic_variables_and_quotes_for_compute_node(
+        self, tmp_path, monkeypatch
+    ):
+        """``ENVARS`` must be written raw to submission scripts so login-node
+        ``$PATH`` / ``$LD_LIBRARY_PATH`` do not overwrite compute-node modules,
+        unset scheduler variables (``$SLURM_TMPDIR``, ``${SLURM_JOB_ID}``) are
+        not collapsed to empty strings, and quoted paths with spaces retain
+        their quotes while ``Executable.scratch_dir`` still unquotes them."""
+        server_yaml = tmp_path / "cluster.yaml"
+        server_yaml.write_text(
+            "SERVER:\n"
+            "    SCHEDULER: SLURM\n"
+            "    QUEUE_NAME: normal\n"
+            "    NUM_HOURS: 8\n"
+            "    MEM_GB: 48\n"
+            "    NUM_CORES: 16\n"
+            "GAUSSIAN:\n"
+            "    EXEFOLDER: ~/bin/g16\n"
+            "    LOCAL_RUN: False\n"
+            "    SCRATCH: True\n"
+            "    MODULES: |\n"
+            "        module purge\n"
+            "        module load openmpi\n"
+            "    ENVARS: |\n"
+            '        export SCRATCH="/tmp/my scratch"  # spaced scratch\n'
+            "        export PATH=$HOME/bin/openmpi/bin:$PATH\n"
+            "        export LD_LIBRARY_PATH=$HOME/bin/openmpi/lib:$LD_LIBRARY_PATH\n"
+            "        export GAUSS_SCRDIR=$SLURM_TMPDIR/g16_${SLURM_JOB_ID}\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv("PATH", "/login/only/bin:/usr/bin")
+        monkeypatch.setenv("LD_LIBRARY_PATH", "/login/only/lib")
+        monkeypatch.delenv("SLURM_TMPDIR", raising=False)
+        monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+
+        server = Server.from_yaml(str(server_yaml))
+        executable = GaussianExecutable.from_servername(str(server_yaml))
+        assert executable.scratch_dir == "/tmp/my scratch"
+
+        monkeypatch.chdir(tmp_path)
+        job = make_mock_job(program="Gaussian", label="water_opt")
+        submitter = SLURMSubmitter(job=job, server=server)
+        with patch.object(type(submitter), "executable", new=executable):
+            submitter._write_submitscript()
+
+        script = (tmp_path / "chemsmart_sub_gaussian_water_opt.sh").read_text(
+            encoding="utf-8"
+        )
+        assert 'export SCRATCH="/tmp/my scratch"\n' in script
+        assert "export PATH=$HOME/bin/openmpi/bin:$PATH\n" in script
+        assert (
+            "export LD_LIBRARY_PATH=$HOME/bin/openmpi/lib:$LD_LIBRARY_PATH\n"
+            in script
+        )
+        assert (
+            "export GAUSS_SCRDIR=$SLURM_TMPDIR/g16_${SLURM_JOB_ID}\n" in script
+        )
+        assert "/login/only/bin" not in script
+        assert "/login/only/lib" not in script
+
+        bash_bin = shutil.which("bash")
+        if os.name != "nt" and bash_bin:
+            envars_block = (
+                'export SCRATCH="/tmp/my scratch"\n'
+                "export PATH=$HOME/bin/openmpi/bin:$PATH\n"
+                "export LD_LIBRARY_PATH=$HOME/bin/openmpi/lib:$LD_LIBRARY_PATH\n"
+                "export GAUSS_SCRDIR=$SLURM_TMPDIR/g16_${SLURM_JOB_ID}\n"
+            )
+            assert envars_block in script
+            proc = subprocess.run(
+                [
+                    bash_bin,
+                    "-c",
+                    f"{envars_block}"
+                    'printf "%s\\n%s\\n%s\\n%s\\n" '
+                    '"$SCRATCH" "$PATH" "$LD_LIBRARY_PATH" "$GAUSS_SCRDIR"',
+                ],
+                env={
+                    "HOME": "/users/tester",
+                    "PATH": "/compute/module/bin:/usr/bin:/bin",
+                    "LD_LIBRARY_PATH": "/compute/module/lib64",
+                    "SLURM_TMPDIR": "/localscratch/slurm_99",
+                    "SLURM_JOB_ID": "99",
+                },
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            scratch, path_val, ld_val, scrdir = proc.stdout.splitlines()
+            assert scratch == "/tmp/my scratch"
+            assert "/compute/module/bin" in path_val
+            assert path_val.startswith("/users/tester/bin/openmpi/bin:")
+            assert "/compute/module/lib64" in ld_val
+            assert ld_val.startswith("/users/tester/bin/openmpi/lib:")
+            assert scrdir == "/localscratch/slurm_99/g16_99"
+
+    def test_shell_section_normalizes_sequence_and_skips_comments_and_blanks(
+        self, make_pbs_submitter_with_executable
+    ):
+        submitter = make_pbs_submitter_with_executable(
+            envars=[
+                "export OMP_NUM_THREADS=4",
+                "   ",
+                "  # comment line",
+                "export MKL_NUM_THREADS=4\nexport OPENBLAS_NUM_THREADS=1\n",
+            ]
+        )
+        buf = StringIO()
+        submitter._write_program_specific_environment_variables(buf)
+        assert buf.getvalue() == (
+            "# Writing program specific environment variables\n"
+            "export OMP_NUM_THREADS=4\n"
+            "export MKL_NUM_THREADS=4\n"
+            "export OPENBLAS_NUM_THREADS=1\n\n"
+        )
+
+    @pytest.mark.parametrize(
+        "empty_block",
+        [
+            None,
+            "",
+            "   \n\t\n",
+            "# commented out\n  # second comment\n",
+            [],
+            ["  ", "# only comment\n"],
+        ],
+    )
+    def test_shell_section_omits_header_when_empty_or_comment_only(
+        self, make_pbs_submitter_with_executable, empty_block
+    ):
+        submitter = make_pbs_submitter_with_executable(envars=empty_block)
+        buf = StringIO()
+        submitter._write_program_specific_environment_variables(buf)
+        assert buf.getvalue() == ""
 
 
 class TestWriteExtraSchedulerDirectivesAndCommands:

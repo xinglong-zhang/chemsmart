@@ -6,7 +6,7 @@ import site
 import sys
 import sysconfig
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -293,66 +293,31 @@ class TestWindowsEnv:
 
 
 class TestUpdateWindowsEnvBranches:
-    def test_missing_winreg_module_is_a_no_op(self):
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setitem(sys.modules, "winreg", None)
-            # Should not raise even though winreg import fails.
+    def test_missing_winreg_module_is_a_no_op(self, monkeypatch, caplog):
+        monkeypatch.setitem(sys.modules, "winreg", None)
+        with caplog.at_level("WARNING", logger=environment.__name__):
             environment.update_windows_env(["/some/path"], "/some/pypath")
+        assert "winreg not available" in caplog.text
 
     @pytest.mark.parametrize("pythonpath_entry", [None, ""])
     def test_none_or_empty_pythonpath_skips_registry_pythonpath(
-        self, pythonpath_entry
+        self, windows_registry, pythonpath_entry
     ):
         """When ``pythonpath_entry`` is ``None`` or empty, ``PYTHONPATH`` is
-        neither queried nor written in the Windows registry."""
-        mock_key = MagicMock()
-        mock_key.__enter__.return_value = mock_key
-        mock_key.__exit__.return_value = False
-
-        mock_winreg = MagicMock()
-        mock_winreg.HKEY_CURRENT_USER = 0x80000001
-        mock_winreg.KEY_READ = 0x20019
-        mock_winreg.KEY_WRITE = 0x20006
-        mock_winreg.REG_EXPAND_SZ = 2
-        mock_winreg.REG_SZ = 1
-        mock_winreg.OpenKey.return_value = mock_key
-        mock_winreg.QueryValueEx.side_effect = FileNotFoundError
-        mock_ctypes = MagicMock()
-
+        left untouched in the Windows registry."""
         scripts_dir = (
             r"C:\conda\envs\chemsmart\Lib\site-packages\chemsmart\scripts"
         )
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setitem(sys.modules, "winreg", mock_winreg)
-            mp.setitem(sys.modules, "ctypes", mock_ctypes)
-            environment.update_windows_env([scripts_dir], pythonpath_entry)
+        environment.update_windows_env([scripts_dir], pythonpath_entry)
 
-        queried_names = [
-            call.args[1] for call in mock_winreg.QueryValueEx.call_args_list
-        ]
-        written_names = [
-            call.args[1] for call in mock_winreg.SetValueEx.call_args_list
-        ]
-        assert queried_names == ["PATH"]
-        assert written_names == ["PATH"]
-        mock_winreg.SetValueEx.assert_called_once_with(
-            mock_key,
-            "PATH",
-            0,
-            mock_winreg.REG_EXPAND_SZ,
-            scripts_dir,
-        )
+        assert windows_registry == {"PATH": (scripts_dir, "REG_EXPAND_SZ")}
 
     def test_warns_about_stale_windows_path_and_pythonpath_without_deleting(
-        self, caplog
+        self, windows_registry, caplog
     ):
         """When stale ``site-packages`` entries remain in Windows user
         ``PATH`` or ``PYTHONPATH``, ``update_windows_env`` logs warnings
         naming them and leaves existing registry entries intact."""
-        mock_key = MagicMock()
-        mock_key.__enter__.return_value = mock_key
-        mock_key.__exit__.return_value = False
-
         site_pkg = r"C:\conda\envs\chemsmart\Lib\site-packages"
         cli_dir = r"C:\conda\envs\chemsmart\Lib\site-packages\chemsmart\cli"
         scripts_dir = (
@@ -362,27 +327,16 @@ class TestUpdateWindowsEnvBranches:
         stale_cli_in_reg = (
             r"c:\conda\envs\chemsmart\lib\site-packages\chemsmart\cli"
         )
-        existing_path = f"C:\\Tools;{stale_root_in_reg};{stale_cli_in_reg};"
-        existing_pypath = f"C:\\OtherLib;{stale_root_in_reg};"
-
-        mock_winreg = MagicMock()
-        mock_winreg.HKEY_CURRENT_USER = 0x80000001
-        mock_winreg.KEY_READ = 0x20019
-        mock_winreg.KEY_WRITE = 0x20006
-        mock_winreg.REG_EXPAND_SZ = 2
-        mock_winreg.REG_SZ = 1
-        mock_winreg.OpenKey.return_value = mock_key
-        mock_winreg.QueryValueEx.side_effect = lambda _k, name: (
-            (existing_path, 2) if name == "PATH" else (existing_pypath, 1)
+        windows_registry["PATH"] = (
+            f"C:\\Tools;{stale_root_in_reg};{stale_cli_in_reg};",
+            "REG_EXPAND_SZ",
         )
-        mock_ctypes = MagicMock()
+        windows_registry["PYTHONPATH"] = (
+            f"C:\\OtherLib;{stale_root_in_reg};",
+            "REG_SZ",
+        )
 
-        with (
-            pytest.MonkeyPatch.context() as mp,
-            caplog.at_level("WARNING", logger="chemsmart.utils.environment"),
-        ):
-            mp.setitem(sys.modules, "winreg", mock_winreg)
-            mp.setitem(sys.modules, "ctypes", mock_ctypes)
+        with caplog.at_level("WARNING", logger=environment.__name__):
             environment.update_windows_env(
                 [scripts_dir],
                 None,
@@ -394,53 +348,35 @@ class TestUpdateWindowsEnvBranches:
         assert stale_cli_in_reg in caplog.text
         assert "Windows user PATH" in caplog.text
         assert "Windows user PYTHONPATH" in caplog.text
-        mock_winreg.DeleteValue.assert_not_called()
-        written_calls = mock_winreg.SetValueEx.call_args_list
-        assert len(written_calls) == 1
-        assert written_calls[0].args[1] == "PATH"
-        assert written_calls[0].args[4] == (
-            f"C:\\Tools;{stale_root_in_reg};{stale_cli_in_reg};{scripts_dir}"
-        )
+        sys.modules["winreg"].DeleteValue.assert_not_called()
+        assert windows_registry == {
+            "PATH": (
+                f"C:\\Tools;{stale_root_in_reg};{stale_cli_in_reg};"
+                f"{scripts_dir}",
+                "REG_EXPAND_SZ",
+            ),
+            "PYTHONPATH": (f"C:\\OtherLib;{stale_root_in_reg};", "REG_SZ"),
+        }
 
     @pytest.mark.parametrize("registry_missing", [True, False])
     def test_stale_check_emits_no_warning_when_registry_clean_or_absent(
-        self, caplog, registry_missing
+        self, windows_registry, caplog, registry_missing
     ):
         """Read-only stale checks emit no warning when registry keys are
         absent or contain only unrelated user paths."""
-        mock_key = MagicMock()
-        mock_key.__enter__.return_value = mock_key
-        mock_key.__exit__.return_value = False
-
         site_pkg = r"C:\conda\envs\chemsmart\Lib\site-packages"
         cli_dir = r"C:\conda\envs\chemsmart\Lib\site-packages\chemsmart\cli"
         scripts_dir = (
             r"C:\conda\envs\chemsmart\Lib\site-packages\chemsmart\scripts"
         )
-
-        mock_winreg = MagicMock()
-        mock_winreg.HKEY_CURRENT_USER = 0x80000001
-        mock_winreg.KEY_READ = 0x20019
-        mock_winreg.KEY_WRITE = 0x20006
-        mock_winreg.REG_EXPAND_SZ = 2
-        mock_winreg.REG_SZ = 1
-        mock_winreg.OpenKey.return_value = mock_key
-        if registry_missing:
-            mock_winreg.QueryValueEx.side_effect = FileNotFoundError
-        else:
-            mock_winreg.QueryValueEx.side_effect = lambda _k, name: (
-                (f"C:\\Tools;{scripts_dir}", 2)
-                if name == "PATH"
-                else ("C:\\OtherLib;", 1)
+        if not registry_missing:
+            windows_registry["PATH"] = (
+                f"C:\\Tools;{scripts_dir}",
+                "REG_EXPAND_SZ",
             )
-        mock_ctypes = MagicMock()
+            windows_registry["PYTHONPATH"] = ("C:\\OtherLib;", "REG_SZ")
 
-        with (
-            pytest.MonkeyPatch.context() as mp,
-            caplog.at_level("WARNING", logger="chemsmart.utils.environment"),
-        ):
-            mp.setitem(sys.modules, "winreg", mock_winreg)
-            mp.setitem(sys.modules, "ctypes", mock_ctypes)
+        with caplog.at_level("WARNING", logger=environment.__name__):
             environment.update_windows_env(
                 [scripts_dir],
                 None,
@@ -449,61 +385,44 @@ class TestUpdateWindowsEnvBranches:
             )
 
         assert caplog.text == ""
-        mock_winreg.DeleteValue.assert_not_called()
+        sys.modules["winreg"].DeleteValue.assert_not_called()
 
-    def test_paths_already_present_logs_no_change(self, mocker):
-        mock_key = MagicMock()
-        mock_key.__enter__ = MagicMock(return_value=mock_key)
-        mock_key.__exit__ = MagicMock(return_value=False)
-
-        mock_winreg = MagicMock()
-        mock_winreg.HKEY_CURRENT_USER = 0x80000001
-        mock_winreg.KEY_READ = 0x20019
-        mock_winreg.KEY_WRITE = 0x20006
-        mock_winreg.REG_EXPAND_SZ = 2
-        mock_winreg.REG_SZ = 1
-        mock_winreg.OpenKey.return_value = mock_key
-
-        def fake_query_value_ex(key, name):
-            if name == "PATH":
-                return "/already/here", 2
-            if name == "PYTHONPATH":
-                return "/already/here/py", 1
-            raise FileNotFoundError
-
-        mock_winreg.QueryValueEx.side_effect = fake_query_value_ex
-
-        mock_ctypes = MagicMock()
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setitem(sys.modules, "winreg", mock_winreg)
-            mp.setitem(sys.modules, "ctypes", mock_ctypes)
+    def test_paths_already_present_logs_no_change(
+        self, windows_registry, caplog
+    ):
+        before = {
+            "PATH": ("/already/here", "REG_EXPAND_SZ"),
+            "PYTHONPATH": ("/already/here/py", "REG_SZ"),
+        }
+        windows_registry.update(before)
+        with (
+            patch.object(sys.modules["winreg"], "SetValueEx") as set_value,
+            caplog.at_level("INFO", logger=environment.__name__),
+        ):
             environment.update_windows_env(
                 ["/already/here"], "/already/here/py"
             )
 
-        # Nothing new to add, so SetValueEx should not have been called.
-        mock_winreg.SetValueEx.assert_not_called()
+        set_value.assert_not_called()
+        assert "already contains all required paths" in caplog.text
+        assert windows_registry == before
 
-    def test_permission_error_is_caught_and_warned(self, mocker):
-        mock_winreg = MagicMock()
-        mock_winreg.HKEY_CURRENT_USER = 0x80000001
-        mock_winreg.KEY_READ = 0x20019
-        mock_winreg.KEY_WRITE = 0x20006
-        mock_winreg.OpenKey.side_effect = PermissionError("denied")
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setitem(sys.modules, "winreg", mock_winreg)
-            # Should not raise; permission error is caught and logged.
+    def test_permission_error_is_caught_and_warned(
+        self, windows_registry, caplog
+    ):
+        sys.modules["winreg"].OpenKey.side_effect = PermissionError("denied")
+        with caplog.at_level("WARNING", logger=environment.__name__):
             environment.update_windows_env(["/some/path"], "/some/pypath")
+        assert "Permission denied accessing Windows registry" in caplog.text
+        assert windows_registry == {}
 
-    def test_generic_exception_is_caught_and_warned(self, mocker):
-        mock_winreg = MagicMock()
-        mock_winreg.HKEY_CURRENT_USER = 0x80000001
-        mock_winreg.KEY_READ = 0x20019
-        mock_winreg.KEY_WRITE = 0x20006
-        mock_winreg.OpenKey.side_effect = RuntimeError("unexpected")
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setitem(sys.modules, "winreg", mock_winreg)
+    def test_generic_exception_is_caught_and_warned(
+        self, windows_registry, caplog
+    ):
+        sys.modules["winreg"].OpenKey.side_effect = RuntimeError("unexpected")
+        with caplog.at_level("WARNING", logger=environment.__name__):
             environment.update_windows_env(["/some/path"], "/some/pypath")
+        assert (
+            "Could not update Windows environment: unexpected" in caplog.text
+        )
+        assert windows_registry == {}
