@@ -33,6 +33,7 @@ from chemsmart.utils.repattern import (
     pymol_isosurface_pattern,
 )
 from chemsmart.utils.utils import (
+    get_list_from_string_range,
     get_prepend_string_list_from_modred_free_format,
     quote_path,
     run_command,
@@ -44,6 +45,21 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_MO_COLOR_POSITIVE = "blue"
 _DEFAULT_MO_COLOR_NEGATIVE = "red"
+
+
+def _format_indices_as_pymol_ranges(indices):
+    ranges = []
+    start = previous = indices[0]
+    for index in indices[1:]:
+        if index == previous + 1:
+            previous = index
+            continue
+        ranges.append(
+            f"{start}-{previous}" if start != previous else str(start)
+        )
+        start = previous = index
+    ranges.append(f"{start}-{previous}" if start != previous else str(start))
+    return ",".join(ranges)
 
 
 def _resolve_mo_phase_colors(job):
@@ -847,6 +863,19 @@ class PyMOLVisualizationJobRunner(PyMOLJobRunner):
     """
 
     JOBTYPES = ["pymol_visualization"]
+    HYBRID_BACKGROUND_SIZE_OFFSET = 0.05
+    HYBRID_CBA_COLOR_SCHEMES = (
+        "cbap",
+        "cbac",
+        "cbay",
+        "cbag",
+        "cbam",
+        "cbas",
+        "cbaw",
+        "cbab",
+        "cbao",
+        "cbak",
+    )
 
     def _job_specific_commands(self, job, command):
         """
@@ -973,12 +1002,16 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         )
         if job.stick_radius is not None:
             f.write(
-                f"set stick_radius, {round(job.stick_radius - 0.05, 10)}, all\n"
+                "set stick_radius, "
+                f"{round(job.stick_radius - self.HYBRID_BACKGROUND_SIZE_OFFSET, 10)}"
+                ", all\n"
             )
             f.write(f"set stick_radius, {job.stick_radius}, ts_core\n")
         if job.sphere_scale is not None:
             f.write(
-                f"set sphere_scale, {round(job.sphere_scale - 0.05, 10)}, all\n"
+                "set sphere_scale, "
+                f"{round(job.sphere_scale - self.HYBRID_BACKGROUND_SIZE_OFFSET, 10)}"
+                ", all\n"
             )
             f.write(f"set sphere_scale, {job.sphere_scale}, ts_core\n")
         f.write("deselect\n")
@@ -1079,26 +1112,12 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         Notes:
             - The order of colors follows the order of defined groups.
         """
-        # Define a list of default color schemes to be used for groups
-        color_schemes = [
-            "cbap",
-            "cbac",
-            "cbay",
-            "cbag",
-            "cbam",
-            "cbas",
-            "cbaw",
-            "cbab",
-            "cbao",
-            "cbak",
-        ]
-
         self._write_group_selections(job, f)
 
         if job.group_palettes:
             self._write_palette_colors(job, f)
         else:
-            self._write_group_cba_colors(job, f, color_schemes)
+            self._write_group_cba_colors(job, f)
 
         # Set transparency for all sticks to 0 (fully opaque)
         f.write("set stick_transparency, 0, all\n")
@@ -1112,7 +1131,9 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
 
         if job.stick_radius is not None:
             f.write(
-                f"set stick_radius, {round(job.stick_radius - 0.05, 10)}, all\n"
+                "set stick_radius, "
+                f"{round(job.stick_radius - self.HYBRID_BACKGROUND_SIZE_OFFSET, 10)}"
+                ", all\n"
             )
         f.write(
             f"set stick_radius, {stick_radius}, ({self._get_group_selection_str(job)})\n"
@@ -1121,7 +1142,9 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             selection = f"({self._get_group_selection_str(job)})"
             f.write("show spheres, all\n")
             f.write(
-                f"set sphere_scale, {round(job.sphere_scale - 0.05, 10)}, all\n"
+                "set sphere_scale, "
+                f"{round(job.sphere_scale - self.HYBRID_BACKGROUND_SIZE_OFFSET, 10)}"
+                ", all\n"
             )
             f.write(f"show spheres, {selection}\n")
             f.write(f"set sphere_scale, {job.sphere_scale}, {selection}\n")
@@ -1129,18 +1152,7 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
     def _write_group_cba_colors(self, job, f, color_schemes=None):
         """Apply CBA color schemes to hybrid groups."""
         if color_schemes is None:
-            color_schemes = [
-                "cbap",
-                "cbac",
-                "cbay",
-                "cbag",
-                "cbam",
-                "cbas",
-                "cbaw",
-                "cbab",
-                "cbao",
-                "cbak",
-            ]
+            color_schemes = self.HYBRID_CBA_COLOR_SCHEMES
 
         groups = job.groups
         if len(job.colors) == 0:
@@ -1185,7 +1197,9 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             surface_transparency = "0.7"
         if job.surface_atoms:
             selection = convert_string_indices_to_pymol_id_indices(
-                job.surface_atoms
+                _format_indices_as_pymol_ranges(
+                    get_list_from_string_range(job.surface_atoms)
+                )
             )
             f.write(
                 f"create surface_atoms, {job.label} and ({selection})\n"

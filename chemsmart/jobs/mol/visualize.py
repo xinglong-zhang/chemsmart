@@ -12,9 +12,12 @@ import logging
 from pathlib import Path
 
 from chemsmart.jobs.mol.job import PyMOLJob
-from chemsmart.jobs.mol.runner import normalize_pymol_style
+from chemsmart.jobs.mol.runner import (
+    PyMOLVisualizationJobRunner,
+    normalize_pymol_style,
+)
 from chemsmart.utils.periodictable import PeriodicTable
-from chemsmart.utils.utils import is_number
+from chemsmart.utils.utils import get_list_from_string_range, is_number
 
 logger = logging.getLogger(__name__)
 
@@ -170,11 +173,40 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         self.surface_color = surface_color
         self.surface_transparency = surface_transparency
         self.surface_atoms = surface_atoms
+        self._validate_hybrid_sizes()
+        self._validate_surface_atoms()
         self.new_color_carbon = new_color_carbon
         self.new_color_nitrogen = new_color_nitrogen
         self.new_color_oxygen = new_color_oxygen
         self.new_color_phosphorus = new_color_phosphorus
         self.new_color_sulfur = new_color_sulfur
+
+    def _validate_hybrid_sizes(self):
+        for name, value in (
+            ("stick_radius", self.stick_radius),
+            ("sphere_scale", self.sphere_scale),
+        ):
+            if (
+                value is not None
+                and value
+                <= PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET
+            ):
+                raise ValueError(
+                    f"{name} must be greater than "
+                    f"{PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET}."
+                )
+
+    def _validate_surface_atoms(self):
+        if self.surface_atoms is None:
+            return
+        molecules = (
+            self.molecule
+            if isinstance(self.molecule, list)
+            else [self.molecule]
+        )
+        for molecule in molecules:
+            max_index = molecule.num_atoms if molecule is not None else None
+            get_list_from_string_range(self.surface_atoms, max_index=max_index)
 
     @classmethod
     def load_palette_schemes(cls, palette_file):

@@ -10,6 +10,7 @@ from chemsmart.cli.mol.mol import (
     mol,
 )
 from chemsmart.jobs.mol.runner import (
+    PyMOLVisualizationJobRunner,
     is_pymol_derived_style,
     normalize_pymol_style,
 )
@@ -174,14 +175,26 @@ def visualize(
     if stick_radius is not None:
         if not hybrid:
             raise click.UsageError("--stick-radius requires -H/--hybrid.")
-        if stick_radius <= 0.05:
-            raise click.UsageError("--stick-radius must be greater than 0.05.")
+        if (
+            stick_radius
+            <= PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET
+        ):
+            raise click.UsageError(
+                "--stick-radius must be greater than "
+                f"{PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET}."
+            )
         kwargs["stick_radius"] = stick_radius
     if sphere_scale is not None:
         if not hybrid:
             raise click.UsageError("--sphere-scale requires -H/--hybrid.")
-        if sphere_scale <= 0.05:
-            raise click.UsageError("--sphere-scale must be greater than 0.05.")
+        if (
+            sphere_scale
+            <= PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET
+        ):
+            raise click.UsageError(
+                "--sphere-scale must be greater than "
+                f"{PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET}."
+            )
         kwargs["sphere_scale"] = sphere_scale
 
     if not hybrid and kwargs["groups"]:
@@ -205,11 +218,14 @@ def visualize(
             raise click.UsageError(str(exc)) from exc
     surface_atoms = kwargs.get("surface_atoms")
     if surface_atoms is not None:
-        molecule = molecules[0] if isinstance(molecules, list) else molecules
+        molecules_to_check = (
+            molecules if isinstance(molecules, list) else [molecules]
+        )
         try:
-            get_list_from_string_range(
-                surface_atoms, max_index=molecule.num_atoms
-            )
+            for molecule in molecules_to_check:
+                get_list_from_string_range(
+                    surface_atoms, max_index=molecule.num_atoms
+                )
         except (TypeError, ValueError) as exc:
             raise click.UsageError(
                 f"Invalid -SA/--surface-atoms selection: {exc}"
