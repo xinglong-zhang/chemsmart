@@ -117,11 +117,6 @@ def visualize(
 
     mode_options = {
         "surface": {
-            "new_color_carbon": "-NC/--new-color-carbon",
-            "new_color_nitrogen": "-NN/--new-color-nitrogen",
-            "new_color_oxygen": "-NO/--new-color-oxygen",
-            "new_color_phosphorus": "-NP/--new-color-phosphorus",
-            "new_color_sulfur": "-NS/--new-color-sulfur",
             "surface_color": "-SC/--surface-color",
             "surface_transparency": "-ST/--surface-transparency",
         },
@@ -139,6 +134,19 @@ def visualize(
                     f"{option} requires -H/--hybrid {mode}."
                 )
 
+    new_color_options = {
+        "new_color_carbon": "-NC/--new-color-carbon",
+        "new_color_nitrogen": "-NN/--new-color-nitrogen",
+        "new_color_oxygen": "-NO/--new-color-oxygen",
+        "new_color_phosphorus": "-NP/--new-color-phosphorus",
+        "new_color_sulfur": "-NS/--new-color-sulfur",
+    }
+    for name, option in new_color_options.items():
+        if kwargs[name] is None:
+            del kwargs[name]
+        elif not hybrid:
+            raise click.UsageError(f"{option} requires -H/--hybrid.")
+
     colors = kwargs.pop("colors")
     palettes = kwargs.pop("palette")
     palette_file = kwargs.pop("palette_file")
@@ -146,8 +154,8 @@ def visualize(
     sphere_scale = kwargs.pop("sphere_scale")
 
     if colors:
-        if hybrid != "surface":
-            raise click.UsageError("-C/--colors requires -H/--hybrid surface.")
+        if not hybrid:
+            raise click.UsageError("-C/--colors requires -H/--hybrid.")
         kwargs["colors"] = colors
     if palettes and colors:
         raise click.UsageError(
