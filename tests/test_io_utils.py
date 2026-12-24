@@ -1859,6 +1859,114 @@ class TestUpdateWindowsEnvBranches:
             scripts_dir,
         )
 
+    def test_warns_about_stale_windows_path_and_pythonpath_without_deleting(
+        self, caplog
+    ):
+        """When stale ``site-packages`` entries remain in Windows user
+        ``PATH`` or ``PYTHONPATH``, ``update_windows_env`` logs warnings
+        naming them and leaves existing registry entries intact."""
+        mock_key = MagicMock()
+        mock_key.__enter__.return_value = mock_key
+        mock_key.__exit__.return_value = False
+
+        site_pkg = r"C:\conda\envs\chemsmart\Lib\site-packages"
+        cli_dir = r"C:\conda\envs\chemsmart\Lib\site-packages\chemsmart\cli"
+        scripts_dir = (
+            r"C:\conda\envs\chemsmart\Lib\site-packages\chemsmart\scripts"
+        )
+        stale_root_in_reg = "c:/conda/envs/chemsmart/lib/site-packages/"
+        stale_cli_in_reg = (
+            r"c:\conda\envs\chemsmart\lib\site-packages\chemsmart\cli"
+        )
+        existing_path = f"C:\\Tools;{stale_root_in_reg};{stale_cli_in_reg};"
+        existing_pypath = f"C:\\OtherLib;{stale_root_in_reg};"
+
+        mock_winreg = MagicMock()
+        mock_winreg.HKEY_CURRENT_USER = 0x80000001
+        mock_winreg.KEY_READ = 0x20019
+        mock_winreg.KEY_WRITE = 0x20006
+        mock_winreg.REG_EXPAND_SZ = 2
+        mock_winreg.REG_SZ = 1
+        mock_winreg.OpenKey.return_value = mock_key
+        mock_winreg.QueryValueEx.side_effect = lambda _k, name: (
+            (existing_path, 2) if name == "PATH" else (existing_pypath, 1)
+        )
+        mock_ctypes = MagicMock()
+
+        with (
+            pytest.MonkeyPatch.context() as mp,
+            caplog.at_level("WARNING", logger="chemsmart.utils.io"),
+        ):
+            mp.setitem(sys.modules, "winreg", mock_winreg)
+            mp.setitem(sys.modules, "ctypes", mock_ctypes)
+            update_windows_env(
+                [scripts_dir],
+                None,
+                stale_path_entries=("", site_pkg, cli_dir),
+                stale_pythonpath_entries=(site_pkg,),
+            )
+
+        assert stale_root_in_reg in caplog.text
+        assert stale_cli_in_reg in caplog.text
+        assert "Windows user PATH" in caplog.text
+        assert "Windows user PYTHONPATH" in caplog.text
+        mock_winreg.DeleteValue.assert_not_called()
+        written_calls = mock_winreg.SetValueEx.call_args_list
+        assert len(written_calls) == 1
+        assert written_calls[0].args[1] == "PATH"
+        assert written_calls[0].args[4] == (
+            f"C:\\Tools;{stale_root_in_reg};{stale_cli_in_reg};{scripts_dir}"
+        )
+
+    @pytest.mark.parametrize("registry_missing", [True, False])
+    def test_stale_check_emits_no_warning_when_registry_clean_or_absent(
+        self, caplog, registry_missing
+    ):
+        """Read-only stale checks emit no warning when registry keys are
+        absent or contain only unrelated user paths."""
+        mock_key = MagicMock()
+        mock_key.__enter__.return_value = mock_key
+        mock_key.__exit__.return_value = False
+
+        site_pkg = r"C:\conda\envs\chemsmart\Lib\site-packages"
+        cli_dir = r"C:\conda\envs\chemsmart\Lib\site-packages\chemsmart\cli"
+        scripts_dir = (
+            r"C:\conda\envs\chemsmart\Lib\site-packages\chemsmart\scripts"
+        )
+
+        mock_winreg = MagicMock()
+        mock_winreg.HKEY_CURRENT_USER = 0x80000001
+        mock_winreg.KEY_READ = 0x20019
+        mock_winreg.KEY_WRITE = 0x20006
+        mock_winreg.REG_EXPAND_SZ = 2
+        mock_winreg.REG_SZ = 1
+        mock_winreg.OpenKey.return_value = mock_key
+        if registry_missing:
+            mock_winreg.QueryValueEx.side_effect = FileNotFoundError
+        else:
+            mock_winreg.QueryValueEx.side_effect = lambda _k, name: (
+                (f"C:\\Tools;{scripts_dir}", 2)
+                if name == "PATH"
+                else ("C:\\OtherLib;", 1)
+            )
+        mock_ctypes = MagicMock()
+
+        with (
+            pytest.MonkeyPatch.context() as mp,
+            caplog.at_level("WARNING", logger="chemsmart.utils.io"),
+        ):
+            mp.setitem(sys.modules, "winreg", mock_winreg)
+            mp.setitem(sys.modules, "ctypes", mock_ctypes)
+            update_windows_env(
+                [scripts_dir],
+                None,
+                stale_path_entries=(site_pkg, cli_dir),
+                stale_pythonpath_entries=(site_pkg,),
+            )
+
+        assert caplog.text == ""
+        mock_winreg.DeleteValue.assert_not_called()
+
     def test_paths_already_present_logs_no_change(self, mocker):
         mock_key = MagicMock()
         mock_key.__enter__ = MagicMock(return_value=mock_key)

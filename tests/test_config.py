@@ -1223,10 +1223,12 @@ class TestConfig:
         self, tmp_path
     ):
         """When ``chemsmart_package_path`` is in ``site-packages``,
-        ``_update_windows_env`` adds only ``chemsmart/scripts`` to ``PATH``
-        and passes ``None`` for ``pythonpath_entry``."""
+        ``_update_windows_env`` adds only ``chemsmart/scripts`` to ``PATH``,
+        passes ``None`` for ``pythonpath_entry``, and supplies stale
+        ``PATH``/``PYTHONPATH`` candidates for read-only warning checks."""
         cfg = Config()
         site_pkg = str(tmp_path / "Lib" / "site-packages")
+        expected_cli = str(Path(site_pkg) / "chemsmart" / "cli")
         expected_scripts = str(Path(site_pkg) / "chemsmart" / "scripts")
         with (
             patch.object(
@@ -1240,7 +1242,12 @@ class TestConfig:
         ):
             cfg._update_windows_env()
 
-        mock_update_win.assert_called_once_with([expected_scripts], None)
+        mock_update_win.assert_called_once_with(
+            [expected_scripts],
+            None,
+            stale_path_entries=(site_pkg, expected_cli),
+            stale_pythonpath_entries=(site_pkg,),
+        )
 
     def test_update_windows_env_passes_all_paths_for_source_checkout(
         self, tmp_path
