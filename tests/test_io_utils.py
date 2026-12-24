@@ -1757,6 +1757,41 @@ class TestUpdateShellConfigBranches:
         ] == new
         assert shell_file.read_text(encoding="utf-8") == text
 
+    def test_self_heals_legacy_site_packages_exports_to_scripts_only(
+        self, tmp_path
+    ):
+        """A shell rc file containing a legacy 4-line ``site-packages``
+        CHEMSMART block is healed down to the single ``chemsmart/scripts``
+        ``PATH`` line, removing ``PYTHONPATH``, root ``PATH``, and
+        ``chemsmart/cli``."""
+        site_pkg = (
+            "/home/user/miniconda3/envs/chemsmart/lib/python3.10/site-packages"
+        )
+        shell_file = tmp_path / ".bashrc"
+        shell_file.write_text(
+            "alias ll='ls -l'\n"
+            "\n# Added by chemsmart installer\n"
+            f'export PATH="{site_pkg}:$PATH"\n'
+            f'export PATH="{site_pkg}/chemsmart/cli:$PATH"\n'
+            f'export PATH="{site_pkg}/chemsmart/scripts:$PATH"\n'
+            f'export PYTHONPATH="{site_pkg}:$PYTHONPATH"\n'
+            "\nexport EDITOR=vim\n",
+            encoding="utf-8",
+        )
+        scripts_line = f'export PATH="{site_pkg}/chemsmart/scripts:$PATH"'
+
+        update_shell_config(shell_file, [scripts_line])
+        text = shell_file.read_text(encoding="utf-8")
+        update_shell_config(shell_file, [scripts_line])
+
+        assert "PYTHONPATH" not in text
+        assert f'export PATH="{site_pkg}:$PATH"' not in text
+        assert "chemsmart/cli" not in text
+        assert text.count(scripts_line) == 1
+        assert text.count("# Added by chemsmart installer") == 1
+        assert "alias ll='ls -l'" in text and "export EDITOR=vim" in text
+        assert shell_file.read_text(encoding="utf-8") == text
+
 
 class TestUpdatePowershellProfilesMalformedBlock:
     def test_malformed_block_missing_end_marker_is_truncated(self, tmp_path):
@@ -1779,6 +1814,50 @@ class TestUpdateWindowsEnvBranches:
             mp.setitem(sys.modules, "winreg", None)
             # Should not raise even though winreg import fails.
             update_windows_env(["/some/path"], "/some/pypath")
+
+    @pytest.mark.parametrize("pythonpath_entry", [None, ""])
+    def test_none_or_empty_pythonpath_skips_registry_pythonpath(
+        self, pythonpath_entry
+    ):
+        """When ``pythonpath_entry`` is ``None`` or empty, ``PYTHONPATH`` is
+        neither queried nor written in the Windows registry."""
+        mock_key = MagicMock()
+        mock_key.__enter__.return_value = mock_key
+        mock_key.__exit__.return_value = False
+
+        mock_winreg = MagicMock()
+        mock_winreg.HKEY_CURRENT_USER = 0x80000001
+        mock_winreg.KEY_READ = 0x20019
+        mock_winreg.KEY_WRITE = 0x20006
+        mock_winreg.REG_EXPAND_SZ = 2
+        mock_winreg.REG_SZ = 1
+        mock_winreg.OpenKey.return_value = mock_key
+        mock_winreg.QueryValueEx.side_effect = FileNotFoundError
+        mock_ctypes = MagicMock()
+
+        scripts_dir = (
+            r"C:\conda\envs\chemsmart\Lib\site-packages\chemsmart\scripts"
+        )
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setitem(sys.modules, "winreg", mock_winreg)
+            mp.setitem(sys.modules, "ctypes", mock_ctypes)
+            update_windows_env([scripts_dir], pythonpath_entry)
+
+        queried_names = [
+            call.args[1] for call in mock_winreg.QueryValueEx.call_args_list
+        ]
+        written_names = [
+            call.args[1] for call in mock_winreg.SetValueEx.call_args_list
+        ]
+        assert queried_names == ["PATH"]
+        assert written_names == ["PATH"]
+        mock_winreg.SetValueEx.assert_called_once_with(
+            mock_key,
+            "PATH",
+            0,
+            mock_winreg.REG_EXPAND_SZ,
+            scripts_dir,
+        )
 
     def test_paths_already_present_logs_no_change(self, mocker):
         mock_key = MagicMock()

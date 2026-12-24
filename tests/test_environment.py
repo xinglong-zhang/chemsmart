@@ -2,6 +2,8 @@
 
 import logging
 import os
+import site
+import sysconfig
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,6 +23,76 @@ class TestCHEMSMARTPackagePath:
         assert os.path.isfile(os.path.join(root, "chemsmart", "__init__.py"))
 
 
+class TestIsSitePackagesPath:
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/home/user/miniconda3/envs/chemsmart/lib/python3.10/site-packages",
+            "/usr/lib/python3/dist-packages",
+            r"C:\Users\user\miniconda3\envs\chemsmart\Lib\site-packages",
+            r"C:\Python311\Lib\Site-Packages",
+            Path("/opt/conda/lib/python3.11/site-packages"),
+            Path("/usr/local/lib/python3.10/dist-packages"),
+            "/opt/conda/lib/python3.11/site-packages/",
+            "/usr/lib/python3/dist-packages///",
+            "C:\\Users\\user\\miniconda3\\Lib\\site-packages\\",
+            "C:\\Users\\user\\miniconda3\\Lib\\site-packages\\\\",
+        ],
+    )
+    def test_recognizes_site_and_dist_packages_paths(self, path):
+        assert environment.is_site_packages_path(path) is True
+
+    @pytest.mark.parametrize("scheme_key", ["purelib", "platlib"])
+    def test_recognizes_running_python_sysconfig_paths(self, scheme_key):
+        lib_path = sysconfig.get_path(scheme_key)
+        assert lib_path
+        assert environment.is_site_packages_path(lib_path) is True
+
+    def test_recognizes_running_python_user_site_packages(self):
+        user_site = site.getusersitepackages()
+        assert user_site
+        assert environment.is_site_packages_path(user_site) is True
+
+    @pytest.mark.parametrize("target_kind", ["purelib", "platlib", "usersite"])
+    def test_recognizes_custom_named_sysconfig_or_usersite_directory(
+        self, tmp_path, monkeypatch, target_kind
+    ):
+        """Even when a distribution names its library folder something other
+        than ``site-packages`` or ``dist-packages``, matching ``sysconfig``
+        or ``site.getusersitepackages()`` identifies it."""
+        custom_dir = tmp_path / f"custom_{target_kind}"
+        custom_dir.mkdir()
+        monkeypatch.setattr(
+            sysconfig,
+            "get_path",
+            lambda key: str(custom_dir) if key == target_kind else None,
+        )
+        monkeypatch.setattr(site, "getsitepackages", lambda: [])
+        monkeypatch.setattr(
+            site,
+            "getusersitepackages",
+            lambda: str(custom_dir) if target_kind == "usersite" else "",
+        )
+        assert environment.is_site_packages_path(custom_dir) is True
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/home/user/Project/chemsmart",
+            "/pkg",
+            r"C:\Users\user\Project\chemsmart",
+            Path("/home/user/chemsmart"),
+            "/opt/conda/lib/python3.11/site-packages/chemsmart",
+            "",
+            "   ",
+            "/",
+            "\\",
+        ],
+    )
+    def test_false_for_source_checkouts_and_non_site_paths(self, path):
+        assert environment.is_site_packages_path(path) is False
+
+
 class TestCHEMSMARTExportLines:
     def test_lines_for_a_given_install_folder(self):
         with patch("platform.system", return_value="Linux"):
@@ -31,11 +103,32 @@ class TestCHEMSMARTExportLines:
                 'export PYTHONPATH="/pkg:$PYTHONPATH"',
             ]
 
+    @pytest.mark.parametrize(
+        "root",
+        [
+            "/home/user/miniconda3/envs/chemsmart/lib/python3.10/site-packages",
+            "/usr/lib/python3/dist-packages",
+        ],
+    )
+    def test_lines_for_site_packages_export_only_scripts_path(self, root):
+        with patch("platform.system", return_value="Linux"):
+            lines = environment.chemsmart_export_lines(root)
+        assert lines == [f'export PATH="{root}/chemsmart/scripts:$PATH"']
+        assert all("PYTHONPATH" not in line for line in lines)
+
     def test_defaults_to_the_running_installation(self):
         root = environment.chemsmart_package_path()
         with patch("platform.system", return_value="Darwin"):
             lines = environment.chemsmart_export_lines()
-        assert lines[0] == f'export PATH="{root}:$PATH"'
+        if environment.is_site_packages_path(root):
+            assert lines == [f'export PATH="{root}/chemsmart/scripts:$PATH"']
+        else:
+            assert lines == [
+                f'export PATH="{root}:$PATH"',
+                f'export PATH="{root}/chemsmart/cli:$PATH"',
+                f'export PATH="{root}/chemsmart/scripts:$PATH"',
+                f'export PYTHONPATH="{root}:$PYTHONPATH"',
+            ]
 
     def test_none_on_native_windows(self, monkeypatch):
         monkeypatch.delenv("SHELL", raising=False)
@@ -48,6 +141,10 @@ class TestCHEMSMARTExportLines:
         with patch("platform.system", return_value="Windows"):
             assert environment.posix_shell_active()
             assert len(environment.chemsmart_export_lines("/pkg")) == 4
+            site_pkg = "/c/conda/envs/chemsmart/Lib/site-packages"
+            assert environment.chemsmart_export_lines(site_pkg) == [
+                f'export PATH="{site_pkg}/chemsmart/scripts:$PATH"'
+            ]
 
 
 class TestFindCondaFolder:
