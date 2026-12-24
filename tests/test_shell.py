@@ -55,6 +55,13 @@ class TestWriteCommandsAfterMarker:
             result, self.MARKER, ["export X=1", "export Y=2"]
         ) == (result)
 
+    def test_commented_out_marker_does_not_count(self):
+        text = f"# EXTRA_COMMANDS: |\n#     {self.MARKER}\n"
+        assert (
+            write_commands_after_marker(text, self.MARKER, ["export X=1"])
+            == text
+        )
+
     def test_collapses_duplicated_commands(self):
         text = (
             f"E: |\n    {self.MARKER}\n"

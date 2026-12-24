@@ -25,6 +25,7 @@ from chemsmart.cli.update import (
     _PreparedConfig,
     update,
 )
+from chemsmart.io.yaml import YAMLSection
 from tests.helpers import (
     FakeYamlParser,
     invoke_update_projects,
@@ -877,32 +878,71 @@ class TestServerUpdaterCommentedKeys:
             "EXEFOLDER": "/apps/g16",
             "MODULES": "module load gaussian/16\n",
         }
-        assert report.commented_keys == (
-            (
-                "GAUSSIAN",
-                ("LOCAL_RUN", "SCRATCH", "CONDA_ENV", "SCRIPTS", "ENVARS"),
-            ),
+        assert dict(report.commented_keys)["GAUSSIAN"] == (
+            "LOCAL_RUN",
+            "SCRATCH",
+            "CONDA_ENV",
+            "SCRIPTS",
+            "ENVARS",
         )
         assert report.added_keys == ()
         assert f"{section}    {COMMENTED_KEYS_NOTE}\n" in text
         assert "    #     export g16root=/apps/g16\n" in text
         assert "~/bin/g16" not in text
 
-    def test_uncommented_lines_give_the_template_values(self, tmp_path):
+    @pytest.mark.parametrize("name", ("SERVER", "GAUSSIAN"))
+    def test_uncommented_lines_give_the_template_values(self, tmp_path, name):
         _, _, text = self._update(
             tmp_path, "GAUSSIAN:\n    EXEFOLDER: ~/bin/g16\n"
         )
-        before, rest = text.split(f"    {COMMENTED_KEYS_NOTE}\n", 1)
-        comments, after = rest.split("\nORCA:", 1)
-        uncommented = "\n".join(
-            line.replace("    # ", "    ", 1) for line in comments.splitlines()
-        )
-        data = ServerUpdater._yaml().load(
-            f"{before}{uncommented}\nORCA:{after}"
+        uncommented = "".join(
+            line.replace("    # ", "    ", 1) + "\n"
+            for line in YAMLSection.find(text, name).lines
+            if line.strip() != COMMENTED_KEYS_NOTE
         )
 
+        data = ServerUpdater._yaml().load(uncommented)
+
         template = ServerUpdater()._load_server_template("SLURM")
-        assert data["GAUSSIAN"] == template["GAUSSIAN"]
+        assert data[name] == template[name]
+
+    def test_server_section_keeps_its_settings(self, tmp_path):
+        """Commented EXTRA_COMMANDS name the running CHEMSMART, and are not
+        taken for the block that the exports are written into."""
+        exports = ('export PATH="/new/chemsmart/cli:$PATH"',)
+        report, yaml_file, text = self._update(
+            tmp_path, "    NUM_CORES: 8\n", extra_commands=exports
+        )
+
+        assert read_yaml_file(yaml_file)["SERVER"] == {
+            "SCHEDULER": "SLURM",
+            "NUM_CORES": 8,
+        }
+        keys = dict(report.commented_keys)["SERVER"]
+        assert {"QUEUE_NAME", "NUM_HOURS", "EXTRA_COMMANDS"} <= set(keys)
+        assert not {"SCHEDULER", "NUM_CORES"} & set(keys)
+        assert (
+            "    # EXTRA_COMMANDS: |\n"
+            f"    #     {EXTRA_COMMANDS_MARKER}\n"
+            f"    #     {exports[0]}\n"
+        ) in text
+        assert "~/bin/chemsmart" not in text
+
+        (second,) = ServerUpdater(
+            server_dir=yaml_file.parent, extra_commands=exports
+        ).update()
+        assert second.is_up_to_date
+        assert yaml_file.read_text(encoding="utf-8") == text
+
+    @pytest.mark.parametrize("server", ("", "SERVER:\n"))
+    def test_file_without_server_settings_gains_none(self, tmp_path, server):
+        yaml_file = write_text_file(
+            tmp_path / "server" / "x.yaml",
+            f"{server}GAUSSIAN:\n    EXEFOLDER: /g16\n",
+        )
+        (report,) = ServerUpdater(server_dir=yaml_file.parent).update()
+        assert "SERVER" not in report.added_programs
+        assert "SERVER" not in dict(report.commented_keys)
 
     @pytest.mark.parametrize("comment", ("    # ", "#    ", "    #"))
     def test_commented_out_keys_are_not_added_again(self, tmp_path, comment):
@@ -1815,7 +1855,7 @@ class TestServerTemplateSync:
             },
         )
 
-        ServerUpdater()._plan_missing_programs([prepared])
+        ServerUpdater()._plan_additions([prepared])
 
         assert prepared.missing_programs == ()
         assert prepared.missing_keys == (("XTB", ("EXEFOLDER",)),)
