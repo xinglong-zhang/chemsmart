@@ -1280,9 +1280,25 @@ works as a deprecated alias.
 The command compares each selected YAML file with the bundled template for its scheduler,
 ``chemsmart/settings/templates/.chemsmart/server/<SCHEDULER>.yaml``: ``SCHEDULER: PBS`` uses ``PBS.yaml``, ``SCHEDULER:
 SLURM`` uses ``SLURM.yaml``, and a file without a scheduler (or with one that has no template) uses ``local.yaml``.
-Missing program sections are copied from that template, and template keys missing from an existing program section are
-added to it. Values already in the file, including ``EXEFOLDER`` and everything under ``SERVER``, are kept. Custom
-top-level fields are preserved.
+Missing program sections are copied from that template. Values already in the file, including ``EXEFOLDER`` and
+everything under ``SERVER``, are kept. Custom top-level fields are preserved.
+
+Template keys missing from a program section you already have are added as comments, so that they cannot change a setup
+that works. Uncomment and edit the ones you need; keep the others commented, as deleted lines are added again by the
+next update. The template's program folder is replaced by your own ``EXEFOLDER``:
+
+.. code:: yaml
+
+   GAUSSIAN:
+       EXEFOLDER: /apps/gaussian/g16
+       MODULES: |
+           module load gaussian/16
+       # Optional settings from the template; uncomment and edit if needed:
+       # SCRIPTS: |
+       #     tcsh -c "source /apps/gaussian/g16/bsd/g16.login"
+
+The exception is an ``EXEFOLDER`` that is ``null`` in the template (xTB and CREST). It means "use the program on
+``PATH``", so it is added without a comment.
 
 The CHEMSMART ``export`` lines are written once into ``SERVER.EXTRA_COMMANDS``, replacing earlier copies, including ones
 for an older install folder. Every conda path in the files (``source <conda>/etc/profile.d/conda.sh`` and ``conda

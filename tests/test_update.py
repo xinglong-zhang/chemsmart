@@ -1,5 +1,4 @@
 import builtins
-import copy
 import os
 import tempfile
 from collections.abc import Mapping
@@ -11,6 +10,7 @@ from click.testing import CliRunner
 
 import chemsmart.cli.update as update_module
 from chemsmart.cli.update import (
+    COMMENTED_KEYS_NOTE,
     DependencyUpdater,
     ProjectUpdateError,
     ProjectUpdater,
@@ -358,15 +358,12 @@ class TestConfigsUpdater:
         }
         assert a_data["FAKE_PROGRAM_B"] == {
             "EXEFOLDER": "/old/a-fake-b",
-            "LOCAL_RUN": True,
         }
         assert a_data["FAKE_PROGRAM_C"] == {
             "EXEFOLDER": "/old/a-fake-c",
-            "LOCAL_RUN": True,
         }
         assert b_data["FAKE_PROGRAM_A"] == {
             "EXEFOLDER": "/old/b-fake-a",
-            "LOCAL_RUN": True,
         }
         assert b_data["FAKE_PROGRAM_B"] == {
             "EXEFOLDER": None,
@@ -374,7 +371,6 @@ class TestConfigsUpdater:
         }
         assert b_data["FAKE_PROGRAM_C"] == {
             "EXEFOLDER": "/old/b-fake-c",
-            "LOCAL_RUN": True,
         }
         assert c_data["FAKE_PROGRAM_A"] == {
             "EXEFOLDER": expanded_fake_a,
@@ -389,6 +385,7 @@ class TestConfigsUpdater:
             "LOCAL_RUN": True,
         }
         assert "EXEFOLDER: Null" in b_yaml.read_text(encoding="utf-8")
+        assert "# LOCAL_RUN: true" in a_yaml.read_text(encoding="utf-8")
         c_text = c_yaml.read_text(encoding="utf-8")
         assert c_text.count("EXEFOLDER: Null") == 2
         assert "&id" not in c_text
@@ -851,78 +848,137 @@ class TestUpdateVersionNumber:
         assert "Sphinx version not updated" in caplog.text
 
 
-class TestServerUpdaterTrailingComments:
+class TestServerUpdaterCommentedKeys:
+    """Keys missing from a section the user has are added as comments."""
+
+    def _update(self, tmp_path, program_text, scheduler="SLURM", **kwargs):
+        """Update a server file; return its report, path and new text."""
+        yaml_file = write_server_yaml(
+            tmp_path,
+            "cluster.yaml",
+            f"SERVER:\n    SCHEDULER: {scheduler}\n{program_text}",
+        )
+        (report,) = ServerUpdater(
+            server_dir=yaml_file.parent, **kwargs
+        ).update()
+        return report, yaml_file, yaml_file.read_text(encoding="utf-8")
+
+    def test_working_section_keeps_its_settings(self, tmp_path):
+        """A Gaussian from a module gains no active command, and the
+        comments name the user's own folder."""
+        section = (
+            "GAUSSIAN:\n    EXEFOLDER: /apps/g16\n"
+            "    MODULES: |\n        module load gaussian/16\n"
+        )
+        report, yaml_file, text = self._update(tmp_path, section)
+
+        assert read_yaml_file(yaml_file)["GAUSSIAN"] == {
+            "EXEFOLDER": "/apps/g16",
+            "MODULES": "module load gaussian/16\n",
+        }
+        assert report.commented_keys == (
+            (
+                "GAUSSIAN",
+                ("LOCAL_RUN", "SCRATCH", "CONDA_ENV", "SCRIPTS", "ENVARS"),
+            ),
+        )
+        assert report.added_keys == ()
+        assert f"{section}    {COMMENTED_KEYS_NOTE}\n" in text
+        assert "    #     export g16root=/apps/g16\n" in text
+        assert "~/bin/g16" not in text
+
+    def test_uncommented_lines_give_the_template_values(self, tmp_path):
+        _, _, text = self._update(
+            tmp_path, "GAUSSIAN:\n    EXEFOLDER: ~/bin/g16\n"
+        )
+        before, rest = text.split(f"    {COMMENTED_KEYS_NOTE}\n", 1)
+        comments, after = rest.split("\nORCA:", 1)
+        uncommented = "\n".join(
+            line.replace("    # ", "    ", 1) for line in comments.splitlines()
+        )
+        data = ServerUpdater._yaml().load(
+            f"{before}{uncommented}\nORCA:{after}"
+        )
+
+        template = ServerUpdater()._load_server_template("SLURM")
+        assert data["GAUSSIAN"] == template["GAUSSIAN"]
+
+    @pytest.mark.parametrize("comment", ("    # ", "#    ", "    #"))
+    def test_commented_out_keys_are_not_added_again(self, tmp_path, comment):
+        section = (
+            "NCIPLOT:\n    EXEFOLDER: /apps/nciplot\n    LOCAL_RUN: False\n"
+            "    SCRATCH: True\n    CONDA_ENV: Null\n    MODULES: Null\n"
+            f"{comment}ENVARS: |\n{comment}    export A=1\n"
+        )
+        report, _, text = self._update(tmp_path, section)
+        assert "NCIPLOT" not in dict(report.commented_keys)
+        assert f"{comment}ENVARS: |\n{comment}    export A=1\n" in text
+        assert text.count("ENVARS: |\n" + comment) == 1
+
+    def test_second_update_changes_nothing(self, tmp_path):
+        _, yaml_file, text = self._update(
+            tmp_path,
+            "ORCA:\n    EXEFOLDER: /apps/orca\nXTB:\n    SCRATCH: 1\n",
+        )
+        (report,) = ServerUpdater(server_dir=yaml_file.parent).update()
+        assert report.is_up_to_date
+        assert yaml_file.read_text(encoding="utf-8") == text
+
     @pytest.mark.parametrize(
         "last_value",
         [
-            "EXEFOLDER: Null",
-            "EXEFOLDER: Null  # mine",
+            "SCRATCH: False",
+            "SCRATCH: False  # mine",
             "ENVARS: |\n        export A=1",
         ],
     )
-    def test_comment_before_next_section_stays_there_when_keys_are_added(
+    def test_keys_go_above_the_comment_of_the_next_section(
         self, tmp_path, last_value
     ):
-        """Template keys added to XTB go above the comment introducing
-        CREST, whether XTB's last value is plain, commented or a block."""
-        yaml_file = write_server_yaml(
+        """A null EXEFOLDER ("use PATH") is safe, so it is added active."""
+        report, yaml_file, text = self._update(
             tmp_path,
-            "local.yaml",
-            "SERVER:\n    SCHEDULER: null\n"
-            f"XTB:\n    {last_value}\n"
-            "# my CREST build\nCREST:\n    EXEFOLDER: Null\n",
+            f"XTB:\n    {last_value}\n\n# my CREST\nCREST:\n    SCRATCH: 1\n",
         )
 
-        ServerUpdater(server_dir=tmp_path / "server").update()
-
-        lines = yaml_file.read_text(encoding="utf-8").splitlines()
-        comment = lines.index("# my CREST build")
-        assert lines[comment + 1] == "CREST:"
-        assert lines.index("    LOCAL_RUN: true") < comment
+        lines = text.splitlines()
+        comment = lines.index("# my CREST")
+        assert lines[comment - 1 : comment + 2] == ["", "# my CREST", "CREST:"]
+        assert lines.index("    # LOCAL_RUN: true") < comment
+        assert dict(report.added_keys)["XTB"] == ("EXEFOLDER",)
         data = read_yaml_file(yaml_file)
-        assert data["XTB"]["LOCAL_RUN"] is True
+        assert data["XTB"]["EXEFOLDER"] is None
+        assert "LOCAL_RUN" not in data["XTB"]
         if "ENVARS" in last_value:
             assert data["XTB"]["ENVARS"] == "export A=1\n"
-        if "# mine" in last_value:
-            assert "    EXEFOLDER: Null  # mine" in lines
 
+    def test_section_in_braces_only_gains_comments(self, tmp_path):
+        report, yaml_file, _ = self._update(
+            tmp_path, "XTB: {SCRATCH: False}\n"
+        )
+        assert read_yaml_file(yaml_file)["XTB"] == {"SCRATCH": False}
+        assert "EXEFOLDER" in dict(report.commented_keys)["XTB"]
 
-class TestServerUpdaterTrailingCommentHelpers:
-    @staticmethod
-    def _section(text, name="XTB"):
-        from ruamel.yaml import YAML
+    def test_file_lacking_only_keys_is_not_rewritten(self, tmp_path):
+        """Lines outside the added ones stay exactly as written."""
+        template = ServerUpdater._server_templates() / "SLURM.yaml"
+        original = template.read_text(encoding="utf-8").replace(
+            "    LOCAL_RUN: False  # local run False to use parallel_command\n",
+            "",
+            1,
+        )
+        yaml_file = tmp_path / "server" / "cluster.yaml"
+        write_text_file(yaml_file, original)
 
-        return YAML().load(text)[name]
+        ServerUpdater(server_dir=yaml_file.parent).update()
 
-    def _move(self, section, add):
-        comments = section.ca.items
-        trailing = ServerUpdater._detach_trailing_lines(section, comments)
-        section.update(add)
-        if trailing is not None:
-            ServerUpdater._attach_trailing_lines(section, comments, trailing)
-        return trailing
-
-    def test_end_of_line_comment_alone_is_not_moved(self):
-        section = self._section("XTB:\n    A: 1  # mine\nCREST:\n    B: 2\n")
-        assert self._move(section, {"C": 3}) is None
-        assert section.ca.items["A"][2].value == "# mine\n"
-
-    def test_lines_join_the_new_last_keys_own_comment(self):
-        section = self._section("XTB:\n    A: 1\n# next\nCREST:\n    B: 2\n")
-        comments = section.ca.items
-        trailing = ServerUpdater._detach_trailing_lines(section, comments)
-        section["C"] = 3
-        comments["C"] = [None, None, copy.copy(trailing), None]
-        comments["C"][2].value = "# template note\n"
-        ServerUpdater._attach_trailing_lines(section, comments, trailing)
-        assert comments["C"][2].value == "# template note\n# next\n"
-
-    def test_new_last_block_value_takes_the_lines_as_they_are(self):
-        from ruamel.yaml.scalarstring import LiteralScalarString
-
-        section = self._section("XTB:\n    A: 1\n# next\nCREST:\n    B: 2\n")
-        self._move(section, {"C": LiteralScalarString("x\n")})
-        assert section.ca.items["C"][2].value == "# next\n"
+        lines = yaml_file.read_text(encoding="utf-8").splitlines()
+        added = [f"    {COMMENTED_KEYS_NOTE}"] + [
+            "    # LOCAL_RUN: false  # local run False to use parallel_command"
+        ]
+        assert [line for line in lines if line not in added] == (
+            original.splitlines()
+        )
 
 
 class TestTemplateUpdater:
@@ -993,7 +1049,8 @@ class TestServerUpdateReportSummary:
             path=tmp_path / "PBS.yaml",
             template="PBS",
             added_programs=("ORCA",),
-            added_keys=(("XTB", ("EXEFOLDER", "LOCAL_RUN")),),
+            added_keys=(("XTB", ("EXEFOLDER",)),),
+            commented_keys=(("XTB", ("LOCAL_RUN", "SCRATCH")),),
             extra_commands_updated=True,
             conda_updated=True,
             changed=True,
@@ -1001,7 +1058,9 @@ class TestServerUpdateReportSummary:
         assert report.summary_lines("/opt/conda") == [
             "PBS.yaml (template PBS.yaml):",
             "  added program: ORCA",
-            "  added to XTB: EXEFOLDER, LOCAL_RUN",
+            "  added to XTB: EXEFOLDER",
+            "  added to XTB as comments (uncomment and edit if needed): "
+            "LOCAL_RUN, SCRATCH",
             "  updated CHEMSMART exports in EXTRA_COMMANDS",
             "  updated conda paths to /opt/conda",
         ]
@@ -1558,8 +1617,9 @@ class TestServerTemplateSync:
         assert "PYSCF" in data
 
     def test_update_merges_scheduler_template_and_conda(self, tmp_path):
-        """A PBS file gains PBS.yaml's sections and keys, keeps its own
-        values, and all its conda paths point at the given conda."""
+        """A PBS file gains PBS.yaml's sections, and its keys as comments,
+        keeps its own values, and all its conda paths point at the given
+        conda."""
         yaml_file = write_server_yaml(
             tmp_path,
             "cluster.yaml",
@@ -1596,7 +1656,7 @@ class TestServerTemplateSync:
         assert report.template == "PBS"
         assert set(report.added_programs) == {"ORCA", "CREST", "NCIPLOT"}
         assert ("PYSCF", ("LOCAL_RUN", "SCRATCH", "CONDA_ENV")) in (
-            report.added_keys
+            report.commented_keys
         )
         assert report.extra_commands_updated and report.conda_updated
         text = yaml_file.read_text(encoding="utf-8")
@@ -1605,7 +1665,8 @@ class TestServerTemplateSync:
         assert data["SERVER"]["MEM_GB"] == 400
         assert "EXTRA_SCHEDULER_DIRECTIVES" not in data["SERVER"]
         assert data["GAUSSIAN"]["EXEFOLDER"] == "~/programs/g16"
-        assert data["GAUSSIAN"]["MODULES"] == template["GAUSSIAN"]["MODULES"]
+        assert "MODULES" not in data["GAUSSIAN"]
+        assert data["ORCA"]["MODULES"] == template["ORCA"]["MODULES"]
         assert data["PYSCF"]["EXEFOLDER"] == "/env/bin"
         assert data["XTB"]["EXEFOLDER"] is None
         assert "EXEFOLDER: Null  # use xtb from PATH" in text
@@ -1653,7 +1714,7 @@ class TestServerTemplateSync:
         user's own value: it is neither replaced nor given template keys."""
         prepared = _PreparedConfig(
             path=Path("local.yaml"),
-            original_text="",
+            original_text="GAUSSIAN: g16\nXTB:\n    LOCAL_RUN: True\n",
             data={"GAUSSIAN": "g16", "XTB": {"LOCAL_RUN": True}},
             template="local",
             template_data={

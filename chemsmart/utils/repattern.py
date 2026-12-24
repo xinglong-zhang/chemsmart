@@ -289,6 +289,13 @@ ccdc_commented_key_line_pattern = r"^#[ \t]*{key}[ \t]*:"
 # Any line of {key}, commented or not.
 ccdc_any_key_line_pattern = r"^#?[ \t]*{key}[ \t]*:"
 
+# CHEMSMART server YAML: the line opening a program section, with the program
+# name filled into "{}" (with re.escape), quoted or not: "GAUSSIAN:".
+yaml_top_level_key_pattern = r"^[\"']?{}[\"']?[ \t]*:"
+# A commented-out key; "key" is its name:
+#   "    # ENVARS: |" or "#    ENVARS: |" -> "ENVARS"
+yaml_commented_key_pattern = r"^[ \t]*#[# \t]*(?P<key>\w+)[ \t]*:(?:\s|$)"
+
 # CHEMSMART server YAML (~/.chemsmart/server/*.yaml), conda paths in the
 # program CONDA_ENV blocks. Both capture "lead" (text kept as it is) and
 # "root" (the conda installation folder to be replaced):

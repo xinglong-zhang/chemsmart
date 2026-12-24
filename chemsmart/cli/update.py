@@ -18,6 +18,10 @@ import yaml
 from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from chemsmart.utils import environment
 from chemsmart.utils.logger import create_logger
+from chemsmart.utils.repattern import (
+    yaml_commented_key_pattern,
+    yaml_top_level_key_pattern,
+)
 from chemsmart.utils.shell import (
     update_conda_paths,
     write_commands_after_marker,
@@ -37,6 +41,11 @@ DEFAULT_SERVER_TEMPLATE = "local"
 # PATH/PYTHONPATH exports are written.
 EXTRA_COMMANDS_MARKER = (
     "#extra commands to activate chemsmart environment in submission script"
+)
+
+# Line above the template keys added as comments to an existing section.
+COMMENTED_KEYS_NOTE = (
+    "# Optional settings from the template; uncomment and edit if needed:"
 )
 
 
@@ -71,6 +80,8 @@ class ServerUpdateReport:
         added_programs: Top-level program sections copied from the template.
         added_keys: ``(program, keys)`` pairs of template keys added to
             program sections the file already had.
+        commented_keys: ``(program, keys)`` pairs of template keys added to
+            such sections as comments, for the user to uncomment and edit.
         extra_commands_updated: Whether the CHEMSMART exports in
             SERVER.EXTRA_COMMANDS were added or de-duplicated.
         conda_updated: Whether conda paths were pointed at the detected
@@ -82,6 +93,7 @@ class ServerUpdateReport:
     template: str = DEFAULT_SERVER_TEMPLATE
     added_programs: tuple[str, ...] = ()
     added_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    commented_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
     extra_commands_updated: bool = False
     conda_updated: bool = False
     changed: bool = False
@@ -104,6 +116,11 @@ class ServerUpdateReport:
             f"  added to {program}: {', '.join(keys)}"
             for program, keys in self.added_keys
         ]
+        lines += [
+            f"  added to {program} as comments (uncomment and edit if "
+            f"needed): {', '.join(keys)}"
+            for program, keys in self.commented_keys
+        ]
         if self.extra_commands_updated:
             lines.append("  updated CHEMSMART exports in EXTRA_COMMANDS")
         if self.conda_updated:
@@ -125,7 +142,9 @@ class _PreparedConfig:
         template_data: Round-trip YAML mapping loaded from that template.
         missing_programs: Template program sections absent from the user file.
         missing_keys: ``(program, keys)`` pairs of template keys absent from
-            program sections the user file already has.
+            program sections the user file already has, to be added as they
+            are (a null ``EXEFOLDER``, which means "use ``PATH``").
+        commented_keys: The other absent keys, to be added as comments.
     """
 
     path: Path
@@ -135,6 +154,7 @@ class _PreparedConfig:
     template_data: Mapping
     missing_programs: tuple[str, ...] = ()
     missing_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    commented_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 class Updater(ABC):
@@ -679,8 +699,10 @@ class ServerUpdater(Updater):
         ``templates/.chemsmart/server/<SCHEDULER>.yaml`` (``PBS.yaml``,
         ``SLURM.yaml``), or ``local.yaml`` when the scheduler has no template
         of its own. Template program sections missing from the file are
-        copied in, and template keys missing from program sections the file
-        already has are added; values already in the file are kept. The
+        copied in. Template keys missing from a program section the file
+        already has are added as comments, since their values (modules,
+        environment variables, ...) could break a working setup; only a null
+        ``EXEFOLDER`` is added as it is. Values in the file are kept. The
         other ``SERVER`` keys are not changed. ``extra_commands`` are then
         written into ``SERVER.EXTRA_COMMANDS`` and, with ``conda_folder``
         set, every conda path is pointed at that installation
@@ -892,11 +914,14 @@ class ServerUpdater(Updater):
         """Record each config's missing template sections and keys.
 
         A program present in the file but empty (``PYSCF:``) counts as
-        missing, so it receives the whole template section.
+        missing, so it receives the whole template section. Keys the user
+        has commented out count as present.
         """
         for prepared in prepared_configs:
             missing_programs: list[str] = []
             missing_keys: list[tuple[str, tuple[str, ...]]] = []
+            commented_keys: list[tuple[str, tuple[str, ...]]] = []
+            lines = prepared.original_text.splitlines()
             for program in self._template_programs(prepared.template_data):
                 section = prepared.data.get(program)
                 template_section = prepared.template_data[program]
@@ -905,13 +930,62 @@ class ServerUpdater(Updater):
                 elif isinstance(section, Mapping) and isinstance(
                     template_section, Mapping
                 ):
-                    keys = tuple(
-                        key for key in template_section if key not in section
+                    span = self._section_span(lines, program)
+                    if span is None:
+                        continue
+                    known = set(section) | self._commented_out_keys(
+                        lines[slice(*span)]
                     )
-                    if keys:
-                        missing_keys.append((program, keys))
+                    keys = [k for k in template_section if k not in known]
+                    # a "{...}" section cannot take a further line of YAML
+                    active = tuple(
+                        key
+                        for key in keys
+                        if key == "EXEFOLDER"
+                        and template_section[key] is None
+                        and "{" not in lines[span[0]].split("#")[0]
+                    )
+                    commented = tuple(k for k in keys if k not in active)
+                    if active:
+                        missing_keys.append((program, active))
+                    if commented:
+                        commented_keys.append((program, commented))
             prepared.missing_programs = tuple(missing_programs)
             prepared.missing_keys = tuple(missing_keys)
+            prepared.commented_keys = tuple(commented_keys)
+
+    @staticmethod
+    def _section_span(
+        lines: Sequence[str], program: str
+    ) -> tuple[int, int] | None:
+        """Return the ``(start, stop)`` line range of a top-level section,
+        up to the next top-level key, or None when it is not found."""
+        header = re.compile(
+            yaml_top_level_key_pattern.format(re.escape(program))
+        )
+        start = next(
+            (i for i, line in enumerate(lines) if header.match(line)), None
+        )
+        if start is None:
+            return None
+        stop = next(
+            (
+                i
+                for i in range(start + 1, len(lines))
+                if lines[i][:1].strip() and lines[i][0] not in "#}]"
+            ),
+            len(lines),
+        )
+        return start, stop
+
+    @staticmethod
+    def _commented_out_keys(section_lines: Sequence[str]) -> set[str]:
+        """Return the keys commented out in a section (``# ENVARS: |``)."""
+        return {
+            match.group("key")
+            for line in section_lines
+            if (match := re.match(yaml_commented_key_pattern, line))
+        }
 
     @staticmethod
     def _programs_with_exefolder(
@@ -991,16 +1065,11 @@ class ServerUpdater(Updater):
                     elif section["EXEFOLDER"] is None:
                         section["EXEFOLDER"] = _ExplicitYamlNull()
                 prepared.data[program] = section
-            for program, keys in prepared.missing_keys:
-                self._add_template_keys(
-                    prepared.data[program],
-                    prepared.template_data[program],
-                    keys,
-                )
 
             text = prepared.original_text
-            if prepared.missing_programs or prepared.missing_keys:
+            if prepared.missing_programs:
                 text = self._render(prepared)
+            text = self._add_template_keys(prepared, text)
             extra_text = write_commands_after_marker(
                 text, EXTRA_COMMANDS_MARKER, self.extra_commands
             )
@@ -1025,6 +1094,7 @@ class ServerUpdater(Updater):
                     template=prepared.template,
                     added_programs=prepared.missing_programs,
                     added_keys=prepared.missing_keys,
+                    commented_keys=prepared.commented_keys,
                     extra_commands_updated=extra_commands_updated,
                     conda_updated=conda_updated,
                     changed=changed,
@@ -1032,93 +1102,81 @@ class ServerUpdater(Updater):
             )
         return reports, updated_texts
 
-    @staticmethod
-    def _add_template_keys(
-        section: MutableMapping, template_section: Mapping, keys
-    ) -> None:
-        """Copy template ``keys``, with their end-of-line comments.
+    def _add_template_keys(self, prepared: _PreparedConfig, text: str) -> str:
+        """Add the planned template keys to the sections ``text`` already has.
 
-        ruamel keeps the lines that follow a section (blank lines, a comment
-        introducing the next section) with the section's last value. They
-        are moved to the new last key, so they stay after the section
-        instead of ending up above the added keys.
+        Works on the text, so the rest of the file stays as it was written.
+        The lines go below the section's last line, above any unindented
+        comment that introduces the next section.
         """
+        active_keys = dict(prepared.missing_keys)
+        commented_keys = dict(prepared.commented_keys)
+        for program in {**active_keys, **commented_keys}:
+            lines = text.splitlines()
+            start, stop = self._section_span(lines, program)
+            body = [
+                i
+                for i in range(start, stop)
+                if lines[i].strip() and not lines[i].startswith("#")
+            ]
+            indent = next(
+                (
+                    line[: len(line) - len(line.lstrip())]
+                    for line in lines[start + 1 : stop]
+                    if line[:1].isspace()
+                    and line.strip()
+                    and not line.lstrip().startswith("#")
+                ),
+                " " * 4,
+            )
+            added = self._template_key_lines(
+                prepared, program, active_keys.get(program, ())
+            )
+            commented = self._template_key_lines(
+                prepared, program, commented_keys.get(program, ())
+            )
+            if commented and COMMENTED_KEYS_NOTE not in map(
+                str.strip, lines[start:stop]
+            ):
+                added.append(COMMENTED_KEYS_NOTE)
+            added += [f"# {line}" for line in commented]
+            position = body[-1] + 1
+            lines[position:position] = [indent + line for line in added]
+            text = "\n".join(lines) + "\n"
+        return text
+
+    def _template_key_lines(
+        self, prepared: _PreparedConfig, program: str, keys: Sequence[str]
+    ) -> list[str]:
+        """Return the unindented YAML lines of template ``keys``.
+
+        The template's ``EXEFOLDER`` placeholder (``~/bin/g16``) is replaced
+        by the user's own, so ``export g16root=...`` names their folder.
+        """
+        from ruamel.yaml.comments import CommentedMap
+
+        template_section = prepared.template_data[program]
         template_comments = getattr(
             getattr(template_section, "ca", None), "items", {}
         )
-        section_comments = getattr(getattr(section, "ca", None), "items", None)
-        trailing = (
-            ServerUpdater._detach_trailing_lines(section, section_comments)
-            if keys
-            else None
-        )
+        lines: list[str] = []
         for key in keys:
-            value = copy.deepcopy(template_section[key])
-            if key == "EXEFOLDER" and value is None:
-                value = _ExplicitYamlNull()
-            section[key] = value
-            if section_comments is not None and key in template_comments:
-                section_comments[key] = copy.deepcopy(template_comments[key])
-        if trailing is not None:
-            ServerUpdater._attach_trailing_lines(
-                section, section_comments, trailing
-            )
-
-    @staticmethod
-    def _detach_trailing_lines(section, section_comments):
-        """Remove and return the comment token's lines after the line of
-        ``section``'s last value, or None when there are none."""
-        if not section_comments or not section:
-            return None
-        last = list(section)[-1]
-        slots = section_comments.get(last)
-        token = slots[2] if slots and len(slots) > 2 else None
-        if token is None or "\n" not in token.value:
-            return None
-        if ServerUpdater._is_block_scalar(section[last]):
-            # the block's own line break ends the value; every comment
-            # line follows it
-            same_line, after = "", token.value
-        else:
-            same_line, after = token.value.split("\n", 1)
-        if not after:
-            return None
-        trailing = copy.copy(token)
-        trailing.value = after
-        if same_line:
-            token.value = same_line + "\n"
-        else:
-            slots[2] = None
-        return trailing
-
-    @staticmethod
-    def _is_block_scalar(value) -> bool:
-        """Whether ruamel writes ``value`` as a ``|`` or ``>`` block."""
-        from ruamel.yaml.scalarstring import (
-            FoldedScalarString,
-            LiteralScalarString,
-        )
-
-        return isinstance(value, (LiteralScalarString, FoldedScalarString))
-
-    @staticmethod
-    def _attach_trailing_lines(section, section_comments, trailing) -> None:
-        """Put ``trailing`` lines after ``section``'s (new) last value."""
-        last = list(section)[-1]
-        slots = section_comments.setdefault(last, [None, None, None, None])
-        token = slots[2]
-        if token is None:
-            if not ServerUpdater._is_block_scalar(section[last]):
-                trailing.value = "\n" + trailing.value
-            slots[2] = trailing
-        else:
-            token = slots[2] = copy.copy(token)
-            line = (
-                token.value
-                if token.value.endswith("\n")
-                else (token.value + "\n")
-            )
-            token.value = line + trailing.value
+            value = template_section[key]
+            entry = CommentedMap({key: copy.deepcopy(value)})
+            key_lines = self._dump_yaml(entry).splitlines()
+            slots = template_comments.get(key)
+            if len(key_lines) == 1 and slots and slots[2]:
+                # keep "# note", not the lines before the next section
+                note = slots[2].value.split("\n", 1)[0].strip()
+                key_lines[0] += f"  {note}" if note else ""
+            lines += key_lines
+        placeholder = template_section.get("EXEFOLDER")
+        folder = prepared.data[program].get("EXEFOLDER")
+        if placeholder and folder:
+            lines = [
+                line.replace(str(placeholder), str(folder)) for line in lines
+            ]
+        return lines
 
     def _render(self, prepared: _PreparedConfig) -> str:
         """Serialize a prepared config, wrapping emitter errors."""
@@ -1285,7 +1343,9 @@ def server(server: tuple[str, ...]):
     Each file is brought in line with this machine and with its scheduler
     template, templates/.chemsmart/server/<SCHEDULER>.yaml (PBS.yaml,
     SLURM.yaml, or local.yaml without a scheduler):
-    - missing program sections and keys are added; existing values are kept;
+    - missing program sections are added; existing values are kept;
+    - keys missing from an existing section are added as comments, for you
+      to uncomment and edit if you need them;
     - the CHEMSMART PATH/PYTHONPATH exports are written once into
       SERVER.EXTRA_COMMANDS, replacing earlier copies;
     - conda paths are pointed at the active conda installation (left
