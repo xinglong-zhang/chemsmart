@@ -1613,6 +1613,46 @@ class TestPyMOLJobRunnerBaseHelpers:
         assert "color light_" not in commands
         assert "unset stick_color" not in commands
 
+    def test_transparent_hybrid_pml_uses_new_background_colors(self, tmp_path):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2", "4"],
+            hybrid_mode="transparent",
+            new_color_carbon="[0.6,0.7,0.8]",
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert "set_color light_C, [0.6,0.7,0.8]" in commands
+        assert "color light_C, ts_bg and elem C" in commands
+        assert "color light_N" not in commands
+
+    def test_transparent_hybrid_pml_uses_cba_colors_when_requested(
+        self, tmp_path
+    ):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2", "4"],
+            colors=["cbay", "cbak"],
+            hybrid_mode="transparent",
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert "util.cbay group1" in commands
+        assert "util.cbak group2" in commands
+        assert "show surface" not in commands
+
     def test_write_hybrid_pml_overwrites_existing_file(self, tmp_path, mocker):
         runner = PyMOLHybridVisualizationJobRunner.__new__(
             PyMOLHybridVisualizationJobRunner
@@ -1749,6 +1789,46 @@ class TestPyMOLJobRunnerBaseHelpers:
         else:
             assert "set sphere_scale, 0.15, all" in commands
             assert "set sphere_scale, 0.2, ts_core" in commands
+
+    @pytest.mark.parametrize("mode", ["surface", "transparent"])
+    def test_hybrid_stick_and_sphere_color_bonds_by_atoms(
+        self, tmp_path, mode
+    ):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2"],
+            hybrid_mode=mode,
+            stick_radius=0.135,
+            sphere_scale=0.20,
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert "unset stick_color, all" in commands
+
+    def test_transparent_hybrid_keeps_template_stick_color_without_sizes(
+        self, tmp_path
+    ):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2"],
+            hybrid_mode="transparent",
+            stick_radius=0.135,
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert "unset stick_color" not in commands
 
     @pytest.mark.parametrize("mode", ["surface", "transparent"])
     def test_hybrid_palette_colors_apply_to_group_elements(

@@ -935,7 +935,11 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             logger.info(f"Writing pml file to {pml_file}")
             if job.hybrid_mode == "transparent":
                 self._write_transparent_settings(job, f)
-                self._write_palette_colors(job, f)
+                self._write_transparent_new_colors(job, f)
+                if job.colors:
+                    self._write_group_cba_colors(job, f)
+                else:
+                    self._write_palette_colors(job, f)
             else:
                 logger.debug("Writing default pymol style..")
                 self._write_default_pymol_style(job, f)
@@ -951,6 +955,8 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
 
     def _write_transparent_settings(self, job, f):
         """Fade background spheres and bonds between background atoms."""
+        if job.stick_radius is not None and job.sphere_scale is not None:
+            f.write("unset stick_color, all\n")
         self._write_group_selections(job, f)
         f.write(
             f"select ts_core, {self._get_group_selection_str(job)}\n"
@@ -976,6 +982,19 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             )
             f.write(f"set sphere_scale, {job.sphere_scale}, ts_core\n")
         f.write("deselect\n")
+
+    def _write_transparent_new_colors(self, job, f):
+        """Recolor specified elements on the transparent background."""
+        for element, color in (
+            ("C", job.new_color_carbon),
+            ("N", job.new_color_nitrogen),
+            ("O", job.new_color_oxygen),
+            ("P", job.new_color_phosphorus),
+            ("S", job.new_color_sulfur),
+        ):
+            if color is not None:
+                f.write(f"set_color light_{element}, {color}\n")
+                f.write(f"color light_{element}, ts_bg and elem {element}\n")
 
     def _write_group_selections(self, job, f):
         """Select the atom IDs for each hybrid group."""

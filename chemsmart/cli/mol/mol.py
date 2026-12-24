@@ -117,8 +117,8 @@ def click_pymol_hybrid_visualization_options(f):
         is_flag=False,
         flag_value="surface",
         default=None,
-        help="A bare -H selects surface. Only surface accepts -C and "
-        "--new-color-* options. Transparent keeps the template colors.",
+        help="A bare -H selects surface. Transparent keeps the template "
+        "colors unless -C, -P, or --new-color-* is given.",
     )
     @click.option(
         "-AT",

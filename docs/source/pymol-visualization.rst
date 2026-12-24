@@ -152,11 +152,13 @@ Shared Options
 
    -  -  ``-SR, --stick-radius``
       -  float
-      -  Stick radius for the highlighted hybrid region. Background sticks use this value minus 0.05.
+      -  Stick radius for the highlighted hybrid region. Background sticks use this value minus 0.05. When both ``-SR``
+         and ``-SS`` are given, bonds take the colors of the atoms they connect.
 
    -  -  ``-SS, --sphere-scale``
       -  float
-      -  Sphere scale for the highlighted hybrid region. Background spheres use this value minus 0.05.
+      -  Sphere scale for the highlighted hybrid region. Background spheres use this value minus 0.05. When both ``-SR``
+         and ``-SS`` are given, bonds take the colors of the atoms they connect.
 
    -  -  ``--palette-file``
       -  path
@@ -168,8 +170,27 @@ Shared Options
 
    -  -  ``-C, --colors``
       -  string
-      -  CBA color scheme for each group (repeatable). Available for ``surface``. Mutually exclusive with
-         ``-P/--palette``.
+      -  CBA color scheme for each group (repeatable). Mutually exclusive with ``-P/--palette``.
+
+   -  -  ``-NC, --new-color-carbon``
+      -  string
+      -  Carbon atom color (RGB list). On ``transparent``, this recolors background carbon atoms.
+
+   -  -  ``-NN, --new-color-nitrogen``
+      -  string
+      -  Nitrogen atom color (RGB list). On ``transparent``, this recolors background nitrogen atoms.
+
+   -  -  ``-NO, --new-color-oxygen``
+      -  string
+      -  Oxygen atom color (RGB list). On ``transparent``, this recolors background oxygen atoms.
+
+   -  -  ``-NS, --new-color-sulfur``
+      -  string
+      -  Sulfur atom color (RGB list). On ``transparent``, this recolors background sulfur atoms.
+
+   -  -  ``-NP, --new-color-phosphorus``
+      -  string
+      -  Phosphorus atom color (RGB list). On ``transparent``, this recolors background phosphorus atoms.
 
 Surface
 =======
@@ -193,26 +214,6 @@ Use ``-H`` or ``-H surface`` to color each group and display a molecular surface
       -  string
       -  Surface transparency (default: 0.7)
 
-   -  -  ``-NC, --new-color-carbon``
-      -  string
-      -  Carbon atom color (RGB list)
-
-   -  -  ``-NN, --new-color-nitrogen``
-      -  string
-      -  Nitrogen atom color (RGB list)
-
-   -  -  ``-NO, --new-color-oxygen``
-      -  string
-      -  Oxygen atom color (RGB list)
-
-   -  -  ``-NS, --new-color-sulfur``
-      -  string
-      -  Sulfur atom color (RGB list)
-
-   -  -  ``-NP, --new-color-phosphorus``
-      -  string
-      -  Phosphorus atom color (RGB list)
-
 .. code:: bash
 
    chemsmart run mol -f molecule.xyz visualize -H -G "417-418,422-424" -G "336,397-412"
@@ -233,7 +234,8 @@ Transparent
 ===========
 
 Use ``-H transparent`` with at least one ``-G`` group. The selected atoms and all bonds touching them stay opaque. The
-remaining atoms and bonds fade while retaining the template colors. The session is saved as
+remaining atoms and bonds fade while retaining the template colors unless ``-C``, ``-P``, or ``--new-color-*`` is given.
+``-C`` and ``-P`` recolor the highlighted groups. The session is saved as
 ``<label>_transparent_hybrid_visualization.pse``.
 
 Both transparency values range from 0 (opaque) to 1 (invisible).
@@ -257,6 +259,8 @@ Both transparency values range from 0 (opaque) to 1 (invisible).
 .. code:: bash
 
    chemsmart run mol -f case7_opt_c1.log visualize -H transparent -G "1-4,69,71,94,97,103,109" -AT 0.4 -BT 0.8
+   chemsmart run mol -f molecule.xyz visualize -H transparent -G "1-4" -C cbay
+   chemsmart run mol -f molecule.xyz visualize -H transparent -G "1-4" -NC "[0.8, 0.8, 0.9]"
 
 .. image:: _static/pymol_hybrid_transparent.png
    :width: 80%
