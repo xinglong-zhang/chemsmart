@@ -16,10 +16,6 @@ class TestUpdateCondaPaths:
                 "source ~/anaconda3/etc/profile.d/conda.sh",
                 "source /c/conda/etc/profile.d/conda.sh",
             ),
-            (
-                "conda activate ~/miniconda3/envs/chemsmart",
-                "conda activate /c/conda/envs/chemsmart",
-            ),
             ("conda activate chemsmart", "conda activate chemsmart"),
             (
                 "# EXEFOLDER: ~/miniconda3/envs/pyscf-gpu/bin",
@@ -29,6 +25,38 @@ class TestUpdateCondaPaths:
     )
     def test_rewrites_conda_roots_only(self, line, expected):
         assert update_conda_paths(line, "/c/conda") == expected
+
+    @pytest.mark.parametrize(
+        "sourced, activated",
+        (
+            ("~/miniconda3", "~/miniconda3"),
+            ("$HOME/anaconda3", "~/anaconda3"),
+            ("/apps/conda", "/apps/conda"),
+        ),
+    )
+    def test_environment_moves_with_its_installation(self, sourced, activated):
+        text = (
+            f"source {sourced}/etc/profile.d/conda.sh\n"
+            f"conda activate {activated}/envs/chemsmart\n"
+        )
+        assert update_conda_paths(text, "/c/conda") == (
+            "source /c/conda/etc/profile.d/conda.sh\n"
+            "conda activate /c/conda/envs/chemsmart\n"
+        )
+
+    @pytest.mark.parametrize(
+        "environment",
+        ("~/.conda/envs/chemsmart", "/scratch/user/envs/pyscf-gpu"),
+    )
+    def test_environment_outside_the_installation_is_kept(self, environment):
+        text = (
+            "source ~/anaconda3/etc/profile.d/conda.sh\n"
+            f"conda activate {environment}\n"
+        )
+        assert update_conda_paths(text, "/apps/anaconda3") == (
+            "source /apps/anaconda3/etc/profile.d/conda.sh\n"
+            f"conda activate {environment}\n"
+        )
 
     def test_windows_folder_is_inserted_literally(self):
         text = "source ~/miniconda3/etc/profile.d/conda.sh"

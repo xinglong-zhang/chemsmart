@@ -6,6 +6,7 @@ in a shell startup file (``~/.bashrc``, ``~/.zshrc``, ...) and in the
 paths in those files.
 """
 
+import os
 import re
 from collections.abc import Sequence
 
@@ -83,18 +84,33 @@ def stale_chemsmart_export(lines: Sequence[str]):
 
 
 def update_conda_paths(text: str, conda_folder: str) -> str:
-    """Point every conda path in shell text at ``conda_folder``.
+    """Point the conda installation used in shell text at ``conda_folder``.
 
     Rewrites the installation folder in ``source <root>/etc/profile.d/
-    conda.sh`` and ``conda activate <root>/envs/<env>`` lines, whatever
-    ``<root>`` was (template placeholder, another user's conda, anaconda vs
-    miniconda). ``conda activate <name>`` lines are left alone, since an
-    environment name resolves against whichever conda was sourced.
+    conda.sh`` lines, whatever ``<root>`` was (template placeholder, another
+    user's conda, anaconda vs miniconda), and in ``conda activate
+    <root>/envs/<env>`` lines of an installation that ``text`` sources.
+
+    Other environments are left alone: those given by name, which resolve
+    against whichever conda was sourced, and those kept outside the
+    installation (``~/.conda/envs/<env>``, ``/scratch/me/envs/<env>``),
+    which do not move with it.
     """
+    installations = {
+        _expanded_folder(match["root"])
+        for match in re.finditer(conda_sh_source_pattern, text)
+    }
 
     def replace(match: re.Match) -> str:
-        return match.group("lead") + conda_folder + match.group("tail")
+        if _expanded_folder(match["root"]) not in installations:
+            return match.group()
+        return match["lead"] + conda_folder + match["tail"]
 
     for pattern in (conda_sh_source_pattern, conda_activate_env_path_pattern):
         text = re.sub(pattern, replace, text)
     return text
+
+
+def _expanded_folder(folder: str) -> str:
+    """Return a folder with ``~`` and ``$HOME`` expanded, to compare it."""
+    return os.path.normpath(os.path.expanduser(os.path.expandvars(folder)))
