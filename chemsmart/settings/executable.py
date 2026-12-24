@@ -91,8 +91,9 @@ class Executable(RegistryMixin):
         if program_cfg is None:
             raise ValueError(
                 f"No '{cls.PROGRAM}' section found in {server_yaml_file}.\n "
-                "Consider updating your server YAML with the latest template."
-                "Run `chemsmart update configs` to update your server YAML.`"
+                "Consider updating your server YAML with the latest template. "
+                "Run `chemsmart update server` to update your server YAML, "
+                "or uncomment the section if it is commented out."
             )
 
         executable_folder_raw = (

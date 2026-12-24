@@ -34,10 +34,26 @@ import glob
 import logging
 import os
 from functools import cached_property
+from pathlib import Path
 
 from chemsmart.io.yaml import YAMLFile
 
 logger = logging.getLogger(__name__)
+
+# ``defaults.yaml`` in one of these programs' project folders overrides the
+# built-in default job settings of the projects beside it; it is not a project.
+PROJECT_DEFAULTS_NAME = "defaults"
+PROGRAMS_WITH_PROJECT_DEFAULTS = ("gaussian", "orca", "pyscf")
+
+
+def is_project_defaults(program, project):
+    """Whether ``project`` (a name or path without ``.yaml``) is the
+    ``defaults.yaml`` of ``program`` (e.g. "orca") rather than a project."""
+    return (
+        project is not None
+        and program in PROGRAMS_WITH_PROJECT_DEFAULTS
+        and os.path.basename(project) == PROJECT_DEFAULTS_NAME
+    )
 
 
 class CHEMSMARTUserSettings:
@@ -50,22 +66,32 @@ class CHEMSMARTUserSettings:
 
     Attributes:
         USER_YAML_FILE (str): Name of the main user settings YAML file.
-        USER_CONFIG_DIR (str): Path to the user configuration directory.
+        USER_CONFIG_DIR (str | None): Default configuration directory when
+            ``CHEMSMART_CONFIG_DIR`` is unset; None (the default) means
+            ``.chemsmart`` in the current home directory.
         yaml (str): Full path to the user settings YAML file.
         config_dir (str): User configuration directory path.
         data (dict): Loaded YAML configuration data.
     """
 
     USER_YAML_FILE = "usersettings.yaml"
-    USER_CONFIG_DIR = os.path.expanduser("~/.chemsmart")
+    USER_CONFIG_DIR = None
 
     @classmethod
     def resolve_config_dir(cls):
-        """Resolve user config directory with optional env override."""
-        configured_dir = os.environ.get(
-            "CHEMSMART_CONFIG_DIR", cls.USER_CONFIG_DIR
+        """Return the CHEMSMART configuration directory.
+
+        ``CHEMSMART_CONFIG_DIR`` when it is set and not empty, else
+        :attr:`USER_CONFIG_DIR`, else ``.chemsmart`` in the home directory
+        (looked up at call time, so a changed home is honoured). The path
+        is absolute; a relative setting is taken from the current directory.
+        """
+        configured_dir = (
+            os.environ.get("CHEMSMART_CONFIG_DIR") or cls.USER_CONFIG_DIR
         )
-        return os.path.expanduser(configured_dir)
+        if configured_dir:
+            return os.path.abspath(os.path.expanduser(configured_dir))
+        return str(Path.home() / ".chemsmart")
 
     def __init__(self):
         """
@@ -334,13 +360,9 @@ class CHEMSMARTUserSettings:
             list: List of Gaussian project names (without .yaml extension)
                   available in the user Gaussian settings directory.
         """
-        gaussian_project_settings = [
-            os.path.basename(g).removesuffix(".yaml")  # python 3.9+
-            # os.path.basename(g).strip(".yaml") does not work since
-            # m062x.yaml gets stripped to 062x
-            for g in self.gaussian_project_yaml_files
-        ]
-        return gaussian_project_settings
+        return self._project_names(
+            "gaussian", self.gaussian_project_yaml_files
+        )
 
     @cached_property
     def all_available_orca_projects(self):
@@ -351,10 +373,7 @@ class CHEMSMARTUserSettings:
             list: List of ORCA project names (without .yaml extension)
                   available in the user ORCA settings directory.
         """
-        return [
-            os.path.basename(o).removesuffix(".yaml")
-            for o in self.orca_project_yaml_files
-        ]
+        return self._project_names("orca", self.orca_project_yaml_files)
 
     @cached_property
     def all_available_pyscf_projects(self):
@@ -365,10 +384,7 @@ class CHEMSMARTUserSettings:
             list: List of PySCF project names (without .yaml extension)
                   available in the user PySCF settings directory.
         """
-        return [
-            os.path.basename(p).removesuffix(".yaml")
-            for p in self.pyscf_project_yaml_files
-        ]
+        return self._project_names("pyscf", self.pyscf_project_yaml_files)
 
     @cached_property
     def all_available_xtb_projects(self):
@@ -379,10 +395,24 @@ class CHEMSMARTUserSettings:
             list: List of xTB project names (without .yaml extension)
                   available in the user xTB settings directory.
         """
-        return [
-            os.path.basename(x).removesuffix(".yaml")
-            for x in self.xtb_project_yaml_files
-        ]
+        return self._project_names("xtb", self.xtb_project_yaml_files)
+
+    @staticmethod
+    def _project_names(program, yaml_files):
+        """Return the project names of ``yaml_files``, leaving out the
+        ``defaults.yaml`` of ``program``."""
+        names = [os.path.basename(f).removesuffix(".yaml") for f in yaml_files]
+        return [n for n in names if not is_project_defaults(program, n)]
+
+    def project_settings_dir(self, program):
+        """Return the user's project folder of ``program`` (e.g. "orca"),
+        as given by its ``user_<program>_settings_dir`` property."""
+        return getattr(self, f"user_{program}_settings_dir")
+
+    def available_projects(self, program):
+        """Return the user's project names of ``program`` (e.g. "orca"),
+        as given by its ``all_available_<program>_projects`` property."""
+        return getattr(self, f"all_available_{program}_projects")
 
     @cached_property
     def all_available_crest_projects(self):
@@ -393,7 +423,4 @@ class CHEMSMARTUserSettings:
             list: List of CREST project names (without .yaml extension)
                   available in the user CREST settings directory.
         """
-        return [
-            os.path.basename(c).removesuffix(".yaml")
-            for c in self.crest_project_yaml_files
-        ]
+        return self._project_names("crest", self.crest_project_yaml_files)

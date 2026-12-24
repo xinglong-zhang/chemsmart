@@ -287,7 +287,18 @@ class TestScratchCLI:
         assert server.num_hours == 48.0
         assert server.queue_name == "gpu"
 
-    def test_sub_verbose_flag_enables_stream_and_debug_logging(
+    @pytest.mark.parametrize("option", ("-v", "--verbose", "--no-verbose"))
+    def test_sub_has_no_verbose_option(
+        self, submit_job_and_capture_results, option
+    ):
+        """``--verbose`` belongs to ``chemsmart`` itself; ``sub`` uses
+        ``--debug`` and ``--stream`` like ``run``."""
+        result, _, captured = submit_job_and_capture_results([option])
+        assert result.exit_code == 2
+        assert "No such option" in result.output
+        assert captured["cli_args"] is None
+
+    def test_sub_debug_flag_enables_debug_logging(
         self, monkeypatch, submit_job_and_capture_results
     ):
         logger_kwargs = {}
@@ -295,9 +306,10 @@ class TestScratchCLI:
             "chemsmart.cli.sub.create_logger",
             lambda **kw: logger_kwargs.update(kw),
         )
-        result, _, _ = submit_job_and_capture_results(["--verbose"])
+        result, _, captured = submit_job_and_capture_results(["--debug"])
         assert result.exit_code == 0, result.output
         assert logger_kwargs == {"stream": True, "debug": True}
+        assert "--debug" in captured["cli_args"]
 
 
 def _write_server_yaml(

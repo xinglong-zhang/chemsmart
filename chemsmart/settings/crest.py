@@ -4,15 +4,19 @@ import os
 import yaml
 
 from chemsmart.jobs.crest.settings import CRESTJobSettings
-from chemsmart.settings.user import CHEMSMARTUserSettings
-from chemsmart.utils.mixins import RegistryMixin
+from chemsmart.settings.settings import (
+    ProjectSettings,
+    ProjectSettingsManager,
+)
 
-user_settings = CHEMSMARTUserSettings()
 logger = logging.getLogger(__name__)
 
 
-class CRESTProjectSettings(RegistryMixin):
+class CRESTProjectSettings(ProjectSettings):
     """Base CREST project settings."""
+
+    PROGRAM = "crest"
+    PROGRAM_NAME = "CREST"
 
     PROJECT_NAME = "general"
     gfn_version = "gfn2"
@@ -26,60 +30,6 @@ class CRESTProjectSettings(RegistryMixin):
         settings = self.main_settings().copy()
         settings.jobtype = "conformers"
         return settings
-
-    @classmethod
-    def from_project(cls, project):
-        user_project_settings = cls._from_user_project_name(project)
-        if user_project_settings is not None:
-            return user_project_settings
-
-        packaged_project_settings = cls._from_packaged_project_name(project)
-        if packaged_project_settings is not None:
-            return packaged_project_settings
-
-        templates_path = os.path.join(os.path.dirname(__file__), "templates")
-        raise FileNotFoundError(
-            f"No CREST project settings implemented for {project}.\n\n"
-            f"Place new CREST project settings .yaml file in "
-            f"{user_settings.user_crest_settings_dir}.\n\n"
-            f"Templates for such settings.yaml files are available at "
-            f"{templates_path}\n\n "
-            f"Currently available projects: "
-            f"{user_settings.all_available_crest_projects}"
-        )
-
-    @classmethod
-    def _from_projects_manager(cls, manager):
-        try:
-            return manager.create()
-        except FileNotFoundError:
-            return None
-
-    @classmethod
-    def _from_user_project_name(cls, project_name):
-        if project_name is None:
-            return None
-        project_name_yaml_path = os.path.join(
-            CHEMSMARTUserSettings().user_crest_settings_dir,
-            f"{project_name}.yaml",
-        )
-        manager = CRESTProjectSettingsManager(filename=project_name_yaml_path)
-        return cls._from_projects_manager(manager)
-
-    @classmethod
-    def _from_packaged_project_name(cls, project_name):
-        if project_name is None:
-            return None
-        current_file_dir = os.path.dirname(os.path.abspath(__file__))
-        project_name_yaml_path = os.path.join(
-            current_file_dir,
-            "templates",
-            ".chemsmart",
-            "crest",
-            f"{project_name}.yaml",
-        )
-        manager = CRESTProjectSettingsManager(filename=project_name_yaml_path)
-        return cls._from_projects_manager(manager)
 
 
 class YamlCRESTProjectSettings(CRESTProjectSettings):
@@ -128,13 +78,10 @@ class YamlCRESTProjectSettingsBuilder:
         return os.path.basename(self.filename).removesuffix(".yaml")
 
 
-class CRESTProjectSettingsManager:
-    """Manages CREST project settings from YAML files."""
+class CRESTProjectSettingsManager(ProjectSettingsManager):
+    """Loads CREST project settings from a YAML file."""
 
-    def __init__(self, filename):
-        if filename is None:
-            raise ValueError("filename is not specified")
-        self.filename = os.path.abspath(filename)
+    YAML_SETTINGS_CLASS = YamlCRESTProjectSettings
 
-    def create(self):
-        return YamlCRESTProjectSettings.from_yaml(self.filename)
+
+CRESTProjectSettings.MANAGER_CLASS = CRESTProjectSettingsManager

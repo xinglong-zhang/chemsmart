@@ -9,6 +9,7 @@ import copy
 import logging
 
 import click
+from click.core import ParameterSource
 
 from chemsmart.cli.jobrunner import click_jobrunner_options
 from chemsmart.cli.logger import logger_options
@@ -63,12 +64,6 @@ logger = logging.getLogger(__name__)
     "Always runs jobs in parallel; -M does not apply.",
 )
 @click.option(
-    "-v/",
-    "--verbose/--no-verbose",
-    default=False,
-    help="Turn on logging to stream output and debug logging.",
-)
-@click.option(
     "--test/--no-test",
     default=False,
     help="If true, job will not be submitted; only run and submit "
@@ -94,7 +89,6 @@ def sub(
     time_hours,
     queue,
     num_nodes,
-    verbose,
     test,
     print_command,
     **kwargs,
@@ -106,10 +100,7 @@ def sub(
     specified resource requirements and queue parameters.
     """
     # Set up logging
-    if verbose:
-        create_logger(stream=True, debug=True)
-    else:
-        create_logger(debug=debug, stream=stream)
+    create_logger(debug=debug, stream=stream)
     logger.info("Entering main program")
 
     # Resolve one shared Server instance for both JobRunner and Submitter.
@@ -179,7 +170,7 @@ def process_pipeline(ctx, *args, **kwargs):
         """
         Remove keywords used in sub.py but not in run.py from a command list.
 
-        Specifically: Some keywords/options (like queue, verbose, etc.)
+        Specifically: Some keywords/options (like queue, test, etc.)
         are only relevant to sub.py and not applicable to run.py.
         """
         # Get "sub" command and assert that there is exactly one.
@@ -198,12 +189,21 @@ def process_pipeline(ctx, *args, **kwargs):
             keywords_not_in_run = [
                 "time_hours",
                 "queue",
-                "verbose",
                 "test",
                 "print_command",
                 "array_concurrency",
                 "num_nodes",
             ]
+
+            # "chemsmart --no-verbose sub" quiets the submission only; the
+            # job keeps its log unless --no-stream was given.
+            stream = command["kwargs"].get("stream")
+            if (
+                stream is not None
+                and ctx.get_parameter_source("stream")
+                == ParameterSource.DEFAULT
+            ):
+                stream["value"] = True
 
             for keyword in keywords_not_in_run:
                 # Remove keyword if it exists

@@ -258,8 +258,7 @@ required.
 
 .. code:: yaml
 
-   PROJECT: 13003611
-   ##PROJECT: 13002374   # Commented out alternative project
+   PROJECT: 13002374
    PROJECT: Null         # No project specification
 
 SCRATCH_DIR
@@ -954,7 +953,7 @@ Complete example for a PBS/Torque-based HPC cluster:
        NUM_GPUS: 0
        NUM_THREADS: 64
        SUBMIT_COMMAND: qsub
-       PROJECT: 13003611
+       ##PROJECT: 13003611
        SCRATCH_DIR: null
        USE_HOSTS: true
        EXTRA_COMMANDS: |
@@ -1247,27 +1246,72 @@ After creating a custom server configuration file:
 
 #. Test with a small job first to validate the configuration works correctly on your system
 
-Updating Existing Server YAML Files
-===================================
-
-When CHEMSMART adds support for a new program section in its bundled server template, existing user YAML files can be
-updated with either of the following:
+Setting Up the Server Folder
+============================
 
 .. code:: bash
 
-   chemsmart update configs
-   chemsmart update configs -s SLURM
-   chemsmart update configs -s SLURM -s PBS
+   chemsmart config server
 
-`chemsmart update configs` updates the server configuration files interactively; `chemsmart update configs -s SLURM`
-updates the server configuration file located at `~/.chemsmart/server/SLURM.yaml`; whereas `chemsmart update configs -s
-SLURM -s PBS` updates multiple server configuration files located at `~/.chemsmart/server/SLURM.yaml` and
-`~/.chemsmart/server/PBS.yaml`.
+``chemsmart config server`` sets up ``~/.chemsmart/server`` when it is missing: it copies the bundled scheduler
+templates (``PBS.yaml``, ``SLURM.yaml``, ``local.yaml``, ...) and configures the copies for this machine, writing the
+CHEMSMART ``export`` lines into ``SERVER.EXTRA_COMMANDS`` and pointing conda paths at the detected conda installation.
+``chemsmart config`` does the same for a fresh or incomplete ``~/.chemsmart``. An existing server folder is left as it
+is; update its files with ``chemsmart update server``.
 
-The command compares each selected YAML file with the bundled ``server.yaml`` template and only adds missing top-level
-program configuration sections. It does not update fields under``SERVER``, does not recursively fill missing fields
-inside an existing program section, and does not overwrite existing program sections or existing ``EXEFOLDER`` values.
-Custom top-level fields are preserved.
+Updating Existing Server YAML Files
+===================================
+
+When CHEMSMART adds support for a new program section in its bundled server template, or you move to another machine,
+update the existing server YAML files with:
+
+.. code:: bash
+
+   chemsmart update server
+   chemsmart update server -s SLURM
+   chemsmart update server -s SLURM -s PBS
+
+``chemsmart update server`` updates every server configuration file; ``chemsmart update server -s SLURM`` updates
+``~/.chemsmart/server/SLURM.yaml``; whereas ``chemsmart update server -s SLURM -s PBS`` updates
+``~/.chemsmart/server/SLURM.yaml`` and ``~/.chemsmart/server/PBS.yaml``. The older ``chemsmart update configs`` still
+works as a deprecated alias.
+
+The command compares each selected YAML file with the bundled template for its scheduler,
+``chemsmart/settings/templates/.chemsmart/server/<SCHEDULER>.yaml``: ``SCHEDULER: PBS`` uses ``PBS.yaml``, ``SCHEDULER:
+SLURM`` uses ``SLURM.yaml``, and a file without a scheduler (or with one that has no template) uses ``local.yaml``.
+Missing program sections are copied from that template. A program you have commented out, header included (``#PYSCF:``),
+is left that way. Values already in the file are kept, and custom top-level fields are preserved.
+
+Template keys missing from a section you already have, ``SERVER`` included, are added as comments, so that they cannot
+change a setup that works. Uncomment and edit the ones you need; keep the others commented, as deleted lines are added
+again by the next update. The template's program folder is replaced by your own ``EXEFOLDER``, and its CHEMSMART folder
+by the one you are running:
+
+.. code:: yaml
+
+   GAUSSIAN:
+       EXEFOLDER: /apps/gaussian/g16
+       MODULES: |
+           module load gaussian/16
+       # Optional settings from the template; uncomment and edit if needed:
+       # SCRIPTS: |
+       #     tcsh -c "source /apps/gaussian/g16/bsd/g16.login"
+
+The exception is an ``EXEFOLDER`` that is ``null`` in the template (xTB and CREST). It means "use the program on
+``PATH``", so it is added without a comment.
+
+The CHEMSMART ``export`` lines are written once into ``SERVER.EXTRA_COMMANDS``, replacing earlier copies, including ones
+for an older install folder; your other commands there are kept. A block without any CHEMSMART ``export`` lines or the
+template's ``#extra commands to activate chemsmart environment ...`` comment is left as it is. The conda installation in
+the files (``source <conda>/etc/profile.d/conda.sh`` and ``conda activate <conda>/envs/<env>``) is then replaced by the
+detected one, whether it was ``~/miniconda3``, ``~/anaconda3`` or another folder. Environments kept outside that
+installation, such as ``~/.conda/envs/<env>``, are left alone. Conda is taken from the environment running CHEMSMART,
+then ``$CONDA_EXE``, then ``conda`` on ``PATH``. Links are followed, and only a folder with ``etc/profile.d/conda.sh``,
+which the job scripts source, is accepted; if there is none, conda paths are left unchanged. Re-running the command
+changes nothing further.
+
+Without ``-s``, settings missing from ``~/.chemsmart/usersettings.yaml``, such as ``PROJECT``, ``EMAIL`` or ``CCDC``,
+are also added to that file as comments; see :doc:`configuration-user-settings`.
 
 Use ``-s`` / ``--server`` to select an existing YAML file from ``~/.chemsmart/server/``; the value may be given with or
 without ``.yaml``. Repeat the option to select multiple files. Without ``-s``, all existing ``*.yaml`` files in the

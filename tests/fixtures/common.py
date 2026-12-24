@@ -1,6 +1,7 @@
 """Shared paths and server/user-config fixtures."""
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,85 @@ def test_data_directory():
         os.path.dirname(os.path.abspath(__file__))
     )
     return os.path.join(tests_directory, "data")
+
+
+@pytest.fixture(scope="session")
+def test_config_dir(tmp_path_factory):
+    """A CHEMSMART config folder with only the packaged server files, so that
+    ``Server.current()`` finds ``local`` as after ``chemsmart config``."""
+    from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
+
+    config_dir = tmp_path_factory.mktemp("chemsmart_config")
+    shutil.copytree(
+        os.path.join(PACKAGED_CONFIG_DIR, "server"), config_dir / "server"
+    )
+    return config_dir
+
+
+@pytest.fixture(autouse=True)
+def no_personal_server_settings(monkeypatch, test_config_dir):
+    """Keep the developer's servers and ``usersettings.yaml`` out of tests.
+
+    These modules read ``~/.chemsmart`` into a ``user_settings`` object when
+    they are imported. Its contents are replaced, rather than the object, as
+    some tests import it and patch its ``data``.
+    """
+    from chemsmart.jobs import runner
+    from chemsmart.settings import executable, server, submitters
+    from chemsmart.settings.user import CHEMSMARTUserSettings
+
+    with monkeypatch.context() as context:
+        context.setenv("CHEMSMART_CONFIG_DIR", str(test_config_dir))
+        for module in (runner, executable, server, submitters):
+            settings = CHEMSMARTUserSettings()
+            monkeypatch.setattr(
+                module.user_settings, "__dict__", vars(settings)
+            )
+
+
+@pytest.fixture(autouse=True)
+def find_test_projects_by_name(monkeypatch, test_data_directory):
+    """Let tests name the projects in ``tests/data/*/project_yaml``, e.g.
+    ``-p gas_solv``, and never read the developer's own projects.
+
+    A project name is looked up in the project folder the test itself sets
+    up, if any, then in ``tests/data``, then among the packaged templates.
+    The folder configured outside the test (under ``~/.chemsmart``) is
+    skipped, so personal projects cannot change a test's result.
+    """
+    from chemsmart.settings.settings import ProjectSettings
+    from chemsmart.settings.user import CHEMSMARTUserSettings
+
+    folders = {
+        "crest": "CRESTTests",
+        "gaussian": "GaussianTests",
+        "orca": "ORCATests",
+        "pyscf": "PySCFTests",
+    }
+    personal_settings = CHEMSMARTUserSettings()
+    personal_folders = {
+        program: personal_settings.project_settings_dir(program)
+        for program in (*folders, "xtb")
+    }
+    find_user_project = ProjectSettings._from_user_project_name.__func__
+
+    def find_project(cls, project_name):
+        settings = None
+        user_folder = CHEMSMARTUserSettings().project_settings_dir(cls.PROGRAM)
+        if user_folder != personal_folders[cls.PROGRAM]:
+            settings = find_user_project(cls, project_name)
+        if settings is None and cls.PROGRAM in folders:
+            settings = cls._from_project_folder(
+                os.path.join(
+                    test_data_directory, folders[cls.PROGRAM], "project_yaml"
+                ),
+                project_name,
+            )
+        return settings
+
+    monkeypatch.setattr(
+        ProjectSettings, "_from_user_project_name", classmethod(find_project)
+    )
 
 
 @pytest.fixture()
@@ -90,11 +170,9 @@ def chemsmart_templates_config(mocker):
     This avoids creating a mock directory
     and instead uses the provided templates.
     """
-    # Locate templates: chemsmart/settings/templates/.chemsmart
-    package_root = Path(__file__).resolve().parents[2]
-    template_dir = (
-        package_root / "chemsmart" / "settings" / "templates" / ".chemsmart"
-    )
+    from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
+
+    template_dir = Path(PACKAGED_CONFIG_DIR)
 
     if not template_dir.exists():
         raise FileNotFoundError(
@@ -137,3 +215,11 @@ def make_ccdc_folder(tmp_path):
         return root
 
     return make
+
+
+@pytest.fixture()
+def no_config_dir_override(monkeypatch):
+    """Ignore any ``CHEMSMART_CONFIG_DIR`` from the environment, so that a
+    test isolating ``~/.chemsmart`` by patching ``Path.home`` really uses
+    its temporary home."""
+    monkeypatch.delenv("CHEMSMART_CONFIG_DIR", raising=False)

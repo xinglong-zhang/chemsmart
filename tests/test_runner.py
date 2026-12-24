@@ -485,8 +485,8 @@ class TestBatchJobRefactor:
         bulk_spy = mocker.spy(job, "get_array_child_jobs")
         n = job._num_sampled_points_per_phase
 
-        assert n == 3
-        assert job.num_array_children == 9
+        assert n == 2
+        assert job.num_array_children == 6
         bulk_spy.assert_not_called()
 
         assert job.get_array_child_job(0).label == "dias_irc_p0"

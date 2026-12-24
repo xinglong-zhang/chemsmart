@@ -19,6 +19,7 @@ from chemsmart.utils.cli import (
     create_sp_label,
     get_setting_from_jobtype_for_gaussian,
     get_setting_from_jobtype_for_orca,
+    parse_scan_coordinates_orca,
     update_irc_label,
 )
 from tests.helpers import make_ctx_option_kwargs
@@ -468,6 +469,30 @@ class TestCheckScanCoordinatesOrca:
     def test_missing_raises_assertion(self):
         with pytest.raises(AssertionError):
             check_scan_coordinates_orca(None, "3.0", "1.2", "10")
+
+
+class TestParseScanCoordinatesOrca:
+    def test_single_coordinate(self):
+        assert parse_scan_coordinates_orca("[1,2]", "3.0", "1.2", "10") == {
+            "coords": [1, 2],
+            "dist_start": [3.0],
+            "dist_end": [1.2],
+            "num_steps": [10],
+        }
+
+    def test_single_values_apply_to_every_coordinate(self):
+        assert parse_scan_coordinates_orca(
+            "[[1,2],[3,4]]", "3", "[1.2,1.0]", "10"
+        ) == {
+            "coords": [[1, 2], [3, 4]],
+            "dist_start": [3.0, 3.0],
+            "dist_end": [1.2, 1.0],
+            "num_steps": [10, 10],
+        }
+
+    def test_mismatched_values_raise(self):
+        with pytest.raises(ValueError, match="Mismatch"):
+            parse_scan_coordinates_orca("[1,2]", "[3.0,2.5]", "1.2", "10")
 
 
 class TestCheckScanParametersConsistencyOrca:

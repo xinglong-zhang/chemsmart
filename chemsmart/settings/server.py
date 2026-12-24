@@ -8,6 +8,7 @@ from functools import lru_cache
 from typing import Any, Callable, Mapping, Optional, Sequence, Union
 
 from chemsmart.io.yaml import YAMLFile
+from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from chemsmart.settings.submitters import Submitter
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.utils.mixins import RegistryMixin, cached_property
@@ -597,7 +598,7 @@ class Server(RegistryMixin):
             return server
 
         # could not find server settings
-        templates_path = os.path.join(os.path.dirname(__file__), "templates")
+        templates_path = os.path.join(PACKAGED_CONFIG_DIR, "server")
         raise ValueError(
             f"No server implemented for {server_name}.\n\n"
             f"Place new server .yaml file in {user_settings.user_server_dir}.\n\n"

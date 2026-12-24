@@ -16,10 +16,13 @@ from chemsmart.jobs.gaussian.settings import (
     GaussianpKaJobSettings,
     GaussianQMMMJobSettings,
 )
+from chemsmart.jobs.orca.settings import ORCAJobSettings
 from chemsmart.jobs.settings import (
     MolecularJobSettings,
     read_molecular_job_yaml,
 )
+from chemsmart.jobs.xtb.settings import XTBJobSettings
+from chemsmart.settings.gaussian import GaussianProjectSettings
 
 
 class TestGaussianJobSettings:
@@ -51,7 +54,8 @@ class TestGaussianJobSettings:
         self, gaussian_yaml_settings_gas_solv
     ):
         all_project_settings = read_molecular_job_yaml(
-            gaussian_yaml_settings_gas_solv, program="gaussian"
+            gaussian_yaml_settings_gas_solv,
+            job_settings_class=GaussianJobSettings,
         )
         opt_settings_dict = all_project_settings["opt"]
         opt_settings = GaussianJobSettings.from_dict(opt_settings_dict)
@@ -88,7 +92,7 @@ class TestGaussianJobSettings:
             yaml.safe_dump({"gas": {"functional": "m062x"}, "solv": {}}),
         )
         all_project_settings = read_molecular_job_yaml(
-            project_yaml, program="gaussian"
+            project_yaml, job_settings_class=GaussianJobSettings
         )
         assert all_project_settings["opt"]["functional"] == "m062x"
 
@@ -100,32 +104,104 @@ class TestGaussianJobSettings:
             yaml.safe_dump({"gas": {"functional": "m062x"}, "solv": {}}),
         )
         all_project_settings = read_molecular_job_yaml(
-            project_yaml, program="orca"
+            project_yaml, job_settings_class=ORCAJobSettings
         )
         assert all_project_settings["opt"]["functional"] == "m062x"
+
+    def test_defaults_file_overrides_but_does_not_narrow_keys(
+        self, write_tmp_file
+    ):
+        """A defaults.yaml beside the project changes default values, but a
+        project may still use built-in keys it omits (ORCA scf_tol)."""
+        write_tmp_file("defaults.yaml", yaml.safe_dump({"freq": False}))
+        project_yaml = write_tmp_file(
+            "project.yaml",
+            yaml.safe_dump({"gas": {"scf_tol": "tight"}, "solv": {}}),
+        )
+
+        settings = read_molecular_job_yaml(
+            project_yaml, job_settings_class=ORCAJobSettings
+        )
+
+        assert settings["opt"]["scf_tol"] == "tight"
+        assert settings["opt"]["freq"] is False
+
+    def test_dieze_tag_in_defaults_file_reaches_the_route(
+        self, gaussian_yaml_settings_gas_solv_project_name
+    ):
+        """``dieze_tag: p`` in ``defaults.yaml`` applies to every job of a
+        project that sets no tag of its own."""
+        project = GaussianProjectSettings.from_project(
+            gaussian_yaml_settings_gas_solv_project_name
+        )
+        for settings in (
+            project.opt_settings(),
+            project.ts_settings(),
+            project.sp_settings(),
+        ):
+            assert settings.dieze_tag == "p"
+            assert settings.route_string.startswith("#p ")
+
+    def test_project_dieze_tag_overrides_the_defaults_file(
+        self, write_tmp_file
+    ):
+        write_tmp_file("defaults.yaml", yaml.safe_dump({"dieze_tag": "p"}))
+        project_yaml = write_tmp_file(
+            "project.yaml",
+            yaml.safe_dump({"gas": {"dieze_tag": "t"}, "solv": {}}),
+        )
+        settings = read_molecular_job_yaml(
+            project_yaml, job_settings_class=GaussianJobSettings
+        )
+        assert settings["opt"]["dieze_tag"] == "t"
+        assert settings["sp"]["dieze_tag"] == "p"
+
+    def test_missing_defaults_file_is_not_a_warning(
+        self, write_tmp_file, caplog
+    ):
+        """Built-in defaults always apply, so a project folder without
+        defaults.yaml is normal and must not log a warning."""
+        project_yaml = write_tmp_file(
+            "project.yaml", yaml.safe_dump({"gas": {}, "solv": {}})
+        )
+        with caplog.at_level("WARNING"):
+            read_molecular_job_yaml(
+                project_yaml, job_settings_class=GaussianJobSettings
+            )
+        assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+    def test_unknown_project_key_is_still_rejected(self, write_tmp_file):
+        write_tmp_file("defaults.yaml", yaml.safe_dump({"freq": False}))
+        project_yaml = write_tmp_file(
+            "project.yaml", yaml.safe_dump({"gas": {"not_a_key": 1}})
+        )
+        with pytest.raises(ValueError, match="not_a_key"):
+            read_molecular_job_yaml(
+                project_yaml, job_settings_class=GaussianJobSettings
+            )
 
     def test_get_settings_from_yaml_no_defaults_file_xtb(self, write_tmp_file):
         project_yaml = write_tmp_file(
             "project.yaml", yaml.safe_dump({"gas": {}, "solv": {}})
         )
         all_project_settings = read_molecular_job_yaml(
-            project_yaml, program="xtb"
+            project_yaml, job_settings_class=XTBJobSettings
         )
         # Falls back to XTBJobSettings.default() when no defaults.yaml.
         assert all_project_settings["opt"]["gfn_version"] == "gfn2"
         assert all_project_settings["opt"]["jobtype"] == "opt"
 
-    def test_get_settings_from_yaml_no_defaults_file_other_program(
+    def test_get_settings_from_yaml_without_a_settings_class(
         self, write_tmp_file
     ):
         project_yaml = write_tmp_file(
             "project.yaml", yaml.safe_dump({"solv": {}})
         )
         all_project_settings = read_molecular_job_yaml(
-            project_yaml, program="other"
+            project_yaml, job_settings_class=None
         )
-        # default_config stays {} for an unrecognized program; jobtype is
-        # still populated per job.
+        # No settings class: no built-in defaults; jobtype is still
+        # populated per job.
         assert all_project_settings["opt"]["jobtype"] == "opt"
 
     def test_get_settings_from_yaml_gas_config_bad_key_raises(
@@ -153,7 +229,9 @@ class TestGaussianJobSettings:
             ),
         )
         with pytest.raises(ValueError, match="high_level_functional"):
-            read_molecular_job_yaml(project_yaml, program="gaussian")
+            read_molecular_job_yaml(
+                project_yaml, job_settings_class=GaussianJobSettings
+            )
 
     def test_get_settings_from_yaml_td_config(self, write_tmp_file):
         write_tmp_file(
@@ -165,7 +243,7 @@ class TestGaussianJobSettings:
             yaml.safe_dump({"solv": {}, "td": {"functional": "cam-b3lyp"}}),
         )
         all_project_settings = read_molecular_job_yaml(
-            project_yaml, program="gaussian"
+            project_yaml, job_settings_class=GaussianJobSettings
         )
         assert all_project_settings["td"]["functional"] == "cam-b3lyp"
         assert all_project_settings["td"]["jobtype"] == "td"
@@ -174,7 +252,7 @@ class TestGaussianJobSettings:
         self, gaussian_yaml_settings_qmmm
     ):
         all_project_settings = read_molecular_job_yaml(
-            gaussian_yaml_settings_qmmm, program="gaussian"
+            gaussian_yaml_settings_qmmm, job_settings_class=GaussianJobSettings
         )
         qmmm_settings = all_project_settings["qmmm"]
         assert qmmm_settings["jobtype"] == "qmmm"
@@ -183,7 +261,7 @@ class TestGaussianJobSettings:
 
     def test_get_settings_from_yaml_solv(self, gaussian_yaml_settings_solv):
         all_project_settings = read_molecular_job_yaml(
-            gaussian_yaml_settings_solv, program="gaussian"
+            gaussian_yaml_settings_solv, job_settings_class=GaussianJobSettings
         )
         opt_settings_dict = all_project_settings["opt"]
         opt_settings = GaussianJobSettings.from_dict(opt_settings_dict)
@@ -954,8 +1032,6 @@ class TestGaussianJobFromComFile:
         where the solvent options live on the *group* command and are merged
         into the subcommand settings via :meth:`GaussianJobSettings.merge`.
         """
-        from chemsmart.settings.gaussian import GaussianProjectSettings
-
         project_settings = GaussianProjectSettings.from_project(
             gaussian_yaml_settings_gas_solv_project_name
         )
@@ -1033,8 +1109,6 @@ class TestGaussianJobFromComFile:
         This simulates: ``gaussian --remove-solvent sp`` when the project's
         solvent-phase sp settings carry a solvent model.
         """
-        from chemsmart.settings.gaussian import GaussianProjectSettings
-
         project_settings = GaussianProjectSettings.from_project(
             gaussian_yaml_settings_gas_solv_project_name
         )
@@ -2018,6 +2092,16 @@ class TestDunderMethods:
         s1 = GaussianJobSettings(functional="b3lyp", basis="sto-3g")
         s2 = GaussianJobSettings(functional="b3lyp", basis="sto-3g")
         assert s1 == s2
+
+    def test_eq_ignores_and_keeps_append_additional_info(self):
+        """Regression test: comparing used to delete the attribute from
+        both objects, so a second comparison raised ``KeyError``."""
+        s1 = GaussianJobSettings(append_additional_info="extra")
+        s2 = GaussianJobSettings()
+        assert s1 == s2
+        assert s1 == s2
+        assert s1.append_additional_info == "extra"
+        assert s2.append_additional_info is None
 
     def test_eq_unequal_settings_logs_diff(self, caplog):
         s1 = GaussianJobSettings(functional="b3lyp", basis="sto-3g")

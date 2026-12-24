@@ -4,9 +4,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from chemsmart.jobs import runner
 from chemsmart.jobs.batch import BatchJob
 from chemsmart.jobs.gaussian.batch import GaussianBatchJob
 from chemsmart.jobs.job import Job
+from chemsmart.settings import executable
+from chemsmart.settings import server as server_module
+from chemsmart.settings import submitters
 from chemsmart.settings.executable import (
     CRESTExecutable,
     Executable,
@@ -24,6 +28,7 @@ from chemsmart.settings.server import (
     SLURMServer,
     YamlServerSettings,
 )
+from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from chemsmart.settings.submitters import (
     FUGAKUSubmitter,
     LSFSubmitter,
@@ -31,6 +36,7 @@ from chemsmart.settings.submitters import (
     SLURMSubmitter,
     _without_mail_directives,
 )
+from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.utils.cluster import normalize_scheduler_job_label
 
 
@@ -475,9 +481,26 @@ class TestFromServername:
         mock_current.assert_called_once()
         assert result == "current-sentinel"
 
+    @pytest.mark.parametrize(
+        "module", [executable, runner, server_module, submitters]
+    )
+    def test_tests_never_read_personal_settings(self, module):
+        """See the ``no_personal_server_settings`` fixture."""
+        personal = CHEMSMARTUserSettings().user_server_dir
+        assert module.user_settings.user_server_dir != personal
+        assert sorted(module.user_settings.all_available_servers) == sorted(
+            name.removesuffix(".yaml")
+            for name in os.listdir(os.path.join(PACKAGED_CONFIG_DIR, "server"))
+        )
+        assert module.user_settings.data == {}
+
     def test_missing_server_raises_with_helpful_message(self):
-        with pytest.raises(ValueError, match="No server implemented"):
+        with pytest.raises(ValueError, match="No server implemented") as err:
             Server.from_servername("totally_bogus_server_name_xyz")
+        # The message points at the packaged server templates.
+        templates = os.path.join(PACKAGED_CONFIG_DIR, "server")
+        assert templates in str(err.value)
+        assert os.path.isfile(os.path.join(templates, "PBS.yaml"))
 
     def test_existing_server_loads_successfully(self, server_yaml_file):
         assert server_yaml_file.endswith(".yaml")

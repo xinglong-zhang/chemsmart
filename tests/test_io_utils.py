@@ -37,6 +37,7 @@ from chemsmart.utils.io import (
     update_shell_config,
     update_windows_env,
 )
+from tests.helpers import write_text_file
 
 
 class TestFileContentBeginsWith:
@@ -1678,6 +1679,83 @@ class TestUpdateShellConfigBranches:
         assert "Added by chemsmart installer" in shell_file.read_text(
             encoding="utf-8"
         )
+
+    def test_moved_checkout_replaces_old_exports(self, tmp_path):
+        """A shell file written for an old checkout is pointed at the new
+        one; the marker stays once and the user's own lines are kept."""
+        shell_file = tmp_path / ".bashrc"
+        shell_file.write_text(
+            "alias ll='ls -l'\n"
+            "\n# Added by chemsmart installer\n"
+            'export PATH="/old/chemsmart:$PATH"\n'
+            'export PATH="/old/chemsmart/chemsmart/cli:$PATH"\n'
+            'export PATH="/old/chemsmart/chemsmart/scripts:$PATH"\n'
+            'export PYTHONPATH="/old/chemsmart:$PYTHONPATH"\n'
+            "\nexport EDITOR=vim\n",
+            encoding="utf-8",
+        )
+        new = [
+            'export PATH="/new/chemsmart:$PATH"',
+            'export PATH="/new/chemsmart/chemsmart/cli:$PATH"',
+            'export PATH="/new/chemsmart/chemsmart/scripts:$PATH"',
+            'export PYTHONPATH="/new/chemsmart:$PYTHONPATH"',
+        ]
+
+        update_shell_config(shell_file, new)
+        text = shell_file.read_text(encoding="utf-8")
+        update_shell_config(shell_file, new)
+
+        assert "/old/chemsmart" not in text
+        assert text.count("# Added by chemsmart installer") == 1
+        for line in new:
+            assert text.count(line) == 1
+        assert "alias ll='ls -l'" in text and "export EDITOR=vim" in text
+        assert shell_file.read_text(encoding="utf-8") == text
+
+    def test_exports_outside_the_installer_block_are_kept(self, tmp_path):
+        """Removing one could empty a conditional or undo the user's own
+        setup."""
+        old = 'export PATH="/old/chemsmart/cli:$PATH"\n'
+        before = f'if [ "$HOST" = lab ]; then\n{old}fi\n\n'
+        after = f"\n# my own\n{old}"
+        marker = "# Added by chemsmart installer\n"
+        shell_file = write_text_file(
+            tmp_path / ".bashrc", before + marker + old + after
+        )
+        new = 'export PATH="/new/chemsmart/cli:$PATH"'
+
+        update_shell_config(shell_file, [new])
+
+        assert shell_file.read_text(encoding="utf-8") == (
+            f"{before}{marker}{new}\n{after}"
+        )
+
+    @pytest.mark.parametrize("comment", ("#", "# ", "    #"))
+    def test_commented_out_block_gets_active_exports(self, tmp_path, comment):
+        """A block the user commented out does not put CHEMSMART on PATH."""
+        old = "".join(
+            f"{comment}{line}\n"
+            for line in (
+                "# Added by chemsmart installer",
+                'export PATH="/pkg:$PATH"',
+                'export PATH="/pkg/chemsmart/cli:$PATH"',
+            )
+        )
+        shell_file = write_text_file(tmp_path / ".bashrc", old)
+        new = [
+            'export PATH="/pkg:$PATH"',
+            'export PATH="/pkg/chemsmart/cli:$PATH"',
+        ]
+
+        update_shell_config(shell_file, new)
+        text = shell_file.read_text(encoding="utf-8")
+        update_shell_config(shell_file, new)
+
+        assert text.startswith(old)
+        assert [
+            line for line in text.splitlines() if line.startswith("export")
+        ] == new
+        assert shell_file.read_text(encoding="utf-8") == text
 
 
 class TestUpdatePowershellProfilesMalformedBlock:

@@ -147,7 +147,7 @@ from the extension of the output file specified with ``-o/--output``.
 
 .. code:: bash
 
-   chemsmart run database export -f my.db --ri 3 --si ':' -o traj.xyz
+   chemsmart run database export -f my.db --ri 3 --si ":" -o traj.xyz
 
 **Single structure by structure ID as a single-frame XYZ file:**
 
@@ -171,7 +171,7 @@ from the extension of the output file specified with ``-o/--output``.
 
 .. code:: bash
 
-   chemsmart run database export -f my.db --mid BLQJIBCZHWBKSL-U -x 'mn15/def2tzvp' -o conformers.extxyz
+   chemsmart run database export -f my.db --mid BLQJIBCZHWBKSL-U -x "mn15/def2tzvp" -o conformers.extxyz
 
 .. tip::
 
@@ -201,7 +201,7 @@ from the extension of the output file specified with ``-o/--output``.
 
    .. code:: bash
 
-      chemsmart run database export -f my.db --mid BLQJIBCZHWBKSL-U -x 'mn15/def2tzvp' -o conformers.extxyz
+      chemsmart run database export -f my.db --mid BLQJIBCZHWBKSL-U -x "mn15/def2tzvp" -o conformers.extxyz
 
 .. note::
 

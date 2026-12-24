@@ -3,24 +3,23 @@ import json
 import logging
 import os
 import platform
-import re
 import shutil
 from collections.abc import MutableMapping
-from importlib import resources
 from pathlib import Path
 
 import click
-import yaml
 
-from chemsmart.utils.logger import create_logger
-from chemsmart.utils.repattern import (
-    ccdc_any_key_line_pattern,
-    ccdc_block_header_pattern,
-    ccdc_commented_key_line_pattern,
-    ccdc_key_line_pattern,
-    ccdc_live_key_line_pattern,
-    ccdc_placeholder_line_pattern,
+from chemsmart.cli.update import (
+    ServerUpdateError,
+    ServerUpdater,
+    TemplateUpdateError,
+    TemplateUpdater,
 )
+from chemsmart.settings.ccdc import CCDCSection, ccdc_path
+from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
+from chemsmart.settings.user import CHEMSMARTUserSettings
+from chemsmart.utils import environment
+from chemsmart.utils.logger import create_logger
 
 logger = logging.getLogger(__name__)
 
@@ -52,22 +51,18 @@ class Config:
     # ------------------------------------------------------------------ #
 
     @property
-    def chemsmart_template(self):
-        """
-        Return a Traversable pointing to the bundled ``.chemsmart`` template
-        directory.
-
-        Uses ``importlib.resources`` so that the path is resolved correctly
-        after installation on Windows, macOS, and Linux alike.
-        """
-        return (
-            resources.files("chemsmart.settings") / "templates" / ".chemsmart"
-        )
+    def chemsmart_template(self) -> Path:
+        """The packaged ``.chemsmart`` template directory
+        (:data:`chemsmart.settings.settings.PACKAGED_CONFIG_DIR`)."""
+        return Path(PACKAGED_CONFIG_DIR)
 
     @property
     def chemsmart_dest(self):
-        """Destination path for the user's ``.chemsmart`` configuration."""
-        return Path.home() / ".chemsmart"
+        """The user's CHEMSMART configuration directory: ``CHEMSMART_CONFIG_DIR``
+        when set, else ``~/.chemsmart`` (see
+        :meth:`CHEMSMARTUserSettings.resolve_config_dir`), so that
+        ``chemsmart config`` and ``chemsmart update`` use the same folder."""
+        return Path(CHEMSMARTUserSettings.resolve_config_dir())
 
     @property
     def chemsmart_server(self):
@@ -101,15 +96,15 @@ class Config:
         ``folder`` is the CCDC installation folder (e.g. ``~/CCDC``), which
         contains ``ccdc-software`` and ``ccdc-data``. With it, template
         lines missing from the ``CCDC`` block are added first (commented as
-        in the template, see :meth:`_add_template_ccdc_lines`); then every
+        in the template, see :meth:`CCDCSection.add_missing`); then every
         ``/path/to/CCDC`` placeholder in the block is replaced by ``folder``
-        (see :meth:`_fill_ccdc_placeholders`) and ``CSDHOME`` is set to
+        (see :meth:`CCDCSection.fill_placeholders`) and ``CSDHOME`` is set to
         ``<folder>/ccdc-software``. Filled paths that do not exist are
         reported. The rest of the file is kept as it is.
 
         ``mogul_ini`` sets ``CCDC_MOGUL_INITIALISATION_FILE`` and
         ``licensing`` sets ``CCDC_LICENSING_CONFIGURATION``, each written
-        uncommented after the live CCDC keys (see :meth:`_set_ccdc_key`).
+        uncommented after the live CCDC keys (see :meth:`CCDCSection.set_key`).
         Without them, the template's commented lines are left as they are
         for manual editing.
 
@@ -160,18 +155,18 @@ class Config:
             raise ValueError(f"CCDC in {path} must be a YAML mapping")
 
         text = original
+        template_section = CCDCSection.find(template)
         if folder is not None and "CCDC" not in data:
             # No CCDC section yet: start from the template's.
             if text and not text.endswith("\n"):
                 text += "\n"
-            text += "CCDC:\n" + self._ccdc_block(template)[1]
-        if self._ccdc_block(text) is not None:
+            text += template_section.new_section()
+        section = CCDCSection.find(text)
+        if section is not None and section.is_block:
             if folder is not None:
-                text = self._add_template_ccdc_lines(text, template)
-                text, missing = self._fill_ccdc_placeholders(text, folder)
-                text = self._set_ccdc_key(
-                    text, "CSDHOME", _ccdc_path(folder, "/ccdc-software")
-                )
+                section.add_missing(template_section)
+                missing = section.fill_placeholders(folder)
+                section.set_key("CSDHOME", ccdc_path(folder, "/ccdc-software"))
                 if missing:
                     logger.warning(
                         "These CCDC paths do not exist, so they are left "
@@ -181,7 +176,9 @@ class Config:
                         + "; ".join(f"{k}: {v}" for k, v in missing.items())
                     )
             for key, value in explicit.items():
-                text = self._set_ccdc_key(text, key, value)
+                section.set_key(key, value)
+            if folder is not None or explicit:
+                text = section.text
             if text != original or not path.exists():
                 self.chemsmart_dest.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
@@ -192,7 +189,7 @@ class Config:
         if data.get("CCDC") is None:
             data["CCDC"] = {}
         if folder is not None:
-            data["CCDC"]["CSDHOME"] = _ccdc_path(folder, "/ccdc-software")
+            data["CCDC"]["CSDHOME"] = ccdc_path(folder, "/ccdc-software")
         for key, value in explicit.items():
             data["CCDC"][key] = value
         output = io.StringIO()
@@ -238,264 +235,14 @@ class Config:
             return folder
         return root
 
-    @staticmethod
-    def _ccdc_block(text):
-        """
-        Split ``text`` around the body of its top-level ``CCDC:`` block.
-
-        The body is the run of indented, commented or blank lines after a
-        block-style ``CCDC:`` line.
-
-        Returns:
-            tuple or None: ``(before, body, after)`` strings that join back
-                to ``text`` (with a final newline added if it was missing),
-                or None if ``text`` has no block-style ``CCDC:`` line, e.g.
-                a flow-style ``CCDC: {...}`` mapping.
-        """
-        if text and not text.endswith("\n"):
-            text += "\n"
-        lines = text.splitlines(keepends=True)
-        header = re.compile(ccdc_block_header_pattern)
-        start = next(
-            (n for n, line in enumerate(lines) if header.match(line.rstrip())),
-            None,
-        )
-        if start is None:
-            return None
-        end = start + 1
-        while end < len(lines) and (
-            lines[end].startswith((" ", "\t", "#")) or not lines[end].strip()
-        ):
-            end += 1
-        return (
-            "".join(lines[: start + 1]),
-            "".join(lines[start + 1 : end]),
-            "".join(lines[end:]),
-        )
-
-    @classmethod
-    def _add_template_ccdc_lines(cls, text, template):
-        """
-        Add the template's ``CCDC`` lines whose keys are missing from the
-        ``CCDC`` block of ``text``.
-
-        Settings written before the template listed the optional CCDC
-        variables have a ``CCDC`` block without them, so ``--folder`` would
-        have nothing to fill. Each missing line is copied as in the template,
-        commented or not, using the block's indentation: live lines after
-        the block's live keys, commented lines at the end of the block.
-        Keys already present, commented or not, are left alone.
-
-        Returns:
-            str: ``text`` with the missing lines added.
-        """
-        key_line = re.compile(ccdc_key_line_pattern)
-        before, body, after = cls._ccdc_block(text)
-        lines = body.splitlines(keepends=True)
-        present = {
-            match.group(2)
-            for match in map(key_line.match, lines)
-            if match is not None
-        }
-        blank = []
-        while lines and not lines[-1].strip():
-            blank.insert(0, lines.pop())
-        indent = next(
-            (
-                line[: len(line) - len(line.lstrip())]
-                for line in lines
-                if line.strip() and line.startswith((" ", "\t"))
-            ),
-            "  ",
-        )
-        live = 0
-        while live < len(lines) and lines[live].startswith((" ", "\t")):
-            live += 1
-
-        added_live, added_commented = [], []
-        for line in cls._ccdc_block(template)[1].splitlines(keepends=True):
-            match = key_line.match(line)
-            if match is None or match.group(2) in present:
-                continue
-            new = match.group(1) + indent + line[match.start(2) :]
-            if match.group(1):
-                added_commented.append(new)
-            else:
-                added_live.append(new)
-        lines = lines[:live] + added_live + lines[live:] + added_commented
-        return before + "".join(lines + blank) + after
-
-    @classmethod
-    def _fill_ccdc_placeholders(cls, text, folder):
-        """
-        Replace the template's ``/path/to/CCDC`` placeholder in the
-        ``CCDC`` block of ``text``, which must have a block-style ``CCDC:``
-        section.
-
-        In every ``KEY: value`` line of the block, commented or not, a value
-        starting with ``/path/to/CCDC`` gets ``folder`` in its place, e.g.
-        ``/path/to/CCDC/ccdc-software/gold/GOLD`` becomes
-        ``<folder>/ccdc-software/gold/GOLD``. A commented line is
-        uncommented if its new path exists, so the variable is exported;
-        otherwise it stays commented, since exporting a nonexistent path
-        would override the CSD Python API's own defaults. Lines a previous
-        run filled with the same ``folder`` are checked again, so a re-run
-        after installing a component uncomments its line. Lines outside the
-        block are left alone.
-
-        Returns:
-            tuple: ``(text, missing)``, where ``missing`` maps each filled
-                key whose path does not exist to that path.
-        """
-        from chemsmart.io.molecules.ccdc import CCDC_FOLDER_PLACEHOLDER
-
-        before, body, after = cls._ccdc_block(text)
-        # Also match lines a previous run already filled with this folder,
-        # so a re-run uncomments those whose path now exists.
-        roots = (CCDC_FOLDER_PLACEHOLDER, folder.rstrip("/\\") or folder)
-        line = re.compile(
-            ccdc_placeholder_line_pattern.format(
-                placeholder="(?:" + "|".join(map(re.escape, roots)) + ")"
-            ),
-            re.MULTILINE,
-        )
-        indent = next(
-            (
-                body_line[: len(body_line) - len(body_line.lstrip())]
-                for body_line in body.splitlines()
-                if body_line.strip() and body_line.startswith((" ", "\t"))
-            ),
-            "  ",
-        )
-        missing = {}
-
-        def fill(match):
-            lead = match.group("lead")
-            value = _ccdc_path(folder, match.group("rest") or "")
-            if not os.path.exists(os.path.expanduser(value)):
-                missing[match.group("key")] = value
-            elif lead.startswith("#"):
-                lead = indent + lead.lstrip("#").lstrip()
-            return lead + _yaml_scalar(value)
-
-        return before + line.sub(fill, body) + after, missing
-
-    @classmethod
-    def _set_ccdc_key(cls, text, key, value):
-        """
-        Write ``<key>: <value>`` uncommented in the ``CCDC`` block of
-        ``text``.
-
-        Used for values only the user can give, such as
-        ``CCDC_MOGUL_INITIALISATION_FILE`` (``mogul.ini`` ships in the
-        ``ccdc`` package of whichever Python holds the CSD Python API, which
-        need not be CHEMSMART's) and ``CCDC_LICENSING_CONFIGURATION``, and
-        for ``CSDHOME``. A live ``key`` line is replaced where it stands;
-        otherwise the new line is placed after the block's live keys and
-        before its first commented line, with the indentation of those keys
-        (two spaces if there are none). Commented ``key`` lines are removed.
-        The rest of ``text`` is kept as it is.
-
-        ``text`` must have a block-style ``CCDC:`` section.
-
-        Returns:
-            str: ``text`` with the key set.
-        """
-        before, body, after = cls._ccdc_block(text)
-        new_value = _yaml_scalar(value)
-        live_line = re.compile(
-            ccdc_live_key_line_pattern.format(key=re.escape(key))
-        )
-        lines = body.splitlines(keepends=True)
-        for n, line in enumerate(lines):
-            match = live_line.match(line)
-            if match:
-                lines[n] = f"{match.group('indent')}{key}: {new_value}\n"
-                commented = re.compile(
-                    ccdc_commented_key_line_pattern.format(key=re.escape(key))
-                )
-                lines = [line for line in lines if not commented.match(line)]
-                return before + "".join(lines) + after
-        existing = re.compile(
-            ccdc_any_key_line_pattern.format(key=re.escape(key))
-        )
-        lines = [line for line in lines if not existing.match(line)]
-        indent = next(
-            (
-                line[: len(line) - len(line.lstrip())]
-                for line in lines
-                if line.strip() and line.startswith((" ", "\t"))
-            ),
-            "  ",
-        )
-        insert = 0
-        while insert < len(lines) and lines[insert].startswith((" ", "\t")):
-            insert += 1
-        lines.insert(insert, f"{indent}{key}: {new_value}\n")
-        return before + "".join(lines) + after
-
     @property
     def chemsmart_package_path(self):
-        """Absolute path to the root of the chemsmart source/install tree."""
-        chemsmart_path = Path(__file__).resolve().parent / ".." / ".."
-        chemsmart_path = os.path.abspath(chemsmart_path)
-        logger.debug(f"chemsmart package path: {chemsmart_path}")
-        return chemsmart_path
+        """Root of the running CHEMSMART installation; see
+        :func:`chemsmart.utils.environment.chemsmart_package_path`."""
+        return environment.chemsmart_package_path()
 
     # ------------------------------------------------------------------ #
-    # 2. Conda detection                                                    #
-    # ------------------------------------------------------------------ #
-
-    @property
-    def conda_path(self):
-        """
-        Locate the ``conda`` executable via ``shutil.which``.
-
-        Works on Linux, macOS, Windows Git Bash, and Anaconda / Miniconda
-        PowerShell Prompt (all of which add conda to ``PATH``).
-
-        Raises :class:`FileNotFoundError` if conda is not found.
-        """
-        conda_path = shutil.which("conda")
-        if conda_path is None or not os.path.exists(conda_path):
-            raise FileNotFoundError(
-                "Conda not found in PATH. "
-                "Ensure conda is installed and its 'Scripts' / 'bin' "
-                "directory is on PATH."
-            )
-        return conda_path
-
-    @property
-    def conda_folder(self):
-        """Root directory of the conda installation (parent of the directory containing the executable)."""
-        return os.path.dirname(os.path.dirname(self.conda_path))
-
-    def configure_conda_in_server_yaml(self) -> None:
-        """
-        Auto-detect the conda installation and update the placeholder
-        ``~/miniconda3`` path in all server YAML files.
-
-        Conda is located via :attr:`conda_folder`, which uses
-        ``shutil.which("conda")`` and therefore works on all supported
-        platforms — Linux, macOS, Windows Git Bash and Anaconda / Miniconda
-        PowerShell Prompt.
-
-        If conda cannot be found a helpful message is logged instead of
-        raising an exception.
-        """
-        try:
-            update_yaml_files(
-                self.chemsmart_server, "~/miniconda3", self.conda_folder
-            )
-        except FileNotFoundError:
-            logger.info(
-                "Conda not found in PATH. "
-                "Add conda to your PATH and re-run 'chemsmart config server', "
-                "or update the conda path in ~/.chemsmart/server/*.yaml manually."
-            )
-
-    # ------------------------------------------------------------------ #
-    # 3. POSIX shell management (bash / zsh / sh)                          #
+    # 2. POSIX shell management (bash / zsh / sh)                          #
     # ------------------------------------------------------------------ #
 
     @property
@@ -508,7 +255,7 @@ class Config:
         Git Bash / MSYS2 the ``SHELL`` variable *is* set, so the shell rc
         file is managed exactly as on Linux / macOS.
         """
-        if platform.system() == "Windows" and not os.environ.get("SHELL"):
+        if not environment.posix_shell_active():
             return None
 
         shell = os.environ.get("SHELL", "")
@@ -525,26 +272,15 @@ class Config:
     @property
     def env_vars(self):
         """
-        Unix-style ``export`` lines to append to the active shell rc file.
-
-        Returns ``[]`` on native Windows (no POSIX shell active).  On
-        Windows Git Bash / MSYS2 the Unix-style exports are returned so
-        that the shell rc file is updated correctly.
+        Unix-style ``export`` lines that put CHEMSMART on ``PATH`` and
+        ``PYTHONPATH``; ``[]`` on native Windows (no POSIX shell). See
+        :func:`chemsmart.utils.environment.chemsmart_export_lines`.
         """
-        if platform.system() == "Windows" and not os.environ.get("SHELL"):
-            return []
-
-        return [
-            f'export PATH="{self.chemsmart_package_path}:$PATH"',
-            f'export PATH="{self.chemsmart_package_path}/chemsmart/cli:$PATH"',
-            f'export PATH="{self.chemsmart_package_path}/chemsmart/scripts:'
-            f'$PATH"',
-            f'export PYTHONPATH="{self.chemsmart_package_path}:$PYTHONPATH"',
-        ]
+        return environment.chemsmart_export_lines(self.chemsmart_package_path)
 
     def _update_shell_config(self, shell_file: Path) -> None:
         """
-        Append chemsmart ``export`` lines to *shell_file* (idempotent).
+        Write the CHEMSMART ``export`` lines into *shell_file* (idempotent).
 
         Delegates to :func:`chemsmart.utils.io.update_shell_config`.
         """
@@ -555,7 +291,7 @@ class Config:
         update_shell_config(shell_file, self.env_vars)
 
     # ------------------------------------------------------------------ #
-    # 4. Windows PowerShell management                                      #
+    # 3. Windows PowerShell management                                      #
     # ------------------------------------------------------------------ #
 
     @property
@@ -635,7 +371,7 @@ class Config:
         update_powershell_profiles(profiles, self.ps_env_vars)
 
     # ------------------------------------------------------------------ #
-    # 5. Windows registry management (CMD / plain Windows fallback)         #
+    # 4. Windows registry management (CMD / plain Windows fallback)         #
     # ------------------------------------------------------------------ #
 
     def _update_windows_env(self) -> None:
@@ -715,6 +451,91 @@ class Config:
         else:
             logger.info(f"Configured CCDC with folder: {folder}")
 
+    def _copy_templates(self) -> tuple[str, ...]:
+        """Copy every packaged template missing from the configuration
+        folder: all top-level entries but ``server`` with
+        :class:`chemsmart.cli.update.TemplateUpdater` (existing files are
+        never overwritten), then a missing ``server`` folder with
+        :meth:`setup_server_folder`.
+
+        Returns:
+            Names of the top-level entries that received content.
+
+        Raises:
+            TemplateUpdateError: If a template cannot be copied safely.
+            OSError: If the server folder cannot be set up.
+        """
+        copied = TemplateUpdater(config_dir=self.chemsmart_dest).update()
+        if self.setup_server_folder():
+            copied += ("server",)
+        return copied
+
+    def _add_missing_templates(self) -> None:
+        """Copy packaged templates missing from an existing configuration
+        folder (see :meth:`_copy_templates`); on failure warn and carry on,
+        so the rest of ``chemsmart config`` still runs."""
+        try:
+            copied = self._copy_templates()
+        except (TemplateUpdateError, OSError) as exc:
+            reason = getattr(exc, "strerror", None) or exc
+            logger.warning(
+                f"Could not copy missing templates to {self.chemsmart_dest}: "
+                f"{reason}. Run `chemsmart config` again to retry."
+            )
+            return
+        if copied:
+            logger.info(
+                f"Added missing templates to {self.chemsmart_dest}: "
+                f"{', '.join(copied)}"
+            )
+
+    def setup_server_folder(self) -> tuple[str, ...]:
+        """Set up the ``server`` configuration folder when it is missing.
+
+        Copies the packaged scheduler templates (PBS, SLURM, local, ...) and
+        configures the copies for this machine: the CHEMSMART exports in
+        ``SERVER.EXTRA_COMMANDS`` and the conda paths (see
+        :meth:`chemsmart.cli.update.ServerUpdater.for_this_machine`). An
+        existing server folder is left untouched; ``chemsmart update
+        server`` updates it.
+
+        Returns:
+            Names of the server YAML files copied; empty when the folder
+            already existed.
+
+        Raises:
+            TemplateUpdateError: If a template cannot be copied safely.
+            OSError: If the folder cannot be created or written.
+        """
+        server_dir = Path(self.chemsmart_server)
+        # lexists: a dangling symlink is the user's, not a missing folder.
+        if os.path.lexists(server_dir):
+            return ()
+        try:
+            TemplateUpdater().copy_missing(
+                self.chemsmart_template / "server", server_dir
+            )
+        except BaseException:
+            # The folder did not exist; remove the partial copy so a retry
+            # sets it up again instead of finding it "already set up".
+            shutil.rmtree(server_dir, ignore_errors=True)
+            raise
+        copied = tuple(sorted(p.name for p in server_dir.glob("*.yaml")))
+        logger.info(f"Copied server templates to {server_dir}")
+        self._configure_server_files(server_dir)
+        return copied
+
+    def _configure_server_files(self, server_dir: Path) -> None:
+        """Point freshly copied server YAML files at this machine; on
+        failure warn and leave them as copied."""
+        try:
+            ServerUpdater.for_this_machine(server_dir=server_dir).update()
+        except (ServerUpdateError, ModuleNotFoundError) as exc:
+            logger.warning(
+                f"Could not configure the server files in {server_dir}: "
+                f"{exc}. Run `chemsmart update server` to retry."
+            )
+
     def setup_environment(self):
         """
         Copy bundled templates to ``~/.chemsmart`` and register the
@@ -734,13 +555,13 @@ class Config:
         """
         # -- Copy templates -----------------------------------------------
         if not self.chemsmart_dest.exists():
-            with resources.as_file(self.chemsmart_template) as src_dir:
-                shutil.copytree(src_dir, self.chemsmart_dest)
+            self._copy_templates()
             logger.info(f"Copied templates to {self.chemsmart_dest}")
         else:
             logger.info(
                 f"Config directory already exists: {self.chemsmart_dest}"
             )
+            self._add_missing_templates()
 
         # -- Register chemsmart in the active shell environment -----------
         shell_file = self.shell_config
@@ -794,27 +615,6 @@ def check_ccdc_licensing(value):
         )
 
 
-def _ccdc_path(folder, rest):
-    """Join the CCDC installation ``folder`` and a ``/``-led ``rest``."""
-    return (folder.rstrip("/\\") or folder) + rest
-
-
-def _yaml_scalar(value):
-    """
-    Return ``value`` as a YAML scalar for one ``key: value`` line.
-
-    The value is written plain when YAML reads it back unchanged (e.g.
-    ``/Applications/CCDC`` or ``C:\\Program Files\\CCDC``), otherwise
-    single-quoted with embedded quotes doubled.
-    """
-    try:
-        if yaml.safe_load(f"key: {value}") == {"key": value}:
-            return value
-    except yaml.YAMLError:
-        pass
-    return "'" + value.replace("'", "''") + "'"
-
-
 def update_yaml_files(target_directory, value_in_file, user_value):
     """
     Update YAML files in ~/.chemsmart/server to replace value_in_file
@@ -840,54 +640,6 @@ def update_yaml_files(target_directory, value_in_file, user_value):
         with open(yaml_file, "w", encoding="utf-8") as g:
             g.writelines(new_lines)
         logger.info(f"Updated YAML file: {yaml_file}")
-
-
-def add_lines_in_yaml_files(
-    target_directory, lines_in_positions, lines_to_add, prepend_string=""
-):
-    """
-    Add lines (lines_to_add) to at specific positions after given lines
-    (lines_in_positions) in all yaml files in a target directory.
-    """
-    if not target_directory.exists():
-        logger.info(f"Target directory not found: {target_directory}")
-        return
-
-    for yaml_file in target_directory.glob("*.yaml"):
-        logger.info(f"Processing YAML file: {yaml_file}")
-        try:
-            with open(yaml_file, "r", encoding="utf-8") as f:
-                yaml_content = f.readlines()  # Read file line by line
-
-            updated_content = []
-            skip_addition = (
-                False  # To ensure lines are not added multiple times
-            )
-
-            for line in yaml_content:
-                updated_content.append(line)
-
-                # Check if the current line matches any line in
-                # `lines_in_positions`
-                if any(pos_line in line for pos_line in lines_in_positions):
-                    if not skip_addition:  # Avoid duplicate additions
-                        for new_line in lines_to_add:
-                            updated_content.append(
-                                prepend_string + new_line + "\n"
-                            )
-                        skip_addition = True  # Set to true after adding lines
-
-            # Write back the updated content
-            with open(yaml_file, "w", encoding="utf-8") as f:
-                for line in updated_content:
-                    f.write(line)
-                # f.writelines(updated_content)
-            logger.info(f"Updated YAML file: {yaml_file}")
-
-        except yaml.YAMLError as e:
-            logger.info(f"Error reading {yaml_file}: {e}")
-        except Exception as e:
-            logger.error(f"Unexpected error while processing {yaml_file}: {e}")
 
 
 def set_program_exefolder(target_directory, program, folder):
@@ -974,34 +726,36 @@ def config(ctx):
 @click.pass_context
 def server(ctx):
     """
-    Configure server settings in ~/.chemsmart/server/*.yaml files.
+    Set up the server folder ~/.chemsmart/server.
 
-    Adds conda environment variables after the lines:
-    EXTRA_COMMANDS: |
-    # extra commands to activate chemsmart environment in submission script
-    in the *.yaml file.
-
-    Conda is auto-detected via ``which conda`` (works on Linux, macOS,
-    Windows Git Bash and Anaconda / Miniconda PowerShell Prompt).  If
-    conda is not found a helpful message is logged.
+    When the folder is missing, the packaged scheduler templates (PBS.yaml,
+    SLURM.yaml, local.yaml, ...) are copied into it and configured for this
+    machine: the CHEMSMART PATH/PYTHONPATH exports are written into
+    SERVER.EXTRA_COMMANDS and conda paths are pointed at the conda
+    installation in use. An existing server folder is left as it is; use
+    ``chemsmart update server`` to update its YAML files.
 
     Examples:
         chemsmart config server
     """
     cfg = ctx.obj["cfg"]
-    logger.info("Configuring servers in ~/.chemsmart/server/*yaml files.")
-    add_lines_in_yaml_files(
-        cfg.chemsmart_server,
-        [
-            "#extra commands to activate chemsmart environment in "
-            "submission script"
-        ],
-        cfg.env_vars,
-        prepend_string=" " * 8,
-    )
-
-    # Auto-detect conda and update server YAML files.
-    cfg.configure_conda_in_server_yaml()
+    try:
+        copied = cfg.setup_server_folder()
+    except (TemplateUpdateError, OSError) as exc:
+        reason = getattr(exc, "strerror", None) or exc
+        raise click.ClickException(
+            f"Could not set up {cfg.chemsmart_server}: {reason}"
+        ) from exc
+    if copied:
+        logger.info(
+            f"Set up server folder {cfg.chemsmart_server}: "
+            f"{', '.join(copied)}"
+        )
+    else:
+        logger.info(
+            f"Server folder already set up: {cfg.chemsmart_server}. "
+            "Run `chemsmart update server` to update its YAML files."
+        )
 
 
 @config.command()

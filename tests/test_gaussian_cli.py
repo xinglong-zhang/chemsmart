@@ -1209,13 +1209,14 @@ class TestGaussianCLISinglePointCommand:
         self,
         single_molecule_xyz_file,
         gaussian_jobrunner_no_scratch,
+        gaussian_yaml_settings_gas_solv_project_name,
     ):
         """``sp`` subcommand creates a ``GaussianSinglePointJob``."""
         result, settings = run_gaussian_and_capture_settings(
             "chemsmart.jobs.gaussian.singlepoint.GaussianSinglePointJob",
             [
                 "-p",
-                "gas_solv",
+                gaussian_yaml_settings_gas_solv_project_name,
                 "-f",
                 single_molecule_xyz_file,
                 "-c",
@@ -5240,6 +5241,7 @@ def test_sp_batch_is_named_with_its_solvent(
     suffix,
     multiple_molecules_xyz_file,
     gaussian_jobrunner_no_scratch,
+    gaussian_yaml_settings_gas_solv_project_name,
 ):
     """Single points with different solvents get different array scripts."""
     result, _, batch_cls = invoke_engine_multi_index_batch(
@@ -5248,7 +5250,7 @@ def test_sp_batch_is_named_with_its_solvent(
         "chemsmart.jobs.gaussian.batch.GaussianBatchJob",
         [
             "-p",
-            "gas_solv",
+            gaussian_yaml_settings_gas_solv_project_name,
             "-f",
             multiple_molecules_xyz_file,
             "-i",

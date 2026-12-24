@@ -408,13 +408,13 @@ Examples:
    chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm smd -si water opt
 
    # SMD with a surface-type option (goes into %cpcm block)
-   chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm smd -si water -so 'SurfaceType gepol_ses' opt
+   chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm smd -si water -so "SurfaceType gepol_ses" opt
 
    # CPCMC with custom dielectric (no named solvent; replaces old COSMO usage)
    chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm cpcmc -so $'Epsilon 16.7\nRefrac 1.275' sp
 
    # openCOSMO-RS with a named solvent and temperature (route: ! COSMORS(water))
-   chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm cosmors -si water -so 'temp 298.15' sp
+   chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm cosmors -si water -so "temp 298.15" sp
 
    # openCOSMO-RS with a named solvent and a custom .cosmorsxyz file
    chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm cosmors -si water -sf /path/to/water.cosmorsxyz sp
@@ -427,7 +427,7 @@ Examples:
    chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 --remove-solvent sp -sm cpcm -so $'Epsilon 16.7\nRefrac 1.275'
 
    # Subcommand-level override (overrides group-level solvent)
-   chemsmart sub orca -p myproject -f molecule.xyz -sm smd -si water sp -sm smd -si toluene
+   chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm smd -si water sp -sm smd -si toluene
 
    # Remove solvent defined in project settings
    chemsmart sub orca -p solv_project -f molecule.xyz -c 0 -m 1 --remove-solvent sp

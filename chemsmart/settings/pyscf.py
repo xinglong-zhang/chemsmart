@@ -19,10 +19,10 @@ import os
 import yaml
 
 from chemsmart.jobs.pyscf.settings import PySCFJobSettings
-from chemsmart.settings.user import CHEMSMARTUserSettings
-from chemsmart.utils.mixins import RegistryMixin
-
-user_settings = CHEMSMARTUserSettings()
+from chemsmart.settings.settings import (
+    ProjectSettings,
+    ProjectSettingsManager,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ PYSCF_JOBTYPES = PYSCF_GAS_PHASE_JOBS + PYSCF_SP_JOBS
 PYSCF_PROJECT_SECTIONS = ("gas", "solv")
 
 
-class PySCFProjectSettings(RegistryMixin):
+class PySCFProjectSettings(ProjectSettings):
     """Base PySCF project settings.
 
     PySCF has no defensible default functional or basis -- unlike xTB, whose
@@ -49,6 +49,9 @@ class PySCFProjectSettings(RegistryMixin):
     base class exists to define the interface and to fail with a discoverable
     message when a named project is missing.
     """
+
+    PROGRAM = "pyscf"
+    PROGRAM_NAME = "PySCF"
 
     PROJECT_NAME = "general"
     functional = None
@@ -85,60 +88,6 @@ class PySCFProjectSettings(RegistryMixin):
         settings = self.main_settings().copy()
         settings.jobtype = "irc"
         return settings
-
-    @classmethod
-    def from_project(cls, project):
-        """Resolve a named project to settings.
-
-        Order: user config dir, then the packaged test projects, then raise
-        with the list of projects that were actually found.
-        """
-        user_project_settings = cls._from_user_project_name(project)
-        if user_project_settings is not None:
-            return user_project_settings
-
-        test_project_settings = cls._from_chemsmart_test_projects(project)
-        if test_project_settings is not None:
-            return test_project_settings
-
-        templates_path = os.path.join(os.path.dirname(__file__), "templates")
-        raise FileNotFoundError(
-            f"No PySCF project settings implemented for {project}.\n\n"
-            f"Place new PySCF project settings .yaml file in "
-            f"{user_settings.user_pyscf_settings_dir}.\n\n"
-            f"Templates for such settings.yaml files are available at "
-            f"{templates_path}\n\n "
-            f"Currently available projects: "
-            f"{user_settings.all_available_pyscf_projects}"
-        )
-
-    @classmethod
-    def _from_projects_manager(cls, manager):
-        try:
-            return manager.create()
-        except FileNotFoundError:
-            return None
-
-    @classmethod
-    def _from_user_project_name(cls, project_name):
-        project_name_yaml_path = os.path.join(
-            CHEMSMARTUserSettings().user_pyscf_settings_dir,
-            f"{project_name}.yaml",
-        )
-        manager = PySCFProjectSettingsManager(filename=project_name_yaml_path)
-        return cls._from_projects_manager(manager)
-
-    @classmethod
-    def _from_chemsmart_test_projects(cls, project_name):
-        current_file_dir = os.path.dirname(os.path.abspath(__file__))
-        test_projects_dir = os.path.join(
-            current_file_dir, "../../tests/data/PySCFTests/project_yaml"
-        )
-        project_name_yaml_path = os.path.join(
-            test_projects_dir, f"{project_name}.yaml"
-        )
-        manager = PySCFProjectSettingsManager(filename=project_name_yaml_path)
-        return cls._from_projects_manager(manager)
 
 
 class YamlPySCFProjectSettings(PySCFProjectSettings):
@@ -216,7 +165,7 @@ class YamlPySCFProjectSettingsBuilder:
 
         return read_molecular_job_yaml(
             self.filename,
-            program="pyscf",
+            job_settings_class=PySCFJobSettings,
             gas_phase_jobs=PYSCF_GAS_PHASE_JOBS,
             sp_jobs=PYSCF_SP_JOBS,
         )
@@ -246,13 +195,10 @@ class YamlPySCFProjectSettingsBuilder:
         return os.path.basename(self.filename).split(".")[0]
 
 
-class PySCFProjectSettingsManager:
-    """Load PySCF project settings from a YAML file."""
+class PySCFProjectSettingsManager(ProjectSettingsManager):
+    """Loads PySCF project settings from a YAML file."""
 
-    def __init__(self, filename):
-        if filename is None:
-            raise ValueError("filename is not specified")
-        self.filename = os.path.abspath(filename)
+    YAML_SETTINGS_CLASS = YamlPySCFProjectSettings
 
-    def create(self):
-        return YamlPySCFProjectSettings.from_yaml(self.filename)
+
+PySCFProjectSettings.MANAGER_CLASS = PySCFProjectSettingsManager

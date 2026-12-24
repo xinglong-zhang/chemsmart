@@ -3537,7 +3537,7 @@ class TestORCAOutputDirectPropertyCoverage:
         oo = ORCAOutput(filename=water_output_gas_path)
         assert oo.elapsed_walltime_by_jobs == [10 / 3600]
         assert oo.total_elapsed_walltime == round(10 / 3600, 1)
-        assert oo.cpu_runtime_by_jobs_core_hours == oo.total_elapsed_walltime
+        assert oo.cpu_runtime_by_jobs_core_hours == 10 / 3600
         assert oo.service_units_by_jobs == round(
             oo.cpu_runtime_by_jobs_core_hours, 2
         )
@@ -3547,14 +3547,24 @@ class TestORCAOutputDirectPropertyCoverage:
     def test_cpu_runtime_with_parallel_mpi_processes_line(
         self, write_tmp_file
     ):
+        """Regression test: the processor count is found after other
+        lines, and short jobs are not rounded to zero core hours."""
         content = (
+            "* O   R   C   A *\n"
             "Program running with 4 parallel MPI-processes\n"
-            "TOTAL RUN TIME: 0 days 0 hours 0 minutes 20 seconds 0 msec\n"
+            "TOTAL RUN TIME: 0 days 0 hours 0 minutes 90 seconds 0 msec\n"
         )
         path = write_tmp_file("mpi.out", content)
         oo = ORCAOutput(filename=path)
-        assert (
-            oo.cpu_runtime_by_jobs_core_hours == 4 * oo.total_elapsed_walltime
+        assert oo.total_elapsed_walltime == 0.0
+        assert oo.cpu_runtime_by_jobs_core_hours == pytest.approx(0.1)
+        assert oo.total_core_hours == oo.total_service_unit == 0.1
+
+    def test_core_hours_of_a_real_parallel_output(self, fe2_singlet_output):
+        """Regression test: 1 h 18 min 39 s on 64 processors."""
+        oo = ORCAOutput(filename=fe2_singlet_output)
+        assert oo.total_core_hours == pytest.approx(
+            64 * (1 + 18 / 60 + 39 / 3600), abs=0.01
         )
 
     def test_energy_component_ev_conversions(self, water_output_gas_path):
@@ -4479,35 +4489,27 @@ class TestORCAOutputDirectPropertyCoverage:
         assert oo.gibbs_free_energy is None
         assert oo.thermal_gibbs_free_energy_correction is None
 
-    def test_cpu_runtime_by_jobs_core_hours_empty_file_returns_none(
+    def test_cpu_runtime_by_jobs_core_hours_empty_file_is_zero(
         self, write_tmp_file
     ):
-        """A completely empty file means the for loop never executes
-        even once, so the property falls off the end of the function
-        with no explicit return, implicitly returning None. See
-        BUGS_FOUND.md #104 for why any non-empty file bypasses this
-        branch entirely, regardless of its content."""
+        """An empty file has no run time, so it used no core hours."""
         path = write_tmp_file("empty_contents.out", "")
         oo = ORCAOutput(filename=path)
-        assert oo.cpu_runtime_by_jobs_core_hours is None
+        assert oo.cpu_runtime_by_jobs_core_hours == 0
+        assert oo.total_core_hours == 0
 
     def test_cpu_runtime_by_jobs_core_hours_line_without_regex_match(
         self, write_tmp_file
     ):
-        """The processor-count marker is on the *first* line but
-        doesn't match orca_nproc_used_line_pattern -- match is None,
-        so the loop continues to the next line, which (being anything
-        other than a second processor-count line) immediately falls
-        into the misplaced else branch documented in BUGS_FOUND.md
-        #104 and returns total_elapsed_walltime without ever
-        multiplying by a processor count."""
+        """A processor-count line that cannot be parsed is ignored, so
+        the run counts as one processor."""
         content = (
             "Program running with weird formatting parallel MPI-processes\n"
             "TOTAL RUN TIME: 0 days 0 hours 0 minutes 1 seconds 0 msec\n"
         )
         path = write_tmp_file("bad_processor_line.out", content)
         oo = ORCAOutput(filename=path)
-        assert oo.cpu_runtime_by_jobs_core_hours == oo.total_elapsed_walltime
+        assert oo.cpu_runtime_by_jobs_core_hours == 1 / 3600
 
     def test_abnormal_termination_all_structures_and_final_structure(
         self, gtoint_errfile

@@ -280,6 +280,7 @@ class TestCRESTSubmission:
         assert submit_script.exists()
         assert "'--test'" not in run_script.read_text(encoding="utf-8")
         assert "'crest'" in run_script.read_text(encoding="utf-8")
+        # The server's CREST CONDA_ENV reaches the submission script.
         assert (
             "conda activate ~/anaconda3/envs/chemsmart"
             in submit_script.read_text(encoding="utf-8")

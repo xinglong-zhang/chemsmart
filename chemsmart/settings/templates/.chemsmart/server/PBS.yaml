@@ -7,7 +7,6 @@ SERVER:
     NUM_GPUS: 0
     NUM_THREADS: 64
     SUBMIT_COMMAND: qsub
-    PROJECT: 13003611
     ##PROJECT: 13002374
     SCRATCH_DIR: null
     USE_HOSTS: true
@@ -15,6 +14,10 @@ SERVER:
       #PBS -m abe
     EXTRA_COMMANDS: |
         #extra commands to activate chemsmart environment in submission script
+        export PATH="~/bin/chemsmart:$PATH"
+        export PATH="~/bin/chemsmart/chemsmart/cli:$PATH"
+        export PATH="~/bin/chemsmart/chemsmart/scripts:$PATH"
+        export PYTHONPATH="~/bin/chemsmart:$PYTHONPATH"
 GAUSSIAN:
     EXEFOLDER: ~/bin/g16 
     LOCAL_RUN: True  # local run True to use serial_command
@@ -32,7 +35,6 @@ GAUSSIAN:
         export SCRATCH=~/scratch  # required if scratch is true
         export GAUSS_EXEDIR=~/bin/g16
         export g16root=~/bin/g16
-           
 ORCA:
     EXEFOLDER: ~/bin/orca_6_0_0
     LOCAL_RUN: False  # local run False to use parallel_command
@@ -46,7 +48,6 @@ ORCA:
         module load openmpi
     ENVARS: |
         export SCRATCH=~/scratch  # required if scratch is true
-
 PYSCF:
     # Optional: EXEFOLDER: ~/miniconda3/envs/pyscf-gpu/bin
     # It names the bin/ directory whose python owns PySCF/GPU4PySCF.
@@ -55,7 +56,6 @@ PYSCF:
     CONDA_ENV: |
         source ~/miniconda3/etc/profile.d/conda.sh
         conda activate ~/miniconda3/envs/chemsmart
-
 XTB:
     EXEFOLDER: null  # use xtb from activated conda environment/PATH
     LOCAL_RUN: True
@@ -66,7 +66,6 @@ XTB:
     MODULES: null
     SCRIPTS: null
     ENVARS: null
-
 CREST:
     EXEFOLDER: null  # use crest from activated conda environment/PATH
     LOCAL_RUN: True
@@ -77,7 +76,6 @@ CREST:
     MODULES: null
     SCRIPTS: null
     ENVARS: null
-
 NCIPLOT:
     EXEFOLDER: ~/bin/nciplot
     LOCAL_RUN: False  # local run True to use serial_command

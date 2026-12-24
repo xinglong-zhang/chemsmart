@@ -3,6 +3,7 @@ import os
 
 import yaml
 
+from chemsmart.settings.user import PROJECT_DEFAULTS_NAME
 from chemsmart.utils.utils import update_dict_with_existing_keys
 
 logger = logging.getLogger(__name__)
@@ -227,13 +228,16 @@ class MolecularJobSettings:
 
 
 def read_molecular_job_yaml(
-    filename, program="gaussian", gas_phase_jobs=None, sp_jobs=None
+    filename, job_settings_class=None, gas_phase_jobs=None, sp_jobs=None
 ):
     """Read a project YAML into one settings dict per jobtype.
 
     Args:
         filename: Path to the project YAML.
-        program: Program whose settings class supplies the default schema.
+        job_settings_class: The program's job-settings class (e.g.
+            ``GaussianJobSettings``); its ``default()`` supplies the
+            built-in defaults and so the keys a project may use. ``None``
+            starts from no defaults.
         gas_phase_jobs: Jobtypes fed by the ``gas:`` section. ``None`` keeps
             the historical Gaussian/ORCA list, so existing callers are
             unaffected.
@@ -244,40 +248,28 @@ def read_molecular_job_yaml(
     rather than inheriting the 15-entry default, which would fabricate
     configs for jobtypes it cannot run.
     """
-    # read in defaults, if exists
+    # The program's built-in defaults set which keys a project may use; a
+    # ``defaults.yaml`` beside the project file overrides their values (and
+    # may add keys). It must not narrow the keys: a project using a key it
+    # omits (e.g. ORCA ``scf_tol``) would otherwise be rejected.
     file_directory = os.path.dirname(filename)
-    default_file = os.path.join(file_directory, "defaults.yaml")
-    default_config = {}
+    default_file = os.path.join(
+        file_directory, f"{PROJECT_DEFAULTS_NAME}.yaml"
+    )
+    default_config = (
+        dict(job_settings_class.default().__dict__)
+        if job_settings_class is not None
+        else {}
+    )
     if os.path.exists(default_file):
         with open(default_file, encoding="utf-8") as f:
-            default_config = yaml.safe_load(f)
-        logger.debug(
-            f"Using the following pre-set defaults: \n{default_config}"
-        )
+            default_config.update(yaml.safe_load(f) or {})
     else:
-        logger.warning("Default file settings does not exist.\n")
-        if program == "gaussian":
-            from chemsmart.settings.gaussian import GaussianJobSettings
-
-            default_config = GaussianJobSettings.default().__dict__
-        elif program == "orca":
-            from chemsmart.settings.orca import ORCAJobSettings
-
-            default_config = ORCAJobSettings.default().__dict__
-        elif program == "pyscf":
-            from chemsmart.jobs.pyscf.settings import PySCFJobSettings
-
-            default_config = PySCFJobSettings.default().__dict__
-        elif program == "xtb":
-            from chemsmart.jobs.xtb.settings import XTBJobSettings
-
-            default_config = XTBJobSettings.default().__dict__
-        else:
-            # other programs may be implemented in future
-            pass
         logger.debug(
-            f"Using the following pre-set defaults: \n{default_config}"
+            f"No defaults.yaml beside {filename}; using the built-in "
+            "defaults only."
         )
+    logger.debug(f"Using the following pre-set defaults: \n{default_config}")
 
     # job types
     if gas_phase_jobs is None:

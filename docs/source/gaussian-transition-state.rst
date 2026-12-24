@@ -4,6 +4,11 @@
 
 This page covers transition state optimization, IRC calculations, and potential energy surface scanning using Gaussian.
 
+.. note::
+
+   Quote option values that contain brackets, parentheses or ``*``, as in the examples below. See
+   :ref:`quoting-special-characters`.
+
 *******************************
  Transition State Optimization
 *******************************
@@ -42,7 +47,7 @@ TS optimization with frozen atoms:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f ts_guess.xyz ts -f 2,5,8
+   chemsmart sub gaussian -p project -f ts_guess.xyz -c 0 -m 1 ts -f 2,5,8
 
 Using semiempirical method for pre-screening:
 
@@ -82,13 +87,13 @@ Constrain a bond between atoms 4 and 17:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f input.com modred -c [[4,17]]
+   chemsmart sub gaussian -p project -f input.com modred -c "[[4,17]]"
 
 Constrain multiple bonds:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f input.gjf -c 0 -m 2 modred -c [[85,100],[100,101],[101,89]]
+   chemsmart sub gaussian -p project -f input.gjf -c 0 -m 2 modred -c "[[85,100],[100,101],[101,89]]"
 
 **************************************************
  Intrinsic Reaction Coordinate (IRC) Calculations
@@ -150,7 +155,7 @@ Standard IRC calculation:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f ts.xyz irc
+   chemsmart sub gaussian -p project -f ts.xyz -c 0 -m 1 irc
 
 ***********************************
  Potential Energy Surface Scanning
@@ -200,7 +205,7 @@ Scan a bond distance:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f molecule.xyz scan -c [[2,3]] -s 0.1 -n 10
+   chemsmart sub gaussian -p project -f molecule.xyz -c 0 -m 1 scan -c "[[2,3]]" -s 0.1 -n 10
 
 This scans the bond between atoms 2 and 3 for 10 steps of 0.1 Å each.
 
@@ -208,14 +213,14 @@ Multi-coordinate scan:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f molecule.xyz scan -c [[2,3],[5,6]] -s [0.1,0.15] -n [10,12]
+   chemsmart sub gaussian -p project -f molecule.xyz -c 0 -m 1 scan -c "[[2,3],[5,6]]" -s "[0.1,0.15]" -n "[10,12]"
 
 Scan with constraints:
 
 .. code:: bash
 
    # Keep bond 5-8 fixed while scanning bond 2-3
-   chemsmart sub gaussian -p project -f molecule.xyz scan -c [[2,3]] -s 0.1 -n 10 -cc [[5,8]]
+   chemsmart sub gaussian -p project -f molecule.xyz -c 0 -m 1 scan -c "[[2,3]]" -s 0.1 -n 10 -cc "[[5,8]]"
 
    # Multiple constraints
-   chemsmart sub gaussian -p project -f molecule.xyz scan -c [[2,3]] -s 0.1 -n 10 -cc [[5,8],[1,4,6]]
+   chemsmart sub gaussian -p project -f molecule.xyz -c 0 -m 1 scan -c "[[2,3]]" -s 0.1 -n 10 -cc "[[5,8],[1,4,6]]"

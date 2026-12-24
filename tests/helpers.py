@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from textwrap import dedent
 from types import SimpleNamespace
@@ -456,18 +457,18 @@ def write_server_yaml(config_root, name, content):
     return path
 
 
-def invoke_update_configs(config_root, args=None):
-    """Invoke ``chemsmart update configs`` against ``config_root`` via
-    Click's CliRunner::
+def invoke_update_server(config_root, args=None, command="server"):
+    """Invoke ``chemsmart update server`` against ``config_root`` via
+    Click's CliRunner; ``command="configs"`` runs the deprecated alias::
 
-        result = invoke_update_configs(tmp_path, ["-s", "A"])
+        result = invoke_update_server(tmp_path, ["-s", "A"])
         assert result.exit_code == 0
     """
     from chemsmart.cli.update import update
 
     return CliRunner().invoke(
         update,
-        ["configs"] + (args or []),
+        [command] + (args or []),
         env={"CHEMSMART_CONFIG_DIR": str(config_root)},
     )
 
@@ -1964,7 +1965,7 @@ def thermochemistry_cached_value(name, mock):
 # ── update / configuration-updater helpers ──
 class FakeYamlParser:
     """Stand-in for the real ruamel.yaml.YAML() parser instance returned
-    by ConfigurationUpdater._yaml(), for exercising load()'s error and
+    by ServerUpdater._yaml(), for exercising load()'s error and
     not-a-Mapping branches without needing malformed real files."""
 
     def __init__(self, load_result=None, load_error=None):
@@ -2822,11 +2823,9 @@ class DummyThermochemistryOutput(ThermochemistryMixin):
         self.temperature_in_K = temperature_in_K
 
 
-def modules_loaded_by_cli(args, modules, config_dir):
+def run_cli_in_new_process(args, config_dir, after=""):
     """Run ``chemsmart <args>`` in a fresh interpreter, where nothing is
-    imported yet, and return which of ``modules`` it imported::
-
-        assert modules_loaded_by_cli(["--help"], {"numpy"}, tmp_path) == []
+    imported yet, then the code ``after``; return the completed process.
 
     ``config_dir`` is its ``CHEMSMART_CONFIG_DIR``; ``chemsmart run`` needs
     one with ``server/local.yaml`` (the ``local_server_config_dir`` fixture).
@@ -2837,10 +2836,10 @@ def modules_loaded_by_cli(args, modules, config_dir):
         f"sys.argv = {['chemsmart', *args]!r}\n"
         "try:\n"
         "    main()\n"
-        "except SystemExit:\n"
-        "    pass\n"
-        f"print(*sorted(set(sys.modules) & {set(modules)!r}), "
-        "file=sys.stderr)\n"
+        "except SystemExit as error:\n"
+        "    if error.code:\n"
+        "        raise\n"
+        f"{after}\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", script],
@@ -2849,4 +2848,44 @@ def modules_loaded_by_cli(args, modules, config_dir):
         env={**os.environ, "CHEMSMART_CONFIG_DIR": str(config_dir)},
     )
     assert result.returncode == 0, result.stderr
+    return result
+
+
+def modules_loaded_by_cli(args, modules, config_dir):
+    """Return which of ``modules`` ``chemsmart <args>`` imports; see
+    :func:`run_cli_in_new_process`::
+
+        assert modules_loaded_by_cli(["--help"], {"numpy"}, tmp_path) == []
+    """
+    result = run_cli_in_new_process(
+        args,
+        config_dir,
+        after=f"print(*sorted(set(sys.modules) & {set(modules)!r}), "
+        "file=sys.stderr)",
+    )
     return result.stderr.splitlines()[-1].split()
+
+
+@contextmanager
+def conda_sources(prefix, conda_exe="", on_path=None):
+    """Set the running environment, ``$CONDA_EXE`` and the conda on
+    ``PATH``; the last two are absent by default."""
+    with (
+        patch("chemsmart.utils.environment.sys.prefix", str(prefix)),
+        patch.dict("os.environ", {"CONDA_EXE": str(conda_exe)}),
+        patch(
+            "chemsmart.utils.environment.conda_executable",
+            **(
+                {"return_value": on_path}
+                if on_path
+                else {"side_effect": FileNotFoundError()}
+            ),
+        ),
+    ):
+        yield
+
+
+def make_conda_installation(root):
+    """Create a conda root; return its ``conda`` executable."""
+    write_text_file(root / "etc" / "profile.d" / "conda.sh", "")
+    return write_text_file(root / "bin" / "conda", "")

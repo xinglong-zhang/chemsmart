@@ -6,25 +6,35 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 import chemsmart.cli.update as update_module
 from chemsmart.cli.update import (
-    ConfigUpdateError,
-    ConfigUpdateReport,
-    ConfigurationUpdater,
     DependencyUpdater,
-    ProjectsUpdater,
     ProjectUpdateError,
+    ProjectUpdater,
+    ServerUpdateError,
+    ServerUpdater,
+    ServerUpdateReport,
+    TemplateUpdateError,
+    TemplateUpdater,
     Updater,
+    UserSettingsUpdater,
     VersionUpdater,
-    _PreparedConfig,
     update,
 )
+from chemsmart.io.yaml import YAMLSection
+from chemsmart.settings.server_file import (
+    COMMENTED_KEYS_NOTE,
+    EXTRA_COMMANDS_MARKER,
+    ServerFile,
+)
+from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from tests.helpers import (
     FakeYamlParser,
-    invoke_update_configs,
     invoke_update_projects,
+    invoke_update_server,
     read_yaml_file,
     write_server_yaml,
     write_text_file,
@@ -266,12 +276,12 @@ class TestConfigsUpdater:
             "FAKE_PROGRAM_C": {"EXEFOLDER": None, "LOCAL_RUN": True},
         }
         monkeypatch.setattr(
-            ConfigurationUpdater,
+            ServerUpdater,
             "_load_server_template",
-            lambda self: template,
+            lambda self, name="local": template,
         )
         monkeypatch.setattr(
-            ConfigurationUpdater, "_is_interactive", staticmethod(lambda: True)
+            ServerUpdater, "_is_interactive", staticmethod(lambda: True)
         )
 
         a_yaml = write_server_yaml(
@@ -325,15 +335,15 @@ class TestConfigsUpdater:
 
         monkeypatch.setattr(update_module.click, "prompt", prompt_for_program)
 
-        result = invoke_update_configs(
+        result = invoke_update_server(
             tmp_path, ["-s", "A", "-s", "B.yaml", "-s", "C"]
         )
 
         assert result.exit_code == 0, result.output
-        assert "A.yaml:" in result.output
-        assert "B.yaml:" in result.output
-        assert "C.yaml:" in result.output
-        assert "unselected.yaml:" not in result.output
+        assert "A.yaml (" in result.output
+        assert "B.yaml (" in result.output
+        assert "C.yaml (" in result.output
+        assert "unselected.yaml" not in result.output
         assert len(prompts) == 3
         assert prompts[0].startswith("FAKE_PROGRAM_A EXEFOLDER")
         assert prompts[1].startswith("FAKE_PROGRAM_B EXEFOLDER")
@@ -353,14 +363,22 @@ class TestConfigsUpdater:
             "EXEFOLDER": expanded_fake_a,
             "LOCAL_RUN": True,
         }
-        assert a_data["FAKE_PROGRAM_B"] == {"EXEFOLDER": "/old/a-fake-b"}
-        assert a_data["FAKE_PROGRAM_C"] == {"EXEFOLDER": "/old/a-fake-c"}
-        assert b_data["FAKE_PROGRAM_A"] == {"EXEFOLDER": "/old/b-fake-a"}
+        assert a_data["FAKE_PROGRAM_B"] == {
+            "EXEFOLDER": "/old/a-fake-b",
+        }
+        assert a_data["FAKE_PROGRAM_C"] == {
+            "EXEFOLDER": "/old/a-fake-c",
+        }
+        assert b_data["FAKE_PROGRAM_A"] == {
+            "EXEFOLDER": "/old/b-fake-a",
+        }
         assert b_data["FAKE_PROGRAM_B"] == {
             "EXEFOLDER": None,
             "LOCAL_RUN": True,
         }
-        assert b_data["FAKE_PROGRAM_C"] == {"EXEFOLDER": "/old/b-fake-c"}
+        assert b_data["FAKE_PROGRAM_C"] == {
+            "EXEFOLDER": "/old/b-fake-c",
+        }
         assert c_data["FAKE_PROGRAM_A"] == {
             "EXEFOLDER": expanded_fake_a,
             "LOCAL_RUN": True,
@@ -374,6 +392,7 @@ class TestConfigsUpdater:
             "LOCAL_RUN": True,
         }
         assert "EXEFOLDER: Null" in b_yaml.read_text(encoding="utf-8")
+        assert "# LOCAL_RUN: true" in a_yaml.read_text(encoding="utf-8")
         c_text = c_yaml.read_text(encoding="utf-8")
         assert c_text.count("EXEFOLDER: Null") == 2
         assert "&id" not in c_text
@@ -392,7 +411,7 @@ class TestConfigsUpdater:
 
         monkeypatch.setattr(builtins, "__import__", fake_import)
 
-        result = invoke_update_configs(tmp_path)
+        result = invoke_update_server(tmp_path)
 
         assert result.exit_code != 0
         assert "ruamel.yaml is required" in result.output
@@ -401,11 +420,11 @@ class TestConfigsUpdater:
         assert "Traceback" not in result.output
 
 
-class TestProjectsUpdater:
+class TestProjectUpdater:
     def test_update_projects_adds_missing_template_content_without_overwriting(
         self, tmp_path, monkeypatch
     ):
-        assert ProjectsUpdater._template_config_dir().is_dir()
+        assert ProjectUpdater._template_config_dir().is_dir()
 
         template_root = tmp_path / "templates" / ".chemsmart"
         config_root = tmp_path / "user" / ".chemsmart"
@@ -442,7 +461,7 @@ class TestProjectsUpdater:
         )
 
         monkeypatch.setattr(
-            ProjectsUpdater,
+            ProjectUpdater,
             "_template_config_dir",
             staticmethod(lambda: template_root),
         )
@@ -498,7 +517,7 @@ class TestProjectsUpdater:
         )
 
         monkeypatch.setattr(
-            ProjectsUpdater,
+            ProjectUpdater,
             "_template_config_dir",
             staticmethod(lambda: template_root),
         )
@@ -836,7 +855,478 @@ class TestUpdateVersionNumber:
         assert "Sphinx version not updated" in caplog.text
 
 
-class TestProjectsUpdaterSymlinkAndTypeErrors:
+class TestServerUpdaterCommentedKeys:
+    """Keys missing from a section the user has are added as comments."""
+
+    def _update(self, tmp_path, program_text, scheduler="SLURM", **kwargs):
+        """Update a server file; return its report, path and new text."""
+        yaml_file = write_server_yaml(
+            tmp_path,
+            "cluster.yaml",
+            f"SERVER:\n    SCHEDULER: {scheduler}\n{program_text}",
+        )
+        (report,) = ServerUpdater(
+            server_dir=yaml_file.parent, **kwargs
+        ).update()
+        return report, yaml_file, yaml_file.read_text(encoding="utf-8")
+
+    def test_working_section_keeps_its_settings(self, tmp_path):
+        """A Gaussian from a module gains no active command, and the
+        comments name the user's own folder."""
+        section = (
+            "GAUSSIAN:\n    EXEFOLDER: /apps/g16\n"
+            "    MODULES: |\n        module load gaussian/16\n"
+        )
+        report, yaml_file, text = self._update(tmp_path, section)
+
+        assert read_yaml_file(yaml_file)["GAUSSIAN"] == {
+            "EXEFOLDER": "/apps/g16",
+            "MODULES": "module load gaussian/16\n",
+        }
+        assert dict(report.commented_keys)["GAUSSIAN"] == (
+            "LOCAL_RUN",
+            "SCRATCH",
+            "CONDA_ENV",
+            "SCRIPTS",
+            "ENVARS",
+        )
+        assert report.added_keys == ()
+        assert f"{section}    {COMMENTED_KEYS_NOTE}\n" in text
+        assert "    #     export g16root=/apps/g16\n" in text
+        assert "~/bin/g16" not in text
+
+    @pytest.mark.parametrize("name", ("SERVER", "GAUSSIAN"))
+    def test_uncommented_lines_give_the_template_values(self, tmp_path, name):
+        _, _, text = self._update(
+            tmp_path, "GAUSSIAN:\n    EXEFOLDER: ~/bin/g16\n"
+        )
+        uncommented = "".join(
+            line.replace("    # ", "    ", 1) + "\n"
+            for line in YAMLSection.find(text, name).lines
+            if line.strip() != COMMENTED_KEYS_NOTE
+        )
+
+        data = ServerUpdater._yaml().load(uncommented)
+
+        template = ServerUpdater()._load_server_template("SLURM")
+        assert data[name] == template[name]
+
+    def test_server_section_keeps_its_settings(self, tmp_path):
+        """Commented EXTRA_COMMANDS name the running CHEMSMART, and are not
+        taken for the block that the exports are written into."""
+        exports = ('export PATH="/new/chemsmart/cli:$PATH"',)
+        report, yaml_file, text = self._update(
+            tmp_path, "    NUM_CORES: 8\n", extra_commands=exports
+        )
+
+        assert read_yaml_file(yaml_file)["SERVER"] == {
+            "SCHEDULER": "SLURM",
+            "NUM_CORES": 8,
+        }
+        keys = dict(report.commented_keys)["SERVER"]
+        assert {"QUEUE_NAME", "NUM_HOURS", "EXTRA_COMMANDS"} <= set(keys)
+        assert not {"SCHEDULER", "NUM_CORES"} & set(keys)
+        assert (
+            "    # EXTRA_COMMANDS: |\n"
+            f"    #     {EXTRA_COMMANDS_MARKER}\n"
+            f"    #     {exports[0]}\n"
+        ) in text
+        assert "~/bin/chemsmart" not in text
+
+        (second,) = ServerUpdater(
+            server_dir=yaml_file.parent, extra_commands=exports
+        ).update()
+        assert second.is_up_to_date
+        assert yaml_file.read_text(encoding="utf-8") == text
+
+    @pytest.mark.parametrize("server", ("", "SERVER:\n"))
+    def test_file_without_server_settings_gains_none(self, tmp_path, server):
+        yaml_file = write_text_file(
+            tmp_path / "server" / "x.yaml",
+            f"{server}GAUSSIAN:\n    EXEFOLDER: /g16\n",
+        )
+        (report,) = ServerUpdater(server_dir=yaml_file.parent).update()
+        assert "SERVER" not in report.added_programs
+        assert "SERVER" not in dict(report.commented_keys)
+
+    @pytest.mark.parametrize("comment", ("    # ", "#    ", "    #"))
+    def test_commented_out_keys_are_not_added_again(self, tmp_path, comment):
+        section = (
+            "NCIPLOT:\n    EXEFOLDER: /apps/nciplot\n    LOCAL_RUN: False\n"
+            "    SCRATCH: True\n    CONDA_ENV: Null\n    MODULES: Null\n"
+            f"{comment}ENVARS: |\n{comment}    export A=1\n"
+        )
+        report, _, text = self._update(tmp_path, section)
+        assert "NCIPLOT" not in dict(report.commented_keys)
+        assert f"{comment}ENVARS: |\n{comment}    export A=1\n" in text
+        assert text.count("ENVARS: |\n" + comment) == 1
+
+    def test_second_update_changes_nothing(self, tmp_path):
+        _, yaml_file, text = self._update(
+            tmp_path,
+            "ORCA:\n    EXEFOLDER: /apps/orca\nXTB:\n    SCRATCH: 1\n",
+        )
+        (report,) = ServerUpdater(server_dir=yaml_file.parent).update()
+        assert report.is_up_to_date
+        assert yaml_file.read_text(encoding="utf-8") == text
+
+    @pytest.mark.parametrize(
+        "last_value",
+        [
+            "SCRATCH: False",
+            "SCRATCH: False  # mine",
+            "ENVARS: |\n        export A=1",
+        ],
+    )
+    def test_keys_go_above_the_comment_of_the_next_section(
+        self, tmp_path, last_value
+    ):
+        """A null EXEFOLDER ("use PATH") is safe, so it is added active."""
+        report, yaml_file, text = self._update(
+            tmp_path,
+            f"XTB:\n    {last_value}\n\n# my CREST\nCREST:\n    SCRATCH: 1\n",
+        )
+
+        lines = text.splitlines()
+        comment = lines.index("# my CREST")
+        assert lines[comment - 1 : comment + 2] == ["", "# my CREST", "CREST:"]
+        assert lines.index("    # LOCAL_RUN: true") < comment
+        assert dict(report.added_keys)["XTB"] == ("EXEFOLDER",)
+        data = read_yaml_file(yaml_file)
+        assert data["XTB"]["EXEFOLDER"] is None
+        assert "LOCAL_RUN" not in data["XTB"]
+        if "ENVARS" in last_value:
+            assert data["XTB"]["ENVARS"] == "export A=1\n"
+
+    def test_section_in_braces_only_gains_comments(self, tmp_path):
+        report, yaml_file, _ = self._update(
+            tmp_path, "XTB: {SCRATCH: False}\n"
+        )
+        assert read_yaml_file(yaml_file)["XTB"] == {"SCRATCH": False}
+        assert "EXEFOLDER" in dict(report.commented_keys)["XTB"]
+
+    def test_file_lacking_only_keys_is_not_rewritten(self, tmp_path):
+        """Lines outside the added ones stay exactly as written."""
+        template = ServerUpdater._server_templates() / "SLURM.yaml"
+        original = template.read_text(encoding="utf-8").replace(
+            "    LOCAL_RUN: False  # local run False to use parallel_command\n",
+            "",
+            1,
+        )
+        yaml_file = tmp_path / "server" / "cluster.yaml"
+        write_text_file(yaml_file, original)
+
+        ServerUpdater(server_dir=yaml_file.parent).update()
+
+        lines = yaml_file.read_text(encoding="utf-8").splitlines()
+        added = [f"    {COMMENTED_KEYS_NOTE}"] + [
+            "    # LOCAL_RUN: false  # local run False to use parallel_command"
+        ]
+        assert [line for line in lines if line not in added] == (
+            original.splitlines()
+        )
+
+
+class TestServerUpdaterExtraCommandsMarker:
+    """Older files have CHEMSMART exports without the marker comment."""
+
+    EXPORTS = (
+        'export PATH="/new:$PATH"',
+        'export PATH="/new/chemsmart/cli:$PATH"',
+        'export PATH="/new/chemsmart/scripts:$PATH"',
+        'export PYTHONPATH="/new:$PYTHONPATH"',
+    )
+
+    def _update(self, yaml_file, **kwargs):
+        kwargs.setdefault("extra_commands", self.EXPORTS)
+        (report,) = ServerUpdater(
+            server_dir=yaml_file.parent, **kwargs
+        ).update()
+        return report, read_yaml_file(yaml_file)["SERVER"]
+
+    def test_old_exports_are_replaced_in_place(
+        self, tmp_path, server_yaml_file
+    ):
+        original = Path(server_yaml_file).read_text(encoding="utf-8")
+        original = original.replace(
+            "    EXTRA_COMMANDS: |\n",
+            "    EXTRA_COMMANDS: |\n        module load first\n",
+        ).replace(
+            "$HOME/bin/chemsmart:$PYTHONPATH\n",
+            "$HOME/bin/chemsmart:$PYTHONPATH\n"
+            "        export PATH=/my/tool:$PATH\n",
+        )
+        yaml_file = write_text_file(
+            tmp_path / "server" / "server.yaml", original
+        )
+        before = read_yaml_file(yaml_file)["SERVER"]
+
+        report, server = self._update(yaml_file)
+
+        assert report.extra_commands_updated
+        assert server.pop("EXTRA_COMMANDS").splitlines() == [
+            "module load first",
+            EXTRA_COMMANDS_MARKER,
+            *self.EXPORTS,
+            "export PATH=/my/tool:$PATH",
+        ]
+        before.pop("EXTRA_COMMANDS")
+        assert server == before
+
+        text = yaml_file.read_text(encoding="utf-8")
+        second, _ = self._update(yaml_file)
+        assert second.is_up_to_date
+        assert yaml_file.read_text(encoding="utf-8") == text
+
+    @pytest.mark.parametrize(
+        "extra_commands",
+        (
+            "    EXTRA_COMMANDS: |\n        module load mine\n",
+            "    EXTRA_COMMANDS: Null\n",
+            "    EXTRA_COMMANDS: |\n        module load mine\n"
+            "    NOTE: |\n        export PATH=/old/chemsmart/cli:$PATH\n",
+            "",
+        ),
+    )
+    def test_block_without_chemsmart_exports_is_left_alone(
+        self, tmp_path, extra_commands
+    ):
+        yaml_file = write_text_file(
+            tmp_path / "server" / "local.yaml",
+            f"SERVER:\n    SCHEDULER: Null\n{extra_commands}",
+        )
+        before = read_yaml_file(yaml_file)["SERVER"]
+        report, server = self._update(yaml_file)
+        assert not report.extra_commands_updated
+        assert server == before
+
+    def test_exports_in_other_sections_are_kept(self, tmp_path):
+        """Only ``SERVER.EXTRA_COMMANDS`` is CHEMSMART's to clean up."""
+        old = 'export PATH="/old/chemsmart/cli:$PATH"'
+        yaml_file = write_text_file(
+            tmp_path / "local.yaml",
+            f"SERVER:\n    EXTRA_COMMANDS: |\n        {old}\n"
+            f"GAUSSIAN:\n    ENVARS: |\n        {old}\n",
+        )
+
+        report, server = self._update(yaml_file)
+
+        assert report.extra_commands_updated
+        assert "/old/" not in server["EXTRA_COMMANDS"]
+        assert read_yaml_file(yaml_file)["GAUSSIAN"]["ENVARS"] == f"{old}\n"
+
+    @pytest.mark.parametrize(
+        ("text", "commands"),
+        (
+            ("GAUSSIAN:\n    EXEFOLDER: /g16\n", EXPORTS),
+            (
+                "SERVER:\n    EXTRA_COMMANDS: |\n"
+                "        export PATH=/old/chemsmart/cli:$PATH\n",
+                (),
+            ),
+        ),
+    )
+    def test_no_marker_without_a_server_section_or_commands(
+        self, text, commands
+    ):
+        server_file = ServerFile(Path("A.yaml"), text, {}, "local", {})
+        assert not server_file.update(extra_commands=commands).changed
+        assert server_file.text == text
+
+
+class TestTemplateUpdater:
+    def test_copies_top_level_files_but_projects_only_folders(
+        self, tmp_path, monkeypatch
+    ):
+        """TemplateUpdater copies every top-level entry but ``server``;
+        ProjectUpdater only the program folders."""
+        template_root = tmp_path / "templates" / ".chemsmart"
+        write_text_file(template_root / "gaussian" / "a.yaml", "a\n")
+        write_text_file(template_root / "usersettings.yaml", "u\n")
+        write_text_file(template_root / "server" / "PBS.yaml", "s\n")
+        monkeypatch.setattr(
+            TemplateUpdater,
+            "_template_config_dir",
+            staticmethod(lambda: template_root),
+        )
+
+        projects_only = tmp_path / "projects"
+        assert ProjectUpdater(projects_only).update() == ("gaussian",)
+        assert not (projects_only / "usersettings.yaml").exists()
+
+        everything = tmp_path / "all"
+        assert TemplateUpdater(everything).update() == (
+            "gaussian",
+            "usersettings.yaml",
+        )
+        assert (everything / "usersettings.yaml").read_text() == "u\n"
+        assert not (everything / "server").exists()
+
+    def test_errors_are_template_update_errors(self, tmp_path):
+        target = write_text_file(tmp_path / "file", "x\n")
+        with pytest.raises(TemplateUpdateError, match="Expected a directory"):
+            TemplateUpdater(target).update()
+        with pytest.raises(ProjectUpdateError):
+            ProjectUpdater(target).update()
+
+
+class TestUserSettingsUpdater:
+    TEMPLATE = Path(PACKAGED_CONFIG_DIR) / "usersettings.yaml"
+
+    def _update(self, tmp_path, text):
+        path = write_text_file(tmp_path / "usersettings.yaml", text)
+        added = UserSettingsUpdater(tmp_path).update()
+        return added, path.read_text(encoding="utf-8")
+
+    def test_missing_settings_are_added_as_comments(self, tmp_path):
+        original = (
+            "# mine\nPROJECT: 42  # keep\n"
+            "CCDC:\n    CSDHOME: /ccdc\n    GOLD_DIR: /gold\n"
+            "#    CCDC_MOGUL_DATA: /mogul\nOTHER: 1\n"
+        )
+        added, text = self._update(tmp_path, original)
+
+        assert added[:2] == ("SCRATCH", "EMAIL")
+        assert not {"PROJECT", "CSDHOME", "GOLD_DIR", "CCDC_MOGUL_DATA"} & set(
+            added
+        )
+        assert "CCDC_CROSSMINER_DATABASE" in added
+        assert yaml.safe_load(text) == yaml.safe_load(original)
+        lines = text.splitlines()
+        assert lines[2].startswith("##SCRATCH: ")
+        assert lines[3].startswith("##EMAIL: ")
+        assert [
+            line for line in lines if line in original.splitlines()
+        ] == original.splitlines()
+        # uncommenting, by removing the "#", gives valid settings
+        uncommented = yaml.safe_load(text.replace("\n#  ", "\n  "))
+        assert set(added[2:]) <= set(uncommented["CCDC"])
+
+        assert self._update(tmp_path, text) == ((), text)
+
+    @pytest.mark.parametrize("original", ("", "# note\n", "EMAIL: a@b.c"))
+    def test_file_without_ccdc_gains_it_as_comments(self, tmp_path, original):
+        added, text = self._update(tmp_path, original)
+
+        assert added[-1] == "CCDC"
+        assert yaml.safe_load(text) == yaml.safe_load(original)
+        block = text[text.index("#CCDC:") :]
+        uncommented = "".join(
+            line[1:] for line in block.splitlines(keepends=True)
+        )
+        assert "CSDHOME" in yaml.safe_load(uncommented)["CCDC"]
+        assert self._update(tmp_path, text) == ((), text)
+
+    @pytest.mark.parametrize(
+        "ccdc", ("CCDC: {CSDHOME: /ccdc}\n", "# CCDC:\n#   CSDHOME: /x\n")
+    )
+    def test_ccdc_in_braces_or_commented_out_is_left_alone(
+        self, tmp_path, ccdc
+    ):
+        added, text = self._update(tmp_path, ccdc)
+        assert added == ("PROJECT", "SCRATCH", "EMAIL")
+        assert text.endswith(ccdc)
+
+    def test_template_is_up_to_date_and_sets_nothing_personal(self, tmp_path):
+        template = self.TEMPLATE.read_text(encoding="utf-8")
+        assert self._update(tmp_path, template) == ((), template)
+        assert list(yaml.safe_load(template)) == ["CCDC"]
+
+    def test_missing_file_is_not_created(self, tmp_path):
+        assert UserSettingsUpdater(tmp_path).update() == ()
+        assert not list(tmp_path.iterdir())
+
+    def test_command_updates_it_unless_files_are_selected(self, tmp_path):
+        write_server_yaml(tmp_path, "A.yaml", "SERVER:\n    NUM_CORES: 1\n")
+        settings = write_text_file(
+            tmp_path / "usersettings.yaml", "EMAIL: a@b.c\n"
+        )
+
+        selected = invoke_update_server(tmp_path, ["-s", "A"])
+        assert selected.exit_code == 0, selected.output
+        assert settings.read_text(encoding="utf-8") == "EMAIL: a@b.c\n"
+
+        result = invoke_update_server(tmp_path)
+        assert result.exit_code == 0, result.output
+        assert (
+            "usersettings.yaml:\n  added as comments (uncomment and edit if "
+            "needed): PROJECT, SCRATCH, CCDC\n"
+        ) in result.output
+
+    def test_command_warns_about_an_invalid_file(self, tmp_path, caplog):
+        write_server_yaml(tmp_path, "A.yaml", "SERVER:\n    NUM_CORES: 1\n")
+        settings = write_text_file(tmp_path / "usersettings.yaml", "- a\n")
+        with caplog.at_level("WARNING"):
+            result = invoke_update_server(tmp_path)
+        assert result.exit_code == 0, result.output
+        assert "Could not update usersettings.yaml" in caplog.text
+        assert settings.read_text(encoding="utf-8") == "- a\n"
+
+
+@pytest.mark.parametrize("name", ("PBS", "SLURM", "local", "small"))
+def test_server_templates_set_no_project(name):
+    """PROJECT is read from usersettings.yaml, not from a server file."""
+    path = Path(PACKAGED_CONFIG_DIR) / "server" / f"{name}.yaml"
+    assert "PROJECT" not in read_yaml_file(path)["SERVER"]
+
+
+class TestServerUpdaterForThisMachine:
+    def test_uses_detected_conda_and_chemsmart_exports(self, tmp_path):
+        with (
+            patch(
+                "chemsmart.utils.environment.conda_folder",
+                return_value="/opt/conda",
+            ),
+            patch(
+                "chemsmart.utils.environment.chemsmart_export_lines",
+                return_value=["export X=1"],
+            ),
+        ):
+            updater = ServerUpdater.for_this_machine("PBS", tmp_path)
+
+        assert updater.conda_folder == "/opt/conda"
+        assert updater.extra_commands == ("export X=1",)
+        assert updater.server_dir == tmp_path
+
+    def test_conda_not_found_leaves_conda_paths_alone(self):
+        with patch(
+            "chemsmart.utils.environment.conda_folder",
+            side_effect=FileNotFoundError(),
+        ):
+            assert ServerUpdater.for_this_machine().conda_folder is None
+
+
+class TestServerUpdateReportSummary:
+    def test_lists_every_change(self, tmp_path):
+        report = ServerUpdateReport(
+            path=tmp_path / "PBS.yaml",
+            template="PBS",
+            added_programs=("ORCA",),
+            added_keys=(("XTB", ("EXEFOLDER",)),),
+            commented_keys=(("XTB", ("LOCAL_RUN", "SCRATCH")),),
+            extra_commands_updated=True,
+            conda_updated=True,
+            changed=True,
+        )
+        assert report.summary_lines("/opt/conda") == [
+            "PBS.yaml (template PBS.yaml):",
+            "  added program: ORCA",
+            "  added to XTB: EXEFOLDER",
+            "  added to XTB as comments (uncomment and edit if needed): "
+            "LOCAL_RUN, SCRATCH",
+            "  updated CHEMSMART exports in EXTRA_COMMANDS",
+            "  updated conda paths to /opt/conda",
+        ]
+
+    def test_unchanged_file_is_up_to_date(self, tmp_path):
+        report = ServerUpdateReport(path=tmp_path / "local.yaml")
+        assert report.summary_lines() == [
+            "local.yaml (template local.yaml):",
+            "  already up to date",
+        ]
+
+
+class TestProjectUpdaterSymlinkAndTypeErrors:
     def test_ensure_directory_rejects_symlinked_config_dir(self, tmp_path):
         real_dir = tmp_path / "real"
         real_dir.mkdir()
@@ -844,7 +1334,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         link.symlink_to(real_dir, target_is_directory=True)
 
         with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectsUpdater._ensure_directory(link)
+            ProjectUpdater()._ensure_directory(link)
 
     def test_copy_missing_rejects_symlinked_source(self, tmp_path):
         real_file = write_text_file(tmp_path / "real.yaml", "content\n")
@@ -853,7 +1343,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         destination = tmp_path / "dest" / "source_link.yaml"
 
         with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectsUpdater()._copy_missing(source_link, destination)
+            ProjectUpdater().copy_missing(source_link, destination)
 
     def test_copy_missing_rejects_symlinked_destination(self, tmp_path):
         source = write_text_file(tmp_path / "source.yaml", "content\n")
@@ -864,7 +1354,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         destination.symlink_to(real_dest_target)
 
         with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectsUpdater()._copy_missing(source, destination)
+            ProjectUpdater().copy_missing(source, destination)
 
     def test_copy_missing_rejects_unsupported_source_entry(
         self, tmp_path, monkeypatch
@@ -876,9 +1366,9 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(Path, "is_file", lambda self: False)
 
         with pytest.raises(
-            ProjectUpdateError, match="Unsupported project template entry"
+            ProjectUpdateError, match="Unsupported template entry"
         ):
-            ProjectsUpdater()._copy_missing(source, destination)
+            ProjectUpdater().copy_missing(source, destination)
 
     def test_copy_missing_rejects_destination_that_is_a_directory(
         self, tmp_path
@@ -888,7 +1378,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         destination.mkdir()
 
         with pytest.raises(ProjectUpdateError, match="Expected a file"):
-            ProjectsUpdater()._copy_missing(source, destination)
+            ProjectUpdater().copy_missing(source, destination)
 
     def test_copy_missing_cleans_up_partial_file_when_open_fails_early(
         self, tmp_path, monkeypatch
@@ -909,7 +1399,7 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(Path, "open", failing_open)
 
         with pytest.raises(OSError, match="cannot create destination"):
-            ProjectsUpdater()._copy_missing(source, destination)
+            ProjectUpdater().copy_missing(source, destination)
         assert not destination.exists()
 
     def test_copy_missing_ignores_filenotfound_when_cleaning_up(
@@ -928,19 +1418,19 @@ class TestProjectsUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(update_module.shutil, "copystat", failing_copystat)
 
         with pytest.raises(OSError, match="copystat failed"):
-            ProjectsUpdater()._copy_missing(source, destination)
+            ProjectUpdater().copy_missing(source, destination)
         assert not destination.exists()
 
 
-class TestConfigurationUpdaterInit:
+class TestServerUpdaterInit:
     def test_none_server_gives_empty_tuple(self):
-        assert ConfigurationUpdater(server=None).servers == ()
+        assert ServerUpdater(server=None).servers == ()
 
     def test_string_server_becomes_single_element_tuple(self):
-        assert ConfigurationUpdater(server="A.yaml").servers == ("A.yaml",)
+        assert ServerUpdater(server="A.yaml").servers == ("A.yaml",)
 
     def test_sequence_server_becomes_tuple(self):
-        updater = ConfigurationUpdater(server=["A.yaml", "B.yaml"])
+        updater = ServerUpdater(server=["A.yaml", "B.yaml"])
         assert updater.servers == ("A.yaml", "B.yaml")
 
 
@@ -950,7 +1440,7 @@ class TestSelectServerYamlFiles:
         server_dir.mkdir()
         (server_dir / "A.yaml").write_text("SERVER: {}\n", encoding="utf-8")
 
-        updater = ConfigurationUpdater(server=["A.yaml", "A.yaml", "A"])
+        updater = ServerUpdater(server=["A.yaml", "A.yaml", "A"])
         selected = updater._select_server_yaml_files(
             server_dir, updater.servers
         )
@@ -960,14 +1450,14 @@ class TestSelectServerYamlFiles:
         server_dir = tmp_path / "server"
         server_dir.mkdir()
 
-        updater = ConfigurationUpdater(server="missing")
-        with pytest.raises(ConfigUpdateError, match="not found"):
+        updater = ServerUpdater(server="missing")
+        with pytest.raises(ServerUpdateError, match="not found"):
             updater._select_server_yaml_files(server_dir, updater.servers)
 
     def test_missing_server_directory_raises(self, tmp_path):
         server_dir = tmp_path / "does_not_exist"
-        updater = ConfigurationUpdater()
-        with pytest.raises(ConfigUpdateError, match="not found"):
+        updater = ServerUpdater()
+        with pytest.raises(ServerUpdateError, match="not found"):
             updater._select_server_yaml_files(server_dir, ())
 
     def test_glob_oserror_wrapped_in_config_update_error(
@@ -981,51 +1471,47 @@ class TestSelectServerYamlFiles:
 
         monkeypatch.setattr(Path, "glob", failing_glob)
 
-        updater = ConfigurationUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not read"):
+        updater = ServerUpdater()
+        with pytest.raises(ServerUpdateError, match="Could not read"):
             updater._select_server_yaml_files(server_dir, ())
 
 
 class TestNormalizeServerFilename:
     def test_empty_server_raises(self):
-        with pytest.raises(ConfigUpdateError, match="must not be empty"):
-            ConfigurationUpdater._normalize_server_filename("")
+        with pytest.raises(ServerUpdateError, match="must not be empty"):
+            ServerUpdater._normalize_server_filename("")
 
     def test_path_with_directory_component_raises(self):
-        with pytest.raises(ConfigUpdateError, match="not a path"):
-            ConfigurationUpdater._normalize_server_filename("sub/A.yaml")
+        with pytest.raises(ServerUpdateError, match="not a path"):
+            ServerUpdater._normalize_server_filename("sub/A.yaml")
 
     def test_wrong_suffix_raises(self):
-        with pytest.raises(ConfigUpdateError, match="must name a .yaml"):
-            ConfigurationUpdater._normalize_server_filename("A.txt")
+        with pytest.raises(ServerUpdateError, match="must name a .yaml"):
+            ServerUpdater._normalize_server_filename("A.txt")
 
     def test_appends_yaml_suffix_when_absent(self):
-        assert ConfigurationUpdater._normalize_server_filename("A") == (
-            "A.yaml"
-        )
+        assert ServerUpdater._normalize_server_filename("A") == ("A.yaml")
 
     def test_leaves_yaml_suffix_as_is(self):
-        assert ConfigurationUpdater._normalize_server_filename("A.yaml") == (
-            "A.yaml"
-        )
+        assert ServerUpdater._normalize_server_filename("A.yaml") == ("A.yaml")
 
 
 class TestLoadServerTemplate:
     def test_loads_real_bundled_template_successfully(self):
-        data = ConfigurationUpdater()._load_server_template()
+        data = ServerUpdater()._load_server_template()
         assert isinstance(data, Mapping)
         assert len(data) > 0
 
     def test_yaml_error_wrapped_in_config_update_error(self, monkeypatch):
         from ruamel.yaml.error import YAMLError
 
-        updater = ConfigurationUpdater()
+        updater = ServerUpdater()
         monkeypatch.setattr(
             updater,
             "_yaml",
             lambda: FakeYamlParser(load_error=YAMLError("bad yaml")),
         )
-        with pytest.raises(ConfigUpdateError, match="not valid YAML"):
+        with pytest.raises(ServerUpdateError, match="not valid YAML"):
             updater._load_server_template()
 
     def test_read_text_oserror_wrapped_in_config_update_error(
@@ -1043,19 +1529,21 @@ class TestLoadServerTemplate:
                 return "server.yaml"
 
         monkeypatch.setattr(
-            update_module.resources, "files", lambda pkg: _FakeTemplatePath()
+            ServerUpdater,
+            "_server_templates",
+            staticmethod(lambda: _FakeTemplatePath()),
         )
 
-        updater = ConfigurationUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not read"):
+        updater = ServerUpdater()
+        with pytest.raises(ServerUpdateError, match="Could not read"):
             updater._load_server_template()
 
     def test_non_mapping_template_raises(self, monkeypatch):
-        updater = ConfigurationUpdater()
+        updater = ServerUpdater()
         monkeypatch.setattr(
             updater, "_yaml", lambda: FakeYamlParser(load_result=["a", "b"])
         )
-        with pytest.raises(ConfigUpdateError, match="must contain a mapping"):
+        with pytest.raises(ServerUpdateError, match="must contain a mapping"):
             updater._load_server_template()
 
 
@@ -1063,8 +1551,8 @@ class TestLoadUserYaml:
     def test_malformed_yaml_wrapped_in_config_update_error(self, tmp_path):
         bad_yaml = write_text_file(tmp_path / "bad.yaml", "key: [unclosed\n")
 
-        updater = ConfigurationUpdater()
-        with pytest.raises(ConfigUpdateError, match="not valid YAML"):
+        updater = ServerUpdater()
+        with pytest.raises(ServerUpdateError, match="not valid YAML"):
             updater._load_user_yaml(bad_yaml)
 
     def test_read_oserror_wrapped_in_config_update_error(
@@ -1077,140 +1565,135 @@ class TestLoadUserYaml:
 
         monkeypatch.setattr(Path, "read_text", failing_read_text)
 
-        updater = ConfigurationUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not read"):
+        updater = ServerUpdater()
+        with pytest.raises(ServerUpdateError, match="Could not read"):
             updater._load_user_yaml(yaml_file)
 
     def test_non_mapping_yaml_raises(self, tmp_path):
         list_yaml = write_text_file(tmp_path / "list.yaml", "- a\n- b\n")
 
-        updater = ConfigurationUpdater()
-        with pytest.raises(ConfigUpdateError, match="YAML mapping"):
+        updater = ServerUpdater()
+        with pytest.raises(ServerUpdateError, match="YAML mapping"):
             updater._load_user_yaml(list_yaml)
 
 
 class TestIsInteractive:
     def test_returns_false_under_pytest(self):
         # stdin is never a real tty during a pytest run.
-        assert ConfigurationUpdater._is_interactive() is False
+        assert ServerUpdater._is_interactive() is False
 
     def test_prompt_program_exefolders_returns_empty_when_not_interactive(
         self,
     ):
-        updater = ConfigurationUpdater()
+        updater = ServerUpdater()
         template_data = {"FAKE": {"EXEFOLDER": None}}
-        prepared = _PreparedConfig(
+        server_file = ServerFile(
             path=Path("A.yaml"),
-            original_text="SERVER: {}\n",
+            text="SERVER: {}\n",
             data={},
+            template="local",
             template_data=template_data,
-            missing_programs=("FAKE",),
         )
-        assert updater._prompt_program_exefolders([prepared]) == {}
+        assert updater._prompt_program_exefolders([server_file]) == {}
 
 
-class TestApplyUpdatePlanExefolderBranches:
+class TestServerFileExefolder:
     def test_missing_program_section_without_exefolder_key(self):
-        updater = ConfigurationUpdater()
         template_data = {"FAKE": {"LOCAL_RUN": True}}
-        prepared = _PreparedConfig(
+        server_file = ServerFile(
             path=Path("A.yaml"),
-            original_text="SERVER: {}\n",
+            text="SERVER: {}\n",
             data={},
+            template="local",
             template_data=template_data,
-            missing_programs=("FAKE",),
         )
-        reports = updater._apply_update_plan([prepared], {})
-        assert prepared.data["FAKE"] == {"LOCAL_RUN": True}
-        assert reports[0].added_programs == ("FAKE",)
+        report = server_file.update()
+        assert server_file.data["FAKE"] == {"LOCAL_RUN": True}
+        assert report.added_programs == ("FAKE",)
 
     def test_missing_program_section_with_non_none_exefolder_kept_as_is(
         self,
     ):
-        updater = ConfigurationUpdater()
         template_data = {"FAKE": {"EXEFOLDER": "/opt/fake"}}
-        prepared = _PreparedConfig(
+        server_file = ServerFile(
             path=Path("A.yaml"),
-            original_text="SERVER: {}\n",
+            text="SERVER: {}\n",
             data={},
+            template="local",
             template_data=template_data,
-            missing_programs=("FAKE",),
         )
-        updater._apply_update_plan([prepared], {})
-        assert prepared.data["FAKE"]["EXEFOLDER"] == "/opt/fake"
+        server_file.update()
+        assert server_file.data["FAKE"]["EXEFOLDER"] == "/opt/fake"
 
 
-class TestWriteChangedFilesAndAtomicWrite:
+class TestServerFileWriting:
     def test_rejects_symlinked_server_yaml(self, tmp_path):
+        """A linked file that was selected by name is an error."""
         real_file = write_text_file(tmp_path / "real.yaml", "SERVER: {}\n")
         link = tmp_path / "link.yaml"
         link.symlink_to(real_file)
 
-        updater = ConfigurationUpdater()
-        prepared = _PreparedConfig(
-            path=link,
-            original_text="SERVER: {}\n",
+        with pytest.raises(ServerUpdateError, match="symlinked"):
+            ServerUpdater("link", server_dir=tmp_path).update()
+        assert real_file.read_text(encoding="utf-8") == "SERVER: {}\n"
+
+    def test_symlinked_file_does_not_stop_the_others(self, tmp_path):
+        text = "SERVER:\n    NUM_CORES: 1\n"
+        real_file = write_text_file(tmp_path / "real.yaml", text)
+        plain = write_text_file(tmp_path / "server" / "a.yaml", text)
+        link = plain.with_name("b.yaml")
+        link.symlink_to(real_file)
+
+        updated, skipped = ServerUpdater(server_dir=plain.parent).update()
+
+        assert updated.changed and plain.read_text(encoding="utf-8") != text
+        assert skipped.skipped_symlink and not skipped.is_up_to_date
+        assert "symbolic link" in "\n".join(skipped.summary_lines())
+        assert link.is_symlink()
+        assert real_file.read_text(encoding="utf-8") == text
+
+    def test_dump_failure_wrapped_in_config_update_error(self):
+        from ruamel.yaml.error import YAMLError
+
+        server_file = ServerFile(
+            path=Path("A.yaml"),
+            text="SERVER: {}\n",
             data={"SERVER": {}},
-            template_data={},
+            template="local",
+            template_data={"FAKE": {"LOCAL_RUN": True}},
         )
-        report = ConfigUpdateReport(
-            path=link, added_programs=("FAKE",), changed=True
-        )
-        with pytest.raises(ConfigUpdateError, match="symlinked"):
-            updater._write_changed_files([prepared], [report])
+        with (
+            patch.object(ServerFile, "_dump_yaml", side_effect=YAMLError()),
+            pytest.raises(ServerUpdateError, match="Could not update A.yaml"),
+        ):
+            server_file.update()
 
-    def test_dump_failure_wrapped_in_config_update_error(self, tmp_path):
-        yaml_file = write_text_file(tmp_path / "A.yaml", "SERVER: {}\n")
-
-        updater = ConfigurationUpdater()
-
-        def failing_dump_yaml(data):
-            raise OSError("dump failed")
-
-        updater._dump_yaml = failing_dump_yaml
-        prepared = _PreparedConfig(
-            path=yaml_file,
-            original_text="SERVER: {}\n",
+    def test_no_actual_text_change_is_up_to_date(self):
+        """Additions whose dumped YAML equals the original text."""
+        server_file = ServerFile(
+            path=Path("A.yaml"),
+            text="SERVER: {}\n",
             data={"SERVER": {}},
-            template_data={},
+            template="local",
+            template_data={"FAKE": {"LOCAL_RUN": True}},
         )
-        report = ConfigUpdateReport(
-            path=yaml_file, added_programs=("FAKE",), changed=True
-        )
-        with pytest.raises(ConfigUpdateError, match="Could not update"):
-            updater._write_changed_files([prepared], [report])
+        with patch.object(
+            ServerFile, "_dump_yaml", return_value="SERVER: {}\n"
+        ):
+            report = server_file.update()
 
-    def test_no_actual_text_change_skips_write(self, tmp_path):
-        """A report marked changed=True but whose dumped YAML happens to
-        equal the original text is not written out."""
-        yaml_file = tmp_path / "A.yaml"
-        original_text = "SERVER: {}\n"
-        yaml_file.write_text(original_text, encoding="utf-8")
-        before = yaml_file.stat().st_mtime_ns
+        assert report.is_up_to_date
+        assert server_file.text == server_file.original_text
 
-        updater = ConfigurationUpdater()
-        updater._dump_yaml = lambda data: original_text
-        prepared = _PreparedConfig(
-            path=yaml_file,
-            original_text=original_text,
-            data={"SERVER": {}},
-            template_data={},
-        )
-        report = ConfigUpdateReport(
-            path=yaml_file, added_programs=("FAKE",), changed=True
-        )
-        updater._write_changed_files([prepared], [report])
 
-        assert yaml_file.stat().st_mtime_ns == before
-        assert yaml_file.read_text(encoding="utf-8") == original_text
-
+class TestAtomicWrite:
     def test_atomic_write_text_rejects_symlink(self, tmp_path):
         real_file = write_text_file(tmp_path / "real.yaml", "content\n")
         link = tmp_path / "link.yaml"
         link.symlink_to(real_file)
 
-        updater = ConfigurationUpdater()
-        with pytest.raises(ConfigUpdateError, match="symlinked"):
+        updater = ServerUpdater()
+        with pytest.raises(ServerUpdateError, match="symlinked"):
             updater._atomic_write_text(link, "new content\n")
 
     def test_atomic_write_text_cleans_up_tmp_file_on_oserror(
@@ -1223,8 +1706,8 @@ class TestWriteChangedFilesAndAtomicWrite:
 
         monkeypatch.setattr(update_module.os, "replace", failing_replace)
 
-        updater = ConfigurationUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not update"):
+        updater = ServerUpdater()
+        with pytest.raises(ServerUpdateError, match="Could not update"):
             updater._atomic_write_text(target, "new content\n")
 
         # the temporary file created via tempfile.mkstemp must have been
@@ -1252,8 +1735,8 @@ class TestWriteChangedFilesAndAtomicWrite:
 
         monkeypatch.setattr(Path, "stat", failing_stat)
 
-        updater = ConfigurationUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not update"):
+        updater = ServerUpdater()
+        with pytest.raises(ServerUpdateError, match="Could not update"):
             updater._atomic_write_text(target, "new content\n")
 
     def test_atomic_write_text_ignores_filenotfound_during_tmp_cleanup(
@@ -1271,8 +1754,8 @@ class TestWriteChangedFilesAndAtomicWrite:
 
         monkeypatch.setattr(update_module.os, "replace", failing_replace)
 
-        updater = ConfigurationUpdater()
-        with pytest.raises(ConfigUpdateError, match="Could not update"):
+        updater = ServerUpdater()
+        with pytest.raises(ServerUpdateError, match="Could not update"):
             updater._atomic_write_text(target, "new content\n")
 
         leftovers = [p for p in tmp_path.iterdir() if p.name != "A.yaml"]
@@ -1283,29 +1766,26 @@ class TestWriteChangedFilesAndAtomicWrite:
 class TestFormatError:
     def test_oserror_with_strerror_returns_strerror(self):
         exc = OSError(2, "No such file or directory")
-        assert (
-            ConfigurationUpdater._format_error(exc)
-            == "No such file or directory"
-        )
+        assert ServerUpdater._format_error(exc) == "No such file or directory"
 
     def test_non_oserror_returns_str(self):
         exc = ValueError("something else")
-        assert ConfigurationUpdater._format_error(exc) == "something else"
+        assert ServerUpdater._format_error(exc) == "something else"
 
     def test_oserror_without_strerror_returns_str(self):
         exc = OSError("plain message")
         exc.strerror = None
-        assert ConfigurationUpdater._format_error(exc) == str(exc)
+        assert ServerUpdater._format_error(exc) == str(exc)
 
 
-class TestConfigsCliConfigUpdateError:
+class TestConfigsCliServerUpdateError:
     def test_config_update_error_becomes_click_exception(self, tmp_path):
         # No server yaml files exist at all under tmp_path, so
-        # ConfigurationUpdater.update() raises ConfigUpdateError for the
+        # ServerUpdater.update() raises ServerUpdateError for the
         # missing server config directory, which the CLI must catch and
         # convert to a ClickException rather than letting it propagate
         # as a raw traceback.
-        result = invoke_update_configs(tmp_path)
+        result = invoke_update_server(tmp_path)
 
         assert result.exit_code != 0
         assert "Traceback" not in result.output
@@ -1320,10 +1800,10 @@ class TestConfigsCliModuleNotFoundError:
             raise ModuleNotFoundError(name="some_other_module")
 
         monkeypatch.setattr(
-            update_module.ConfigurationUpdater, "update", raise_unrelated
+            update_module.ServerUpdater, "update", raise_unrelated
         )
 
-        result = invoke_update_configs(tmp_path)
+        result = invoke_update_server(tmp_path)
 
         assert result.exit_code != 0
         assert isinstance(result.exception, ModuleNotFoundError)
@@ -1338,9 +1818,9 @@ class TestConfigsCliUpToDateReport:
     ):
         template = {"FAKE_PROGRAM": {"LOCAL_RUN": True}}
         monkeypatch.setattr(
-            ConfigurationUpdater,
+            ServerUpdater,
             "_load_server_template",
-            lambda self: template,
+            lambda self, name="local": template,
         )
         write_server_yaml(
             tmp_path,
@@ -1353,11 +1833,165 @@ class TestConfigsCliUpToDateReport:
             """,
         )
 
-        result = invoke_update_configs(tmp_path, ["-s", "A"])
+        result = invoke_update_server(tmp_path, ["-s", "A"])
 
         assert result.exit_code == 0, result.output
-        assert "A.yaml:" in result.output
+        assert "A.yaml (template local.yaml):" in result.output
         assert "already up to date" in result.output
+
+
+class TestServerTemplateSync:
+    """Server files follow their scheduler's bundled template."""
+
+    @pytest.mark.parametrize(
+        "scheduler, template",
+        [
+            ("PBS", "PBS"),
+            ("slurm", "SLURM"),
+            (None, "local"),
+            ("LSF", "local"),
+        ],
+    )
+    def test_template_name_follows_scheduler(self, scheduler, template):
+        data = {"SERVER": {"SCHEDULER": scheduler}}
+        assert ServerUpdater()._template_name(data) == template
+
+    def test_template_name_without_server_section_is_local(self):
+        assert ServerUpdater()._template_name({}) == "local"
+
+    @pytest.mark.parametrize("name", ["PBS", "SLURM", "local"])
+    def test_bundled_scheduler_templates_load(self, name):
+        data = ServerUpdater()._load_server_template(name)
+        assert data["SERVER"]
+        assert "PYSCF" in data
+
+    def test_update_merges_scheduler_template_and_conda(self, tmp_path):
+        """A PBS file gains PBS.yaml's sections, and its keys as comments,
+        keeps its own values, and all its conda paths point at the given
+        conda."""
+        yaml_file = write_server_yaml(
+            tmp_path,
+            "cluster.yaml",
+            """
+            SERVER:
+                SCHEDULER: PBS
+                MEM_GB: 400
+                EXTRA_COMMANDS: |
+                    #extra commands to activate chemsmart environment in submission script
+                    export A=1
+                    export A=1
+            GAUSSIAN:
+                EXEFOLDER: ~/programs/g16
+                CONDA_ENV: |
+                    source ~/anaconda3/etc/profile.d/conda.sh
+                    conda activate chemsmart
+            XTB:
+                EXEFOLDER: Null  # use xtb from PATH
+                CONDA_ENV: |
+                    source ~/anaconda3/etc/profile.d/conda.sh
+                    conda activate ~/anaconda3/envs/chemsmart
+            PYSCF:
+                EXEFOLDER: "/env/bin"
+            """,
+        )
+        updater = ServerUpdater(
+            server_dir=yaml_file.parent,
+            conda_folder="/opt/conda",
+            extra_commands=["export A=1"],
+        )
+
+        (report,) = updater.update()
+
+        assert report.template == "PBS"
+        assert set(report.added_programs) == {"ORCA", "CREST", "NCIPLOT"}
+        assert ("PYSCF", ("LOCAL_RUN", "SCRATCH", "CONDA_ENV")) in (
+            report.commented_keys
+        )
+        assert report.extra_commands_updated and report.conda_updated
+        text = yaml_file.read_text(encoding="utf-8")
+        data = read_yaml_file(yaml_file)
+        template = ServerUpdater()._load_server_template("PBS")
+        assert data["SERVER"]["MEM_GB"] == 400
+        assert "EXTRA_SCHEDULER_DIRECTIVES" not in data["SERVER"]
+        assert data["GAUSSIAN"]["EXEFOLDER"] == "~/programs/g16"
+        assert "MODULES" not in data["GAUSSIAN"]
+        assert data["ORCA"]["MODULES"] == template["ORCA"]["MODULES"]
+        assert data["PYSCF"]["EXEFOLDER"] == "/env/bin"
+        assert data["XTB"]["EXEFOLDER"] is None
+        assert "EXEFOLDER: Null  # use xtb from PATH" in text
+        assert text.count("export A=1") == 1
+        assert "anaconda3" not in text and "~/miniconda3" not in text
+        assert "source /opt/conda/etc/profile.d/conda.sh" in text
+        assert "conda activate /opt/conda/envs/chemsmart" in text
+        assert "conda activate chemsmart\n" in text
+
+        (second,) = updater.update()
+        assert second.is_up_to_date
+        assert yaml_file.read_text(encoding="utf-8") == text
+
+    def test_update_without_conda_keeps_conda_paths(self, tmp_path):
+        yaml_file = write_server_yaml(
+            tmp_path,
+            "local.yaml",
+            """
+            GAUSSIAN:
+                CONDA_ENV: |
+                    source ~/anaconda3/etc/profile.d/conda.sh
+            """,
+        )
+
+        (report,) = ServerUpdater(server_dir=yaml_file.parent).update()
+
+        assert report.template == "local"
+        assert not report.conda_updated
+        assert "source ~/anaconda3/etc/profile.d/conda.sh" in (
+            yaml_file.read_text(encoding="utf-8")
+        )
+
+    def test_empty_program_section_receives_template_section(self, tmp_path):
+        yaml_file = write_server_yaml(
+            tmp_path, "local.yaml", "SERVER:\n    SCHEDULER: null\nXTB:\n"
+        )
+
+        (report,) = ServerUpdater(server_dir=yaml_file.parent).update()
+
+        assert "XTB" in report.added_programs
+        assert read_yaml_file(yaml_file)["XTB"]["LOCAL_RUN"] is True
+
+    @pytest.mark.parametrize("header", ("#PYSCF:", "## PYSCF:  # unused"))
+    def test_commented_out_program_is_not_added(self, tmp_path, header):
+        yaml_file = write_text_file(
+            tmp_path / "local.yaml",
+            "SERVER:\n    SCHEDULER: null\n"
+            f"{header}\n#    EXEFOLDER: /env/bin\n# ORCA: see the wiki\n",
+        )
+
+        (report,) = ServerUpdater(server_dir=tmp_path).update()
+
+        assert "PYSCF" not in report.added_programs
+        assert "ORCA" in report.added_programs  # a note, not a section
+        text = yaml_file.read_text(encoding="utf-8")
+        assert f"{header}\n#    EXEFOLDER: /env/bin\n" in text
+        assert "PYSCF" not in read_yaml_file(yaml_file)
+        (second,) = ServerUpdater(server_dir=tmp_path).update()
+        assert second.is_up_to_date
+
+    def test_non_mapping_program_section_is_left_alone(self):
+        """A program section that is a scalar (``GAUSSIAN: g16``) is the
+        user's own value: it is neither replaced nor given template keys."""
+        server_file = ServerFile(
+            path=Path("local.yaml"),
+            text="GAUSSIAN: g16\nXTB:\n    LOCAL_RUN: True\n",
+            data={"GAUSSIAN": "g16", "XTB": {"LOCAL_RUN": True}},
+            template="local",
+            template_data={
+                "GAUSSIAN": {"EXEFOLDER": None},
+                "XTB": {"LOCAL_RUN": True, "EXEFOLDER": None},
+            },
+        )
+
+        assert server_file.missing_programs == ()
+        assert server_file.missing_keys == (("XTB", ("EXEFOLDER",)),)
 
 
 class TestUpdateCLI:

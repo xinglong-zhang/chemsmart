@@ -753,6 +753,43 @@ class TestStructureFilterScript:
             assert result.exit_code == 0, result.output
             mock_factory.create.assert_called_once()
 
+    def test_stops_when_grouping_finds_no_groups(self):
+        from chemsmart.scripts.structure_filter import entry_point
+
+        runner = CliRunner()
+        with runner.isolated_filesystem():
+            with (
+                patch(
+                    "chemsmart.scripts.structure_filter.BaseFolder"
+                ) as mock_folder_cls,
+                patch(
+                    "chemsmart.scripts.structure_filter.Molecule.from_filepath"
+                ) as mock_from_filepath,
+                patch(
+                    "chemsmart.scripts.structure_filter.StructureGrouperFactory"
+                ) as mock_factory,
+            ):
+                mock_folder = MagicMock()
+                mock_folder.get_all_files_in_current_folder_by_suffix.return_value = [
+                    "mol_c1.log",
+                    "mol_c2.log",
+                ]
+                mock_folder_cls.return_value = mock_folder
+                mock_from_filepath.return_value = MagicMock()
+
+                mock_grouper = MagicMock()
+                mock_grouper.group.return_value = ([], [])
+                mock_factory.create.return_value = mock_grouper
+
+                result = runner.invoke(
+                    entry_point,
+                    ["-d", ".", "-t", "log"],
+                )
+
+            assert isinstance(result.exception, ValueError)
+            assert "produced no groups" in str(result.exception)
+            mock_grouper.unique.assert_not_called()
+
     def test_grouper_creation_error_propagates(self):
         from chemsmart.scripts.structure_filter import entry_point
 

@@ -1,6 +1,7 @@
 """Tests for chemsmart.cli.database (assemble, export, inspect, query)."""
 
 import importlib
+import shutil
 from unittest.mock import MagicMock
 
 import click
@@ -31,6 +32,19 @@ def invoke_allow_exceptions(args):
 
 
 class TestAssembleCommand:
+    def test_reports_number_of_assembled_records(
+        self, tmp_path, gaussian_co2_opt_outfile
+    ):
+        shutil.copy(gaussian_co2_opt_outfile, tmp_path)
+        database = str(tmp_path / "co2.db")
+        result = invoke(
+            ["assemble", "-d", str(tmp_path), "-p", "gaussian", "-o", database]
+        )
+        assert result.exit_code == 0, result.output
+        assert f"Assembled 1 record(s) into database: {database}" in (
+            result.output
+        )
+
     def test_appends_db_extension_when_missing(self, mocker, tmp_path):
         mocker.patch.object(
             assemble_module,
@@ -623,6 +637,7 @@ class TestExportCommandSuccess:
             ["export", "-f", db_file, "-o", str(tmp_path / "out.json")]
         )
         assert result.exit_code == 0, result.output
+        assert "Exported to out.json." in result.output
         mock_exporter_cls.return_value.export.assert_called_once()
 
     def test_export_value_error_raises_click_exception(self, mocker, tmp_path):

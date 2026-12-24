@@ -1,5 +1,3 @@
-import copy
-import io
 import logging
 import os
 import re
@@ -8,77 +6,43 @@ import subprocess
 import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, MutableMapping, Sequence
-from dataclasses import dataclass
-from importlib import resources
 from pathlib import Path
 
 import click
 import tomlkit
 import yaml
 
+from chemsmart.io.yaml import (
+    commented_yaml_keys,
+    round_trip_yaml,
+)
+from chemsmart.settings.ccdc import CCDCSection
+from chemsmart.settings.server_file import (
+    DEFAULT_SERVER_TEMPLATE,
+    ServerFile,
+    ServerUpdateError,
+    ServerUpdateReport,
+)
+from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
+from chemsmart.utils import environment
 from chemsmart.utils.logger import create_logger
+from chemsmart.utils.repattern import yaml_commented_key_pattern
 
 # Initialize logger
 logger = logging.getLogger(__name__)
 create_logger(debug=True, stream=True)
 
-RESERVED_TOP_LEVEL_FIELDS = {"SERVER"}
+
+class UserSettingsUpdateError(Exception):
+    """Raised when usersettings.yaml cannot be updated safely."""
 
 
-class _ExplicitYamlNull:
-    """Marker serialized as an explicit, unquoted YAML ``Null`` value."""
+class TemplateUpdateError(Exception):
+    """Raised when packaged templates cannot be copied safely."""
 
 
-def _represent_explicit_yaml_null(representer, _value):
-    """Represent the interactive null marker as a YAML null scalar."""
-    return representer.represent_scalar("tag:yaml.org,2002:null", "Null")
-
-
-class ConfigUpdateError(Exception):
-    """Raised when a config update cannot be planned or written safely."""
-
-
-class ProjectUpdateError(Exception):
+class ProjectUpdateError(TemplateUpdateError):
     """Raised when project templates cannot be added safely."""
-
-
-@dataclass(frozen=True)
-class ConfigUpdateReport:
-    """Result of processing one server YAML file.
-
-    Attributes:
-        path: Server YAML path that was checked.
-        added_programs: Top-level program sections copied from the template.
-        changed: Whether the in-memory YAML content changed.
-    """
-
-    path: Path
-    added_programs: tuple[str, ...] = ()
-    changed: bool = False
-
-    @property
-    def is_up_to_date(self) -> bool:
-        """Return True when the file needed no update."""
-        return not self.changed and not self.added_programs
-
-
-@dataclass
-class _PreparedConfig:
-    """User config paired with the bundled template before writing.
-
-    Attributes:
-        path: Server YAML path being updated.
-        original_text: Raw file content before any in-memory changes.
-        data: Round-trip YAML mapping loaded from the user file.
-        template_data: Round-trip YAML mapping loaded from ``server.yaml``.
-        missing_programs: Template program sections absent from the user file.
-    """
-
-    path: Path
-    original_text: str
-    data: MutableMapping
-    template_data: Mapping
-    missing_programs: tuple[str, ...] = ()
 
 
 class Updater(ABC):
@@ -88,6 +52,13 @@ class Updater(ABC):
     def update(self):
         """Perform the configured update. Subclasses can implement."""
         pass
+
+    @staticmethod
+    def _config_dir() -> Path:
+        """Return the resolved user configuration directory."""
+        from chemsmart.settings.user import CHEMSMARTUserSettings
+
+        return Path(CHEMSMARTUserSettings.resolve_config_dir())
 
 
 class DependencyUpdater(Updater):
@@ -405,77 +376,93 @@ class VersionUpdater(Updater):
         logger.info(f"Version update to {version_number} completed.")
 
 
-class ProjectsUpdater(Updater):
-    """Add missing project template directories and files."""
+class TemplateUpdater(Updater):
+    """Copy packaged ``.chemsmart`` templates missing from a configuration
+    folder.
+
+    Every top-level template file and folder except ``server`` is copied
+    where it is missing (the server folder is set up by ``chemsmart config
+    server`` and updated by :class:`ServerUpdater`). Existing files are
+    never overwritten, symlinks are refused, and a file whose copy fails is
+    removed rather than left half-written.
+    """
+
+    ERROR = TemplateUpdateError
+    # What the copied entries are, for error messages.
+    DESCRIPTION = "templates"
+    # Top-level template entries left to other commands.
+    EXCLUDE = ("server",)
+
+    def __init__(self, config_dir: str | os.PathLike | None = None):
+        """
+        Args:
+            config_dir: Configuration folder to update; defaults to the
+                resolved CHEMSMART configuration folder.
+        """
+        self.config_dir = None if config_dir is None else Path(config_dir)
 
     def update(self) -> tuple[str, ...]:
-        """Copy missing project template content into the user config.
-
-        Existing files are never overwritten. Top-level template directories
-        are discovered automatically, except ``server``, which is managed by
-        :class:`ConfigurationUpdater`.
+        """Copy missing template content into the configuration folder.
 
         Returns:
-            Names of project directories that received missing content.
+            Names of the top-level entries that received missing content.
         """
-        config_dir = self._config_dir()
-        updated_projects: list[str] = []
+        config_dir = self.config_dir or self._config_dir()
+        updated: list[str] = []
 
         try:
             self._ensure_directory(config_dir)
-            with resources.as_file(
-                self._template_config_dir()
-            ) as template_dir:
-                project_templates = sorted(
-                    (
-                        path
-                        for path in template_dir.iterdir()
-                        if path.name != "server" and path.is_dir()
-                    ),
-                    key=lambda path: path.name.casefold(),
-                )
-                for project_template in project_templates:
-                    destination = config_dir / project_template.name
-                    if self._copy_missing(project_template, destination):
-                        updated_projects.append(project_template.name)
+            template_dir = Path(self._template_config_dir())
+            templates = sorted(
+                (
+                    path
+                    for path in template_dir.iterdir()
+                    if self._includes(path)
+                ),
+                key=lambda path: path.name.casefold(),
+            )
+            for template in templates:
+                if self.copy_missing(template, config_dir / template.name):
+                    updated.append(template.name)
         except OSError as exc:
             message = exc.strerror or str(exc)
-            raise ProjectUpdateError(
-                f"Could not update project templates: {message}"
+            raise self.ERROR(
+                f"Could not update {self.DESCRIPTION}: {message}"
             ) from exc
 
-        return tuple(updated_projects)
+        return tuple(updated)
+
+    def _includes(self, template: Path) -> bool:
+        """Whether a top-level template entry is copied by :meth:`update`."""
+        return template.name not in self.EXCLUDE
 
     @staticmethod
-    def _config_dir() -> Path:
-        """Return the resolved user configuration directory."""
-        from chemsmart.settings.user import CHEMSMARTUserSettings
+    def _template_config_dir() -> Path:
+        """Return the packaged ``.chemsmart`` template directory."""
+        return Path(PACKAGED_CONFIG_DIR)
 
-        configured_dir = CHEMSMARTUserSettings.resolve_config_dir()
-        return Path(os.path.abspath(configured_dir))
-
-    @staticmethod
-    def _template_config_dir():
-        """Return the bundled ``.chemsmart`` template directory."""
-        return (
-            resources.files("chemsmart.settings") / "templates" / ".chemsmart"
-        )
-
-    @staticmethod
-    def _ensure_directory(path: Path) -> None:
+    def _ensure_directory(self, path: Path) -> None:
         """Create a missing directory and reject unsafe path conflicts."""
         if path.is_symlink():
-            raise ProjectUpdateError(f"Refusing to update symlink: {path}")
+            raise self.ERROR(f"Refusing to update symlink: {path}")
         if path.exists() and not path.is_dir():
-            raise ProjectUpdateError(f"Expected a directory: {path}")
+            raise self.ERROR(f"Expected a directory: {path}")
         path.mkdir(parents=True, exist_ok=True)
 
-    def _copy_missing(self, source: Path, destination: Path) -> bool:
-        """Recursively copy missing content without replacing destinations."""
+    def copy_missing(self, source: Path, destination: Path) -> bool:
+        """Copy ``source`` (a file or folder, recursively) to
+        ``destination`` where content is missing, never replacing what is
+        there.
+
+        Returns:
+            Whether anything was created.
+
+        Raises:
+            TemplateUpdateError: (``self.ERROR``) on a symlink, a file where
+                a folder is expected or the reverse, or an unsupported entry.
+        """
         if source.is_symlink() or destination.is_symlink():
-            raise ProjectUpdateError(
-                f"Refusing to update symlink: {destination}"
-            )
+            raise self.ERROR(f"Refusing to update symlink: {destination}")
 
         if source.is_dir():
             changed = not destination.exists()
@@ -484,18 +471,16 @@ class ProjectsUpdater(Updater):
                 source.iterdir(), key=lambda path: path.name.casefold()
             ):
                 changed = (
-                    self._copy_missing(child, destination / child.name)
+                    self.copy_missing(child, destination / child.name)
                     or changed
                 )
             return changed
 
         if not source.is_file():
-            raise ProjectUpdateError(
-                f"Unsupported project template entry: {source}"
-            )
+            raise self.ERROR(f"Unsupported template entry: {source}")
         if destination.exists():
             if not destination.is_file():
-                raise ProjectUpdateError(f"Expected a file: {destination}")
+                raise self.ERROR(f"Expected a file: {destination}")
             return False
 
         created = False
@@ -517,323 +502,61 @@ class ProjectsUpdater(Updater):
         return True
 
 
-class ConfigurationUpdater(Updater):
-    """Handles server YAML configuration updates."""
+class ProjectUpdater(TemplateUpdater):
+    """Add missing project template directories and files.
 
-    def __init__(self, server: str | Sequence[str] | None = None):
-        if server is None:
-            self.servers = ()
-        elif isinstance(server, str):
-            self.servers = (server,)
-        else:
-            self.servers = tuple(server)
+    Copies the program folders (``gaussian/``, ``orca/``, ...) only; the
+    ``server`` folder and top-level files such as ``usersettings.yaml`` are
+    left to ``chemsmart config``.
+    """
 
-    def update(self) -> list[ConfigUpdateReport]:
-        """Update server YAML files with missing top-level program sections.
+    ERROR = ProjectUpdateError
+    DESCRIPTION = "project templates"
 
-        When ``servers`` is empty, all existing ``*.yaml`` files in the
-        resolved server config directory are scanned. Otherwise, only the
-        selected existing files are checked; each name may be passed with or
-        without ``.yaml``. Missing server YAML files are not created.
+    def _includes(self, template: Path) -> bool:
+        return template.is_dir() and super()._includes(template)
 
-        In an interactive terminal, one optional ``EXEFOLDER`` override is
-        requested for each unique missing program whose template defines that
-        field. Blank input keeps the bundled template value. Overrides are
-        applied only to newly copied program sections.
-        """
-        self._require_yaml_dependency()
-        server_dir = self._server_config_dir()
-        yaml_files = self._select_server_yaml_files(server_dir, self.servers)
-        template_data = self._load_server_template()
 
-        prepared_configs: list[_PreparedConfig] = []
-        for yaml_file in yaml_files:
-            original_text, data = self._load_user_yaml(yaml_file)
-            prepared_configs.append(
-                _PreparedConfig(
-                    path=yaml_file,
-                    original_text=original_text,
-                    data=data,
-                    template_data=template_data,
-                )
-            )
+class YAMLUpdater(Updater):
+    """Base for updaters of the user's own YAML files: loads them with their
+    comments, and replaces them in one step."""
 
-        self._plan_missing_programs(prepared_configs)
-        program_exefolders = self._prompt_program_exefolders(prepared_configs)
-        changed_reports = self._apply_update_plan(
-            prepared_configs, program_exefolders
-        )
-        self._write_changed_files(prepared_configs, changed_reports)
-        return changed_reports
-
-    @staticmethod
-    def _require_yaml_dependency():
-        from ruamel.yaml import YAML
-        from ruamel.yaml.error import YAMLError
-
-        return YAML, YAMLError
-
-    @staticmethod
-    def _server_config_dir() -> Path:
-        """Return the resolved ``server`` config directory."""
-        from chemsmart.settings.user import CHEMSMARTUserSettings
-
-        configured_dir = CHEMSMARTUserSettings.resolve_config_dir()
-        return Path(os.path.abspath(configured_dir)) / "server"
-
-    def _select_server_yaml_files(
-        self, server_dir: Path, servers: Sequence[str]
-    ) -> list[Path]:
-        """Select existing server YAML files to process."""
-        if servers:
-            selected_files: list[Path] = []
-            seen: set[str] = set()
-            for server in servers:
-                server_file = self._normalize_server_filename(server)
-                if server_file in seen:
-                    continue
-                server_path = server_dir / server_file
-                if not server_path.is_file():
-                    raise ConfigUpdateError(
-                        f"Server YAML not found in {server_dir}: {server_file}"
-                    )
-                seen.add(server_file)
-                selected_files.append(server_path)
-            return selected_files
-
-        if not server_dir.is_dir():
-            raise ConfigUpdateError(
-                f"Server config directory not found: {server_dir}"
-            )
-
-        try:
-            return sorted(server_dir.glob("*.yaml"))
-        except OSError as exc:
-            raise ConfigUpdateError(
-                f"Could not read server config directory {server_dir}: "
-                f"{self._format_error(exc)}"
-            ) from exc
-
-    @staticmethod
-    def _normalize_server_filename(server: str) -> str:
-        """Normalize and validate a server file name."""
-        if not server:
-            raise ConfigUpdateError("--server must not be empty.")
-        server_path = Path(server)
-        if server_path.name != server:
-            raise ConfigUpdateError(
-                "--server only accepts a YAML file name from the config "
-                "server directory, not a path."
-            )
-        if server_path.suffix and server_path.suffix != ".yaml":
-            raise ConfigUpdateError("--server must name a .yaml file.")
-        return server if server.endswith(".yaml") else f"{server}.yaml"
+    # Raised for a file that cannot be read or written.
+    ERROR: type[Exception]
+    # Whether a file without any YAML, such as only comments, is accepted.
+    EMPTY_FILE_OK = False
 
     @staticmethod
     def _yaml():
         """Create the round-trip YAML parser/emitter used for config files."""
-        from chemsmart.io.yaml import round_trip_yaml
-
-        yaml_parser = round_trip_yaml()
-        yaml_parser.representer.add_representer(
-            _ExplicitYamlNull, _represent_explicit_yaml_null
-        )
-        return yaml_parser
-
-    def _load_server_template(self) -> Mapping:
-        """Load the bundled ``server.yaml`` update template."""
-        from ruamel.yaml.error import YAMLError
-
-        template = (
-            resources.files("chemsmart.settings") / "templates" / "server.yaml"
-        )
-        yaml_parser = self._yaml()
-        try:
-            data = yaml_parser.load(template.read_text(encoding="utf-8"))
-        except YAMLError as exc:
-            raise ConfigUpdateError(
-                f"Bundled template {template.name} is not valid YAML: {exc}"
-            ) from exc
-        except (OSError, UnicodeError) as exc:
-            raise ConfigUpdateError(
-                f"Could not read bundled template {template.name}: "
-                f"{self._format_error(exc)}"
-            ) from exc
-        if not isinstance(data, Mapping):
-            raise ConfigUpdateError(
-                f"Bundled template {template.name} must contain a mapping."
-            )
-        return data
+        return round_trip_yaml(explicit_null=True)
 
     def _load_user_yaml(self, path: Path) -> tuple[str, MutableMapping]:
-        """Load a user server YAML file as round-trip text and mapping."""
+        """Load a user YAML file as round-trip text and mapping."""
         from ruamel.yaml.error import YAMLError
 
         try:
             original_text = path.read_text(encoding="utf-8")
             data = self._yaml().load(original_text)
         except YAMLError as exc:
-            raise ConfigUpdateError(
-                f"{path.name} is not valid YAML: {exc}"
-            ) from exc
+            raise self.ERROR(f"{path.name} is not valid YAML: {exc}") from exc
         except (OSError, UnicodeError) as exc:
-            raise ConfigUpdateError(
+            raise self.ERROR(
                 f"Could not read {path.name}: {self._format_error(exc)}"
             ) from exc
 
+        if data is None and self.EMPTY_FILE_OK:
+            data = {}
         if not isinstance(data, MutableMapping):
-            raise ConfigUpdateError(
+            raise self.ERROR(
                 f"{path.name} must contain a YAML mapping at the top level."
             )
         return original_text, data
 
-    @staticmethod
-    def _template_programs(template_data: Mapping) -> tuple[str, ...]:
-        """Return top-level template sections treated as program configs."""
-        return tuple(
-            str(field)
-            for field in template_data.keys()
-            if str(field).upper() not in RESERVED_TOP_LEVEL_FIELDS
-        )
-
-    def _plan_missing_programs(
-        self, prepared_configs: list[_PreparedConfig]
-    ) -> None:
-        """Record each config's missing template program sections."""
-        for prepared in prepared_configs:
-            prepared.missing_programs = tuple(
-                program
-                for program in self._template_programs(prepared.template_data)
-                if program not in prepared.data
-            )
-
-    @staticmethod
-    def _programs_with_exefolder(
-        prepared_configs: list[_PreparedConfig],
-    ) -> tuple[str, ...]:
-        """Return unique missing programs whose template has EXEFOLDER."""
-        programs: list[str] = []
-        seen: set[str] = set()
-        for prepared in prepared_configs:
-            for program in prepared.missing_programs:
-                section = prepared.template_data[program]
-                if (
-                    program not in seen
-                    and isinstance(section, Mapping)
-                    and "EXEFOLDER" in section
-                ):
-                    seen.add(program)
-                    programs.append(program)
-        return tuple(programs)
-
-    @staticmethod
-    def _is_interactive() -> bool:
-        """Return whether stdin is an interactive terminal."""
-        return click.get_text_stream("stdin").isatty()
-
-    def _prompt_program_exefolders(
-        self, prepared_configs: list[_PreparedConfig]
-    ) -> dict[str, str | _ExplicitYamlNull]:
-        """Collect one normalized EXEFOLDER override per missing program.
-
-        Case-insensitive ``null`` input becomes an explicit YAML null value;
-        all other non-empty input has its user-home marker expanded.
-        """
-        if not self._is_interactive():
-            return {}
-
-        overrides: dict[str, str | _ExplicitYamlNull] = {}
-        for program in self._programs_with_exefolder(prepared_configs):
-            folder = click.prompt(
-                f"{program} EXEFOLDER "
-                "(press Enter to use the bundled template value)",
-                default="",
-                show_default=False,
-            ).strip()
-            if folder:
-                overrides[program] = (
-                    _ExplicitYamlNull()
-                    if folder.casefold() == "null"
-                    # normpath gives one separator style on Windows,
-                    # where "~/a/b" expands to "C:\Users\me/a/b".
-                    else os.path.normpath(os.path.expanduser(folder))
-                )
-        return overrides
-
-    def _apply_update_plan(
-        self,
-        prepared_configs: list[_PreparedConfig],
-        program_exefolders: Mapping[str, str | _ExplicitYamlNull],
-    ) -> list[ConfigUpdateReport]:
-        """Apply planned additions and optional paths to prepared configs."""
-        reports: list[ConfigUpdateReport] = []
-        for prepared in prepared_configs:
-            added_programs: list[str] = []
-            for program in prepared.missing_programs:
-                section = copy.deepcopy(prepared.template_data[program])
-                if (
-                    isinstance(section, MutableMapping)
-                    and "EXEFOLDER" in section
-                ):
-                    if program in program_exefolders:
-                        section["EXEFOLDER"] = program_exefolders[program]
-                    elif section["EXEFOLDER"] is None:
-                        section["EXEFOLDER"] = _ExplicitYamlNull()
-                prepared.data[program] = section
-                added_programs.append(program)
-            reports.append(
-                ConfigUpdateReport(
-                    path=prepared.path,
-                    added_programs=tuple(added_programs),
-                    changed=bool(added_programs),
-                )
-            )
-        return reports
-
-    def _write_changed_files(
-        self,
-        prepared_configs: list[_PreparedConfig],
-        reports: list[ConfigUpdateReport],
-    ) -> None:
-        """Write changed configs using per-file atomic replacement."""
-        from ruamel.yaml.error import YAMLError
-
-        reports_by_path = {report.path: report for report in reports}
-        pending_writes: list[tuple[Path, str]] = []
-        for prepared in prepared_configs:
-            report = reports_by_path[prepared.path]
-            if not report.changed:
-                continue
-            if prepared.path.is_symlink():
-                raise ConfigUpdateError(
-                    "Refusing to update symlinked server YAML: "
-                    f"{prepared.path}"
-                )
-            try:
-                updated_text = self._dump_yaml(prepared.data)
-            except (OSError, UnicodeError, YAMLError) as exc:
-                raise ConfigUpdateError(
-                    f"Could not update {prepared.path.name}: "
-                    f"{self._format_error(exc)}"
-                ) from exc
-            if updated_text != prepared.original_text:
-                pending_writes.append((prepared.path, updated_text))
-
-        for path, updated_text in pending_writes:
-            self._atomic_write_text(path, updated_text)
-
-    def _dump_yaml(self, data: Mapping) -> str:
-        """Serialize a round-trip YAML mapping to text."""
-        stream = io.StringIO()
-        self._yaml().dump(data, stream)
-        return stream.getvalue()
-
     def _atomic_write_text(self, path: Path, text: str) -> None:
         """Replace one file with same-directory temporary output."""
         if path.is_symlink():
-            raise ConfigUpdateError(
-                f"Refusing to update symlinked server YAML: {path}"
-            )
+            raise self.ERROR(f"Refusing to update symlinked YAML: {path}")
 
         tmp_name: str | None = None
         try:
@@ -851,7 +574,7 @@ class ConfigurationUpdater(Updater):
                     os.unlink(tmp_name)
                 except FileNotFoundError:
                     pass
-            raise ConfigUpdateError(
+            raise self.ERROR(
                 f"Could not update {path.name}: {self._format_error(exc)}"
             ) from exc
 
@@ -861,6 +584,390 @@ class ConfigurationUpdater(Updater):
         if isinstance(exc, OSError) and exc.strerror:
             return exc.strerror
         return str(exc)
+
+
+class UserSettingsUpdater(YAMLUpdater):
+    """Add settings missing from ``~/.chemsmart/usersettings.yaml``, as
+    comments.
+
+    Compares the file with the bundled template by line, since most of the
+    template's settings (``##EMAIL: ...``) are comments themselves. A
+    setting that the file has, commented out or not, is left alone.
+    """
+
+    ERROR = UserSettingsUpdateError
+    EMPTY_FILE_OK = True
+    FILE = "usersettings.yaml"
+
+    def __init__(self, config_dir: str | os.PathLike | None = None):
+        """
+        Args:
+            config_dir: Configuration folder; defaults to the resolved
+                CHEMSMART configuration folder.
+        """
+        self.config_dir = None if config_dir is None else Path(config_dir)
+
+    def update(self) -> tuple[str, ...]:
+        """Add the missing settings.
+
+        A missing file is not created; ``chemsmart config`` does that.
+
+        Returns:
+            Names of the settings added.
+
+        Raises:
+            UserSettingsUpdateError: If the file cannot be read or written.
+        """
+        path = (self.config_dir or self._config_dir()) / self.FILE
+        if not path.is_file():
+            return ()
+        text, data = self._load_user_yaml(path)
+        template = (Path(PACKAGED_CONFIG_DIR) / self.FILE).read_text(
+            encoding="utf-8"
+        )
+        known = set(data) | commented_yaml_keys(text.splitlines())
+
+        new_text, added = self._add_settings(text, template, known)
+        new_text, added_ccdc = self._add_ccdc(new_text, template, known)
+        added += added_ccdc
+        if added:
+            self._atomic_write_text(path, new_text)
+        return added
+
+    @staticmethod
+    def _key(line: str) -> str | None:
+        """Return the key of a line, commented out or not."""
+        match = re.match(yaml_commented_key_pattern, f"#{line}")
+        return match.group("key") if match else None
+
+    def _add_settings(
+        self, text: str, template: str, known: set[str]
+    ) -> tuple[str, tuple[str, ...]]:
+        """Add missing top-level settings (``PROJECT``, ``EMAIL``, ...)
+        below those the file has, or else at its top."""
+        settings = {
+            key: line
+            for line in template.split("\nCCDC:")[0].splitlines()
+            if (key := self._key(line))
+        }
+        missing = tuple(key for key in settings if key not in known)
+        if not missing:
+            return text, ()
+        lines = text.splitlines()
+        position = max(
+            (
+                i
+                for i, line in enumerate(lines, 1)
+                if not line[:1].isspace() and self._key(line) in settings
+            ),
+            default=0,
+        )
+        lines[position:position] = [
+            f"##{settings[key].lstrip('#')}" for key in missing
+        ]
+        return "\n".join(lines) + "\n", missing
+
+    @staticmethod
+    def _add_ccdc(
+        text: str, template: str, known: set[str]
+    ) -> tuple[str, tuple[str, ...]]:
+        """Add missing variables to the ``CCDC`` section, or the whole
+        section at the end of the file, as comments."""
+        template_section = CCDCSection.find(template)
+        section = CCDCSection.find(text)
+        if section is None:
+            if CCDCSection.NAME in known:
+                return text, ()
+            if text and not text.endswith("\n"):
+                text += "\n"
+            text += template_section.new_section(commented=True)
+            return text, (CCDCSection.NAME,)
+        if not section.is_block:
+            return text, ()
+        added = section.add_missing(template_section, commented=True)
+        return (section.text if added else text), added
+
+
+class ServerUpdater(YAMLUpdater):
+    """Bring ``~/.chemsmart/server/*.yaml`` in line with bundled templates.
+
+    Used by ``chemsmart update server`` on existing files, and by
+    ``chemsmart config`` / ``chemsmart config server`` on freshly copied
+    ones. Each file is updated in one pass: template sections and keys
+    are merged in, the CHEMSMART exports are written into
+    ``SERVER.EXTRA_COMMANDS`` and conda paths are pointed at the active
+    conda; the file is then written once.
+    """
+
+    ERROR = ServerUpdateError
+
+    def __init__(
+        self,
+        server: str | Sequence[str] | None = None,
+        server_dir: str | os.PathLike | None = None,
+        conda_folder: str | None = None,
+        extra_commands: Sequence[str] = (),
+    ):
+        """
+        Args:
+            server: Server YAML name(s) to update; all files when omitted.
+            server_dir: Server config directory; defaults to ``server`` in
+                the resolved CHEMSMART config directory.
+            conda_folder: Conda installation folder to point all conda paths
+                at; conda paths are left unchanged when omitted.
+            extra_commands: Lines written once into ``SERVER.EXTRA_COMMANDS``
+                after :data:`~chemsmart.settings.server_file.EXTRA_COMMANDS_MARKER` (see
+                :func:`chemsmart.utils.shell.write_commands_after_marker`),
+                e.g. the CHEMSMART
+                PATH/PYTHONPATH exports.
+        """
+        if server is None:
+            self.servers = ()
+        elif isinstance(server, str):
+            self.servers = (server,)
+        else:
+            self.servers = tuple(server)
+        self.server_dir = None if server_dir is None else Path(server_dir)
+        self.conda_folder = conda_folder
+        self.extra_commands = tuple(extra_commands)
+
+    @classmethod
+    def for_this_machine(
+        cls,
+        server: str | Sequence[str] | None = None,
+        server_dir: str | os.PathLike | None = None,
+    ) -> "ServerUpdater":
+        """An updater pointing the files at this machine: the detected conda
+        folder (conda paths unchanged when none is found) and the export
+        lines of the running CHEMSMART.
+
+        Args:
+            server: Server YAML name(s) to update; all files when omitted.
+            server_dir: Server config directory; defaults to ``server`` in
+                the resolved CHEMSMART config directory.
+        """
+        return cls(
+            server,
+            server_dir=server_dir,
+            conda_folder=environment.find_conda_folder(),
+            extra_commands=environment.chemsmart_export_lines(),
+        )
+
+    def update(self) -> list[ServerUpdateReport]:
+        """Bring server YAML files in line with their scheduler templates.
+
+        Each file is compared with the bundled template for its scheduler,
+        ``templates/.chemsmart/server/<SCHEDULER>.yaml`` (``PBS.yaml``,
+        ``SLURM.yaml``), or ``local.yaml`` when the scheduler has no template
+        of its own. Template program sections missing from the file are
+        copied in. Template keys missing from a section the file already
+        has, ``SERVER`` included, are added as comments, since their values (modules,
+        environment variables, ...) could break a working setup; only a null
+        ``EXEFOLDER`` is added as it is. Values in the file are kept.
+        ``extra_commands`` are then
+        written into ``SERVER.EXTRA_COMMANDS`` and, with ``conda_folder``
+        set, the conda installation in use is replaced by that one
+        (see :func:`update_conda_paths`).
+
+        When ``servers`` is empty, all existing ``*.yaml`` files in the
+        server config directory are scanned. Otherwise, only the selected
+        existing files are checked; each name may be passed with or without
+        ``.yaml``. Missing server YAML files are not created.
+
+        In an interactive terminal, one optional ``EXEFOLDER`` override is
+        requested for each unique missing program whose template defines that
+        field. Blank input keeps the bundled template value. Overrides are
+        applied only to newly copied program sections.
+        """
+        self._require_yaml_dependency()
+        server_dir = self.server_dir or self._server_config_dir()
+        yaml_files = self._select_server_yaml_files(server_dir, self.servers)
+
+        templates: dict[str, Mapping] = {}
+        files: list[ServerFile] = []
+        for yaml_file in yaml_files:
+            text, data = self._load_user_yaml(yaml_file)
+            name = self._template_name(data)
+            if name not in templates:
+                templates[name] = self._load_server_template(name)
+            files.append(
+                ServerFile(yaml_file, text, data, name, templates[name])
+            )
+
+        exefolders = self._prompt_program_exefolders(files)
+        reports = [self._update_file(file, exefolders) for file in files]
+        # written only once every file could be updated
+        for file, report in zip(files, reports):
+            if report.changed:
+                self._atomic_write_text(file.path, file.text)
+        return reports
+
+    @staticmethod
+    def _require_yaml_dependency():
+        """Raise ModuleNotFoundError early when ruamel.yaml is missing."""
+        import ruamel.yaml  # noqa: F401
+
+    @classmethod
+    def _server_config_dir(cls) -> Path:
+        """Return the resolved ``server`` config directory."""
+        return cls._config_dir() / "server"
+
+    def _select_server_yaml_files(
+        self, server_dir: Path, servers: Sequence[str]
+    ) -> list[Path]:
+        """Select existing server YAML files to process."""
+        if servers:
+            selected_files: list[Path] = []
+            seen: set[str] = set()
+            for server in servers:
+                server_file = self._normalize_server_filename(server)
+                if server_file in seen:
+                    continue
+                server_path = server_dir / server_file
+                if not server_path.is_file():
+                    raise ServerUpdateError(
+                        f"Server YAML not found in {server_dir}: {server_file}"
+                    )
+                seen.add(server_file)
+                selected_files.append(server_path)
+            return selected_files
+
+        if not server_dir.is_dir():
+            raise ServerUpdateError(
+                f"Server config directory not found: {server_dir}"
+            )
+
+        try:
+            return sorted(server_dir.glob("*.yaml"))
+        except OSError as exc:
+            raise ServerUpdateError(
+                f"Could not read server config directory {server_dir}: "
+                f"{self._format_error(exc)}"
+            ) from exc
+
+    @staticmethod
+    def _normalize_server_filename(server: str) -> str:
+        """Normalize and validate a server file name."""
+        if not server:
+            raise ServerUpdateError("--server must not be empty.")
+        server_path = Path(server)
+        if server_path.name != server:
+            raise ServerUpdateError(
+                "--server only accepts a YAML file name from the config "
+                "server directory, not a path."
+            )
+        if server_path.suffix and server_path.suffix != ".yaml":
+            raise ServerUpdateError("--server must name a .yaml file.")
+        return server if server.endswith(".yaml") else f"{server}.yaml"
+
+    @staticmethod
+    def _server_templates() -> Path:
+        """Return the packaged ``templates/.chemsmart/server`` directory."""
+        return Path(PACKAGED_CONFIG_DIR) / "server"
+
+    def _template_name(self, data: Mapping) -> str:
+        """Return the template name matching a file's SERVER.SCHEDULER.
+
+        ``SCHEDULER: PBS`` gives ``PBS`` and ``SCHEDULER: slurm`` gives
+        ``SLURM``; a missing or null scheduler, or one without a bundled
+        template, gives :data:`DEFAULT_SERVER_TEMPLATE`.
+        """
+        server = data.get("SERVER")
+        scheduler = (
+            server.get("SCHEDULER") if isinstance(server, Mapping) else None
+        )
+        if scheduler is None:
+            return DEFAULT_SERVER_TEMPLATE
+        wanted = str(scheduler).strip().casefold()
+        for entry in self._server_templates().iterdir():
+            name = entry.name
+            if name.endswith(".yaml") and name[:-5].casefold() == wanted:
+                return name[:-5]
+        return DEFAULT_SERVER_TEMPLATE
+
+    def _load_server_template(
+        self, name: str = DEFAULT_SERVER_TEMPLATE
+    ) -> Mapping:
+        """Load the bundled server template ``<name>.yaml``."""
+        from ruamel.yaml.error import YAMLError
+
+        template = self._server_templates() / f"{name}.yaml"
+        yaml_parser = self._yaml()
+        try:
+            data = yaml_parser.load(template.read_text(encoding="utf-8"))
+        except YAMLError as exc:
+            raise ServerUpdateError(
+                f"Bundled template {template.name} is not valid YAML: {exc}"
+            ) from exc
+        except (OSError, UnicodeError) as exc:
+            raise ServerUpdateError(
+                f"Could not read bundled template {template.name}: "
+                f"{self._format_error(exc)}"
+            ) from exc
+        if not isinstance(data, Mapping):
+            raise ServerUpdateError(
+                f"Bundled template {template.name} must contain a mapping."
+            )
+        return data
+
+    @staticmethod
+    def _is_interactive() -> bool:
+        """Return whether stdin is an interactive terminal."""
+        return click.get_text_stream("stdin").isatty()
+
+    def _update_file(
+        self, file: ServerFile, exefolders: Mapping[str, str | None]
+    ) -> ServerUpdateReport:
+        """Update the text of one file; a symbolic link is refused when it
+        was selected by name, and skipped otherwise."""
+        report = file.update(
+            exefolders, self.extra_commands, self.conda_folder
+        )
+        if not (report.changed and file.is_symlink):
+            return report
+        if self.servers:
+            raise ServerUpdateError(
+                f"Refusing to update symlinked server YAML: {file.path}"
+            )
+        return ServerUpdateReport(
+            path=file.path, template=file.template, skipped_symlink=True
+        )
+
+    def _prompt_program_exefolders(
+        self, files: Sequence[ServerFile]
+    ) -> dict[str, str | None]:
+        """Collect one normalized EXEFOLDER override per missing program.
+
+        Case-insensitive ``null`` input becomes None, a YAML null value;
+        all other non-empty input has its user-home marker expanded.
+        """
+        if not self._is_interactive():
+            return {}
+
+        # each program once, in order; a symlink is never updated
+        programs = dict.fromkeys(
+            program
+            for file in files
+            if not file.is_symlink
+            for program in file.missing_programs_with_exefolder
+        )
+        overrides: dict[str, str | None] = {}
+        for program in programs:
+            folder = click.prompt(
+                f"{program} EXEFOLDER "
+                "(press Enter to use the bundled template value)",
+                default="",
+                show_default=False,
+            ).strip()
+            if folder:
+                overrides[program] = (
+                    None
+                    if folder.casefold() == "null"
+                    # normpath gives one separator style on Windows,
+                    # where "~/a/b" expands to "C:\Users\me/a/b".
+                    else os.path.normpath(os.path.expanduser(folder))
+                )
+        return overrides
 
 
 @click.group(name="update")
@@ -903,7 +1010,7 @@ def projects():
     """Add missing project directories and files from bundled templates."""
 
     try:
-        updated_projects = ProjectsUpdater().update()
+        updated_projects = ProjectUpdater().update()
     except ProjectUpdateError as exc:
         raise click.ClickException(str(exc)) from exc
 
@@ -915,40 +1022,113 @@ def projects():
         click.echo("Project templates are already up to date.")
 
 
-@update.command(name="configs")
-@click.option(
-    "-s",
-    "--server",
-    type=str,
-    multiple=True,
-    help=(
-        "Existing server YAML to update, with or without .yaml. "
-        "Repeat to select multiple files."
-    ),
-)
-def configs(server: tuple[str, ...]):
-    """Update existing server YAML program sections from server.yaml."""
+def run_server_update(updater: ServerUpdater, command: str):
+    """Run a server YAML update and echo one report per file.
 
+    Raises:
+        click.ClickException: If ruamel.yaml is missing or the update fails.
+    """
     try:
-        reports = ConfigurationUpdater(server).update()
+        reports = updater.update()
     except ModuleNotFoundError as exc:
         if exc.name in {"ruamel", "ruamel.yaml"}:
             raise click.ClickException(
-                "ruamel.yaml is required for 'chemsmart update configs'.\n"
+                f"ruamel.yaml is required for '{command}'.\n"
                 "Install it with `pip install 'ruamel.yaml>=0.18.16'`\n"
                 "or rerun `make env`."
             ) from exc
         raise
-    except ConfigUpdateError as exc:
+    except ServerUpdateError as exc:
         raise click.ClickException(str(exc)) from exc
 
     for report in reports:
-        click.echo(f"{report.path.name}:")
-        if report.added_programs:
-            for program in report.added_programs:
-                click.echo(f"  added program: {program}")
-        if report.is_up_to_date:
-            click.echo("  already up to date")
+        for line in report.summary_lines(updater.conda_folder):
+            click.echo(line)
+    return reports
+
+
+def click_server_files_option(f):
+    """Click option ``-s/--server``, repeatable: the server YAML files to
+    update.
+
+    Unlike ``-s/--server`` of ``click_jobrunner_options``, which names the
+    one server a job runs on.
+    """
+    return click.option(
+        "-s",
+        "--server",
+        type=str,
+        multiple=True,
+        help="Existing server YAML to update, with or without .yaml. "
+        "Repeat to select multiple files.",
+    )(f)
+
+
+def update_server_files(server: Sequence[str] = (), command: str = ""):
+    """Update existing server YAML files for this machine, and
+    ``usersettings.yaml`` unless files are selected; see :func:`server`.
+    Returns the per-file reports."""
+    reports = run_server_update(
+        ServerUpdater.for_this_machine(server),
+        command or "chemsmart update server",
+    )
+    if not server:
+        update_user_settings()
+    return reports
+
+
+def update_user_settings():
+    """Add missing settings to ``usersettings.yaml`` as comments and echo
+    them; warn when that is not possible, as the settings are optional."""
+    try:
+        added = UserSettingsUpdater().update()
+    except UserSettingsUpdateError as exc:
+        logger.warning(f"Could not update {UserSettingsUpdater.FILE}: {exc}")
+        return
+    if added:
+        click.echo(f"{UserSettingsUpdater.FILE}:")
+        click.echo(
+            "  added as comments (uncomment and edit if needed): "
+            f"{', '.join(added)}"
+        )
+
+
+@update.command(name="server")
+@click_server_files_option
+def server(server: tuple[str, ...]):
+    """Update the server YAML files in ~/.chemsmart/server.
+
+    \b
+    Each file is brought in line with this machine and with its scheduler
+    template, templates/.chemsmart/server/<SCHEDULER>.yaml (PBS.yaml,
+    SLURM.yaml, or local.yaml without a scheduler):
+    - missing program sections are added; existing values are kept;
+    - keys missing from an existing section are added as comments, for you
+      to uncomment and edit if you need them;
+    - the CHEMSMART PATH/PYTHONPATH exports are written once into
+      SERVER.EXTRA_COMMANDS, replacing earlier copies;
+    - conda paths are pointed at the active conda installation (left
+      unchanged, with a message, when conda is not found).
+    Without -s, settings missing from ~/.chemsmart/usersettings.yaml are
+    also added to it as comments.
+
+    \b
+    Examples:
+        chemsmart update server
+        chemsmart update server -s SLURM -s PBS
+    """
+    update_server_files(server, "chemsmart update server")
+
+
+@update.command(name="configs", hidden=True)
+@click_server_files_option
+def configs(server: tuple[str, ...]):
+    """Deprecated alias of `chemsmart update server`."""
+    logger.warning(
+        "`chemsmart update configs` is deprecated; use "
+        "`chemsmart update server`."
+    )
+    update_server_files(server, "chemsmart update configs")
 
 
 if __name__ == "__main__":

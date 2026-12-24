@@ -3,6 +3,7 @@
 import platform
 import shutil
 import sys
+from contextlib import ExitStack
 from importlib import resources
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -14,13 +15,21 @@ from click.testing import CliRunner
 import chemsmart
 from chemsmart.cli.config import (
     Config,
-    add_lines_in_yaml_files,
     config,
     set_program_exefolder,
     update_yaml_files,
 )
 from chemsmart.utils.io import update_powershell_profiles, update_windows_env
-from tests.helpers import invoke_config_server, read_yaml_file
+from tests.helpers import (
+    invoke_config_server,
+    invoke_update_server,
+    read_yaml_file,
+    write_server_yaml,
+)
+
+# These tests isolate ~/.chemsmart by patching Path.home; an inherited
+# CHEMSMART_CONFIG_DIR would send Config elsewhere.
+pytestmark = pytest.mark.usefixtures("no_config_dir_override")
 
 
 class TestConfig:
@@ -766,51 +775,6 @@ class TestConfig:
         assert cfg.chemsmart_orca == cfg.chemsmart_dest / "orca"
 
     # ------------------------------------------------------------------
-    # conda_path / conda_folder
-    # ------------------------------------------------------------------
-
-    def test_conda_path_returns_which_result_when_found(self):
-        cfg = Config()
-        with (
-            patch(
-                "chemsmart.cli.config.shutil.which",
-                return_value="/opt/conda/bin/conda",
-            ),
-            patch("chemsmart.cli.config.os.path.exists", return_value=True),
-        ):
-            assert cfg.conda_path == "/opt/conda/bin/conda"
-
-    def test_conda_path_raises_when_not_on_path(self):
-        cfg = Config()
-        with patch("chemsmart.cli.config.shutil.which", return_value=None):
-            with pytest.raises(FileNotFoundError, match="Conda not found"):
-                cfg.conda_path
-
-    def test_conda_path_raises_when_which_result_does_not_exist(self):
-        """shutil.which can return a stale path (e.g. deleted shim)."""
-        cfg = Config()
-        with (
-            patch(
-                "chemsmart.cli.config.shutil.which",
-                return_value="/no/such/conda",
-            ),
-            patch("chemsmart.cli.config.os.path.exists", return_value=False),
-        ):
-            with pytest.raises(FileNotFoundError, match="Conda not found"):
-                cfg.conda_path
-
-    def test_conda_folder_is_grandparent_of_executable(self):
-        cfg = Config()
-        with patch.object(
-            Config,
-            "conda_path",
-            new_callable=lambda: property(
-                lambda self: "/home/user/miniconda3/bin/conda"
-            ),
-        ):
-            assert cfg.conda_folder == "/home/user/miniconda3"
-
-    # ------------------------------------------------------------------
     # shell_config
     # ------------------------------------------------------------------
 
@@ -987,6 +951,124 @@ class TestConfig:
             cfg.setup_environment()
         # Existing content should be untouched
         assert marker.read_text(encoding="utf-8") == "keep me"
+
+    def test_config_folder_follows_chemsmart_config_dir(
+        self, tmp_path, monkeypatch
+    ):
+        """`chemsmart config` uses the folder `chemsmart update` uses."""
+        from chemsmart.cli.update import ServerUpdater
+
+        monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(tmp_path / "cfg"))
+        assert Config().chemsmart_dest == tmp_path / "cfg"
+        assert Config().chemsmart_server == ServerUpdater._server_config_dir()
+
+    def test_existing_config_gains_missing_packaged_projects(
+        self, tmp_path, caplog
+    ):
+        """An existing ~/.chemsmart receives packaged project files it
+        lacks, and the server folder and usersettings.yaml when absent;
+        files already there are kept."""
+        dest = tmp_path / ".chemsmart"
+        (dest / "gaussian").mkdir(parents=True)
+        edited = dest / "gaussian" / "test.yaml"
+        edited.write_text("gas:\n  functional: mine\n", encoding="utf-8")
+
+        cfg = Config()
+        with (
+            patch.object(
+                type(cfg),
+                "chemsmart_dest",
+                new_callable=lambda: property(lambda self: dest),
+            ),
+            caplog.at_level("INFO"),
+        ):
+            cfg._add_missing_templates()
+
+        assert edited.read_text(encoding="utf-8") == (
+            "gas:\n  functional: mine\n"
+        )
+        packaged = resources.files("chemsmart.settings").joinpath(
+            "templates", ".chemsmart"
+        )
+        for program in ("gaussian", "orca", "pyscf", "crest", "xtb"):
+            for template in packaged.joinpath(program).iterdir():
+                assert (dest / program / template.name).is_file()
+        assert (dest / "orca" / "test2.yaml").read_text(encoding="utf-8") == (
+            packaged.joinpath("orca", "test2.yaml").read_text(encoding="utf-8")
+        )
+        assert sorted(p.name for p in (dest / "server").iterdir()) == sorted(
+            t.name for t in packaged.joinpath("server").iterdir()
+        )
+        assert (dest / "usersettings.yaml").is_file()
+        assert "Added missing templates" in caplog.text
+        assert "server" in caplog.text
+
+    def test_existing_server_folder_and_user_settings_are_kept(
+        self, tmp_path, caplog
+    ):
+        """An existing server folder is not filled with the scheduler
+        templates, and an existing usersettings.yaml is not replaced."""
+        dest = tmp_path / ".chemsmart"
+        (dest / "server").mkdir(parents=True)
+        mine = dest / "server" / "mine.yaml"
+        mine.write_text("SERVER:\n  SCHEDULER: SLURM\n", encoding="utf-8")
+        user_yaml = dest / "usersettings.yaml"
+        user_yaml.write_text("EMAIL: me\n", encoding="utf-8")
+
+        cfg = Config()
+        with (
+            patch.object(
+                type(cfg),
+                "chemsmart_dest",
+                new_callable=lambda: property(lambda self: dest),
+            ),
+            caplog.at_level("INFO"),
+        ):
+            cfg._add_missing_templates()
+
+        assert [p.name for p in (dest / "server").iterdir()] == ["mine.yaml"]
+        assert mine.read_text(encoding="utf-8") == (
+            "SERVER:\n  SCHEDULER: SLURM\n"
+        )
+        assert user_yaml.read_text(encoding="utf-8") == "EMAIL: me\n"
+        assert "Copied server templates" not in caplog.text
+
+    # templates: TemplateUpdater (project folders, usersettings.yaml);
+    # server: setup_server_folder
+    @pytest.mark.parametrize("failing", ["templates", "server"])
+    def test_template_copy_failure_only_warns(self, tmp_path, caplog, failing):
+        """A failed copy must not abort configuration: it warns, points to
+        `chemsmart config`, and leaves no half-copied server folder."""
+        from chemsmart.cli.update import TemplateUpdater
+
+        dest = tmp_path / ".chemsmart"
+        dest.mkdir()
+        cfg = Config()
+        patches = [
+            patch.object(
+                type(cfg),
+                "chemsmart_dest",
+                new_callable=lambda: property(lambda self: dest),
+            ),
+            patch(
+                "chemsmart.cli.update.shutil.copyfileobj",
+                side_effect=PermissionError(13, "Permission denied"),
+            ),
+        ]
+        if failing == "server":
+            # the other templates are already in place
+            patches.append(
+                patch.object(TemplateUpdater, "update", return_value=())
+            )
+        with ExitStack() as stack, caplog.at_level("WARNING"):
+            for patcher in patches:
+                stack.enter_context(patcher)
+            cfg._add_missing_templates()
+
+        assert "Could not copy missing templates" in caplog.text
+        assert "Permission denied" in caplog.text
+        assert "chemsmart config" in caplog.text
+        assert not (dest / "server").exists()
 
     def test_setup_environment_windows_calls_update_env(self, tmp_path):
         """On native Windows (no POSIX shell, no PS), setup_environment
@@ -1327,175 +1409,203 @@ class TestConfigSetupEnvironment:
         assert content.count("Added by chemsmart installer") == 1
 
 
-class TestConfigServerCommand:
-    """Tests for the config server Click command behavior."""
+class TestServerCommands:
+    """``chemsmart config server`` sets up the server folder;
+    ``chemsmart update server`` updates the files in it."""
 
-    def test_server_skips_conda_update_when_conda_not_found(self):
-        """When conda is not in PATH, update_yaml_files is not called."""
-        with (
-            patch("chemsmart.cli.config.update_yaml_files") as mock_update,
-            patch("chemsmart.cli.config.add_lines_in_yaml_files"),
+    @staticmethod
+    def _patch_config(tmp_path, conda_folder):
+        """Point Config at ``tmp_path/.chemsmart`` with a fixed conda and
+        CHEMSMART export lines."""
+        return (
             patch.object(
                 Config,
                 "chemsmart_dest",
                 new_callable=lambda: property(
-                    lambda self: Path("/fake/.chemsmart")
+                    lambda self: tmp_path / ".chemsmart"
                 ),
             ),
-            patch.object(
-                Config,
-                "conda_folder",
-                new_callable=lambda: property(
-                    lambda self: (_ for _ in ()).throw(
-                        FileNotFoundError("Conda not found in PATH.")
-                    )
-                ),
-            ),
-        ):
-            result = invoke_config_server()
-            assert result.exit_code == 0
-            mock_update.assert_not_called()
-
-    def test_server_updates_conda_path_on_linux(self):
-        """On Linux, update_yaml_files uses auto-detected conda."""
-        with (
             patch(
-                "chemsmart.cli.config.platform.system", return_value="Linux"
-            ),
-            patch("chemsmart.cli.config.update_yaml_files") as mock_update,
-            patch("chemsmart.cli.config.add_lines_in_yaml_files"),
-            patch.object(
-                Config,
-                "chemsmart_dest",
-                new_callable=lambda: property(
-                    lambda self: Path("/fake/.chemsmart")
+                "chemsmart.utils.environment.conda_folder",
+                **(
+                    {"side_effect": FileNotFoundError("Conda not found.")}
+                    if conda_folder is None
+                    else {"return_value": conda_folder}
                 ),
             ),
-            patch.object(
-                Config,
-                "conda_folder",
-                new_callable=lambda: property(
-                    lambda self: "/home/user/miniconda3"
-                ),
-            ),
-        ):
-            result = invoke_config_server()
-            assert result.exit_code == 0
-            mock_update.assert_called_once()
-            call_args = mock_update.call_args[0]
-            assert call_args[1] == "~/miniconda3"
-            assert call_args[2] == "/home/user/miniconda3"
-
-    def test_server_git_bash_auto_detects_conda(self):
-        """On Windows Git Bash (SHELL set), conda is auto-detected and YAML files updated."""
-        with (
             patch(
-                "chemsmart.cli.config.platform.system", return_value="Windows"
+                "chemsmart.utils.environment.chemsmart_export_lines",
+                return_value=['export PATH="/pkg:$PATH"'],
             ),
-            patch.dict("os.environ", {"SHELL": "/usr/bin/bash"}),
-            patch("chemsmart.cli.config.update_yaml_files") as mock_update,
-            patch("chemsmart.cli.config.add_lines_in_yaml_files"),
-            patch.object(
-                Config,
-                "chemsmart_dest",
-                new_callable=lambda: property(
-                    lambda self: Path("/fake/.chemsmart")
-                ),
-            ),
-            patch.object(
-                Config,
-                "conda_folder",
-                new_callable=lambda: property(
-                    lambda self: "/c/Users/user/miniconda3"
-                ),
-            ),
-        ):
-            result = invoke_config_server()
-            assert result.exit_code == 0
-            mock_update.assert_called_once()
-            call_args = mock_update.call_args[0]
-            assert call_args[1] == "~/miniconda3"
-            assert call_args[2] == "/c/Users/user/miniconda3"
-
-    def test_server_powershell_auto_detects_conda(self):
-        """On Windows Conda PowerShell (PSModulePath set), conda is auto-detected."""
-        with (
-            patch(
-                "chemsmart.cli.config.platform.system", return_value="Windows"
-            ),
-            patch.dict(
-                "os.environ",
-                {"PSModulePath": "C:\\Windows\\system32"},
-                clear=False,
-            ),
-            patch("chemsmart.cli.config.update_yaml_files") as mock_update,
-            patch("chemsmart.cli.config.add_lines_in_yaml_files"),
-            patch.object(
-                Config,
-                "chemsmart_dest",
-                new_callable=lambda: property(
-                    lambda self: Path("/fake/.chemsmart")
-                ),
-            ),
-            patch.object(
-                Config,
-                "conda_folder",
-                new_callable=lambda: property(
-                    lambda self: "C:\\Users\\user\\miniconda3"
-                ),
-            ),
-        ):
-            result = invoke_config_server()
-            assert result.exit_code == 0
-            mock_update.assert_called_once()
-            call_args = mock_update.call_args[0]
-            assert call_args[1] == "~/miniconda3"
-            assert call_args[2] == "C:\\Users\\user\\miniconda3"
-
-
-class TestConfigureCondaInServerYaml:
-    """Tests for Config.configure_conda_in_server_yaml."""
-
-    def test_calls_update_yaml_when_conda_found(self, tmp_path):
-        """When conda is found, update_yaml_files is called with the detected folder."""
-        cfg = Config()
-        with (
-            patch.object(
-                type(cfg),
-                "conda_folder",
-                new_callable=lambda: property(
-                    lambda self: "/home/user/miniconda3"
-                ),
-            ),
-            patch.object(
-                type(cfg),
-                "chemsmart_server",
-                new_callable=lambda: property(lambda self: tmp_path),
-            ),
-            patch("chemsmart.cli.config.update_yaml_files") as mock_update,
-        ):
-            cfg.configure_conda_in_server_yaml()
-        mock_update.assert_called_once_with(
-            tmp_path, "~/miniconda3", "/home/user/miniconda3"
         )
 
-    def test_logs_message_when_conda_not_found(self, tmp_path):
-        """When conda is not in PATH, configure_conda_in_server_yaml logs a message."""
-        cfg = Config()
+    def test_config_server_sets_up_missing_folder(self, tmp_path):
+        a, b, c = self._patch_config(tmp_path, "/home/user/miniconda3")
+        with a, b, c:
+            result = invoke_config_server()
+
+        assert result.exit_code == 0, result.output
+        server_dir = tmp_path / ".chemsmart" / "server"
+        packaged = resources.files("chemsmart.settings").joinpath(
+            "templates", ".chemsmart", "server"
+        )
+        assert sorted(p.name for p in server_dir.iterdir()) == sorted(
+            t.name for t in packaged.iterdir()
+        )
+        for yaml_file in server_dir.glob("*.yaml"):
+            text = yaml_file.read_text(encoding="utf-8")
+            assert text.count('export PATH="/pkg:$PATH"') == 1, yaml_file
+            active = [
+                line
+                for line in text.splitlines()
+                if not line.lstrip().startswith("#")
+            ]
+            # comments (e.g. an example EXEFOLDER) keep the placeholder
+            assert not any("~/miniconda3" in line for line in active)
+            assert "/home/user/miniconda3/etc/profile.d/conda.sh" in text
+
+    def test_config_server_leaves_existing_folder_alone(
+        self, tmp_path, caplog
+    ):
+        yaml_file = write_server_yaml(
+            tmp_path / ".chemsmart",
+            "mine.yaml",
+            """
+            XTB:
+                CONDA_ENV: |
+                    source ~/anaconda3/etc/profile.d/conda.sh
+            """,
+        )
+        before = yaml_file.read_text(encoding="utf-8")
+        a, b, c = self._patch_config(tmp_path, "/opt/conda")
+        with a, b, c, caplog.at_level("INFO"):
+            result = invoke_config_server()
+
+        assert result.exit_code == 0, result.output
+        assert yaml_file.read_text(encoding="utf-8") == before
+        assert [p.name for p in yaml_file.parent.iterdir()] == ["mine.yaml"]
+        assert "chemsmart update server" in caplog.text
+
+    def test_config_server_copy_failure_is_a_cli_error(self, tmp_path):
+        a, b, c = self._patch_config(tmp_path, "/opt/conda")
         with (
-            patch.object(
-                type(cfg),
-                "conda_folder",
-                new_callable=lambda: property(
-                    lambda self: (_ for _ in ()).throw(
-                        FileNotFoundError("Conda not found")
-                    )
-                ),
+            a,
+            b,
+            c,
+            patch(
+                "chemsmart.cli.update.shutil.copyfileobj",
+                side_effect=PermissionError(13, "Permission denied"),
             ),
-            patch("chemsmart.cli.config.update_yaml_files") as mock_update,
         ):
-            cfg.configure_conda_in_server_yaml()
-        mock_update.assert_not_called()
+            result = invoke_config_server()
+
+        assert result.exit_code != 0
+        assert "Could not set up" in result.output
+        assert "Permission denied" in result.output
+
+    def test_copied_server_files_failing_to_configure_only_warn(
+        self, tmp_path, caplog
+    ):
+        from chemsmart.cli.update import ServerUpdateError, ServerUpdater
+
+        a, b, c = self._patch_config(tmp_path, "/opt/conda")
+        with (
+            a,
+            b,
+            c,
+            patch.object(
+                ServerUpdater,
+                "update",
+                side_effect=ServerUpdateError("bad yaml"),
+            ),
+            caplog.at_level("WARNING"),
+        ):
+            result = invoke_config_server()
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / ".chemsmart" / "server" / "SLURM.yaml").is_file()
+        assert "bad yaml" in caplog.text
+        assert "chemsmart update server" in caplog.text
+
+    def test_update_server_syncs_with_scheduler_template_and_conda(
+        self, tmp_path
+    ):
+        yaml_file = write_server_yaml(
+            tmp_path / ".chemsmart",
+            "SLURM.yaml",
+            """
+            SERVER:
+                SCHEDULER: SLURM
+                EXTRA_COMMANDS: |
+                    #extra commands to activate chemsmart environment in submission script
+                    export PATH="/pkg:$PATH"
+                    export PATH="/pkg:$PATH"
+            PYSCF:
+                EXEFOLDER: "/env/bin"
+            XTB:
+                EXEFOLDER: Null
+                CONDA_ENV: |
+                    source ~/anaconda3/etc/profile.d/conda.sh
+                    conda activate ~/anaconda3/envs/chemsmart
+            """,
+        )
+        a, b, c = self._patch_config(tmp_path, "/home/user/miniconda3")
+        with a, b, c:
+            result = invoke_update_server(tmp_path / ".chemsmart")
+            text = yaml_file.read_text(encoding="utf-8")
+            rerun = invoke_update_server(tmp_path / ".chemsmart")
+
+        assert result.exit_code == 0, result.output
+        assert "SLURM.yaml (template SLURM.yaml):" in result.output
+        data = read_yaml_file(yaml_file)
+        assert {"GAUSSIAN", "ORCA", "CREST", "NCIPLOT"} <= set(data)
+        assert data["PYSCF"]["EXEFOLDER"] == "/env/bin"
+        assert "LOCAL_RUN" not in data["PYSCF"]
+        assert "    # LOCAL_RUN: true" in text
+        assert text.count('export PATH="/pkg:$PATH"') == 1
+        assert "anaconda3" not in text and "~/miniconda3" not in text
+        assert "conda activate /home/user/miniconda3/envs/chemsmart" in text
+        assert rerun.exit_code == 0, rerun.output
+        assert "already up to date" in rerun.output
+        assert yaml_file.read_text(encoding="utf-8") == text
+
+    def test_update_server_keeps_conda_paths_when_conda_not_found(
+        self, tmp_path
+    ):
+        yaml_file = write_server_yaml(
+            tmp_path / ".chemsmart",
+            "local.yaml",
+            """
+            XTB:
+                CONDA_ENV: |
+                    source ~/anaconda3/etc/profile.d/conda.sh
+            """,
+        )
+        a, b, c = self._patch_config(tmp_path, None)
+        with a, b, c:
+            result = invoke_update_server(tmp_path / ".chemsmart")
+
+        assert result.exit_code == 0, result.output
+        assert "source ~/anaconda3/etc/profile.d/conda.sh" in (
+            yaml_file.read_text(encoding="utf-8")
+        )
+
+    def test_update_configs_is_a_deprecated_alias(self, tmp_path, caplog):
+        yaml_file = write_server_yaml(
+            tmp_path / ".chemsmart",
+            "local.yaml",
+            "SERVER:\n    SCHEDULER: null\nXTB:\n",
+        )
+        a, b, c = self._patch_config(tmp_path, "/opt/conda")
+        with a, b, c, caplog.at_level("WARNING"):
+            result = invoke_update_server(
+                tmp_path / ".chemsmart", command="configs"
+            )
+
+        assert result.exit_code == 0, result.output
+        assert "deprecated" in caplog.text
+        assert "chemsmart update server" in caplog.text
+        assert read_yaml_file(yaml_file)["XTB"]["LOCAL_RUN"] is True
 
 
 class TestConfigurePathsInteractively:
@@ -1733,12 +1843,15 @@ class TestSetProgramExefolder:
         set_program_exefolder(tmp_path, "PYSCF", "/env/bin")
         return server_yaml
 
-    def test_packaged_server_template_is_updated(self, tmp_path):
+    @pytest.mark.parametrize("name", ["PBS", "SLURM", "local"])
+    def test_packaged_server_template_is_updated(self, tmp_path, name):
         template = (
             Path(chemsmart.__file__).parent
             / "settings"
             / "templates"
-            / "server.yaml"
+            / ".chemsmart"
+            / "server"
+            / f"{name}.yaml"
         )
         server_yaml = tmp_path / "server.yaml"
         server_yaml.write_text(
@@ -1819,73 +1932,6 @@ class TestUpdateYamlFilesFunction:
         missing = tmp_path / "does_not_exist"
         # Should not raise even though the directory doesn't exist.
         update_yaml_files(missing, "~/bin/g16", "/opt/g16")
-
-
-class TestAddLinesInYamlFilesFunction:
-    """Direct tests for the module-level add_lines_in_yaml_files helper."""
-
-    def test_adds_lines_after_matching_position_once(
-        self, tmp_path, write_tmp_file
-    ):
-        write_tmp_file(
-            "server.yaml",
-            "EXTRA_COMMANDS: |\n"
-            "  #extra commands to activate chemsmart environment\n"
-            "other: 1\n",
-        )
-
-        add_lines_in_yaml_files(
-            tmp_path,
-            ["#extra commands to activate chemsmart environment"],
-            ["export PATH=x", "export PYTHONPATH=y"],
-            prepend_string="        ",
-        )
-
-        content = (tmp_path / "server.yaml").read_text(encoding="utf-8")
-        assert "        export PATH=x\n" in content
-        assert "        export PYTHONPATH=y\n" in content
-        # only added once even though the file is only processed once
-        assert content.count("export PATH=x") == 1
-
-    def test_multiple_matching_lines_only_add_once(
-        self, tmp_path, write_tmp_file
-    ):
-        """Covers the skip_addition guard's False arm: a second
-        matching line later in the same file must not re-add lines."""
-        write_tmp_file(
-            "server.yaml",
-            "EXTRA_COMMANDS: |\n"
-            "  #extra commands\n"
-            "  #extra commands\n"
-            "other: 1\n",
-        )
-
-        add_lines_in_yaml_files(
-            tmp_path, ["#extra commands"], ["export X=1"], prepend_string="  "
-        )
-
-        content = (tmp_path / "server.yaml").read_text(encoding="utf-8")
-        assert content.count("export X=1") == 1
-
-    def test_missing_target_directory_is_a_no_op(self, tmp_path):
-        missing = tmp_path / "does_not_exist"
-        add_lines_in_yaml_files(missing, ["x"], ["y"])
-
-    def test_malformed_yaml_is_logged_not_raised(
-        self, tmp_path, write_tmp_file
-    ):
-        """A file that fails to open/process shouldn't abort the whole
-        directory scan; unexpected errors (generic Exception) are
-        caught and logged. Note the `except yaml.YAMLError` clause
-        can never actually trigger, since this function only ever
-        does plain text I/O (readlines/write) -- no yaml.safe_load
-        or similar parsing call exists in its body."""
-        write_tmp_file("broken.yaml", "some: content\n")
-        with patch(
-            "builtins.open", side_effect=OSError("simulated read failure")
-        ):
-            # Should not raise despite the simulated failure.
-            add_lines_in_yaml_files(tmp_path, ["some"], ["extra"])
 
 
 class TestConfigGroupDefaultInvocation:

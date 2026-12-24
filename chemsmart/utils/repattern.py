@@ -288,3 +288,66 @@ ccdc_live_key_line_pattern = r"^(?P<indent>[ \t]+){key}[ \t]*:"
 ccdc_commented_key_line_pattern = r"^#[ \t]*{key}[ \t]*:"
 # Any line of {key}, commented or not.
 ccdc_any_key_line_pattern = r"^#?[ \t]*{key}[ \t]*:"
+
+# CHEMSMART server YAML: the line opening a program section, with the program
+# name filled into "{}" (with re.escape), quoted or not: "GAUSSIAN:".
+yaml_top_level_key_pattern = r"^[\"']?{}[\"']?[ \t]*:"
+# A commented-out key; "key" is its name:
+#   "    # ENVARS: |" or "#    ENVARS: |" -> "ENVARS"
+yaml_commented_key_pattern = r"^[ \t]*#[# \t]*(?P<key>\w+)[ \t]*:(?:\s|$)"
+# A commented-out top-level section; "key" is its name:
+#   "#PYSCF:" or "# PYSCF:  # note" -> "PYSCF"; not "# ORCA: see the wiki".
+yaml_commented_section_pattern = r"^#[# \t]*(?P<key>\w+)[ \t]*:[ \t]*(?:#.*)?$"
+
+# An indented key opening a "|" block, with the key filled into "{}":
+#   "    EXTRA_COMMANDS: |  # note" -> indent "    "
+yaml_literal_block_key_pattern = (
+    r"^(?P<indent>[ \t]+){}[ \t]*:[ \t]*\|[-+0-9]*[ \t]*(?:#.*)?$"
+)
+
+# CHEMSMART server YAML (~/.chemsmart/server/*.yaml), conda paths in the
+# program CONDA_ENV blocks. Both capture "lead" (text kept as it is), "quote"
+# (None if the path is not quoted; if it is, it may contain spaces) and "root"
+# (the conda installation folder to be replaced):
+#   "source ~/anaconda3/etc/profile.d/conda.sh" -> root "~/anaconda3"
+#   "conda activate ~/miniconda3/envs/chemsmart" -> root "~/miniconda3",
+#   tail "/envs/chemsmart"; not "conda activate chemsmart" (an env name).
+conda_sh_source_pattern = (
+    r"(?P<lead>\bsource[ \t]+)(?P<quote>[\"'])?"
+    r"(?P<root>(?(quote)(?:(?!(?P=quote))[^\r\n])+?|[^\s'\"#]+?))"
+    r"(?P<tail>[/\\]etc[/\\]profile\.d[/\\]conda\.sh)(?(quote)(?P=quote))"
+)
+conda_activate_env_path_pattern = (
+    r"(?P<lead>\bconda[ \t]+activate[ \t]+)(?P<quote>[\"'])?"
+    r"(?P<root>(?(quote)(?:(?!(?P=quote))[^\r\n])+?|[^\s'\"#]+?))"
+    r"(?P<tail>[/\\]envs[/\\]"
+    r"(?(quote)(?:(?!(?P=quote))[^\r\n])+|[^\s'\"#]+))(?(quote)(?P=quote))"
+)
+# A path that the shell reads as it is, without quotes: "~/miniconda3"; not
+# "/opt/Conda Root" or "C:\Users\me".
+shell_safe_path_pattern = r"[\w~/.,:@%+=-]+"
+
+# CHEMSMART server YAML, SERVER.EXTRA_COMMANDS: the PATH export of
+# chemsmart's cli/ or scripts/ folder, quoted or not; "root" is the
+# chemsmart installation folder it was written for:
+#   'export PATH="~/bin/chemsmart/chemsmart/cli:$PATH"' -> "~/bin/chemsmart"
+#   "export PATH=$HOME/bin/chemsmart/chemsmart/scripts:$PATH"
+#   -> "$HOME/bin/chemsmart"
+# A quoted folder may contain spaces. One with ":" (other than a drive,
+# "C:\\") is a list of folders, so the line is the user's own; no match:
+#   "export PATH=/my/tool:/old/chemsmart/cli:$PATH"
+chemsmart_tool_path_export_pattern = (
+    r"^[ \t]*export[ \t]+PATH=(?P<quote>[\"'])?"
+    r"(?P<root>(?:[A-Za-z]:(?=[/\\]))?"
+    r"(?(quote)[^\r\n\"':]+?|[^\s\"':]+?))"
+    r"[/\\]chemsmart[/\\](?:cli|scripts):\$PATH"
+    r"(?(quote)(?P=quote))[ \t]*$"
+)
+# Any of the four chemsmart exports written for the installation folder
+# {root} (filled in with re.escape): PATH to {root}, {root}/chemsmart/cli
+# and {root}/chemsmart/scripts, and PYTHONPATH to {root}.
+chemsmart_export_line_pattern = (
+    r"^[ \t]*export[ \t]+(?:PATH|PYTHONPATH)=[\"']?{root}"
+    r"(?:[/\\]chemsmart[/\\](?:cli|scripts))?:\$(?:PATH|PYTHONPATH)"
+    r"[\"']?[ \t]*$"
+)

@@ -29,7 +29,7 @@ One command then gives both the optimized structure and its frequencies:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f molecule.xyz opt
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 opt
 
 This is the cheaper route, since the converged wavefunction is still in memory when the Hessian starts. Turn ``freq``
 off when you only want the geometry, for example while screening conformers.
@@ -53,13 +53,13 @@ Frequency calculation on a structure you already trust:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f optimized.xyz hess
+   chemsmart sub pyscf -p test -f optimized.xyz -c 0 -m 1 hess
 
 Frequencies at a tighter grid than the project specifies:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f optimized.xyz --defgrid defgrid3 hess
+   chemsmart sub pyscf -p test -f optimized.xyz -c 0 -m 1 --defgrid defgrid3 hess
 
 Frequencies are reported in cm⁻¹, with imaginary modes kept as negative values, so a minimum has none and a transition
 state has exactly one. The results file also stores the Hessian, the normal modes, the reduced masses, and the force
@@ -80,7 +80,7 @@ Optimize first:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p test -f molecule.xyz opt
+   chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 opt
 
 Then run the frequency job on that output:
 

@@ -28,6 +28,7 @@ from rdkit import Chem
 
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.repattern import float_pattern_with_exponential
+from chemsmart.utils.shell import is_marker_line, write_commands_after_marker
 
 logger = logging.getLogger(__name__)
 
@@ -1723,31 +1724,59 @@ def attach_one_bond_per_cp_ring(
     return new_mol
 
 
+# Marker line above the CHEMSMART exports in a shell startup file.
+SHELL_CONFIG_MARKER = "# Added by chemsmart installer"
+
+
 def update_shell_config(shell_file: Path, env_vars: list) -> None:
     """
-    Append chemsmart ``export`` lines to *shell_file* (idempotent).
+    Write CHEMSMART ``export`` lines to *shell_file*, once.
 
     This is the POSIX equivalent of writing ``$env:PATH`` lines to a
-    PowerShell profile or updating the Windows registry.  The update is
-    idempotent: if the marker comment ``# Added by chemsmart installer`` is
-    already present the file is not modified again.
+    PowerShell profile or updating the Windows registry. Without the
+    :data:`SHELL_CONFIG_MARKER` line, or with that line commented out, a
+    marked block is appended. With it,
+    the lines are rewritten after the marker: earlier copies and CHEMSMART
+    exports written for another install folder (a moved or re-cloned
+    checkout) are replaced, so the file always points at the running
+    CHEMSMART (see :func:`chemsmart.utils.shell.write_commands_after_marker`).
+    Only the block, from the marker to the next blank line, is changed.
 
     Creates the file if it does not yet exist.
 
     Args:
         shell_file: Path to the shell startup file (e.g. ``~/.bashrc``).
-        env_vars: List of ``export VAR=...`` lines to append.
+        env_vars: List of ``export VAR=...`` lines to write.
     """
     if not shell_file.exists():
         shell_file.touch()
 
-    with shell_file.open("r+", encoding="utf-8") as f:
-        lines = f.readlines()
-        if not any("Added by chemsmart installer" in line for line in lines):
-            f.write("\n# Added by chemsmart installer\n")
-            for var in env_vars:
-                f.write(f"{var}\n")
-            f.write("\n")
+    text = shell_file.read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    start = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if is_marker_line(line, SHELL_CONFIG_MARKER)
+        ),
+        None,
+    )
+    if start is None:
+        block = "".join(f"{var}\n" for var in env_vars)
+        with shell_file.open("a", encoding="utf-8") as f:
+            f.write(f"\n{SHELL_CONFIG_MARKER}\n{block}\n")
+        logger.info(f"Updated shell config: {shell_file}")
+    else:
+        stop = next(
+            (i for i in range(start, len(lines)) if not lines[i].strip()),
+            len(lines),
+        )
+        block = write_commands_after_marker(
+            "".join(lines[start:stop]), SHELL_CONFIG_MARKER, env_vars
+        )
+        updated = "".join(lines[:start]) + block + "".join(lines[stop:])
+        if updated != text:
+            shell_file.write_text(updated, encoding="utf-8")
             logger.info(f"Updated shell config: {shell_file}")
         else:
             logger.info(f"Shell config already updated: {shell_file}")

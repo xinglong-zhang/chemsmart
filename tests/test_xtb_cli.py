@@ -870,6 +870,7 @@ class TestXTBSubmission:
         assert submit_script.exists()
         assert "'--test'" not in run_script.read_text(encoding="utf-8")
         assert "'xtb'" in run_script.read_text(encoding="utf-8")
+        # The server's xTB CONDA_ENV reaches the submission script.
         assert (
             "conda activate ~/anaconda3/envs/chemsmart"
             in submit_script.read_text(encoding="utf-8")

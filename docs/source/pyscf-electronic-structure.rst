@@ -69,19 +69,19 @@ Standard MP2 single point:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p project -f molecule.xyz -A mp2 -b cc-pvdz --no-density-fit sp
+   chemsmart sub pyscf -p project -f molecule.xyz -c 0 -m 1 -A mp2 -b cc-pvdz --no-density-fit sp
 
 CCSD(T) single point, with the quotes the shell needs:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p project -f molecule.xyz -A "ccsd(t)" -b cc-pvtz --no-density-fit sp
+   chemsmart sub pyscf -p project -f molecule.xyz -c 0 -m 1 -A "ccsd(t)" -b cc-pvtz --no-density-fit sp
 
 CCSD geometry optimization, with ``freq: false`` in the ``gas`` section:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p project -f molecule.xyz -A ccsd -b cc-pvdz --no-density-fit opt
+   chemsmart sub pyscf -p project -f molecule.xyz -c 0 -m 1 -A ccsd -b cc-pvdz --no-density-fit opt
 
 The same calculation set in the project YAML, correlating every electron:
 
@@ -207,7 +207,7 @@ CASSCF(6,6) with the frontier orbitals, in the ``solv`` section:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p project -f molecule.xyz sp
+   chemsmart sub pyscf -p project -f molecule.xyz -c 0 -m 1 sp
 
 Two-root state-averaged CASSCF on listed orbitals, with NEVPT2:
 
@@ -254,6 +254,6 @@ Single point with a stability analysis:
 
 .. code:: bash
 
-   chemsmart sub pyscf -p project -f molecule.xyz --scf-stability sp
+   chemsmart sub pyscf -p project -f molecule.xyz -c 0 -m 1 --scf-stability sp
 
 The answers are stored under ``results/scf_stability``. See :doc:`pyscf-results`.
