@@ -376,57 +376,6 @@ per ``-G`` group, in the same order. Palette colors apply only to matching eleme
      }
    }
 
-The figures below use that palette file with ``-H surface``, ``--stick-radius 0.085``, and ``--hide-hydrogens``. Each
-``-G`` group is paired with one ``-P`` palette, in the same order.
-
-.. code:: bash
-
-   chemsmart run mol -f fe_terpy.xyz visualize -H surface \\
-     -G "27-55" -G "3-26" -G "1-2" \\
-     --palette-file palettes.json -P slate -P teal -P orange \\
-     --stick-radius 0.085 --hide-hydrogens
-
-.. image:: _static/pymol_palette_fe_terpy.png
-   :width: 80%
-   :align: center
-   :alt: Fe terpyridine complex with slate ligand, teal substrate, and orange metal and bromide.
-
-.. code:: bash
-
-   chemsmart run mol -f fe_dppf.xyz visualize -H surface \\
-     -G "2-65" -G "68-91" -G "1,66,67" \\
-     --palette-file palettes.json -P slate -P teal -P orange \\
-     --stick-radius 0.085 --hide-hydrogens
-
-.. image:: _static/pymol_palette_fe_dppf.png
-   :width: 80%
-   :align: center
-   :alt: Fe dppf complex with slate phosphine ligand, teal substrate, and orange iron and bromide.
-
-.. code:: bash
-
-   chemsmart run mol -f ni_br.xyz visualize -H surface \\
-     -G "1-47" -G "48-75" -G "76-85" \\
-     --palette-file palettes.json -P slate -P teal -P violet \\
-     --stick-radius 0.085 --hide-hydrogens
-
-.. image:: _static/pymol_palette_ni_br.png
-   :width: 80%
-   :align: center
-   :alt: Ni complex with slate phosphine ligand, teal substrate, and violet aryl fragment.
-
-.. code:: bash
-
-   chemsmart run mol -f ni_li.xyz visualize -H surface \\
-     -G "1-47" -G "48-74" -G "75-83" \\
-     --palette-file palettes.json -P slate -P teal -P violet \\
-     --stick-radius 0.085 --hide-hydrogens
-
-.. image:: _static/pymol_palette_ni_li.png
-   :width: 80%
-   :align: center
-   :alt: Ni complex with slate phosphine ligand, teal substrate, and violet difluoroaryl fragment.
-
 .. _visualization-styles:
 
 **********************
