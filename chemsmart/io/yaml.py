@@ -1,6 +1,14 @@
+import itertools
 import logging
+import re
+from collections.abc import Iterable, Sequence
 
 from chemsmart.utils.mixins import YAMLFileMixin
+from chemsmart.utils.repattern import (
+    yaml_commented_key_pattern,
+    yaml_literal_block_key_pattern,
+    yaml_top_level_key_pattern,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +22,130 @@ def round_trip_yaml():
     parser.indent(mapping=4, sequence=4, offset=2)
     parser.width = 4096
     return parser
+
+
+def leading_whitespace(line: str) -> str:
+    """Return the indentation of a line."""
+    return line[: len(line) - len(line.lstrip())]
+
+
+class YAMLSection:
+    """The lines of one top-level section (``GAUSSIAN:``) in YAML text.
+
+    For edits that a YAML parser cannot make, such as finding and adding
+    commented-out keys, and that leave the rest of the text as written.
+    Use :meth:`find` to locate a section, and :attr:`text` for the whole
+    text after editing.
+    """
+
+    def __init__(self, lines: list[str], start: int, stop: int):
+        """
+        Args:
+            lines: Lines of the whole text, without line ends.
+            start: Index of the section's ``NAME:`` line.
+            stop: Index after its last line.
+        """
+        self._lines = lines
+        self._start = start
+        self._stop = stop
+
+    @classmethod
+    def find(cls, text: str, name: str) -> "YAMLSection | None":
+        """Return section ``name`` of ``text``, up to the next top-level
+        key, or None when it is not found."""
+        lines = text.splitlines()
+        header = re.compile(yaml_top_level_key_pattern.format(re.escape(name)))
+        start = next(
+            (i for i, line in enumerate(lines) if header.match(line)), None
+        )
+        if start is None:
+            return None
+        stop = next(
+            (
+                i
+                for i in range(start + 1, len(lines))
+                if lines[i][:1].strip() and lines[i][0] not in "#}]"
+            ),
+            len(lines),
+        )
+        return cls(lines, start, stop)
+
+    @property
+    def text(self) -> str:
+        """The whole text, ending in a newline."""
+        return "\n".join(self._lines) + "\n"
+
+    @property
+    def lines(self) -> tuple[str, ...]:
+        """The section's lines, from its ``NAME:`` line."""
+        return tuple(self._lines[self._start : self._stop])
+
+    @property
+    def is_flow(self) -> bool:
+        """Whether the section is written in braces, ``NAME: {...}``, and so
+        cannot take a further line of YAML other than a comment."""
+        return "{" in self.lines[0].split("#")[0]
+
+    @property
+    def indent(self) -> str:
+        """Indentation of the section's keys."""
+        return next(
+            (
+                leading_whitespace(line)
+                for line in self.lines[1:]
+                if line[:1].isspace()
+                and line.strip()
+                and not line.lstrip().startswith("#")
+            ),
+            " " * 4,
+        )
+
+    @property
+    def commented_keys(self) -> set[str]:
+        """Keys that are commented out (``# ENVARS: |``)."""
+        return {
+            match.group("key")
+            for line in self.lines
+            if (match := re.match(yaml_commented_key_pattern, line))
+        }
+
+    def literal_block(self, key: str) -> tuple[str, ...]:
+        """Return the indented lines below ``key: |``; empty when the
+        section has no such block."""
+        header = re.compile(yaml_literal_block_key_pattern.format(key))
+        for i, line in enumerate(self.lines, 1):
+            if match := header.match(line):
+                return tuple(
+                    itertools.takewhile(
+                        lambda line: not line.strip()
+                        or len(leading_whitespace(line))
+                        > len(match["indent"]),
+                        self.lines[i:],
+                    )
+                )
+        return ()
+
+    def insert_before(self, line: str, new_line: str) -> None:
+        """Insert ``new_line`` above the first ``line`` of the section."""
+        self._insert(self.lines.index(line), [new_line])
+
+    def append(self, new_lines: Iterable[str]) -> None:
+        """Add lines, given without indentation, at the end of the section.
+
+        They go above any unindented comment, as that introduces the next
+        section.
+        """
+        last = max(
+            i
+            for i, line in enumerate(self.lines)
+            if line.strip() and not line.startswith("#")
+        )
+        self._insert(last + 1, [self.indent + line for line in new_lines])
+
+    def _insert(self, position: int, new_lines: Sequence[str]) -> None:
+        position += self._start
+        self._lines[position:position] = new_lines
+        self._stop += len(new_lines)
 
 
 class YAMLFile(YAMLFileMixin):
