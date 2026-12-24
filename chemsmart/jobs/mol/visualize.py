@@ -105,6 +105,7 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         groups=None,
         colors=None,
         stick_radius=None,
+        sphere_scale=None,
         surface_color=None,
         surface_transparency=None,
         new_color_carbon=None,
@@ -127,10 +128,13 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
             specifications (parsed from CLI).
             colors (Iterable, optional): Sequence
             of colors corresponding to groups.
-            hybrid_mode (str): ``classic``, ``surface``, or ``transparent``.
+            hybrid_mode (str): ``surface`` or ``transparent``.
             atom_transparency (float): Transparency of background spheres.
             bond_transparency (float): Transparency of background bonds.
-            stick_radius (float, optional): Stick radius for rendering.
+            stick_radius (float, optional): Stick radius for the highlighted
+            region.
+            sphere_scale (float, optional): Sphere scale for the highlighted
+            region.
             group_palettes (Iterable, optional): Per-group element RGB maps.
             surface_color (str or tuple, optional): Surface color override.
             surface_transparency (float, optional):
@@ -159,6 +163,7 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         self.group_count = len(self.groups)
 
         self.stick_radius = stick_radius
+        self.sphere_scale = sphere_scale
         self.surface_color = surface_color
         self.surface_transparency = surface_transparency
         self.new_color_carbon = new_color_carbon

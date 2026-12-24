@@ -113,14 +113,11 @@ def click_pymol_hybrid_visualization_options(f):
     @click.option(
         "-H",
         "--hybrid",
-        type=click.Choice(
-            ["classic", "surface", "transparent"], case_sensitive=False
-        ),
+        type=click.Choice(["surface", "transparent"], case_sensitive=False),
         is_flag=False,
         flag_value="surface",
         default=None,
         help="Hybrid render preset. A bare -H selects surface. "
-        "classic: opaque ball-and-stick with no surface or fading. "
         "surface: highlight groups on a molecular surface. "
         "transparent: opaque groups on a faded ball-and-stick background. "
         "Only surface accepts --new-color-* options.",
@@ -216,8 +213,15 @@ def click_pymol_hybrid_visualization_options(f):
         "--stick-radius",
         type=float,
         default=None,
-        help="Stick radius for hybrid ball-and-stick rendering. "
-        "Defaults depend on the selected -H/--hybrid preset.",
+        help="Stick radius for the highlighted hybrid region. "
+        "Background stick size is unchanged.",
+    )
+    @click.option(
+        "--sphere-scale",
+        type=float,
+        default=None,
+        help="Sphere scale for the highlighted hybrid region. "
+        "Background sphere size is unchanged.",
     )
     @click.option(
         "--palette-file",

@@ -906,7 +906,7 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             str: Command string with visualization-specific commands.
         """
         hybrid_pml = self._write_hybrid_pml(job)
-        if job.hybrid_mode in ("transparent", "classic"):
+        if job.hybrid_mode == "transparent":
             return super()._job_specific_commands(
                 job, f"{command}; @{hybrid_pml}"
             )
@@ -936,9 +936,6 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             if job.hybrid_mode == "transparent":
                 self._write_transparent_settings(job, f)
                 self._write_palette_colors(job, f)
-            elif job.hybrid_mode == "classic":
-                logger.debug("Writing classic hybrid style..")
-                self._write_classic_settings(job, f)
             else:
                 logger.debug("Writing default pymol style..")
                 self._write_default_pymol_style(job, f)
@@ -955,49 +952,21 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
     def _write_transparent_settings(self, job, f):
         """Fade background spheres and bonds between background atoms."""
         self._write_group_selections(job, f)
-        radius = job.stick_radius if job.stick_radius is not None else 0.07
         f.write(
             f"select ts_core, {self._get_group_selection_str(job)}\n"
             "select ts_bg, not ts_core\n"
             "show sticks, all\n"
             "show spheres, all\n"
             "set sphere_scale, 0.15, all\n"
-            f"set stick_radius, {radius}, all\n"
+            "set stick_radius, 0.07, all\n"
             "set stick_transparency, 0, all\n"
             "set sphere_transparency, 0, all\n"
             f"set sphere_transparency, {job.atom_transparency}, ts_bg\n"
             f"set_bond stick_transparency, {job.bond_transparency}, "
             "ts_bg, ts_bg\n"
-            "deselect\n"
         )
-
-    def _write_classic_settings(self, job, f):
-        """Write opaque ball-and-stick commands with no surface or fading."""
-        radius = job.stick_radius if job.stick_radius is not None else 0.135
-        f.write(
-            "unset stick_color, all\n"
-            "show sticks, all\n"
-            "show spheres, all\n"
-            "set sphere_scale, 0.20, all\n"
-        )
-        if job.groups:
-            f.write("set stick_radius, 0.085, all\n")
-            self._write_group_selections(job, f)
-            f.write(
-                f"set stick_radius, {radius}, "
-                f"({self._get_group_selection_str(job)})\n"
-            )
-            if job.group_palettes:
-                self._write_palette_colors(job, f)
-            elif job.colors:
-                self._write_group_cba_colors(job, f)
-        else:
-            f.write(f"set stick_radius, {radius}, all\n")
-        f.write(
-            "set stick_transparency, 0, all\n"
-            "set sphere_transparency, 0, all\n"
-            "deselect\n"
-        )
+        self._write_highlighted_region_sizes(job, f, "ts_core")
+        f.write("deselect\n")
 
     def _write_group_selections(self, job, f):
         """Select the atom IDs for each hybrid group."""
@@ -1113,12 +1082,21 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         else:
             stick_radius = job.stick_radius
 
-        # Write the PyMOL command to set the
-        # stick radius for the selected indices
-
-        f.write(
-            f"set stick_radius, {stick_radius}, ({self._get_group_selection_str(job)})\n"
+        selection = f"({self._get_group_selection_str(job)})"
+        f.write(f"set stick_radius, {stick_radius}, {selection}\n")
+        self._write_highlighted_region_sizes(
+            job, f, selection, include_stick_radius=False
         )
+
+    def _write_highlighted_region_sizes(
+        self, job, f, selection, include_stick_radius=True
+    ):
+        """Apply highlighted stick radius and sphere scale to *selection*."""
+        if include_stick_radius and job.stick_radius is not None:
+            f.write(f"set stick_radius, {job.stick_radius}, {selection}\n")
+        if job.sphere_scale is not None:
+            f.write(f"show spheres, {selection}\n")
+            f.write(f"set sphere_scale, {job.sphere_scale}, {selection}\n")
 
     def _write_group_cba_colors(self, job, f, color_schemes=None):
         """Apply CBA color schemes to hybrid groups."""
