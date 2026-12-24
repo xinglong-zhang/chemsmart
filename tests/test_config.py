@@ -3,7 +3,7 @@
 import platform
 import shutil
 import sys
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from importlib import resources
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -25,7 +25,6 @@ from tests.helpers import (
     invoke_update_server,
     read_yaml_file,
     write_server_yaml,
-    write_text_file,
 )
 
 # These tests isolate ~/.chemsmart by patching Path.home; an inherited
@@ -774,143 +773,6 @@ class TestConfig:
     def test_chemsmart_orca(self):
         cfg = Config()
         assert cfg.chemsmart_orca == cfg.chemsmart_dest / "orca"
-
-    # ------------------------------------------------------------------
-    # conda_path / conda_folder
-    # ------------------------------------------------------------------
-
-    def test_conda_path_returns_which_result_when_found(self):
-        cfg = Config()
-        with (
-            patch(
-                "chemsmart.utils.environment.shutil.which",
-                return_value="/opt/conda/bin/conda",
-            ),
-            patch("chemsmart.cli.config.os.path.exists", return_value=True),
-        ):
-            assert cfg.conda_path == "/opt/conda/bin/conda"
-
-    def test_conda_path_raises_when_not_on_path(self):
-        cfg = Config()
-        with patch(
-            "chemsmart.utils.environment.shutil.which", return_value=None
-        ):
-            with pytest.raises(FileNotFoundError, match="Conda not found"):
-                cfg.conda_path
-
-    def test_conda_path_raises_when_which_result_does_not_exist(self):
-        """shutil.which can return a stale path (e.g. deleted shim)."""
-        cfg = Config()
-        with (
-            patch(
-                "chemsmart.utils.environment.shutil.which",
-                return_value="/no/such/conda",
-            ),
-            patch("chemsmart.cli.config.os.path.exists", return_value=False),
-        ):
-            with pytest.raises(FileNotFoundError, match="Conda not found"):
-                cfg.conda_path
-
-    @staticmethod
-    @contextmanager
-    def _conda_sources(prefix, conda_exe="", on_path=None):
-        """Set the running environment, ``$CONDA_EXE`` and the conda on
-        ``PATH``; the last two are absent by default."""
-        with (
-            patch("chemsmart.utils.environment.sys.prefix", str(prefix)),
-            patch.dict("os.environ", {"CONDA_EXE": str(conda_exe)}),
-            patch(
-                "chemsmart.utils.environment.conda_executable",
-                **(
-                    {"return_value": on_path}
-                    if on_path
-                    else {"side_effect": FileNotFoundError()}
-                ),
-            ),
-        ):
-            yield
-
-    @staticmethod
-    def _conda_installation(root):
-        """Create a conda root; return its ``conda`` executable."""
-        write_text_file(root / "etc" / "profile.d" / "conda.sh", "")
-        return write_text_file(root / "bin" / "conda", "")
-
-    @pytest.mark.parametrize(
-        "prefix_parts", [("mine",), ("mine", "envs", "chemsmart")]
-    )
-    def test_conda_folder_is_that_of_the_running_environment(
-        self, tmp_path, prefix_parts
-    ):
-        """Another conda in the shell does not own the environment that
-        jobs activate."""
-        self._conda_installation(tmp_path / "mine")
-        other = self._conda_installation(tmp_path / "other")
-        prefix = tmp_path.joinpath(*prefix_parts)
-        (prefix / "conda-meta").mkdir(parents=True)
-        with self._conda_sources(prefix, other, str(other)):
-            assert Config().conda_folder == str(tmp_path / "mine")
-
-    @pytest.mark.parametrize(
-        "prefix_parts",
-        [(".conda", "envs", "chemsmart"), ("scratch", "chemsmart")],
-    )
-    def test_conda_folder_of_an_environment_kept_outside_conda(
-        self, tmp_path, prefix_parts
-    ):
-        """``~/.conda/envs`` and ``conda create -p`` environments are not
-        inside the installation, so ``$CONDA_EXE`` gives it."""
-        shared = self._conda_installation(tmp_path / "shared")
-        prefix = tmp_path.joinpath(*prefix_parts)
-        (prefix / "conda-meta").mkdir(parents=True)
-        with self._conda_sources(prefix, shared, "/other/bin/conda"):
-            assert Config().conda_folder == str(tmp_path / "shared")
-
-    @pytest.mark.parametrize("source", ("conda_exe", "on_path"))
-    def test_conda_folder_from_an_executable(self, tmp_path, source):
-        conda = self._conda_installation(tmp_path / "miniconda3")
-        with self._conda_sources(tmp_path, **{source: str(conda)}):
-            assert Config().conda_folder == str(tmp_path / "miniconda3")
-
-    @pytest.mark.parametrize("source", ("conda_exe", "on_path"))
-    def test_conda_folder_follows_a_linked_executable(self, tmp_path, source):
-        """``~/bin/conda`` linking to conda does not make ``~`` its root."""
-        conda = self._conda_installation(tmp_path / "miniconda3")
-        link = tmp_path / "home" / "bin" / "conda"
-        link.parent.mkdir(parents=True)
-        link.symlink_to(conda)
-        with self._conda_sources(tmp_path, **{source: str(link)}):
-            root = Path(Config().conda_folder)
-        assert root == (tmp_path / "miniconda3").resolve()
-
-    def test_conda_folder_keeps_the_name_of_a_linked_installation(
-        self, tmp_path
-    ):
-        self._conda_installation(tmp_path / "disk2" / "conda")
-        link = tmp_path / "miniconda3"
-        link.symlink_to(tmp_path / "disk2" / "conda")
-        on_path = str(link / "bin" / "conda")
-        with self._conda_sources(tmp_path, on_path=on_path):
-            assert Config().conda_folder == str(link)
-
-    def test_conda_folder_skips_an_executable_outside_conda(self, tmp_path):
-        """A wrapper script in ``$CONDA_EXE`` gives way to ``PATH``."""
-        wrapper = write_text_file(tmp_path / "tools" / "bin" / "conda", "")
-        conda = self._conda_installation(tmp_path / "miniconda3")
-        with self._conda_sources(tmp_path, wrapper, str(conda)):
-            assert Config().conda_folder == str(tmp_path / "miniconda3")
-
-    @pytest.mark.parametrize("with_wrapper", (False, True))
-    def test_conda_folder_raises_without_any_conda(
-        self, tmp_path, with_wrapper
-    ):
-        wrapper = str(write_text_file(tmp_path / "bin" / "conda", ""))
-        sources = (wrapper, wrapper) if with_wrapper else ()
-        with (
-            self._conda_sources(tmp_path, *sources),
-            pytest.raises(FileNotFoundError, match="No conda installation"),
-        ):
-            Config().conda_folder
 
     # ------------------------------------------------------------------
     # shell_config

@@ -119,10 +119,10 @@ What ``make configure`` does on Git Bash:
    ``C:\Program Files\g16``). The SCRATCH folder in particular must not contain spaces, because it is also written into
    ``export SCRATCH=...`` shell lines. See :ref:`config-paths` for editing paths in the YAML files by hand.
 
-#. **Configures the conda path** — auto-detects your conda installation via ``which conda`` and, when ``chemsmart config
-   server`` sets up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the conda
-   paths of existing server YAML files, run ``chemsmart update server``. If conda is not found, a message is logged —
-   add conda to your PATH and re-run ``chemsmart update server``.
+#. **Configures the conda path** — auto-detects the conda installation in use and, when ``chemsmart config server`` sets
+   up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the conda paths of existing
+   server YAML files, run ``chemsmart update server``. If conda is not found, a message is logged — add conda to your
+   PATH and re-run ``chemsmart update server``.
 
 #. **Automatically sources** ``~/.bashrc`` — after writing to ``~/.bashrc``, ``make configure`` automatically runs ``.
    ~/.bashrc`` so that ``chemsmart`` is active for the rest of the current make session.

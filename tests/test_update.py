@@ -1619,7 +1619,7 @@ class TestApplyUpdatePlanWriting:
         link = tmp_path / "link.yaml"
         link.symlink_to(real_file)
 
-        updater = ServerUpdater()
+        updater = ServerUpdater("link")
         prepared = _PreparedConfig(
             path=link,
             original_text="SERVER: {}\n",
@@ -1630,6 +1630,21 @@ class TestApplyUpdatePlanWriting:
         )
         with pytest.raises(ServerUpdateError, match="symlinked"):
             updater._apply_update_plan([prepared], {})
+
+    def test_symlinked_file_does_not_stop_the_others(self, tmp_path):
+        text = "SERVER:\n    NUM_CORES: 1\n"
+        real_file = write_text_file(tmp_path / "real.yaml", text)
+        plain = write_text_file(tmp_path / "server" / "a.yaml", text)
+        link = plain.with_name("b.yaml")
+        link.symlink_to(real_file)
+
+        updated, skipped = ServerUpdater(server_dir=plain.parent).update()
+
+        assert updated.changed and plain.read_text(encoding="utf-8") != text
+        assert skipped.skipped_symlink and not skipped.is_up_to_date
+        assert "symbolic link" in "\n".join(skipped.summary_lines())
+        assert link.is_symlink()
+        assert real_file.read_text(encoding="utf-8") == text
 
     def test_dump_failure_wrapped_in_config_update_error(self, tmp_path):
         yaml_file = write_text_file(tmp_path / "A.yaml", "SERVER: {}\n")

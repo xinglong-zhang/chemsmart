@@ -29,6 +29,15 @@ def leading_whitespace(line: str) -> str:
     return line[: len(line) - len(line.lstrip())]
 
 
+def commented_yaml_keys(lines: Iterable[str]) -> set[str]:
+    """Return the keys that are commented out (``# ENVARS: |``)."""
+    return {
+        match.group("key")
+        for line in lines
+        if (match := re.match(yaml_commented_key_pattern, line))
+    }
+
+
 class YAMLSection:
     """The lines of one top-level section (``GAUSSIAN:``) in YAML text.
 
@@ -102,12 +111,8 @@ class YAMLSection:
 
     @property
     def commented_keys(self) -> set[str]:
-        """Keys that are commented out (``# ENVARS: |``)."""
-        return {
-            match.group("key")
-            for line in self.lines
-            if (match := re.match(yaml_commented_key_pattern, line))
-        }
+        """Keys of the section that are commented out."""
+        return commented_yaml_keys(self.lines)
 
     def literal_block(self, key: str) -> tuple[str, ...]:
         """Return the indented lines below ``key: |``; empty when the
