@@ -7,14 +7,20 @@ the merged settings can be inspected without running an actual PyMOL job.
 """
 
 import inspect
+import json
 import os
 import shutil
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import click
 import pytest
 
-from tests.helpers import invoke_mol_cli, run_mol_and_capture_kwargs
+from tests.helpers import (
+    invoke_mol_cli,
+    run_mol_and_capture_kwargs,
+    write_hybrid_palette_file,
+)
 
 NCI_JOB = "chemsmart.jobs.mol.nci.PyMOLNCIJob"
 
@@ -776,6 +782,7 @@ class TestMolCLIVisualizeCommand:
         ), "PyMOLHybridVisualizationJob was never instantiated"
         assert kwargs["groups"] == ("1,2-5",)
         assert kwargs["hybrid_mode"] == "surface"
+        assert "surface_atoms" not in kwargs
 
     def test_transparent_hybrid(self, single_molecule_xyz_file):
         result, kwargs = run_mol_and_capture_kwargs(
@@ -821,13 +828,57 @@ class TestMolCLIVisualizeCommand:
                 ["-H", "transparent", "-ST", "0"],
                 "requires -H/--hybrid surface",
             ),
-            (["-H", "transparent", "-C", "cbay"], "-C/--colors requires"),
-            (["-H", "transparent", "-NC", "[1,1,0]"], "-NC/--new-color"),
+            (
+                ["-H", "transparent", "-SA", "1-2"],
+                "requires -H/--hybrid surface",
+            ),
+            (["-SA", "1-2"], "requires -H/--hybrid surface"),
+            (["-C", "cbay"], "-C/--colors requires -H/--hybrid"),
+            (
+                ["-NC", "[1,1,0]"],
+                "-NC/--new-color-carbon requires -H/--hybrid",
+            ),
+            (
+                ["-H", "transparent", "-G", "1", "-C", "cbay", "-P", "slate"],
+                "cannot be used together",
+            ),
             (["-H", "transparent"], "requires -G"),
             (["-H", "transparent", "-G", "1", "-v"], "cannot use -v"),
             (["-H", "transparent", "-G", "1", "-AT", "1.1"], "Invalid value"),
             (["-H", "unknown"], "Invalid value"),
             (["-G", "1"], "require -H"),
+            (["--stick-radius", "0.16"], "--stick-radius requires"),
+            (["--sphere-scale", "0.20"], "--sphere-scale requires"),
+            (["-H", "surface", "--sphere-scale", "0"], "greater than 0.05"),
+            (["-H", "surface", "--stick-radius", "0.05"], "greater than 0.05"),
+            (["-P", "slate"], "require -H/--hybrid"),
+            (
+                ["-H", "surface", "-G", "1-2", "-P", "missing"],
+                "Unknown palette name",
+            ),
+            (
+                ["--palette-file", "palettes.json"],
+                "require -H/--hybrid",
+            ),
+            (
+                ["-P", "slate", "--palette-file", "palettes.json"],
+                "require -H/--hybrid",
+            ),
+            (
+                ["-H", "surface", "-C", "cbay", "-P", "slate"],
+                "cannot be used together",
+            ),
+            (
+                [
+                    "-H",
+                    "surface",
+                    "-C",
+                    "cbay",
+                    "--palette-file",
+                    "palettes.json",
+                ],
+                "cannot be used together",
+            ),
         ],
     )
     def test_invalid_hybrid_options(
@@ -937,6 +988,48 @@ class TestMolCLIVisualizeCommand:
         assert "atom_transparency" not in kwargs
         assert "bond_transparency" not in kwargs
 
+    def test_visualize_transparent_new_color_is_forwarded(
+        self, single_molecule_xyz_file
+    ):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "transparent",
+                "-G",
+                "1-2",
+                "-NC",
+                "[0.6,0.7,0.8]",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["hybrid_mode"] == "transparent"
+        assert kwargs["new_color_carbon"] == "[0.6,0.7,0.8]"
+
+    def test_visualize_transparent_colors_are_forwarded(
+        self, single_molecule_xyz_file
+    ):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "transparent",
+                "-G",
+                "1-2",
+                "-C",
+                "cbay",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["hybrid_mode"] == "transparent"
+        assert kwargs["colors"] == ("cbay",)
+
     def test_visualize_non_derived_style_job_creation(
         self, single_molecule_xyz_file
     ):
@@ -955,6 +1048,579 @@ class TestMolCLIVisualizeCommand:
         )
         assert result.exit_code == 0, result.output
         assert kwargs["style"] == "cylview"
+
+    def test_visualize_hide_hydrogens_default_and_flag(
+        self, single_molecule_xyz_file
+    ):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLVisualizationJob",
+            ["-f", single_molecule_xyz_file, "visualize"],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["hide_hydrogens"] is False
+
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "--hide-hydrogens",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["hide_hydrogens"] is True
+
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "--hide-hydrogens",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["hide_hydrogens"] is True
+
+    def test_visualize_hybrid_region_sizes_are_forwarded(
+        self, single_molecule_xyz_file
+    ):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-G",
+                "1-2",
+                "--stick-radius",
+                "0.135",
+                "--sphere-scale",
+                "0.20",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["stick_radius"] == 0.135
+        assert kwargs["sphere_scale"] == 0.20
+
+    def test_visualize_hybrid_palette_options_are_forwarded(
+        self, tmp_path, single_molecule_xyz_file
+    ):
+        from chemsmart.jobs.mol.visualize import PyMOLHybridVisualizationJob
+
+        palette_file = write_hybrid_palette_file(tmp_path / "palettes.json")
+        job_class_path = (
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob"
+        )
+        with patch(job_class_path) as mock_job_cls:
+            mock_job_cls.load_hybrid_palette_schemes = (
+                PyMOLHybridVisualizationJob.load_hybrid_palette_schemes
+            )
+            mock_job_cls.resolve_group_palettes = (
+                PyMOLHybridVisualizationJob.resolve_group_palettes
+            )
+            mock_job_cls.return_value = MagicMock()
+            result = invoke_mol_cli(
+                [
+                    "-f",
+                    single_molecule_xyz_file,
+                    "visualize",
+                    "-H",
+                    "surface",
+                    "-G",
+                    "1-12",
+                    "-G",
+                    "13-24",
+                    "--palette-file",
+                    palette_file,
+                    "-P",
+                    "slate",
+                    "-P",
+                    "teal",
+                ]
+            )
+            kwargs = mock_job_cls.call_args.kwargs
+        assert result.exit_code == 0, result.output
+        palettes = kwargs["group_palettes"]
+        schemes = json.loads(Path(palette_file).read_text(encoding="utf-8"))[
+            "schemes"
+        ]
+        assert palettes[0]["C"] == schemes["slate"]["C"]
+        assert palettes[1]["C"] == schemes["teal"]["C"]
+        assert "colors" not in kwargs
+
+    def test_visualize_palette_file_activates_palette_mode(
+        self, tmp_path, single_molecule_xyz_file
+    ):
+        from chemsmart.jobs.mol.visualize import PyMOLHybridVisualizationJob
+
+        palette_file = write_hybrid_palette_file(
+            tmp_path / "palettes.json",
+            schemes={
+                "slate": {"C": [0.42, 0.46, 0.52]},
+                "teal": {"C": [0.02, 0.50, 0.58]},
+            },
+        )
+        job_class_path = (
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob"
+        )
+        with patch(job_class_path) as mock_job_cls:
+            mock_job_cls.load_hybrid_palette_schemes = (
+                PyMOLHybridVisualizationJob.load_hybrid_palette_schemes
+            )
+            mock_job_cls.load_palette_schemes = (
+                PyMOLHybridVisualizationJob.load_palette_schemes
+            )
+            mock_job_cls.resolve_group_palettes = (
+                PyMOLHybridVisualizationJob.resolve_group_palettes
+            )
+            mock_job_cls.return_value = MagicMock()
+            result = invoke_mol_cli(
+                [
+                    "-f",
+                    single_molecule_xyz_file,
+                    "visualize",
+                    "-H",
+                    "surface",
+                    "-G",
+                    "1-12",
+                    "-G",
+                    "13-24",
+                    "--palette-file",
+                    palette_file,
+                ]
+            )
+            kwargs = mock_job_cls.call_args.kwargs
+        assert result.exit_code == 0, result.output
+        palettes = kwargs["group_palettes"]
+        assert palettes[0]["C"] == [0.42, 0.46, 0.52]
+        assert palettes[1]["C"] == [0.02, 0.50, 0.58]
+        assert "colors" not in kwargs
+
+    def test_visualize_palette_file_uses_first_schemes_when_extra(
+        self, tmp_path, single_molecule_xyz_file
+    ):
+        from chemsmart.jobs.mol.visualize import PyMOLHybridVisualizationJob
+
+        palette_file = write_hybrid_palette_file(
+            tmp_path / "palettes.json",
+            schemes={
+                "slate": {"C": [0.42, 0.46, 0.52]},
+                "teal": {"C": [0.02, 0.50, 0.58]},
+                "violet": {"C": [0.42, 0.24, 0.60]},
+            },
+        )
+        job_class_path = (
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob"
+        )
+        with patch(job_class_path) as mock_job_cls:
+            mock_job_cls.load_hybrid_palette_schemes = (
+                PyMOLHybridVisualizationJob.load_hybrid_palette_schemes
+            )
+            mock_job_cls.load_palette_schemes = (
+                PyMOLHybridVisualizationJob.load_palette_schemes
+            )
+            mock_job_cls.resolve_group_palettes = (
+                PyMOLHybridVisualizationJob.resolve_group_palettes
+            )
+            mock_job_cls.return_value = MagicMock()
+            result = invoke_mol_cli(
+                [
+                    "-f",
+                    single_molecule_xyz_file,
+                    "visualize",
+                    "-H",
+                    "surface",
+                    "-G",
+                    "1-12",
+                    "-G",
+                    "13-24",
+                    "--palette-file",
+                    palette_file,
+                ]
+            )
+            kwargs = mock_job_cls.call_args.kwargs
+        assert result.exit_code == 0, result.output
+        palettes = kwargs["group_palettes"]
+        assert palettes[0]["C"] == [0.42, 0.46, 0.52]
+        assert palettes[1]["C"] == [0.02, 0.50, 0.58]
+        assert len(palettes) == 2
+
+    def test_visualize_builtin_palettes_are_forwarded(
+        self, single_molecule_xyz_file
+    ):
+        from chemsmart.jobs.mol.visualize import PyMOLHybridVisualizationJob
+
+        job_class_path = (
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob"
+        )
+        with patch(job_class_path) as mock_job_cls:
+            mock_job_cls.load_hybrid_palette_schemes = (
+                PyMOLHybridVisualizationJob.load_hybrid_palette_schemes
+            )
+            mock_job_cls.resolve_group_palettes = (
+                PyMOLHybridVisualizationJob.resolve_group_palettes
+            )
+            mock_job_cls.return_value = MagicMock()
+            result = invoke_mol_cli(
+                [
+                    "-f",
+                    single_molecule_xyz_file,
+                    "visualize",
+                    "-H",
+                    "surface",
+                    "-G",
+                    "1-12",
+                    "-G",
+                    "13-24",
+                    "-P",
+                    "slate",
+                    "-P",
+                    "teal",
+                ]
+            )
+            kwargs = mock_job_cls.call_args.kwargs
+        assert result.exit_code == 0, result.output
+        palettes = kwargs["group_palettes"]
+        assert palettes[0]["C"] == [0.42, 0.46, 0.52]
+        assert palettes[1]["C"] == [0.02, 0.50, 0.58]
+        assert "colors" not in kwargs
+
+    def test_visualize_palette_file_overrides_and_adds_schemes(
+        self, tmp_path, single_molecule_xyz_file
+    ):
+        from chemsmart.jobs.mol.visualize import PyMOLHybridVisualizationJob
+
+        palette_file = write_hybrid_palette_file(
+            tmp_path / "palettes.json",
+            schemes={
+                "teal": {"C": [0.11, 0.22, 0.33]},
+                "metal-halide": {"Fe": [0.80, 0.36, 0.14]},
+            },
+        )
+        job_class_path = (
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob"
+        )
+        with patch(job_class_path) as mock_job_cls:
+            mock_job_cls.load_hybrid_palette_schemes = (
+                PyMOLHybridVisualizationJob.load_hybrid_palette_schemes
+            )
+            mock_job_cls.resolve_group_palettes = (
+                PyMOLHybridVisualizationJob.resolve_group_palettes
+            )
+            mock_job_cls.return_value = MagicMock()
+            result = invoke_mol_cli(
+                [
+                    "-f",
+                    single_molecule_xyz_file,
+                    "visualize",
+                    "-H",
+                    "surface",
+                    "-G",
+                    "1-12",
+                    "-G",
+                    "13-24",
+                    "-G",
+                    "25-36",
+                    "--palette-file",
+                    palette_file,
+                    "-P",
+                    "slate",
+                    "-P",
+                    "teal",
+                    "-P",
+                    "metal-halide",
+                ]
+            )
+            kwargs = mock_job_cls.call_args.kwargs
+        assert result.exit_code == 0, result.output
+        palettes = kwargs["group_palettes"]
+        assert palettes[0]["C"] == [0.42, 0.46, 0.52]
+        assert palettes[1]["C"] == [0.11, 0.22, 0.33]
+        assert palettes[2]["Fe"] == [0.80, 0.36, 0.14]
+
+    def test_visualize_surface_colors_remain_compatible(
+        self, single_molecule_xyz_file
+    ):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-G",
+                "1-2",
+                "-C",
+                "cbay",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["colors"] == ("cbay",)
+        assert kwargs["hybrid_mode"] == "surface"
+
+    def test_visualize_surface_atoms_are_forwarded(
+        self, single_molecule_xyz_file
+    ):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-G",
+                "1-2",
+                "-SA",
+                "27-55,61,64-68",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["hybrid_mode"] == "surface"
+        assert kwargs["surface_atoms"] == "27-55,61,64-68"
+
+    def test_visualize_groups_accept_whitespace_selection(
+        self, single_molecule_xyz_file
+    ):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-G",
+                "1 2",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["groups"] == ("1 2",)
+
+    @pytest.mark.parametrize(
+        "selection, message",
+        [
+            ("0", "out of bounds"),
+            ("abc", "Invalid atom index token"),
+            ("10-1", "range start 10 exceeds its end 1"),
+            ("1-100", "out of bounds"),
+        ],
+    )
+    def test_visualize_groups_reject_invalid_selection(
+        self, single_molecule_xyz_file, selection, message
+    ):
+        result = invoke_mol_cli(
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-G",
+                selection,
+            ]
+        )
+        assert result.exit_code == 2
+        assert "Invalid -G/--groups selection" in result.output
+        assert message in result.output
+
+    def test_visualize_groups_check_every_directory_molecule(
+        self, tmp_path, single_molecule_xyz_file, visualized_1_mer_xyz_file
+    ):
+        shutil.copy(single_molecule_xyz_file, tmp_path / "large.xyz")
+        shutil.copy(visualized_1_mer_xyz_file, tmp_path / "small.xyz")
+        result = invoke_mol_cli(
+            [
+                "-d",
+                str(tmp_path),
+                "-t",
+                "xyz",
+                "visualize",
+                "-H",
+                "surface",
+                "-G",
+                "50",
+            ]
+        )
+        assert result.exit_code == 2
+        assert "Invalid -G/--groups selection" in result.output
+        assert "out of bounds" in result.output
+
+    def test_visualize_surface_atoms_accepts_whitespace_selection(
+        self, single_molecule_xyz_file
+    ):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-SA",
+                "1 2",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["surface_atoms"] == "1 2"
+
+    def test_visualize_surface_atoms_checks_every_directory_molecule(
+        self, tmp_path, single_molecule_xyz_file, visualized_1_mer_xyz_file
+    ):
+        shutil.copy(single_molecule_xyz_file, tmp_path / "large.xyz")
+        shutil.copy(visualized_1_mer_xyz_file, tmp_path / "small.xyz")
+        result = invoke_mol_cli(
+            [
+                "-d",
+                str(tmp_path),
+                "-t",
+                "xyz",
+                "visualize",
+                "-H",
+                "surface",
+                "-SA",
+                "50",
+            ]
+        )
+        assert result.exit_code == 2
+        assert "Invalid -SA/--surface-atoms selection" in result.output
+        assert "out of bounds" in result.output
+
+    @pytest.mark.parametrize(
+        "selection, message",
+        [
+            ("0", "out of bounds"),
+            ("abc", "Invalid atom index token"),
+            ("10-1", "range start 10 exceeds its end 1"),
+            ("1-100", "out of bounds"),
+        ],
+    )
+    def test_visualize_surface_atoms_rejects_invalid_selection(
+        self, single_molecule_xyz_file, selection, message
+    ):
+        result = invoke_mol_cli(
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-SA",
+                selection,
+            ]
+        )
+        assert result.exit_code == 2
+        assert "Invalid -SA/--surface-atoms selection" in result.output
+        assert message in result.output
+
+    @pytest.mark.parametrize(
+        "setup, message",
+        [
+            ("missing", "Palette file not found"),
+            ("invalid-json", "Invalid JSON"),
+            ("invalid-schema", "schema is invalid"),
+            ("schemes-not-object", "'schemes' must be an object"),
+            ("empty-name", "palette names must be"),
+            ("scheme-not-object", "must be an object of element colors"),
+            ("unknown-name", "Unknown palette name"),
+            ("invalid-element", "Invalid element symbol"),
+            ("empty-element", "Invalid element symbol"),
+            ("dummy-element", "Invalid element symbol"),
+            ("invalid-color", "Invalid color value"),
+            (
+                "count-mismatch",
+                "exactly one -P/--palette name per -G/--groups group",
+            ),
+            (
+                "auto-count-mismatch",
+                "at least one --palette-file scheme per -G/--groups group",
+            ),
+        ],
+    )
+    def test_visualize_palette_validation_errors(
+        self, tmp_path, single_molecule_xyz_file, setup, message
+    ):
+        palette_file = tmp_path / "palettes.json"
+        args = [
+            "-f",
+            single_molecule_xyz_file,
+            "visualize",
+            "-H",
+            "surface",
+            "-G",
+            "1-2",
+            "-G",
+            "3-4",
+            "--palette-file",
+            str(palette_file),
+            "-P",
+            "slate",
+            "-P",
+            "teal",
+        ]
+        if setup == "missing":
+            pass
+        elif setup == "invalid-json":
+            palette_file.write_text("{", encoding="utf-8")
+        elif setup == "invalid-schema":
+            palette_file.write_text('{"palette": {}}', encoding="utf-8")
+        elif setup == "schemes-not-object":
+            palette_file.write_text('{"schemes": []}', encoding="utf-8")
+        elif setup == "empty-name":
+            palette_file.write_text(
+                '{"schemes": {"": {"C": [0.1, 0.2, 0.3]}}}',
+                encoding="utf-8",
+            )
+            args = args[:-2]
+        elif setup == "scheme-not-object":
+            palette_file.write_text(
+                '{"schemes": {"slate": []}}', encoding="utf-8"
+            )
+            args = args[:-2]
+        elif setup == "unknown-name":
+            write_hybrid_palette_file(palette_file)
+            args[-1] = "missing"
+        elif setup == "invalid-element":
+            write_hybrid_palette_file(
+                palette_file, schemes={"slate": {"Xx": [1.0, 1.0, 1.0]}}
+            )
+            args = args[:-2]
+        elif setup == "empty-element":
+            write_hybrid_palette_file(
+                palette_file, schemes={"slate": {"": [1.0, 1.0, 1.0]}}
+            )
+            args = args[:-2]
+        elif setup == "dummy-element":
+            write_hybrid_palette_file(
+                palette_file, schemes={"slate": {"X": [1.0, 1.0, 1.0]}}
+            )
+            args = args[:-2]
+        elif setup == "invalid-color":
+            write_hybrid_palette_file(
+                palette_file, schemes={"slate": {"C": [1.2, 0.0, 0.0]}}
+            )
+            args = args[:-2]
+        elif setup == "count-mismatch":
+            write_hybrid_palette_file(palette_file)
+            args = args[:-2]
+        elif setup == "auto-count-mismatch":
+            write_hybrid_palette_file(
+                palette_file, schemes={"slate": {"C": [0.42, 0.46, 0.52]}}
+            )
+            args = args[:-4]
+        else:
+            write_hybrid_palette_file(palette_file)
+
+        result = invoke_mol_cli(args)
+        assert result.exit_code == 2
+        assert message in result.output
 
 
 def _invoke_mol_qmmm_callback(**overrides):

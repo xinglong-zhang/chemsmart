@@ -1304,6 +1304,18 @@ def invoke_mol_with_visualize(cli_args, ctx_obj=None):
     return result
 
 
+def write_hybrid_palette_file(path, schemes=None):
+    """Write a hybrid palette JSON file and return its path."""
+    if schemes is None:
+        from chemsmart.jobs.mol.visualize import PyMOLHybridVisualizationJob
+
+        schemes = PyMOLHybridVisualizationJob.load_palette_schemes(
+            PyMOLHybridVisualizationJob.builtin_palette_file()
+        )
+    Path(path).write_text(json.dumps({"schemes": schemes}), encoding="utf-8")
+    return str(path)
+
+
 def invoke_mol_cli(cli_args, ctx_obj=None):
     """Invoke ``mol`` CLI with provided args."""
     from chemsmart.cli.mol.mol import mol as mol_group

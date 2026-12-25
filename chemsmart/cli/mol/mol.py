@@ -117,8 +117,8 @@ def click_pymol_hybrid_visualization_options(f):
         is_flag=False,
         flag_value="surface",
         default=None,
-        help="A bare -H selects surface. Only surface accepts -C and "
-        "--new-color-* options. Transparent keeps the template colors.",
+        help="A bare -H selects surface. Transparent keeps the template "
+        "colors unless -C, -P, or --new-color-* is given.",
     )
     @click.option(
         "-AT",
@@ -168,6 +168,14 @@ def click_pymol_hybrid_visualization_options(f):
         help="Surface transparency for -H surface.",
     )
     @click.option(
+        "-SA",
+        "--surface-atoms",
+        type=str,
+        default=None,
+        help="Atom indices for a separate -H surface object, "
+        "e.g. -SA '27-55,61,64-68'. Defaults to a whole-molecule surface.",
+    )
+    @click.option(
         "-NC",
         "--new-color-carbon",
         type=str,
@@ -204,8 +212,46 @@ def click_pymol_hybrid_visualization_options(f):
         "--new-color-phosphorus",
         type=str,
         default=None,
-        help="Color phosphorus atoms with user-specified color."
+        help="Color phosphorus atoms with user-specified color. "
         "e.g. -NP [1.0, 0.85, 0.6]",
+    )
+    @click.option(
+        "-SR",
+        "--stick-radius",
+        type=float,
+        default=None,
+        help="Stick radius for the highlighted hybrid region. "
+        "Background sticks use this value minus 0.05.",
+    )
+    @click.option(
+        "-SS",
+        "--sphere-scale",
+        type=float,
+        default=None,
+        help="Sphere scale for the highlighted hybrid region. "
+        "Background spheres use this value minus 0.05.",
+    )
+    @click.option(
+        "--palette-file",
+        type=str,
+        default=None,
+        help="JSON file of named element-color palettes. Optional. "
+        "If omitted, -P/--palette uses the preset schemes in "
+        "hybrid_palettes.json. If given, file schemes override "
+        "presets with the same name and add new names.",
+    )
+    @click.option(
+        "-P",
+        "--palette",
+        multiple=True,
+        type=str,
+        help="Palette name for each -G/--groups group. Repeatable and "
+        "ordered to match -G. Use -P after visualize; mol -P is "
+        "--pubchem. Preset names: slate, teal, violet, "
+        "orange, metal, context. --palette-file can override these "
+        "names and add new ones. If --palette-file is given without "
+        "-P, the file must contain at least one scheme per -G group; "
+        "the first schemes are used in order.",
     )
     @functools.wraps(f)
     def wrapper_common_options(*args, **kwargs):

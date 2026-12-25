@@ -1,8 +1,10 @@
 import io
+import json
 import os
 import os.path
 import shutil
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -54,7 +56,11 @@ from chemsmart.utils.cluster import (
     is_pubchem_network_available,
 )
 from chemsmart.utils.utils import quote_path
-from tests.helpers import invoke_mol_cli, invoke_mol_with_visualize
+from tests.helpers import (
+    invoke_mol_cli,
+    invoke_mol_with_visualize,
+    write_hybrid_palette_file,
+)
 
 
 @pytest.mark.usefixtures("skip_if_no_pymol")
@@ -252,7 +258,7 @@ class TestPyMOLJobs:
         group2 = "336, 397-412, 414-422"
         group3 = "467-495, 497-500, 502"
         group4 = "524-539"
-        group5 = "541-550"
+        group5 = "1-10"
         groups = [group1, group2, group3, group4, group5]
         # set up jobs
         job = PyMOLHybridVisualizationJob.from_filename(
@@ -290,7 +296,7 @@ class TestPyMOLJobs:
             "select group2, id 336 or id 397-412 or id 414-422\n",
             "select group3, id 467-495 or id 497-500 or id 502\n",
             "select group4, id 524-539\n",
-            "select group5, id 541-550\n",
+            "select group5, id 1-10\n",
             "util.cbap group1\n",
             "util.cbac group2\n",
             "util.cbay group3\n",
@@ -1576,9 +1582,11 @@ class TestPyMOLJobRunnerBaseHelpers:
             assert command == f"load mol.xyz; ray 2400,1800; @{script}"
             assert "ts_core" not in script.read_text(encoding="utf-8")
         else:
-            script = tmp_path / "mol_transparent_hybrid_visualization.pml"
+            script = tmp_path / f"mol_{mode}_hybrid_visualization.pml"
             assert command == f"load mol.xyz; @{script}; ray 2400,1800"
-            assert "show surface" not in script.read_text(encoding="utf-8")
+            pml = script.read_text(encoding="utf-8")
+            assert "show surface" not in pml
+            assert "show spheres, all" in pml
 
     def test_transparent_hybrid_pml(self, tmp_path):
         runner = PyMOLHybridVisualizationJobRunner.__new__(
@@ -1605,12 +1613,95 @@ class TestPyMOLJobRunnerBaseHelpers:
         assert "color light_" not in commands
         assert "unset stick_color" not in commands
 
+    def test_transparent_hybrid_pml_uses_new_background_colors(self, tmp_path):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2", "4"],
+            hybrid_mode="transparent",
+            new_color_carbon="[0.6,0.7,0.8]",
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert "set_color light_C, [0.6,0.7,0.8]" in commands
+        assert "color light_C, ts_bg and elem C" in commands
+        assert "color light_N" not in commands
+
+    def test_transparent_hybrid_pml_uses_cba_colors_when_requested(
+        self, tmp_path
+    ):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2", "4"],
+            colors=["cbay", "cbak"],
+            hybrid_mode="transparent",
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert "util.cbay group1" in commands
+        assert "util.cbak group2" in commands
+        assert "show surface" not in commands
+
+    def test_surface_hybrid_pml_uses_selected_surface_atoms(self, tmp_path):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2"],
+            hybrid_mode="surface",
+            surface_atoms="1-2,4",
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert (
+            "create surface_atoms, mol_surface_hybrid_visualization "
+            "and (id 1-2 or id 4)"
+        ) in commands
+        assert "hide everything, surface_atoms" in commands
+        assert "show surface, surface_atoms" in commands
+        assert "show surface, all" not in commands
+        assert "util.cbap group1" in commands
+
+    def test_hybrid_pml_accepts_whitespace_group_selection(self, tmp_path):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1 2"],
+            hybrid_mode="surface",
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert "select group1, id 1-2" in commands
+
     def test_write_hybrid_pml_overwrites_existing_file(self, tmp_path, mocker):
         runner = PyMOLHybridVisualizationJobRunner.__new__(
             PyMOLHybridVisualizationJobRunner
         )
         job = SimpleNamespace(
-            folder=str(tmp_path), label="mol", hybrid_mode="surface"
+            folder=str(tmp_path),
+            label="mol",
+            hybrid_mode="surface",
+            hide_hydrogens=False,
         )
         (tmp_path / "mol.pml").write_text("# existing\n", encoding="utf-8")
 
@@ -1639,9 +1730,11 @@ class TestPyMOLJobRunnerBaseHelpers:
         )
         job = SimpleNamespace(
             hybrid_mode="surface",
-            groups=[f"{i}-{i + 4}" for i in range(0, 55, 5)],  # 11 groups
+            groups=[f"{i}-{i + 4}" for i in range(1, 56, 5)],  # 11 groups
             colors=[],
             stick_radius=None,
+            sphere_scale=None,
+            group_palettes=[],
         )
         buf = io.StringIO()
         runner._write_highlighted_colors(job, buf)
@@ -1656,17 +1749,35 @@ class TestPyMOLJobRunnerBaseHelpers:
             PyMOLHybridVisualizationJobRunner
         )
         job = SimpleNamespace(
-            hybrid_mode="surface", groups=["1-5"], colors=[], stick_radius=0.5
+            hybrid_mode="surface",
+            groups=["1-5"],
+            colors=[],
+            stick_radius=0.5,
+            sphere_scale=None,
+            group_palettes=[],
         )
         buf = io.StringIO()
         runner._write_highlighted_colors(job, buf)
         assert "set stick_radius, 0.5," in buf.getvalue()
 
+    def test_write_group_cba_colors_uses_provided_schemes(self):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = SimpleNamespace(groups=["1-2"], colors=[])
+        buf = io.StringIO()
+        runner._write_group_cba_colors(job, buf, color_schemes=["cbay"])
+        assert buf.getvalue() == "util.cbay group1\n"
+
     def test_write_surface_settings_uses_job_overrides(self):
         runner = PyMOLHybridVisualizationJobRunner.__new__(
             PyMOLHybridVisualizationJobRunner
         )
-        job = SimpleNamespace(surface_color="blue", surface_transparency="0.5")
+        job = SimpleNamespace(
+            surface_color="blue",
+            surface_transparency="0.5",
+            surface_atoms=None,
+        )
         buf = io.StringIO()
         runner._write_surface_settings(job, buf)
         content = buf.getvalue()
@@ -1677,12 +1788,360 @@ class TestPyMOLJobRunnerBaseHelpers:
         runner = PyMOLHybridVisualizationJobRunner.__new__(
             PyMOLHybridVisualizationJobRunner
         )
-        job = SimpleNamespace(surface_color=None, surface_transparency=None)
+        job = SimpleNamespace(
+            surface_color=None,
+            surface_transparency=None,
+            surface_atoms=None,
+        )
         buf = io.StringIO()
         runner._write_surface_settings(job, buf)
         content = buf.getvalue()
         assert "set surface_color, grey, all" in content
         assert "set transparency, 0.7, all" in content
+
+    def test_write_surface_settings_uses_selected_atoms(self):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = SimpleNamespace(
+            label="mol_surface_hybrid_visualization",
+            surface_color="blue",
+            surface_transparency="0.62",
+            surface_atoms="1-2,4",
+        )
+        buf = io.StringIO()
+        runner._write_surface_settings(job, buf)
+        content = buf.getvalue()
+        assert (
+            "create surface_atoms, mol_surface_hybrid_visualization "
+            "and (id 1-2 or id 4)"
+        ) in content
+        assert "hide everything, surface_atoms" in content
+        assert "show surface, surface_atoms" in content
+        assert "set surface_color, blue, surface_atoms" in content
+        assert "set transparency, 0.62, surface_atoms" in content
+        assert "show surface, all" not in content
+
+    def test_write_surface_settings_accepts_whitespace_selection(self):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = SimpleNamespace(
+            label="mol_surface_hybrid_visualization",
+            surface_color=None,
+            surface_transparency=None,
+            surface_atoms="1 2",
+        )
+        buf = io.StringIO()
+        runner._write_surface_settings(job, buf)
+        content = buf.getvalue()
+        assert (
+            "create surface_atoms, mol_surface_hybrid_visualization "
+            "and (id 1-2)"
+        ) in content
+
+    def test_hybrid_job_rejects_undersized_stick_radius(self):
+        with pytest.raises(ValueError, match="stick_radius must be greater"):
+            PyMOLHybridVisualizationJob(
+                molecule=None,
+                label="mol",
+                groups=["1-2"],
+                hybrid_mode="surface",
+                stick_radius=0.05,
+            )
+
+    def test_load_builtin_palette_schemes(self):
+        schemes = PyMOLHybridVisualizationJob.load_palette_schemes(
+            PyMOLHybridVisualizationJob.builtin_palette_file()
+        )
+        assert list(schemes) == [
+            "slate",
+            "teal",
+            "violet",
+            "orange",
+            "metal",
+            "context",
+        ]
+        assert schemes["slate"]["C"] == [0.42, 0.46, 0.52]
+        assert schemes["teal"]["C"] == [0.02, 0.50, 0.58]
+        assert "C" not in schemes["metal"]
+        assert schemes["metal"]["Pd"] == [0.0, 0.411765, 0.521569]
+        assert schemes["context"]["C"] == [0.808081, 0.808081, 0.808081]
+
+    def test_load_hybrid_palette_schemes_overrides_and_adds(self, tmp_path):
+        palette_file = write_hybrid_palette_file(
+            tmp_path / "palettes.json",
+            schemes={
+                "teal": {"C": [0.11, 0.22, 0.33]},
+                "metal-halide": {"Fe": [0.80, 0.36, 0.14]},
+            },
+        )
+        schemes = PyMOLHybridVisualizationJob.load_hybrid_palette_schemes(
+            palette_file
+        )
+        assert schemes["slate"]["C"] == [0.42, 0.46, 0.52]
+        assert schemes["teal"] == {"C": [0.11, 0.22, 0.33]}
+        assert schemes["metal-halide"]["Fe"] == [0.80, 0.36, 0.14]
+
+    def test_load_palette_schemes_rejects_unreadable_file(
+        self, tmp_path, monkeypatch
+    ):
+        palette_file = tmp_path / "palettes.json"
+        write_hybrid_palette_file(palette_file)
+
+        def _raise_oserror(*_args, **_kwargs):
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(Path, "read_text", _raise_oserror)
+        with pytest.raises(ValueError, match="Could not read palette file"):
+            PyMOLHybridVisualizationJob.load_palette_schemes(palette_file)
+
+    def test_load_palette_schemes_rejects_non_string_name(
+        self, tmp_path, monkeypatch
+    ):
+        palette_file = tmp_path / "palettes.json"
+        write_hybrid_palette_file(palette_file)
+        monkeypatch.setattr(
+            "chemsmart.jobs.mol.visualize.json.loads",
+            lambda *_args, **_kwargs: {"schemes": {1: {"C": [0.1, 0.2, 0.3]}}},
+        )
+        with pytest.raises(ValueError, match="palette names must be"):
+            PyMOLHybridVisualizationJob.load_palette_schemes(palette_file)
+
+    def test_palette_scheme_rejects_non_string_element(self):
+        with pytest.raises(ValueError, match="Invalid element symbol"):
+            PyMOLHybridVisualizationJob._load_palette_scheme(
+                "slate", {1: [0.1, 0.2, 0.3]}
+            )
+
+    def test_hybrid_job_rejects_invalid_group_selection(self):
+        with pytest.raises(ValueError, match="Atom indices start at 1"):
+            PyMOLHybridVisualizationJob(
+                molecule=None,
+                label="mol",
+                groups=["0-4"],
+                hybrid_mode="surface",
+            )
+
+    def test_hybrid_job_rejects_groups_missing_from_any_molecule(
+        self, visualized_1_mer_xyz_file, single_molecule_xyz_file
+    ):
+        molecules = [
+            Molecule.from_filepath(single_molecule_xyz_file),
+            Molecule.from_filepath(visualized_1_mer_xyz_file),
+        ]
+        with pytest.raises(ValueError, match="out of bounds"):
+            PyMOLHybridVisualizationJob(
+                molecule=molecules,
+                label="mol",
+                groups=["50"],
+                hybrid_mode="surface",
+            )
+
+    def test_hybrid_job_rejects_mismatched_group_palettes(self):
+        with pytest.raises(ValueError, match="exactly one palette per group"):
+            PyMOLHybridVisualizationJob(
+                molecule=None,
+                label="mol",
+                groups=["1-2", "3-4"],
+                hybrid_mode="surface",
+                group_palettes=[{"C": [0.1, 0.2, 0.3]}],
+            )
+
+    def test_hybrid_job_rejects_invalid_group_palette_color(self):
+        with pytest.raises(ValueError, match="Invalid color value"):
+            PyMOLHybridVisualizationJob(
+                molecule=None,
+                label="mol",
+                groups=["1-2"],
+                hybrid_mode="surface",
+                group_palettes=[{"C": [1.5, 0.0, 0.0]}],
+            )
+
+    def test_hybrid_job_rejects_colors_with_group_palettes(self):
+        with pytest.raises(
+            ValueError, match="colors and group_palettes cannot be used"
+        ):
+            PyMOLHybridVisualizationJob(
+                molecule=None,
+                label="mol",
+                groups=["1-2"],
+                hybrid_mode="surface",
+                colors=["cbay"],
+                group_palettes=[{"C": [0.1, 0.2, 0.3]}],
+            )
+
+    def test_hybrid_job_rejects_surface_atoms_missing_from_any_molecule(
+        self, visualized_1_mer_xyz_file, single_molecule_xyz_file
+    ):
+        molecules = [
+            Molecule.from_filepath(single_molecule_xyz_file),
+            Molecule.from_filepath(visualized_1_mer_xyz_file),
+        ]
+        with pytest.raises(ValueError, match="out of bounds"):
+            PyMOLHybridVisualizationJob(
+                molecule=molecules,
+                label="mol",
+                groups=["1-2"],
+                hybrid_mode="surface",
+                surface_atoms="50",
+            )
+
+    @pytest.mark.parametrize("mode", ["surface", "transparent"])
+    def test_hybrid_custom_stick_radius(self, tmp_path, mode):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2"],
+            hybrid_mode=mode,
+            stick_radius=0.16,
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        if mode == "surface":
+            assert "set stick_radius, 0.11, all" in commands
+            assert "set stick_radius, 0.16, (group1)" in commands
+        else:
+            assert "set stick_radius, 0.11, all" in commands
+            assert "set stick_radius, 0.16, ts_core" in commands
+
+    @pytest.mark.parametrize("mode", ["surface", "transparent"])
+    def test_hybrid_custom_sphere_scale(self, tmp_path, mode):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2"],
+            hybrid_mode=mode,
+            sphere_scale=0.20,
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        if mode == "surface":
+            assert "show spheres, all" in commands
+            assert "set sphere_scale, 0.15, all" in commands
+            assert "show spheres, (group1)" in commands
+            assert "set sphere_scale, 0.2, (group1)" in commands
+        else:
+            assert "set sphere_scale, 0.15, all" in commands
+            assert "set sphere_scale, 0.2, ts_core" in commands
+
+    @pytest.mark.parametrize("mode", ["surface", "transparent"])
+    def test_hybrid_stick_and_sphere_color_bonds_by_atoms(
+        self, tmp_path, mode
+    ):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2"],
+            hybrid_mode=mode,
+            stick_radius=0.135,
+            sphere_scale=0.20,
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert "unset stick_color, all" in commands
+
+    def test_transparent_hybrid_keeps_template_stick_color_without_sizes(
+        self, tmp_path
+    ):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2"],
+            hybrid_mode="transparent",
+            stick_radius=0.135,
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert "unset stick_color" not in commands
+
+    @pytest.mark.parametrize("mode", ["surface", "transparent"])
+    def test_hybrid_palette_colors_apply_to_group_elements(
+        self, tmp_path, mode
+    ):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        palette_file = write_hybrid_palette_file(tmp_path / "palettes.json")
+        schemes = json.loads(Path(palette_file).read_text(encoding="utf-8"))[
+            "schemes"
+        ]
+        slate = schemes["slate"]
+        teal = {"C": schemes["teal"]["C"]}
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2", "4"],
+            hybrid_mode=mode,
+            group_palettes=[slate, teal],
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        slate_c = schemes["slate"]["C"]
+        teal_c = schemes["teal"]["C"]
+        assert f"set_color palette_g1_C, {slate_c}" in commands
+        assert "color palette_g1_C, group1 and elem C" in commands
+        assert f"set_color palette_g2_C, {teal_c}" in commands
+        assert "color palette_g2_C, group2 and elem C" in commands
+        assert "color palette_g2_N" not in commands
+        assert "util.cba" not in commands
+
+    @pytest.mark.parametrize("mode", ["surface", "transparent"])
+    def test_hybrid_hide_hydrogens_after_show_commands(self, tmp_path, mode):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1-2"],
+            hybrid_mode=mode,
+            hide_hydrogens=True,
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        hide_at = commands.rfind("hide everything, elem H")
+        show_at = max(
+            commands.rfind("show sticks"),
+            commands.rfind("show spheres"),
+            commands.rfind("show surface"),
+        )
+        assert hide_at > show_at >= 0
+
+    def test_visualization_hide_hydrogens_after_show_commands(self):
+        runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
+        job = SimpleNamespace(hide_hydrogens=True)
+        command = runner._hide_hydrogens(job, "show sticks, all")
+        assert command == "show sticks, all; hide everything, elem H"
+        job.hide_hydrogens = False
+        assert (
+            runner._hide_hydrogens(job, "show sticks, all")
+            == "show sticks, all"
+        )
 
 
 class TestPyMOLScientificStyleVisualizationJobRunnerHelpers:

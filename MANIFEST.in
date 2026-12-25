@@ -4,3 +4,4 @@ include README.md
 include CHANGELOG.md
 recursive-include chemsmart/data *
 recursive-include chemsmart/settings *
+recursive-include chemsmart/jobs/mol/templates *.json

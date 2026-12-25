@@ -743,6 +743,22 @@ def convert_string_indices_to_pymol_id_indices(string_indices: str) -> str:
     return " or ".join(f"id {part}" for part in parts)
 
 
+def convert_chemsmart_indices_to_pymol_id_indices(atom_indices: str) -> str:
+    """Convert a CHEMSMART atom-index string to a PyMOL ``id`` selection.
+
+    Accepts comma or whitespace separators and hyphen or colon ranges,
+    e.g. ``"1 2"`` or ``"1:2 4"``.
+    """
+    from chemsmart.utils.utils import (
+        get_list_from_string_range,
+        get_range_from_list,
+    )
+
+    return convert_string_indices_to_pymol_id_indices(
+        ",".join(get_range_from_list(get_list_from_string_range(atom_indices)))
+    )
+
+
 def obtain_mols_from_cdx_via_obabel(filename: str) -> List[Chem.Mol]:
     """
     Use the Open Babel CLI ('obabel') to convert a CDX file to SDF and
