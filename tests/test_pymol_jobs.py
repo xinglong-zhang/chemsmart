@@ -1850,6 +1850,24 @@ class TestPyMOLJobRunnerBaseHelpers:
                 stick_radius=0.05,
             )
 
+    def test_load_builtin_palette_schemes(self):
+        schemes = PyMOLHybridVisualizationJob.load_palette_schemes(
+            PyMOLHybridVisualizationJob.builtin_palette_file()
+        )
+        assert list(schemes) == [
+            "slate",
+            "teal",
+            "violet",
+            "orange",
+            "metal",
+            "context",
+        ]
+        assert schemes["slate"]["C"] == [0.42, 0.46, 0.52]
+        assert schemes["teal"]["C"] == [0.02, 0.50, 0.58]
+        assert "C" not in schemes["metal"]
+        assert schemes["metal"]["Pd"] == [0.0, 0.411765, 0.521569]
+        assert schemes["context"]["C"] == [0.808081, 0.808081, 0.808081]
+
     def test_load_palette_schemes_rejects_unreadable_file(
         self, tmp_path, monkeypatch
     ):

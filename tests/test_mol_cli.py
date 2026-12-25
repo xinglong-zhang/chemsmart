@@ -851,7 +851,11 @@ class TestMolCLIVisualizeCommand:
             (["--sphere-scale", "0.20"], "--sphere-scale requires"),
             (["-H", "surface", "--sphere-scale", "0"], "greater than 0.05"),
             (["-H", "surface", "--stick-radius", "0.05"], "greater than 0.05"),
-            (["-P", "slate"], "-P/--palette requires --palette-file"),
+            (["-P", "slate"], "require -H/--hybrid"),
+            (
+                ["-H", "surface", "-G", "1-2", "-P", "missing"],
+                "Unknown palette name",
+            ),
             (
                 ["--palette-file", "palettes.json"],
                 "require -H/--hybrid",
@@ -1195,6 +1199,49 @@ class TestMolCLIVisualizeCommand:
         assert palettes[1]["C"] == [0.02, 0.50, 0.58]
         assert "colors" not in kwargs
 
+    def test_visualize_builtin_palettes_are_forwarded(
+        self, single_molecule_xyz_file
+    ):
+        from chemsmart.jobs.mol.visualize import PyMOLHybridVisualizationJob
+
+        job_class_path = (
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob"
+        )
+        with patch(job_class_path) as mock_job_cls:
+            mock_job_cls.builtin_palette_file = (
+                PyMOLHybridVisualizationJob.builtin_palette_file
+            )
+            mock_job_cls.load_palette_schemes = (
+                PyMOLHybridVisualizationJob.load_palette_schemes
+            )
+            mock_job_cls.resolve_group_palettes = (
+                PyMOLHybridVisualizationJob.resolve_group_palettes
+            )
+            mock_job_cls.return_value = MagicMock()
+            result = invoke_mol_cli(
+                [
+                    "-f",
+                    single_molecule_xyz_file,
+                    "visualize",
+                    "-H",
+                    "surface",
+                    "-G",
+                    "1-12",
+                    "-G",
+                    "13-24",
+                    "-P",
+                    "slate",
+                    "-P",
+                    "teal",
+                ]
+            )
+            kwargs = mock_job_cls.call_args.kwargs
+        assert result.exit_code == 0, result.output
+        palettes = kwargs["group_palettes"]
+        assert palettes[0]["C"] == [0.42, 0.46, 0.52]
+        assert palettes[1]["C"] == [0.02, 0.50, 0.58]
+        assert "colors" not in kwargs
+
     def test_visualize_surface_colors_remain_compatible(
         self, single_molecule_xyz_file
     ):
@@ -1362,8 +1409,14 @@ class TestMolCLIVisualizeCommand:
             ("empty-element", "Invalid element symbol"),
             ("dummy-element", "Invalid element symbol"),
             ("invalid-color", "Invalid color value"),
-            ("count-mismatch", "exactly one palette"),
-            ("auto-count-mismatch", "exactly one palette"),
+            (
+                "count-mismatch",
+                "exactly one -P/--palette name per -G/--groups group",
+            ),
+            (
+                "auto-count-mismatch",
+                "exactly one -P/--palette name per -G/--groups group",
+            ),
         ],
     )
     def test_visualize_palette_validation_errors(
