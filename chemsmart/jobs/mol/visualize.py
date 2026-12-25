@@ -20,6 +20,7 @@ from chemsmart.utils.periodictable import PeriodicTable
 from chemsmart.utils.utils import get_list_from_string_range, is_number
 
 logger = logging.getLogger(__name__)
+_PERIODIC_TABLE = PeriodicTable()
 
 
 class PyMOLVisualizationJob(PyMOLJob):
@@ -101,7 +102,6 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
     """
 
     TYPE = "pymol_hybrid_visualization"
-    _PERIODIC_TABLE = PeriodicTable()
 
     def __init__(
         self,
@@ -176,6 +176,7 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         self._validate_hybrid_sizes()
         self._validate_groups()
         self._validate_surface_atoms()
+        self._validate_group_palettes()
         self.new_color_carbon = new_color_carbon
         self.new_color_nitrogen = new_color_nitrogen
         self.new_color_oxygen = new_color_oxygen
@@ -197,21 +198,39 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
                     f"{PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET}."
                 )
 
+    def _molecules_for_index_check(self):
+        if isinstance(self.molecule, list):
+            return self.molecule
+        return [self.molecule]
+
     def _validate_groups(self):
         for group in self.groups:
-            get_list_from_string_range(group)
+            for molecule in self._molecules_for_index_check():
+                max_index = (
+                    molecule.num_atoms if molecule is not None else None
+                )
+                get_list_from_string_range(group, max_index=max_index)
 
     def _validate_surface_atoms(self):
         if self.surface_atoms is None:
             return
-        molecules = (
-            self.molecule
-            if isinstance(self.molecule, list)
-            else [self.molecule]
-        )
-        for molecule in molecules:
+        for molecule in self._molecules_for_index_check():
             max_index = molecule.num_atoms if molecule is not None else None
             get_list_from_string_range(self.surface_atoms, max_index=max_index)
+
+    def _validate_group_palettes(self):
+        if self.colors and self.group_palettes:
+            raise ValueError(
+                "colors and group_palettes cannot be used together."
+            )
+        if not self.group_palettes:
+            return
+        if len(self.group_palettes) != len(self.groups):
+            raise ValueError("Provide exactly one palette per group.")
+        self.group_palettes = [
+            self._load_palette_scheme(f"group{i}", palette)
+            for i, palette in enumerate(self.group_palettes, start=1)
+        ]
 
     @classmethod
     def builtin_palette_file(cls):
@@ -288,18 +307,29 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         return schemes
 
     @staticmethod
-    def resolve_group_palettes(palette_names, schemes, group_count):
+    def resolve_group_palettes(
+        palette_names, schemes, group_count, allow_extra=False
+    ):
         """Return one resolved palette per atom group.
 
         Args:
             palette_names: Palette names in ``-G/--groups`` order.
             schemes: Mapping returned by :meth:`load_hybrid_palette_schemes`.
             group_count: Number of atom groups.
+            allow_extra: If True, extra names after the first
+                ``group_count`` entries are ignored.
 
         Returns:
             list[dict[str, list[float]]]: Palettes aligned with the groups.
         """
-        if len(palette_names) != group_count:
+        if allow_extra:
+            if len(palette_names) < group_count:
+                raise ValueError(
+                    "Provide at least one --palette-file scheme per "
+                    "-G/--groups group."
+                )
+            palette_names = palette_names[:group_count]
+        elif len(palette_names) != group_count:
             raise ValueError(
                 "Provide exactly one -P/--palette name per -G/--groups group."
             )
@@ -334,12 +364,12 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
                 f"Invalid element symbol {symbol!r} in palette "
                 f"'{palette_name}'."
             )
-        if symbol not in cls._PERIODIC_TABLE.PERIODIC_TABLE:
+        if symbol not in _PERIODIC_TABLE.PERIODIC_TABLE:
             raise ValueError(
                 f"Invalid element symbol '{symbol}' in palette "
                 f"'{palette_name}'."
             )
-        if cls._PERIODIC_TABLE.to_atomic_number(symbol) < 1:
+        if _PERIODIC_TABLE.to_atomic_number(symbol) < 1:
             raise ValueError(
                 f"Invalid element symbol '{symbol}' in palette "
                 f"'{palette_name}'."

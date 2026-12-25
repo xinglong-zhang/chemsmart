@@ -212,7 +212,7 @@ def click_pymol_hybrid_visualization_options(f):
         "--new-color-phosphorus",
         type=str,
         default=None,
-        help="Color phosphorus atoms with user-specified color."
+        help="Color phosphorus atoms with user-specified color. "
         "e.g. -NP [1.0, 0.85, 0.6]",
     )
     @click.option(
@@ -246,10 +246,12 @@ def click_pymol_hybrid_visualization_options(f):
         multiple=True,
         type=str,
         help="Palette name for each -G/--groups group. Repeatable and "
-        "ordered to match -G. Preset names: slate, teal, violet, "
+        "ordered to match -G. Use -P after visualize; mol -P is "
+        "--pubchem. Preset names: slate, teal, violet, "
         "orange, metal, context. --palette-file can override these "
         "names and add new ones. If --palette-file is given without "
-        "-P, the file schemes are used in order.",
+        "-P, the file must contain at least one scheme per -G group; "
+        "the first schemes are used in order.",
     )
     @functools.wraps(f)
     def wrapper_common_options(*args, **kwargs):
