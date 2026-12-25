@@ -258,7 +258,7 @@ class TestPyMOLJobs:
         group2 = "336, 397-412, 414-422"
         group3 = "467-495, 497-500, 502"
         group4 = "524-539"
-        group5 = "541-550"
+        group5 = "1-10"
         groups = [group1, group2, group3, group4, group5]
         # set up jobs
         job = PyMOLHybridVisualizationJob.from_filename(
@@ -296,7 +296,7 @@ class TestPyMOLJobs:
             "select group2, id 336 or id 397-412 or id 414-422\n",
             "select group3, id 467-495 or id 497-500 or id 502\n",
             "select group4, id 524-539\n",
-            "select group5, id 541-550\n",
+            "select group5, id 1-10\n",
             "util.cbap group1\n",
             "util.cbac group2\n",
             "util.cbay group3\n",
@@ -1921,6 +1921,54 @@ class TestPyMOLJobRunnerBaseHelpers:
                 label="mol",
                 groups=["0-4"],
                 hybrid_mode="surface",
+            )
+
+    def test_hybrid_job_rejects_groups_missing_from_any_molecule(
+        self, visualized_1_mer_xyz_file, single_molecule_xyz_file
+    ):
+        molecules = [
+            Molecule.from_filepath(single_molecule_xyz_file),
+            Molecule.from_filepath(visualized_1_mer_xyz_file),
+        ]
+        with pytest.raises(ValueError, match="out of bounds"):
+            PyMOLHybridVisualizationJob(
+                molecule=molecules,
+                label="mol",
+                groups=["50"],
+                hybrid_mode="surface",
+            )
+
+    def test_hybrid_job_rejects_mismatched_group_palettes(self):
+        with pytest.raises(ValueError, match="exactly one palette per group"):
+            PyMOLHybridVisualizationJob(
+                molecule=None,
+                label="mol",
+                groups=["1-2", "3-4"],
+                hybrid_mode="surface",
+                group_palettes=[{"C": [0.1, 0.2, 0.3]}],
+            )
+
+    def test_hybrid_job_rejects_invalid_group_palette_color(self):
+        with pytest.raises(ValueError, match="Invalid color value"):
+            PyMOLHybridVisualizationJob(
+                molecule=None,
+                label="mol",
+                groups=["1-2"],
+                hybrid_mode="surface",
+                group_palettes=[{"C": [1.5, 0.0, 0.0]}],
+            )
+
+    def test_hybrid_job_rejects_colors_with_group_palettes(self):
+        with pytest.raises(
+            ValueError, match="colors and group_palettes cannot be used"
+        ):
+            PyMOLHybridVisualizationJob(
+                molecule=None,
+                label="mol",
+                groups=["1-2"],
+                hybrid_mode="surface",
+                colors=["cbay"],
+                group_palettes=[{"C": [0.1, 0.2, 0.3]}],
             )
 
     def test_hybrid_job_rejects_surface_atoms_missing_from_any_molecule(

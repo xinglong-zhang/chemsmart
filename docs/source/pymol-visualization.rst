@@ -174,7 +174,8 @@ Shared Options
 
       -  Palette name for the matching ``-G/--groups`` group. Repeat once per group. Preset names are ``slate``,
          ``teal``, ``violet``, ``orange``, ``metal``, and ``context``. ``--palette-file`` can override these names and
-         add new ones. If ``--palette-file`` is given without ``-P``, the file schemes are used in order.
+         add new ones. If ``--palette-file`` is given without ``-P``, the file must contain at least one scheme per
+         ``-G`` group; the first schemes are used in order.
 
    -  -  ``-C, --colors``
       -  string
@@ -318,117 +319,13 @@ does not redefine remain available.
 
    chemsmart run mol -f molecule.xyz visualize -H surface -G "1-12" -G "13-24" -P slate -P teal
 
-The preset schemes are:
-
-.. code:: json
-
-   {
-     "schemes": {
-       "slate": {
-         "Br": [0.65, 0.32, 0.17],
-         "C": [0.42, 0.46, 0.52],
-         "Cl": [0.35, 0.70, 0.45],
-         "F": [0.35, 0.70, 0.45],
-         "Fe": [0.80, 0.36, 0.14],
-         "H": [0.93, 0.93, 0.94],
-         "N": [0.20, 0.32, 0.78],
-         "Ni": [0.18, 0.60, 0.30],
-         "O": [1.0, 0.0, 0.0],
-         "P": [0.93, 0.55, 0.13],
-         "S": [1.0, 1.0, 0.0]
-       },
-       "teal": {
-         "Br": [0.65, 0.32, 0.17],
-         "C": [0.02, 0.50, 0.58],
-         "Cl": [0.35, 0.70, 0.45],
-         "F": [0.35, 0.70, 0.45],
-         "Fe": [0.80, 0.36, 0.14],
-         "H": [0.93, 0.93, 0.94],
-         "N": [0.20, 0.32, 0.78],
-         "Ni": [0.18, 0.60, 0.30],
-         "O": [1.0, 0.0, 0.0],
-         "P": [0.93, 0.55, 0.13],
-         "S": [1.0, 1.0, 0.0]
-       },
-       "violet": {
-         "Br": [0.65, 0.32, 0.17],
-         "C": [0.42, 0.24, 0.60],
-         "Cl": [0.35, 0.70, 0.45],
-         "F": [0.35, 0.70, 0.45],
-         "Fe": [0.80, 0.36, 0.14],
-         "H": [0.93, 0.93, 0.94],
-         "N": [0.20, 0.32, 0.78],
-         "Ni": [0.18, 0.60, 0.30],
-         "O": [1.0, 0.0, 0.0],
-         "P": [0.93, 0.55, 0.13],
-         "S": [1.0, 1.0, 0.0]
-       },
-       "orange": {
-         "Br": [0.65, 0.32, 0.17],
-         "C": [0.82, 0.34, 0.11],
-         "Cl": [0.35, 0.70, 0.45],
-         "F": [0.35, 0.70, 0.45],
-         "Fe": [0.80, 0.36, 0.14],
-         "H": [0.93, 0.93, 0.94],
-         "N": [0.20, 0.32, 0.78],
-         "Ni": [0.18, 0.60, 0.30],
-         "O": [1.0, 0.0, 0.0],
-         "P": [0.93, 0.55, 0.13],
-         "S": [1.0, 1.0, 0.0]
-       },
-       "metal": {
-         "Ag": [0.752941, 0.752941, 0.752941],
-         "Au": [1.0, 0.819608, 0.137255],
-         "Br": [0.65, 0.32, 0.17],
-         "Cd": [1.0, 0.850980, 0.560784],
-         "Cl": [0.35, 0.70, 0.45],
-         "Co": [0.941176, 0.564706, 0.627451],
-         "Cr": [0.541176, 0.600000, 0.780392],
-         "Cu": [0.784314, 0.501961, 0.200000],
-         "Fe": [0.80, 0.36, 0.14],
-         "F": [0.35, 0.70, 0.45],
-         "H": [0.93, 0.93, 0.94],
-         "Hf": [0.301961, 0.760784, 1.0],
-         "Hg": [0.721569, 0.721569, 0.815686],
-         "Ir": [0.090196, 0.329412, 0.529412],
-         "Mn": [0.611765, 0.478431, 0.780392],
-         "Mo": [0.329412, 0.709804, 0.709804],
-         "N": [0.20, 0.32, 0.78],
-         "Nb": [0.450980, 0.760784, 0.788235],
-         "Ni": [0.18, 0.60, 0.30],
-         "O": [1.0, 0.0, 0.0],
-         "Os": [0.149020, 0.400000, 0.588235],
-         "P": [0.93, 0.55, 0.13],
-         "Pd": [0.0, 0.411765, 0.521569],
-         "Pt": [0.815686, 0.815686, 0.878431],
-         "Re": [0.149020, 0.490196, 0.670588],
-         "Rh": [0.039216, 0.490196, 0.549020],
-         "Ru": [0.141176, 0.560784, 0.560784],
-         "S": [1.0, 1.0, 0.0],
-         "Sc": [0.901961, 0.901961, 0.901961],
-         "Ta": [0.301961, 0.650980, 1.0],
-         "Tc": [0.231373, 0.619608, 0.619608],
-         "Ti": [0.749020, 0.760784, 0.780392],
-         "V": [0.650980, 0.650980, 0.670588],
-         "W": [0.129412, 0.580392, 0.839216],
-         "Y": [0.580392, 1.0, 1.0],
-         "Zn": [0.490196, 0.501961, 0.690196],
-         "Zr": [0.580392, 0.878431, 0.878431]
-       },
-       "context": {
-         "C": [0.808081, 0.808081, 0.808081],
-         "Cl": [0.808081, 0.808081, 0.808081],
-         "H": [0.808081, 0.808081, 0.808081],
-         "N": [0.808081, 0.808081, 0.808081],
-         "P": [0.808081, 0.808081, 0.808081]
-       }
-     }
-   }
+The preset RGB values are in that JSON file.
 
 A palette file is a JSON object whose ``schemes`` mapping names each palette. Each palette maps element symbols to 0-1
 RGB colors. A palette may omit elements; omitted elements keep their current color. ``-P`` selects one palette per
-``-G`` group, in the same order. If ``--palette-file`` is given and ``-P`` is omitted, the file schemes are applied in
-order, one per group. Palette colors apply only to matching elements inside that group.
+``-G`` group, in the same order. If ``--palette-file`` is given and ``-P`` is omitted, the file must contain at least
+one scheme per group; the first schemes are applied in order, one per group. Palette colors apply only to matching
+elements inside that group.
 
 ``-C/--colors`` cannot be combined with palette mode. Existing ``-C`` CBA presets are unchanged.
 

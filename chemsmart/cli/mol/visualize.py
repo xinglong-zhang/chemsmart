@@ -207,31 +207,40 @@ def visualize(
             )
             if palettes:
                 palette_names = palettes
+                allow_extra = False
             else:
                 palette_names = list(
                     PyMOLHybridVisualizationJob.load_palette_schemes(
                         palette_file
                     )
                 )
+                allow_extra = True
             kwargs["group_palettes"] = (
                 PyMOLHybridVisualizationJob.resolve_group_palettes(
-                    palette_names, schemes, len(kwargs["groups"])
+                    palette_names,
+                    schemes,
+                    len(kwargs["groups"]),
+                    allow_extra=allow_extra,
                 )
             )
         except ValueError as exc:
             raise click.UsageError(str(exc)) from exc
+    molecules_to_check = (
+        molecules if isinstance(molecules, list) else [molecules]
+    )
     try:
         for group in kwargs["groups"]:
-            get_list_from_string_range(group)
+            for molecule in molecules_to_check:
+                max_index = (
+                    molecule.num_atoms if molecule is not None else None
+                )
+                get_list_from_string_range(group, max_index=max_index)
     except (TypeError, ValueError) as exc:
         raise click.UsageError(
             f"Invalid -G/--groups selection: {exc}"
         ) from exc
     surface_atoms = kwargs.get("surface_atoms")
     if surface_atoms is not None:
-        molecules_to_check = (
-            molecules if isinstance(molecules, list) else [molecules]
-        )
         try:
             for molecule in molecules_to_check:
                 get_list_from_string_range(

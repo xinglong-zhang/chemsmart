@@ -1202,6 +1202,55 @@ class TestMolCLIVisualizeCommand:
         assert palettes[1]["C"] == [0.02, 0.50, 0.58]
         assert "colors" not in kwargs
 
+    def test_visualize_palette_file_uses_first_schemes_when_extra(
+        self, tmp_path, single_molecule_xyz_file
+    ):
+        from chemsmart.jobs.mol.visualize import PyMOLHybridVisualizationJob
+
+        palette_file = write_hybrid_palette_file(
+            tmp_path / "palettes.json",
+            schemes={
+                "slate": {"C": [0.42, 0.46, 0.52]},
+                "teal": {"C": [0.02, 0.50, 0.58]},
+                "violet": {"C": [0.42, 0.24, 0.60]},
+            },
+        )
+        job_class_path = (
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob"
+        )
+        with patch(job_class_path) as mock_job_cls:
+            mock_job_cls.load_hybrid_palette_schemes = (
+                PyMOLHybridVisualizationJob.load_hybrid_palette_schemes
+            )
+            mock_job_cls.load_palette_schemes = (
+                PyMOLHybridVisualizationJob.load_palette_schemes
+            )
+            mock_job_cls.resolve_group_palettes = (
+                PyMOLHybridVisualizationJob.resolve_group_palettes
+            )
+            mock_job_cls.return_value = MagicMock()
+            result = invoke_mol_cli(
+                [
+                    "-f",
+                    single_molecule_xyz_file,
+                    "visualize",
+                    "-H",
+                    "surface",
+                    "-G",
+                    "1-12",
+                    "-G",
+                    "13-24",
+                    "--palette-file",
+                    palette_file,
+                ]
+            )
+            kwargs = mock_job_cls.call_args.kwargs
+        assert result.exit_code == 0, result.output
+        palettes = kwargs["group_palettes"]
+        assert palettes[0]["C"] == [0.42, 0.46, 0.52]
+        assert palettes[1]["C"] == [0.02, 0.50, 0.58]
+        assert len(palettes) == 2
+
     def test_visualize_builtin_palettes_are_forwarded(
         self, single_molecule_xyz_file
     ):
@@ -1358,9 +1407,10 @@ class TestMolCLIVisualizeCommand:
     @pytest.mark.parametrize(
         "selection, message",
         [
-            ("0", "Atom indices start at 1"),
+            ("0", "out of bounds"),
             ("abc", "Invalid atom index token"),
             ("10-1", "range start 10 exceeds its end 1"),
+            ("1-100", "out of bounds"),
         ],
     )
     def test_visualize_groups_reject_invalid_selection(
@@ -1380,6 +1430,28 @@ class TestMolCLIVisualizeCommand:
         assert result.exit_code == 2
         assert "Invalid -G/--groups selection" in result.output
         assert message in result.output
+
+    def test_visualize_groups_check_every_directory_molecule(
+        self, tmp_path, single_molecule_xyz_file, visualized_1_mer_xyz_file
+    ):
+        shutil.copy(single_molecule_xyz_file, tmp_path / "large.xyz")
+        shutil.copy(visualized_1_mer_xyz_file, tmp_path / "small.xyz")
+        result = invoke_mol_cli(
+            [
+                "-d",
+                str(tmp_path),
+                "-t",
+                "xyz",
+                "visualize",
+                "-H",
+                "surface",
+                "-G",
+                "50",
+            ]
+        )
+        assert result.exit_code == 2
+        assert "Invalid -G/--groups selection" in result.output
+        assert "out of bounds" in result.output
 
     def test_visualize_surface_atoms_accepts_whitespace_selection(
         self, single_molecule_xyz_file
@@ -1468,7 +1540,7 @@ class TestMolCLIVisualizeCommand:
             ),
             (
                 "auto-count-mismatch",
-                "exactly one -P/--palette name per -G/--groups group",
+                "at least one --palette-file scheme per -G/--groups group",
             ),
         ],
     )
@@ -1539,7 +1611,9 @@ class TestMolCLIVisualizeCommand:
             write_hybrid_palette_file(palette_file)
             args = args[:-2]
         elif setup == "auto-count-mismatch":
-            write_hybrid_palette_file(palette_file)
+            write_hybrid_palette_file(
+                palette_file, schemes={"slate": {"C": [0.42, 0.46, 0.52]}}
+            )
             args = args[:-4]
         else:
             write_hybrid_palette_file(palette_file)
