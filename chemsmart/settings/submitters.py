@@ -842,6 +842,30 @@ class Submitter(RegistryMixin):
         f.write("# python environment\n")
         f.write(f"export PATH={python_dir}:$PATH\n\n")
 
+    @staticmethod
+    def _write_shell_section(f, header, commands):
+        """
+        Write shell commands from the server file under a comment header.
+
+        The commands are not expanded, so that the shell on the compute node
+        evaluates them. Nothing is written if there are none.
+
+        Args:
+            f: File handle for writing the script section.
+            header (str): Comment line written before the commands.
+            commands (str | None): Shell commands, one per line.
+        """
+        lines = [
+            line for line in (commands or "").splitlines() if line.strip()
+        ]
+        if not lines:
+            return
+        logger.debug(f"Writing section {header!r}: {lines}")
+        f.write(f"{header}\n")
+        for line in lines:
+            f.write(f"{line}\n")
+        f.write("\n")
+
     def _write_program_specific_conda_env(self, f):
         """
         Write conda environment activation commands.
@@ -853,14 +877,9 @@ class Submitter(RegistryMixin):
         Args:
             f: File handle for writing conda environment setup.
         """
-        if self.executable.conda_env is not None:
-            logger.debug(
-                f"Writing conda environment: {self.executable.conda_env}"
-            )
-            f.write("# conda environment\n")
-            for line in self.executable.conda_env:
-                f.write(line)
-            f.write("\n")
+        self._write_shell_section(
+            f, "# conda environment", self.executable.conda_env
+        )
 
     def _write_load_program_specific_modules(self, f):
         """
@@ -872,12 +891,7 @@ class Submitter(RegistryMixin):
         Args:
             f: File handle for writing module loading commands.
         """
-        if self.executable.modules is not None:
-            logger.debug(f"Writing modules: {self.executable.modules}")
-            f.write("# modules\n")
-            for line in self.executable.modules:
-                f.write(line)
-            f.write("\n")
+        self._write_shell_section(f, "# modules", self.executable.modules)
 
     def _write_source_program_specific_script(self, f):
         """
@@ -889,12 +903,9 @@ class Submitter(RegistryMixin):
         Args:
             f: File handle for writing script sourcing commands.
         """
-        if self.executable.scripts is not None:
-            logger.debug(f"Writing scripts: {self.executable.scripts}")
-            f.write("# program specific scripts\n")
-            for line in self.executable.scripts:
-                f.write(line)
-            f.write("\n")
+        self._write_shell_section(
+            f, "# program specific scripts", self.executable.scripts
+        )
 
     def _write_extra_scheduler_directives(self, f, *, omit_mail=False):
         """
@@ -941,17 +952,19 @@ class Submitter(RegistryMixin):
         Write program-specific environment variables.
 
         Different computational programs may require different environment
-        variables for proper execution. May need to configure different
-        scratch folders for different programs (e.g., Gaussian vs ORCA).
+        variables for proper execution. Raw ``ENVARS`` shell lines are written
+        unchanged so variables (such as ``$PATH``, ``$LD_LIBRARY_PATH``, or
+        scheduler-assigned ``$SLURM_TMPDIR``) and quotes are evaluated on the
+        compute node rather than expanded on the submitting login node.
 
         Args:
             f: File handle for writing environment variable exports.
         """
-        if self.executable.envars is not None:
-            f.write("# Writing program specific environment variables\n")
-            for key, value in self.executable.env.items():
-                f.write(f"export {key}={value}\n")
-            f.write("\n")
+        self._write_shell_section(
+            f,
+            "# Writing program specific environment variables",
+            self.executable.envars,
+        )
 
     @abstractmethod
     def _write_change_to_job_directory(self, f):
