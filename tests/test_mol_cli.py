@@ -1237,6 +1237,50 @@ class TestMolCLIVisualizeCommand:
         assert kwargs["hybrid_mode"] == "surface"
         assert kwargs["surface_atoms"] == "27-55,61,64-68"
 
+    def test_visualize_groups_accept_whitespace_selection(
+        self, single_molecule_xyz_file
+    ):
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLHybridVisualizationJob",
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-G",
+                "1 2",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["groups"] == ("1 2",)
+
+    @pytest.mark.parametrize(
+        "selection, message",
+        [
+            ("0", "Atom indices start at 1"),
+            ("abc", "Invalid atom index token"),
+            ("10-1", "range start 10 exceeds its end 1"),
+        ],
+    )
+    def test_visualize_groups_reject_invalid_selection(
+        self, single_molecule_xyz_file, selection, message
+    ):
+        result = invoke_mol_cli(
+            [
+                "-f",
+                single_molecule_xyz_file,
+                "visualize",
+                "-H",
+                "surface",
+                "-G",
+                selection,
+            ]
+        )
+        assert result.exit_code == 2
+        assert "Invalid -G/--groups selection" in result.output
+        assert message in result.output
+
     def test_visualize_surface_atoms_accepts_whitespace_selection(
         self, single_molecule_xyz_file
     ):

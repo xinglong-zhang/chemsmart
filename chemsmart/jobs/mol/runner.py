@@ -26,14 +26,13 @@ from chemsmart.jobs.mol.templates.zhang_group_scientific_styles import (
 )
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import GaussianExecutable
-from chemsmart.utils.io import convert_string_indices_to_pymol_id_indices
+from chemsmart.utils.io import convert_chemsmart_indices_to_pymol_id_indices
 from chemsmart.utils.periodictable import PeriodicTable
 from chemsmart.utils.repattern import (
     pymol_color_range_pattern,
     pymol_isosurface_pattern,
 )
 from chemsmart.utils.utils import (
-    get_list_from_string_range,
     get_prepend_string_list_from_modred_free_format,
     quote_path,
     run_command,
@@ -45,21 +44,6 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_MO_COLOR_POSITIVE = "blue"
 _DEFAULT_MO_COLOR_NEGATIVE = "red"
-
-
-def _format_indices_as_pymol_ranges(indices):
-    ranges = []
-    start = previous = indices[0]
-    for index in indices[1:]:
-        if index == previous + 1:
-            previous = index
-            continue
-        ranges.append(
-            f"{start}-{previous}" if start != previous else str(start)
-        )
-        start = previous = index
-    ranges.append(f"{start}-{previous}" if start != previous else str(start))
-    return ",".join(ranges)
 
 
 def _resolve_mo_phase_colors(job):
@@ -1032,7 +1016,7 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
     def _write_group_selections(self, job, f):
         """Select the atom IDs for each hybrid group."""
         for i, group in enumerate(job.groups, start=1):
-            selection = convert_string_indices_to_pymol_id_indices(group)
+            selection = convert_chemsmart_indices_to_pymol_id_indices(group)
             f.write(f"select group{i}, {selection}\n")
 
     def _get_group_selection_str(self, job):
@@ -1196,10 +1180,8 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         else:
             surface_transparency = "0.7"
         if job.surface_atoms:
-            selection = convert_string_indices_to_pymol_id_indices(
-                _format_indices_as_pymol_ranges(
-                    get_list_from_string_range(job.surface_atoms)
-                )
+            selection = convert_chemsmart_indices_to_pymol_id_indices(
+                job.surface_atoms
             )
             f.write(
                 f"create surface_atoms, {job.label} and ({selection})\n"

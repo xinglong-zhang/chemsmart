@@ -1677,6 +1677,22 @@ class TestPyMOLJobRunnerBaseHelpers:
         assert "show surface, all" not in commands
         assert "util.cbap group1" in commands
 
+    def test_hybrid_pml_accepts_whitespace_group_selection(self, tmp_path):
+        runner = PyMOLHybridVisualizationJobRunner.__new__(
+            PyMOLHybridVisualizationJobRunner
+        )
+        job = PyMOLHybridVisualizationJob(
+            molecule=None,
+            label="mol",
+            groups=["1 2"],
+            hybrid_mode="surface",
+        )
+        job.set_folder(tmp_path)
+        commands = Path(runner._write_hybrid_pml(job)).read_text(
+            encoding="utf-8"
+        )
+        assert "select group1, id 1-2" in commands
+
     def test_write_hybrid_pml_overwrites_existing_file(self, tmp_path, mocker):
         runner = PyMOLHybridVisualizationJobRunner.__new__(
             PyMOLHybridVisualizationJobRunner
@@ -1714,7 +1730,7 @@ class TestPyMOLJobRunnerBaseHelpers:
         )
         job = SimpleNamespace(
             hybrid_mode="surface",
-            groups=[f"{i}-{i + 4}" for i in range(0, 55, 5)],  # 11 groups
+            groups=[f"{i}-{i + 4}" for i in range(1, 56, 5)],  # 11 groups
             colors=[],
             stick_radius=None,
             sphere_scale=None,
@@ -1863,6 +1879,15 @@ class TestPyMOLJobRunnerBaseHelpers:
         with pytest.raises(ValueError, match="Invalid element symbol"):
             PyMOLHybridVisualizationJob._load_palette_scheme(
                 "slate", {1: [0.1, 0.2, 0.3]}
+            )
+
+    def test_hybrid_job_rejects_invalid_group_selection(self):
+        with pytest.raises(ValueError, match="Atom indices start at 1"):
+            PyMOLHybridVisualizationJob(
+                molecule=None,
+                label="mol",
+                groups=["0-4"],
+                hybrid_mode="surface",
             )
 
     def test_hybrid_job_rejects_surface_atoms_missing_from_any_molecule(
