@@ -162,15 +162,16 @@ Shared Options
 
    -  -  ``--palette-file``
       -  path
-      -  JSON file of named element-color palettes used with ``-P/--palette``.
+      -  JSON file of named element-color palettes. Activates palette mode; ``-P/--palette`` is optional.
 
    -  -  ``-P, --palette``
       -  string
-      -  Palette name for the matching ``-G/--groups`` group. Repeat once per group. Requires ``--palette-file``.
+      -  Palette name for the matching ``-G/--groups`` group. Repeat once per group. Optional with ``--palette-file``;
+         omitted names use the file schemes in order.
 
    -  -  ``-C, --colors``
       -  string
-      -  CBA color scheme for each group (repeatable). Mutually exclusive with ``-P/--palette``.
+      -  CBA color scheme for each group (repeatable). Mutually exclusive with palette mode.
 
    -  -  ``-NC, --new-color-carbon``
       -  string
@@ -300,11 +301,12 @@ In PyMOL, edit the highlighted atoms via ``ts_core`` and the background via ``ts
 Custom Element-Color Palettes
 =============================
 
-``--palette-file`` loads a JSON object whose ``schemes`` mapping names each palette. Each palette maps element symbols
-to 0-1 RGB colors. A palette may omit elements; omitted elements keep their current color. ``-P`` selects one palette
-per ``-G`` group, in the same order. Palette colors apply only to matching elements inside that group.
+``--palette-file`` loads a JSON object whose ``schemes`` mapping names each palette and activates palette mode. Each
+palette maps element symbols to 0-1 RGB colors. A palette may omit elements; omitted elements keep their current color.
+``-P`` selects one palette per ``-G`` group, in the same order. If ``-P`` is omitted, the file schemes are applied in
+order, one per group. Palette colors apply only to matching elements inside that group.
 
-``-C/--colors`` and ``-P/--palette`` cannot be used together. Existing ``-C`` CBA presets are unchanged.
+``-C/--colors`` cannot be combined with palette mode. Existing ``-C`` CBA presets are unchanged.
 
 .. code:: json
 

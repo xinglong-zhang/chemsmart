@@ -235,7 +235,8 @@ def click_pymol_hybrid_visualization_options(f):
         "--palette-file",
         type=str,
         default=None,
-        help="JSON file of named element-color palettes for -P/--palette.",
+        help="JSON file of named element-color palettes. "
+        "Activates palette mode; -P/--palette is optional.",
     )
     @click.option(
         "-P",
@@ -243,7 +244,8 @@ def click_pymol_hybrid_visualization_options(f):
         multiple=True,
         type=str,
         help="Palette name for each -G/--groups group. Repeatable and "
-        "ordered to match -G. Requires --palette-file.",
+        "ordered to match -G. Optional with --palette-file; omitted "
+        "names use the file schemes in order.",
     )
     @functools.wraps(f)
     def wrapper_common_options(*args, **kwargs):
