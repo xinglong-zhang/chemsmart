@@ -1868,6 +1868,21 @@ class TestPyMOLJobRunnerBaseHelpers:
         assert schemes["metal"]["Pd"] == [0.0, 0.411765, 0.521569]
         assert schemes["context"]["C"] == [0.808081, 0.808081, 0.808081]
 
+    def test_load_hybrid_palette_schemes_overrides_and_adds(self, tmp_path):
+        palette_file = write_hybrid_palette_file(
+            tmp_path / "palettes.json",
+            schemes={
+                "teal": {"C": [0.11, 0.22, 0.33]},
+                "metal-halide": {"Fe": [0.80, 0.36, 0.14]},
+            },
+        )
+        schemes = PyMOLHybridVisualizationJob.load_hybrid_palette_schemes(
+            palette_file
+        )
+        assert schemes["slate"]["C"] == [0.42, 0.46, 0.52]
+        assert schemes["teal"] == {"C": [0.11, 0.22, 0.33]}
+        assert schemes["metal-halide"]["Fe"] == [0.80, 0.36, 0.14]
+
     def test_load_palette_schemes_rejects_unreadable_file(
         self, tmp_path, monkeypatch
     ):

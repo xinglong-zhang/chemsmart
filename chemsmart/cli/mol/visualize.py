@@ -202,11 +202,17 @@ def visualize(
             raise click.UsageError("-H transparent cannot use -v/--vdw.")
     if palettes or palette_file:
         try:
-            schemes = PyMOLHybridVisualizationJob.load_palette_schemes(
+            schemes = PyMOLHybridVisualizationJob.load_hybrid_palette_schemes(
                 palette_file
-                or PyMOLHybridVisualizationJob.builtin_palette_file()
             )
-            palette_names = palettes or list(schemes)
+            if palettes:
+                palette_names = palettes
+            else:
+                palette_names = list(
+                    PyMOLHybridVisualizationJob.load_palette_schemes(
+                        palette_file
+                    )
+                )
             kwargs["group_palettes"] = (
                 PyMOLHybridVisualizationJob.resolve_group_palettes(
                     palette_names, schemes, len(kwargs["groups"])
