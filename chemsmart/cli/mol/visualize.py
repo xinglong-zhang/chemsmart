@@ -215,6 +215,13 @@ def visualize(
             )
         except ValueError as exc:
             raise click.UsageError(str(exc)) from exc
+    try:
+        for group in kwargs["groups"]:
+            get_list_from_string_range(group)
+    except (TypeError, ValueError) as exc:
+        raise click.UsageError(
+            f"Invalid -G/--groups selection: {exc}"
+        ) from exc
     surface_atoms = kwargs.get("surface_atoms")
     if surface_atoms is not None:
         molecules_to_check = (

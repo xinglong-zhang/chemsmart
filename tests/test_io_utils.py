@@ -18,6 +18,7 @@ from chemsmart.utils.io import (
     check_program_availability_in_chemsmart,
     clean_duplicate_structure,
     clean_label,
+    convert_chemsmart_indices_to_pymol_id_indices,
     convert_string_indices_to_pymol_id_indices,
     file_content_begins_with,
     get_program_type_from_file,
@@ -338,6 +339,20 @@ class TestConvertStringIndicesToPymolIdIndices:
         """Test whitespace-only string raises error."""
         with pytest.raises(ValueError):
             convert_string_indices_to_pymol_id_indices("   ")
+
+
+class TestConvertChemsmartIndicesToPymolIdIndices:
+    def test_whitespace_separated_indices(self):
+        result = convert_chemsmart_indices_to_pymol_id_indices("1 2")
+        assert result == "id 1-2"
+
+    def test_colon_range_and_whitespace(self):
+        result = convert_chemsmart_indices_to_pymol_id_indices("1:2 4")
+        assert result == "id 1-2 or id 4"
+
+    def test_comma_separated_ranges(self):
+        result = convert_chemsmart_indices_to_pymol_id_indices("1-2,4")
+        assert result == "id 1-2 or id 4"
 
 
 class TestSafeSanitize:

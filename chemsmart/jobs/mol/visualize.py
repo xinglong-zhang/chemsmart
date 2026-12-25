@@ -174,6 +174,7 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         self.surface_transparency = surface_transparency
         self.surface_atoms = surface_atoms
         self._validate_hybrid_sizes()
+        self._validate_groups()
         self._validate_surface_atoms()
         self.new_color_carbon = new_color_carbon
         self.new_color_nitrogen = new_color_nitrogen
@@ -195,6 +196,10 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
                     f"{name} must be greater than "
                     f"{PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET}."
                 )
+
+    def _validate_groups(self):
+        for group in self.groups:
+            get_list_from_string_range(group)
 
     def _validate_surface_atoms(self):
         if self.surface_atoms is None:
