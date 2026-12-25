@@ -214,6 +214,15 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
             get_list_from_string_range(self.surface_atoms, max_index=max_index)
 
     @classmethod
+    def builtin_palette_file(cls):
+        """Return the packaged JSON file of built-in hybrid palettes."""
+        return (
+            Path(__file__).resolve().parent
+            / "templates"
+            / "hybrid_palettes.json"
+        )
+
+    @classmethod
     def load_palette_schemes(cls, palette_file):
         """Load and validate named element-color schemes from *palette_file*.
 
