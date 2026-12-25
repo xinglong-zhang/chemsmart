@@ -275,13 +275,25 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
             loaded[name] = cls._load_palette_scheme(name, scheme)
         return loaded
 
+    @classmethod
+    def load_hybrid_palette_schemes(cls, palette_file=None):
+        """Return preset palettes, updated by *palette_file* when given.
+
+        Schemes in *palette_file* override presets with the same name and add
+        names that the presets do not define.
+        """
+        schemes = cls.load_palette_schemes(cls.builtin_palette_file())
+        if palette_file is not None:
+            schemes.update(cls.load_palette_schemes(palette_file))
+        return schemes
+
     @staticmethod
     def resolve_group_palettes(palette_names, schemes, group_count):
         """Return one resolved palette per atom group.
 
         Args:
             palette_names: Palette names in ``-G/--groups`` order.
-            schemes: Mapping returned by :meth:`load_palette_schemes`.
+            schemes: Mapping returned by :meth:`load_hybrid_palette_schemes`.
             group_count: Number of atom groups.
 
         Returns:

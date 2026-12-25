@@ -161,17 +161,20 @@ Shared Options
          and ``-SS`` are given, bonds take the colors of the atoms they connect.
 
    -  -  ``--palette-file``
+
       -  path
-      -  JSON file of named element-color palettes. Activates palette mode. Optional when ``-P/--palette`` uses a
-         built-in scheme.
+
+      -  JSON file of named element-color palettes. Optional. If omitted, ``-P/--palette`` uses the preset schemes in
+         ``chemsmart/jobs/mol/templates/hybrid_palettes.json``. If given, file schemes override presets with the same
+         name and add names that the presets do not define.
 
    -  -  ``-P, --palette``
 
       -  string
 
-      -  Palette name for the matching ``-G/--groups`` group. Repeat once per group. Built-in names are ``slate``,
-         ``teal``, ``violet``, ``orange``, ``metal``, and ``context``. Optional with ``--palette-file``; omitted names
-         use the file schemes in order.
+      -  Palette name for the matching ``-G/--groups`` group. Repeat once per group. Preset names are ``slate``,
+         ``teal``, ``violet``, ``orange``, ``metal``, and ``context``. ``--palette-file`` can override these names and
+         add new ones. If ``--palette-file`` is given without ``-P``, the file schemes are used in order.
 
    -  -  ``-C, --colors``
       -  string
@@ -305,14 +308,17 @@ In PyMOL, edit the highlighted atoms via ``ts_core`` and the background via ``ts
 Custom Element-Color Palettes
 =============================
 
-Built-in palettes are ``slate``, ``teal``, ``violet``, ``orange``, ``metal``, and ``context``. Select them with ``-P``;
-``--palette-file`` is optional.
+CHEMSMART ships preset palettes in ``chemsmart/jobs/mol/templates/hybrid_palettes.json``. The preset names are
+``slate``, ``teal``, ``violet``, ``orange``, ``metal``, and ``context``. ``--palette-file`` is optional. If
+``--palette-file`` is omitted, ``-P`` selects from these preset schemes. If ``--palette-file`` is given, a file scheme
+overrides the preset with the same name, and a name that the presets do not define is added. Preset names that the file
+does not redefine remain available.
 
 .. code:: bash
 
    chemsmart run mol -f molecule.xyz visualize -H surface -G "1-12" -G "13-24" -P slate -P teal
 
-The built-in schemes are:
+The preset schemes are:
 
 .. code:: json
 
@@ -419,14 +425,16 @@ The built-in schemes are:
      }
    }
 
-``--palette-file`` loads a JSON object whose ``schemes`` mapping names each palette and activates palette mode. Each
-palette maps element symbols to 0-1 RGB colors. A palette may omit elements; omitted elements keep their current color.
-``-P`` selects one palette per ``-G`` group, in the same order. If ``-P`` is omitted, the file schemes are applied in
+A palette file is a JSON object whose ``schemes`` mapping names each palette. Each palette maps element symbols to 0-1
+RGB colors. A palette may omit elements; omitted elements keep their current color. ``-P`` selects one palette per
+``-G`` group, in the same order. If ``--palette-file`` is given and ``-P`` is omitted, the file schemes are applied in
 order, one per group. Palette colors apply only to matching elements inside that group.
 
 ``-C/--colors`` cannot be combined with palette mode. Existing ``-C`` CBA presets are unchanged.
 
-A custom ``palettes.json`` can add names that are not built in:
+A custom ``palettes.json`` can override preset schemes with the same name and add names that the presets do not define.
+In this example, ``teal`` and ``orange`` replace the presets, and ``metal-halide`` is added. ``slate``, ``violet``,
+``metal``, and ``context`` remain available from the presets:
 
 .. code:: json
 
