@@ -820,12 +820,12 @@ class PyMOLJobRunner(JobRunner):
         command = self._add_vdw(job, command)
         command = self._add_zoom_command(job, command)
         command = self._job_specific_commands(job, command)
-        command = self._add_hide_hydrogens(job, command)
+        command = self._hide_hydrogens(job, command)
         command = self._save_pse_command(job, command)
         command = self._quit_command(job, command)
         return command
 
-    def _add_hide_hydrogens(self, job, command):
+    def _hide_hydrogens(self, job, command):
         """Hide hydrogen representations after molecular views are shown."""
         if job.hide_hydrogens:
             command += "; hide everything, elem H"
@@ -1278,7 +1278,7 @@ class PyMOLScientificStyleVisualizationJobRunner(PyMOLVisualizationJobRunner):
         command = self._add_vdw(job, command)
         command = self._add_zoom_command(job, command)
         command = self._job_specific_commands(job, command)
-        command = self._add_hide_hydrogens(job, command)
+        command = self._hide_hydrogens(job, command)
         command = self._save_pse_command(job, command)
         command = self._quit_command(job, command)
         return command

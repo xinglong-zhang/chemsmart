@@ -2029,11 +2029,11 @@ class TestPyMOLJobRunnerBaseHelpers:
     def test_visualization_hide_hydrogens_after_show_commands(self):
         runner = PyMOLJobRunner.__new__(PyMOLJobRunner)
         job = SimpleNamespace(hide_hydrogens=True)
-        command = runner._add_hide_hydrogens(job, "show sticks, all")
+        command = runner._hide_hydrogens(job, "show sticks, all")
         assert command == "show sticks, all; hide everything, elem H"
         job.hide_hydrogens = False
         assert (
-            runner._add_hide_hydrogens(job, "show sticks, all")
+            runner._hide_hydrogens(job, "show sticks, all")
             == "show sticks, all"
         )
 
