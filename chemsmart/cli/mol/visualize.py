@@ -160,14 +160,12 @@ def visualize(
         if not hybrid:
             raise click.UsageError("-C/--colors requires -H/--hybrid.")
         kwargs["colors"] = colors
-    if palettes and colors:
+    if (palettes or palette_file) and colors:
         raise click.UsageError(
             "-C/--colors and -P/--palette cannot be used together."
         )
     if palettes and not palette_file:
         raise click.UsageError("-P/--palette requires --palette-file.")
-    if palette_file and not palettes:
-        raise click.UsageError("--palette-file requires -P/--palette.")
     if (palettes or palette_file) and not hybrid:
         raise click.UsageError(
             "-P/--palette and --palette-file require -H/--hybrid."
@@ -204,14 +202,15 @@ def visualize(
             raise click.UsageError("-H transparent requires -G/--groups.")
         if vdw:
             raise click.UsageError("-H transparent cannot use -v/--vdw.")
-    if palettes:
+    if palette_file:
         try:
             schemes = PyMOLHybridVisualizationJob.load_palette_schemes(
                 palette_file
             )
+            palette_names = palettes or list(schemes)
             kwargs["group_palettes"] = (
                 PyMOLHybridVisualizationJob.resolve_group_palettes(
-                    palettes, schemes, len(kwargs["groups"])
+                    palette_names, schemes, len(kwargs["groups"])
                 )
             )
         except ValueError as exc:
