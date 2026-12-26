@@ -437,11 +437,10 @@ class Molecule:
     @property
     def canonical_positions(self):
         """Canonical atomic positions.
-        The positions are translated to the centre of mass and rotated
-        into the principal-axes frame of the moment-of-inertia tensor,
-        with a deterministic sign convention applied to each axis.
-        The result is invariant under translation and rotation of the
-        original coordinates.
+        The centre of mass is at the origin, and the axes follow from the
+        geometry alone, so the result is invariant under translation and
+        rotation of the original coordinates, also for symmetric molecules.
+        See canonicalize_positions for how the axes are chosen.
         """
         return canonicalize_positions(self.masses, self.positions)
 
@@ -453,19 +452,17 @@ class Molecule:
         under translation, rotation and atom-index permutation.
 
         Note on precision: coordinates are rounded to 3 decimal places
-        (~1e-3 Å) to absorb sub-threshold numerical noise in the canonical
-        positions (e.g. floating-point differences across platforms or minor
-        coordinate perturbations). This is an engineering compromise:
-        in rare cases (e.g. perfectly symmetric spherical-top molecules),
-        the canonical frame is not uniquely defined due to degeneracy of the
-        inertia tensor. As a result, canonical_positions may differ across
-        input orientations. While rounding often mitigates this in practice,
-        canonical_geometry (and thus structure_id) is not strictly guaranteed
-        to be invariant in such cases.
+        (~1e-3 Å) to absorb numerical noise in the canonical positions
+        (e.g. floating-point differences across platforms or minor
+        coordinate perturbations). They are rounded to 8 decimals first, so
+        that floating-point noise does not split a value that is exactly
+        halfway, such as 1.1625. Larger noise, e.g. from printed coordinates,
+        can still change the last digit of a value next to a rounding
+        boundary.
         """
         decimals = 3
         rounded = (
-            np.round(self.canonical_positions, decimals=decimals) + 0.0
+            np.round(np.round(self.canonical_positions, 8), decimals) + 0.0
         )  # drop negative zero
         atoms = sorted(zip(self.chemical_symbols, rounded.tolist()))
         parts = [

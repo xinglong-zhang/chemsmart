@@ -172,6 +172,12 @@ A typical CHEMSMART database workflow is:
 -  Structure identity is geometry-based and includes charge and multiplicity. The same Cartesian geometry with different
    charge or spin state is treated as a different structure.
 
+-  Versions up to 3.6.12 could give the same symmetric molecule (e.g. methane, ammonia or benzene) a different
+   ``structure_id`` in each orientation. Later versions give one ID, so the ``structure_id`` of symmetric and linear
+   molecules, and of a few others, differs from that in older databases, and so does the ``record_id`` of their
+   calculations. Older databases can still be read, but assemble into a new database rather than adding to an old one,
+   as the same calculation could otherwise be stored twice.
+
 -  Molecular descriptors such as ``is_aromatic``, ``is_multicomponent``, ``smiles``, and ``inchi`` are derived from 3D
    geometry using RDKit heuristics, not from first-principles electronic structure. Bond orders are inferred from
    interatomic distances, which may give incorrect results for unusual bonding, metal-ligand interactions, or strained
