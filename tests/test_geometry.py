@@ -599,9 +599,10 @@ class TestCanonicalizePositions:
         masses = [14.0, 14.0]
         coords = [[1.0, 2.0, 3.0], [2.0, 4.0, 5.0]]
         result = canonicalize_positions(masses, coords)
-        # bond length = ||r2 - r1|| = sqrt(1^2 + 2^2 + 2^2) = 3
-        # canonical positions = (0,0,±|v|/2) = (0,0,±1.5)
-        assert np.allclose(result, [[0.0, 0.0, -1.5], [0.0, 0.0, 1.5]])
+        # bond length = ||r2 - r1|| = sqrt(1^2 + 2^2 + 2^2) = 3; either of
+        # the two equal atoms may be the upper one
+        assert np.allclose(result[:, :2], 0.0)
+        assert np.allclose(sorted(result[:, 2]), [-1.5, 1.5])
 
     def test_diatomic_zero_length_bond_returns_shifted(self):
         """Two atoms at the same position give a zero-length bond
@@ -636,24 +637,6 @@ class TestCanonicalizePositions:
         )
         assert result[0, 2] < 0
         assert result[1, 2] > 0
-
-    def test_diatomic_equal_masses_z_sign_flip_branch_is_unreachable(self):
-        """For equal masses, COM is the exact midpoint, so
-        shifted[0] == -shifted[1] and z_hat is built from
-        shifted[1] - shifted[0]. This makes rotated[0, 2] =
-        shifted[0] . z_hat = -norm(vec) / 2, which is always
-        negative -- so "if rotated[0, 2] > 0:" can never be True and
-        the equal-mass sign-flip body is dead code. See
-        BUGS_FOUND.md for the full writeup. Sampled many random bond
-        directions to confirm this holds generally, not just for one
-        geometry."""
-        rng = np.random.default_rng(0)
-        for _ in range(200):
-            v = rng.normal(size=3)
-            v = v / np.linalg.norm(v)
-            coords = [[0.0, 0.0, 0.0], (v * 2.0).tolist()]
-            result = canonicalize_positions([14.0, 14.0], coords)
-            assert result[0, 2] <= 0
 
     def test_translation_invariance(self):
         """Translating all atoms by a constant vector must not change the result."""
@@ -696,6 +679,60 @@ class TestCanonicalizePositions:
         canon_original = canonicalize_positions(masses, coords)
         canon_rotated = canonicalize_positions(masses, rotated)
         assert np.allclose(canon_original, canon_rotated, atol=1e-6)
+
+    @pytest.mark.parametrize(
+        "masses, coords, expected",
+        [
+            pytest.param(
+                [12.011, 1.008, 1.008, 1.008, 1.008],
+                [[0, 0, 0], [1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]],
+                [
+                    [0, 0, 0],
+                    [0, 0, 3**0.5],
+                    [0, 8**0.5 / 3**0.5, -1 / 3**0.5],
+                    [2**0.5, -(2**0.5) / 3**0.5, -1 / 3**0.5],
+                    [-(2**0.5), -(2**0.5) / 3**0.5, -1 / 3**0.5],
+                ],
+                id="methane-H-on-z",
+            ),
+            pytest.param(
+                [14.0, 1.0, 1.0, 1.0],
+                [
+                    [0, 0, 0],
+                    [0.34, 0, 0.9],
+                    [0.34, 0.9 * 0.75**0.5, -0.45],
+                    [0.34, -0.9 * 0.75**0.5, -0.45],
+                ],
+                [
+                    [0, 0, 0.06],
+                    [0, 0.9, -0.28],
+                    [0.9 * 0.75**0.5, -0.45, -0.28],
+                    [-0.9 * 0.75**0.5, -0.45, -0.28],
+                ],
+                id="ammonia-N-up",
+            ),
+            pytest.param(
+                [16.0, 1.0, 1.0],
+                [[0, 0, 0], [0.54, 0.75, 0], [0.54, -0.75, 0]],
+                [[0, 0, 0.06], [0, 0.75, -0.48], [0, -0.75, -0.48]],
+                id="water-O-up",
+            ),
+            pytest.param(
+                [16.0, 12.0, 16.0],
+                [[1.16, 0, 0], [0, 0, 0], [-1.16, 0, 0]],
+                [[0, 0, 1.16], [0, 0, 0], [0, 0, -1.16]],
+                id="carbon-dioxide-along-z",
+            ),
+        ],
+    )
+    def test_frame_convention(self, masses, coords, expected):
+        """Atoms related by symmetry may be exchanged, so each expected
+        position must be taken by an atom of the same mass."""
+        result = canonicalize_positions(masses, coords)
+        for mass, position in zip(masses, expected):
+            same_mass = result[np.array(masses) == mass]
+            distances = np.linalg.norm(same_mass - position, axis=1)
+            assert distances.min() < 1e-6
 
 
 class TestGetCoordinatingAtoms:
