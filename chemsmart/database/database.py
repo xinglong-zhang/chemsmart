@@ -16,9 +16,16 @@ from pathlib import Path
 from chemsmart.database.records import AssembledRecord
 from chemsmart.database.utils import (
     SCHEMA_VERSION,
+    check_schema_version,
+    compute_trajectory_id,
     convert_numpy,
+    express_in_frame_of,
+    find_same_structure,
     from_json,
+    get_record_id,
+    is_chemsmart_database,
     open_connection,
+    same_structure_moment_margin,
     to_json,
 )
 
@@ -121,6 +128,7 @@ class Database:
                 "results": record.results,
                 "molecules": record.molecules,
                 "provenance": record.provenance,
+                "record_id_inputs": record.record_id_inputs,
             }
         return record
 
@@ -131,7 +139,13 @@ class Database:
         - molecules: One row per chemical species (molecule-level identity)
         - structures: One row per unique 3D geometry instance (conformer)
         - record_structures: Junction table linking records to structures
+
+        Raises:
+            RuntimeError: If the file is a database with another schema
+                version, whose IDs would not match new ones.
         """
+        if self.exists() and is_chemsmart_database(self.db_file):
+            check_schema_version(self.db_file)
         conn = open_connection(self.db_file)
         try:
             logger.debug("Creating records table...")
@@ -344,6 +358,7 @@ class Database:
                         "Skipping NPZ record: existing record has a declared dataset; specify --dataset to update it."
                     )
                     return False
+            record_dict = self._match_stored_structures(conn, record_dict)
             self._insert_record_row(conn, record_dict, program)
             self._insert_related_rows(conn, record_dict)
             if close_conn:
@@ -352,6 +367,106 @@ class Database:
         finally:
             if close_conn:
                 conn.close()
+
+    def _match_stored_structures(self, conn, record_dict):
+        """Reuse the structures that are already stored.
+
+        structure_id is a hash of rounded coordinates, so tiny differences
+        can change it. A structure that is the same as a stored one (see
+        find_same_structure) takes its structure_id and structure_label, and
+        trajectory_id and record_id are recomputed to match. Forces and other
+        atomic data are matched to the stored coordinates.
+        """
+        stored = {}
+        molecules = []
+        for molecule in record_dict.get("molecules", []):
+            structure_id = molecule.get("structure_id")
+            if structure_id not in stored:
+                stored[structure_id] = (
+                    self._find_stored_structure(conn, molecule) or molecule
+                )
+            same = stored[structure_id]
+            molecules.append(
+                {
+                    **express_in_frame_of(molecule, same),
+                    "structure_id": same.get("structure_id"),
+                    "structure_label": same.get("structure_label"),
+                }
+            )
+        record_dict = {**record_dict, "molecules": molecules}
+        if all(
+            same.get("structure_id") == sid for sid, same in stored.items()
+        ):
+            return record_dict
+
+        inputs = record_dict.get("record_id_inputs")
+        if inputs is not None:
+            trajectory_id = compute_trajectory_id(
+                [molecule["structure_id"] for molecule in molecules]
+            )
+            record_dict["meta"] = {
+                **record_dict["meta"],
+                "trajectory_id": trajectory_id,
+            }
+            record_dict["record_id"] = get_record_id(
+                trajectory_id=trajectory_id, **inputs
+            )
+        return record_dict
+
+    @staticmethod
+    def _find_stored_structure(conn, molecule):
+        """Return the stored structure that a molecule is the same as.
+
+        Returns:
+            dict or None: Its fields as in the assembled record.
+        """
+        columns = (
+            "structure_id, structure_label, molecule_id, charge, "
+            "multiplicity, chemical_symbols_json, positions_json, "
+            "moments_of_inertia_json"
+        )
+
+        def to_molecule(row):
+            return {
+                "structure_id": row[0],
+                "structure_label": row[1],
+                "molecule_id": row[2],
+                "charge": row[3],
+                "multiplicity": row[4],
+                "chemical_symbols": from_json(row[5]),
+                "positions": from_json(row[6]),
+                "moments_of_inertia": from_json(row[7]),
+            }
+
+        row = conn.execute(
+            f"SELECT {columns} FROM structures WHERE structure_id = ?",
+            (molecule.get("structure_id"),),
+        ).fetchone()
+        if row is not None:
+            return to_molecule(row)
+        moments = molecule.get("moments_of_inertia")
+        if moments is None:
+            return None
+        # The moments rule out most other conformers without reading their
+        # coordinates.
+        margin = same_structure_moment_margin(molecule)
+        rows = conn.execute(
+            f"""
+            SELECT {columns} FROM structures
+            WHERE molecule_id = ? AND charge IS ? AND multiplicity IS ?
+              AND abs(json_extract(moments_of_inertia_json, '$[0]') - ?) <= ?
+              AND abs(json_extract(moments_of_inertia_json, '$[1]') - ?) <= ?
+              AND abs(json_extract(moments_of_inertia_json, '$[2]') - ?) <= ?
+            ORDER BY rowid
+            """,
+            (
+                molecule.get("molecule_id"),
+                molecule.get("charge"),
+                molecule.get("multiplicity"),
+                *(value for moment in moments for value in (moment, margin)),
+            ),
+        )
+        return find_same_structure(molecule, map(to_molecule, rows))
 
     def _insert_record_row(self, conn, record_dict, program):
         """Insert a row into the records table."""
@@ -449,7 +564,8 @@ class Database:
         1. UPSERT into molecules: dedup by molecule_id; preserve deterministic
            columns (formula, mass, ...) and enrich NULL chemical-perception
            columns (smiles, inchi, chiral_centers) when later records supply them.
-        2. INSERT OR IGNORE into structures (geometry dedup by structure_id)
+        2. INSERT OR IGNORE into structures (geometry dedup by structure_id,
+           see _match_stored_structures)
         3. INSERT into record_structures (per-calculation data)
         """
         record_id = record_dict.get("record_id")

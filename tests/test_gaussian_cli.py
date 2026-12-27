@@ -973,7 +973,7 @@ class TestGaussianCLIGroupValidation:
                 "-f",
                 database_chemsmart_file,
                 "--sid",
-                "f751bb2c27e2",
+                "7d2aff2319f0",
                 "opt",
             ],
             make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
@@ -996,7 +996,7 @@ class TestGaussianCLIGroupValidation:
                 "-f",
                 database_chemsmart_file,
                 "--sid",
-                "f751bb2c27e2",
+                "7d2aff2319f0",
                 "-a",
                 "suffix",
                 "opt",
@@ -1046,7 +1046,7 @@ class TestGaussianCLIGroupValidation:
                 "-f",
                 database_chemsmart_file,
                 "--rid",
-                "6de213a0",
+                "32e55e79",
                 "-a",
                 "suffix",
                 "opt",
@@ -1073,7 +1073,7 @@ class TestGaussianCLIGroupValidation:
                 "-f",
                 database_chemsmart_file,
                 "--rid",
-                "6de213a0",
+                "32e55e79",
                 "opt",
             ],
             make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
@@ -1085,7 +1085,7 @@ class TestGaussianCLIGroupValidation:
             0
         ]
         label = mock_job_cls.call_args[1]["label"]
-        assert label == f"{db_stem}_RID-6de213a0_opt"
+        assert label == f"{db_stem}_RID-32e55e79_opt"
 
     def test_group_level_functional_and_basis_keywords_applied(
         self,

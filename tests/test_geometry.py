@@ -2,6 +2,8 @@
 
 import numpy as np
 import pytest
+from ase.build import molecule as ase_molecule
+from scipy.spatial.transform import Rotation
 
 from chemsmart.utils.geometry import (
     calculate_crude_occupied_volume,
@@ -12,6 +14,7 @@ from chemsmart.utils.geometry import (
     calculate_voronoi_dirichlet_occupied_volume,
     canonicalize_positions,
     clean_rotational_constants_by_geometry,
+    find_overlay,
     get_coordinating_atoms,
     is_collinear,
 )
@@ -733,6 +736,66 @@ class TestCanonicalizePositions:
             same_mass = result[np.array(masses) == mass]
             distances = np.linalg.norm(same_mass - position, axis=1)
             assert distances.min() < 1e-6
+
+
+class TestFindOverlay:
+    """Tests for the find_overlay function."""
+
+    @pytest.mark.parametrize(
+        "name", "CH4 NH3 H2O BF3 C6H6 C2H6 CO2 HCN N2 CH3CHO".split()
+    )
+    @pytest.mark.parametrize(
+        "bond_change, same", [(0, True), (5e-4, True), (5e-3, False)]
+    )
+    def test_overlay_in_any_orientation(self, name, bond_change, same):
+        atoms = ase_molecule(name)
+        rng = np.random.default_rng(0)
+        changed = atoms.positions.copy()
+        bond = changed[-1] - changed[0]
+        changed[-1] += bond_change * bond / np.linalg.norm(bond)
+        masses = atoms.get_masses()
+        for rotation in Rotation.random(10, random_state=0):
+            order = rng.permutation(len(atoms))
+            other = rotation.apply(changed)[order] + rng.normal(size=3)
+            overlay = find_overlay(
+                masses, atoms.positions, masses[order], other
+            )
+            assert (overlay is not None) is same
+            if same:
+                found, turn = overlay
+                fitted = other[found] @ turn.T
+                fitted += atoms.positions.mean(axis=0) - fitted.mean(axis=0)
+                assert np.array_equal(masses[order][found], masses)
+                assert np.allclose(fitted, atoms.positions, atol=1e-3)
+                assert np.isclose(np.linalg.det(turn), 1.0)
+
+    def test_borderline_result_does_not_depend_on_orientation(self):
+        """Near the tolerance, the same pair must give the same answer
+        whether or not the molecules are already aligned."""
+        atoms = ase_molecule("CH3CHO")
+        masses, coords = atoms.get_masses(), atoms.positions
+        rng = np.random.default_rng(0)
+        results = []
+        for rotation in Rotation.random(200, random_state=0):
+            shifts = rng.normal(size=coords.shape)
+            shifts *= 1e-3 / np.linalg.norm(shifts, axis=1).max()
+            other = coords + shifts
+            aligned = find_overlay(masses, coords, masses, other)
+            turned = find_overlay(
+                masses, coords, masses, rotation.apply(other)
+            )
+            assert (aligned is None) is (turned is None)
+            results.append(aligned is None)
+        assert len(set(results)) == 2
+
+    def test_mirror_image_and_other_element_differ(self):
+        masses = [12.0, 1.0, 19.0, 35.45, 79.9]
+        coords = np.array(
+            [[0, 0, 0], [1, 1, 1], [1, -1, -1], [-1.2, 1.2, -1.2], [-1, -1, 1]]
+        )
+        assert find_overlay(masses, coords, masses, -coords) is None
+        other_element = [12.0, 1.0, 19.0, 35.45, 126.9]
+        assert find_overlay(masses, coords, other_element, coords) is None
 
 
 class TestGetCoordinatingAtoms:

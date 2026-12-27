@@ -2,6 +2,8 @@ import numpy as np
 
 from chemsmart.database.database import Database
 from chemsmart.database.utils import (
+    check_schema_version,
+    is_chemsmart_database,
     resolve_record,
     sort_structure_dicts_by_energy,
 )
@@ -15,6 +17,8 @@ class DatabaseFile(FileMixin):
 
     def __init__(self, filename):
         self.filename = filename
+        if is_chemsmart_database(filename):
+            check_schema_version(filename)
 
     def build_molecule_from_database(self, struct_dict):
         """Convert a structure dictionary from the database to a Molecule object."""

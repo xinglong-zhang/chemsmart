@@ -20,6 +20,7 @@ import math
 import numpy as np
 
 from chemsmart.utils.periodictable import PeriodicTable
+from chemsmart.utils.utils import kabsch_align
 
 logger = logging.getLogger(__name__)
 _pt = PeriodicTable()
@@ -283,6 +284,7 @@ _DEGENERACY_TOL = 1e-2  # relative gap below which two moments count as equal
 _ON_AXIS_TOL = 1e-2  # distance from an axis for an atom to lie on it (Å)
 _EQUAL_DISTANCE_TOL = 1e-3  # difference for two distances to be equal (Å)
 _LINEAR_TOL = 1e-4  # largest offset from z in a linear molecule (Å)
+_FLOAT_TOL = 1e-9  # so that a difference of exactly a tolerance passes (Å)
 _FRAME_TIE_TOL = 1e-5  # difference for two frames to look the same
 
 
@@ -294,6 +296,19 @@ def _frame_from_axes(z_axis, y_direction):
     y_axis = y_direction - (y_direction @ z_axis) * z_axis
     y_axis = y_axis / np.linalg.norm(y_axis)
     return np.array([np.cross(y_axis, z_axis), y_axis, z_axis])
+
+
+def _perpendicular_offsets(positions, axis):
+    """Return each position's offset from an axis, and its length."""
+    offsets = positions - np.outer(positions @ axis, axis)
+    return offsets, np.linalg.norm(offsets, axis=1)
+
+
+def _y_direction(offset, z_axis):
+    """Return an atom's offset from z, or any perpendicular if it is on z."""
+    if np.linalg.norm(offset) <= _LINEAR_TOL:
+        return np.eye(3)[np.argmin(np.abs(z_axis))]
+    return offset
 
 
 def _top_atom_on_axis(masses, positions, axis):
@@ -343,16 +358,19 @@ def _frames_for_equal_moments(masses, positions, unique_axis=None):
 
     frames = []
     for z_axis in z_axes:
-        offsets = positions - np.outer(positions @ z_axis, z_axis)
-        distances = np.linalg.norm(offsets, axis=1)
+        offsets, distances = _perpendicular_offsets(positions, z_axis)
         if distances.max() <= _LINEAR_TOL:
             # Linear molecule: any direction perpendicular to z will do.
-            y_directions = [np.eye(3)[np.argmin(np.abs(z_axis))]]
+            y_directions = offsets[:1]
         else:
             y_directions = offsets[
-                distances >= distances.max() - _EQUAL_DISTANCE_TOL
+                (distances >= distances.max() - _EQUAL_DISTANCE_TOL)
+                & (distances > _LINEAR_TOL)
             ]
-        frames.extend(_frame_from_axes(z_axis, y) for y in y_directions)
+        frames.extend(
+            _frame_from_axes(z_axis, _y_direction(y, z_axis))
+            for y in y_directions
+        )
     return frames
 
 
@@ -546,6 +564,115 @@ def canonicalize_positions(masses, coords, moment_tol=1e-5):
         )
 
     return shifted @ _select_frame(masses, shifted, frames).T
+
+
+def _overlay_matched_atoms(positions, others, order, tolerance):
+    """Overlay others[order] on positions; return the rotation or None."""
+    matched = others[order]
+    limit = tolerance + _FLOAT_TOL
+    # The best superposition decides, so that the orientation does not matter.
+    fitted, target, rotation, *_ = kabsch_align(matched, positions)
+    if np.linalg.norm(fitted - target, axis=1).max() > limit:
+        return None
+    if np.linalg.norm(matched - positions, axis=1).max() <= limit:
+        # Already overlaid.
+        return np.eye(3)
+    return rotation
+
+
+def find_overlay(masses, coords, other_masses, other_coords, tolerance=1e-3):
+    """Overlay a second molecule on a first, whatever its atom order.
+
+    Mirror images do not overlay. Unlike comparing canonical positions, this
+    does not depend on both geometries being given the same canonical frame,
+    which a small difference can change.
+
+    Parameters
+    ----------
+    masses, other_masses : array-like
+        Atomic masses, which identify the elements, shape (N,).
+    coords, other_coords : array-like
+        Cartesian coordinates, shape (N, 3).
+    tolerance : float, optional
+        Largest distance between two overlaid atoms after the superposition
+        with the lowest RMSD (default 1e-3 Å).
+
+    Returns
+    -------
+    tuple or None
+        ``order`` and ``rotation``: atom ``order[i]`` of the second molecule
+        lies on atom ``i`` of the first, and ``vectors[order] @ rotation.T``
+        turns vectors of the second molecule, such as forces, into the frame
+        of the first. The atom order and orientation are kept if they already
+        fit. None if the molecules do not overlay.
+    """
+    masses = np.asarray(masses, dtype=float)
+    other_masses = np.asarray(other_masses, dtype=float)
+    if not np.array_equal(np.sort(masses), np.sort(other_masses)):
+        return None
+    coords = np.asarray(coords, dtype=float)
+    other_coords = np.asarray(other_coords, dtype=float)
+    positions = coords - np.average(coords, axis=0, weights=masses)
+    others = other_coords - np.average(
+        other_coords, axis=0, weights=other_masses
+    )
+    distances = np.linalg.norm(positions, axis=1)
+    other_distances = np.linalg.norm(others, axis=1)
+
+    # An overlaid atom and the centre of mass may each move by the tolerance,
+    # at both ends of a distance.
+    margin = 4 * tolerance
+    by_distance = np.lexsort((distances, masses))
+    other_by_distance = np.lexsort((other_distances, other_masses))
+    differences = distances[by_distance] - other_distances[other_by_distance]
+    if np.abs(differences).max() > margin:
+        return None
+
+    if np.array_equal(masses, other_masses):
+        order = np.arange(len(masses))
+        rotation = _overlay_matched_atoms(positions, others, order, tolerance)
+        if rotation is not None:
+            return order, rotation
+
+    # Two atoms fix the orientation: the farthest from the centre of mass and
+    # the farthest from the axis through it. Try all atoms of the other
+    # molecule that could overlay them.
+    first = np.argmax(distances)
+    z_axis = positions[first] / distances[first]
+    offsets, lengths = _perpendicular_offsets(positions, z_axis)
+    second = np.argmax(lengths)
+    frame = _frame_from_axes(z_axis, _y_direction(offsets[second], z_axis))
+    aligned = positions @ frame.T
+    different_element = masses[:, None] != other_masses[None, :]
+
+    first_candidates = np.flatnonzero(
+        (other_masses == masses[first])
+        & (np.abs(other_distances - distances[first]) <= margin)
+        & (other_distances > 0)
+    )
+    for i in first_candidates:
+        z_axis = others[i] / other_distances[i]
+        offsets, other_lengths = _perpendicular_offsets(others, z_axis)
+        second_candidates = np.flatnonzero(
+            (other_masses == masses[second])
+            & (np.abs(other_lengths - lengths[second]) <= 2 * margin)
+        )
+        for j in second_candidates:
+            frame = _frame_from_axes(z_axis, _y_direction(offsets[j], z_axis))
+            other_aligned = others @ frame.T
+            separations = np.linalg.norm(
+                aligned[:, None] - other_aligned[None, :], axis=2
+            )
+            separations[different_element] = np.inf
+            order = np.argmin(separations, axis=1)
+            if len(np.unique(order)) != len(order):
+                continue
+            rotation = _overlay_matched_atoms(
+                positions, others, order, tolerance
+            )
+            if rotation is not None:
+                return order, rotation
+    return None
 
 
 def calculate_voronoi_dirichlet_occupied_volume(

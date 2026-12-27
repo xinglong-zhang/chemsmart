@@ -72,7 +72,7 @@ class TestMolCLIGroupValidation:
                 "--ri",
                 "1",
                 "--sid",
-                "f751bb2c27e2",
+                "7d2aff2319f0",
                 "nci",
             ],
         )
@@ -88,7 +88,7 @@ class TestMolCLIGroupValidation:
                 "-f",
                 database_chemsmart_file,
                 "--sid",
-                "f751bb2c27e2",
+                "7d2aff2319f0",
                 "-i",
                 "1",
                 "nci",
@@ -215,8 +215,8 @@ class TestMolCLIGroupValidation:
         "selector_flag,selector_value",
         [
             ("--ri", "1"),
-            ("--rid", "6de213a0"),
-            ("--sid", "f751bb2c27e2"),
+            ("--rid", "32e55e79"),
+            ("--sid", "7d2aff2319f0"),
             ("--mid", "YGQDVTLERYVWNN-UHFFFAOYSA-N"),
         ],
     )
@@ -243,8 +243,8 @@ class TestMolCLIGroupValidation:
         "selector_flag,selector_value",
         [
             ("--ri", "1"),
-            ("--rid", "6de213a0"),
-            ("--sid", "f751bb2c27e2"),
+            ("--rid", "32e55e79"),
+            ("--sid", "7d2aff2319f0"),
             ("--mid", "YGQDVTLERYVWNN-UHFFFAOYSA-N"),
         ],
     )

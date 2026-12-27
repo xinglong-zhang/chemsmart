@@ -2,11 +2,12 @@ import copy
 import csv
 import json
 import sqlite3
-from types import SimpleNamespace
+from contextlib import closing
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from chemsmart.database.assemble import (
     BaseAssembler,
@@ -44,6 +45,8 @@ from chemsmart.database.utils import (
     to_json,
     truncate_iso,
 )
+from chemsmart.io.molecules.structure import Molecule
+from tests.helpers import record_from_molecules
 
 # Canonical InChIKeys (molecule_id) for molecules used across the test suite
 INCHIKEY_H2O = "XLYOFNOQVPJJNP-UHFFFAOYSA-N"
@@ -52,15 +55,15 @@ INCHIKEY_CO2 = "CURLTUGMZLYLDI-UHFFFAOYSA-N"
 INCHIKEY_C6H4 = "AIESRBVWAFETPR-UHFFFAOYSA-N"
 # Known stable record ID: Gaussian MP2/aug-cc-pVTZ geometry optimisation of water
 RECORD_ID_GAUSSIAN_MP2_WATER = (
-    "d69cb7535dbeff46026b5f1a786659cc1d9035ea2015c0c73404cc4f7781eb63"
+    "815b722e45d4343adb681b2985226e23f065f51c165aa6671047ee33f24bc57f"
 )
 # Known stable record ID: ORCA M062X/def2-SVP geometry optimisation of water
 RECORD_ID_ORCA_M062X_WATER = (
-    "645702e39834649153f4f8c83b8f979165cd61eb86c28d4507db8e01f76e42f7"
+    "5411d15fb3db78537f8fab9282bfad7cb5a424dc8f98a2e8124c23be62619a12"
 )
 # Known stable record ID: xTB GFN2 ohess of water
 RECORD_ID_XTB_GFN2_WATER = (
-    "cfec83b1119920c5810c9989996017b1e82117b6bf8df7e5ecb5716119c1c126"
+    "70cf1015a17c845e26656df3084c36154cf1534281d2dc88573e966c3220466e"
 )
 # Known stable structure ID: He atom at origin (0,0,0)
 STRUCTURE_ID_ORIGIN_HE = (
@@ -68,15 +71,15 @@ STRUCTURE_ID_ORIGIN_HE = (
 )
 # Known stable record ID: xTB GFN2 ohess of CO2 (co2_ohess)
 RECORD_ID_XTB_CO2 = (
-    "ab59d330d3fa785dad8a23ac51f2bf4edde8569ace56347f262c716151f29598"
+    "ef4febc329f36c1b4f963b3eacfd1555357767719df363c4848873b1d8ddba42"
 )
 # Known stable record ID: xTB GFN2 hess of He (he_hess)
 RECORD_ID_XTB_HE = (
-    "5668063a53c661d8c07f6b56ee4985cf5740fd38674a7b0f563d98fa85986400"
+    "3142aad682f08c4e08291b999ca89dc6801ce351d1b24d478f4485875d09f165"
 )
 # Known stable record ID: xTB GFN2 ALPB(toluene) opt of p-benzyne
 RECORD_ID_XTB_P_BENZYNE_OPT = (
-    "e213b34b678f7682ed077c0088dd97e9d229e721bf546321bc35003030f8558a"
+    "ae66af69253bd56489d05a982773ac05c690aa113ee148f7e310c5e0bbae9416"
 )
 
 
@@ -209,6 +212,13 @@ class TestDatabaseUtilities:
 
     def test_is_chemsmart_database_returns_false_for_non_db_extension(self):
         assert not is_chemsmart_database("not_a_database.txt")
+
+    def test_is_chemsmart_database_does_not_create_missing_file(
+        self, tmp_path
+    ):
+        missing = tmp_path / "missing.db"
+        assert not is_chemsmart_database(str(missing))
+        assert not missing.exists()
 
     def test_is_chemsmart_database_returns_false_for_corrupt_file(
         self, tmp_path
@@ -818,6 +828,21 @@ class TestDatabaseSchemaAndInsertion:
         conn.close()
         with pytest.raises(RuntimeError, match="schema version mismatch"):
             check_schema_version(db.db_file)
+
+    def test_older_database_is_refused(self, tmp_path):
+        """Neither adding to nor reading a version 1 database is allowed, as
+        its IDs do not match new ones."""
+        db = Database(str(tmp_path / "old.db"))
+        db.create()
+        with closing(db.get_connection()) as conn:
+            conn.execute("PRAGMA user_version = 1")
+        with pytest.raises(RuntimeError, match="schema version mismatch"):
+            db.create()
+        with pytest.raises(RuntimeError, match="schema version mismatch"):
+            Molecule.from_filepath(db.db_file)
+        with closing(db.get_connection()) as conn:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+        assert version == 1
 
     def test_foreign_key_enforced(self, tmp_path):
         """open_connection() enables FK enforcement: orphan inserts are rejected."""
@@ -1843,13 +1868,135 @@ class TestDatabaseAssembler:
             SingleFileAssembler(unknown_output)._get_assembler(unknown_output)
 
 
+class TestSameStructure:
+    """Structures that overlay within 0.001 Å share one structure_id."""
+
+    @staticmethod
+    def _bent_molecules(*bond_lengths):
+        """HOF-like molecules, each in another orientation."""
+        return [
+            Molecule(
+                symbols=["O", "H", "F"],
+                positions=Rotation.random(random_state=i).apply(
+                    [[0, 0, 0], [0.2, 0.95, 0], [length, 0, 0]]
+                )
+                + i,
+                charge=0,
+                multiplicity=1,
+            )
+            for i, length in enumerate(bond_lengths)
+        ]
+
+    def test_nearly_equal_structures_share_ids(self, tmp_path):
+        first, near, far = self._bent_molecules(1.4420, 1.4429, 1.4470)
+        assert len({m.structure_id for m in (first, near, far)}) == 3
+        records = [record_from_molecules([m]) for m in (first, near, far)]
+        db = Database(str(tmp_path / "same.db"))
+        db.create()
+        assert db.insert_records(records) == 3
+
+        # The near copy is the same calculation; the far one is not.
+        assert db.count_structures() == 2
+        assert db.count_records() == 2
+        assert db.get_record(record_id=records[0].record_id) is not None
+        assert db.get_record(record_id=records[1].record_id) is None
+        assert db.get_record(record_id=records[2].record_id) is not None
+
+    def test_other_method_shares_structure_but_not_record(self, tmp_path):
+        first, near = self._bent_molecules(1.4420, 1.4429)
+        db = Database(str(tmp_path / "same.db"))
+        db.create()
+        db.insert_record(record_from_molecules([first], method="b3lyp"))
+        db.insert_record(record_from_molecules([near], method="mp2"))
+        assert db.count_structures() == 1
+        assert db.count_records() == 2
+
+    def test_reassembly_keeps_ids_after_others_were_added(self, tmp_path):
+        """Each structure matches its neighbours, but not the next but one."""
+        molecules = self._bent_molecules(1.4420, 1.4428, 1.4436, 1.4444)
+        records = [record_from_molecules([m]) for m in molecules]
+        db = Database(str(tmp_path / "same.db"))
+        db.create()
+        db.insert_records(records)
+        before = [r["record_id"] for r in db.get_all_records()]
+        db.insert_records(records)
+        db.insert_records(records[::-1])
+        assert [r["record_id"] for r in db.get_all_records()] == before
+
+    def test_different_state_is_a_different_structure(self, tmp_path):
+        first, near = self._bent_molecules(1.4420, 1.4429)
+        near.charge, near.multiplicity = 1, 2
+        db = Database(str(tmp_path / "same.db"))
+        db.create()
+        db.insert_records(
+            [record_from_molecules([first]), record_from_molecules([near])]
+        )
+        assert db.count_structures() == 2
+
+    def test_atomic_data_match_the_shared_coordinates(self, tmp_path):
+        """Forces etc. of a second calculation, in another orientation and
+        atom order, are stored for the coordinates of the first."""
+        symbols = ["O", "H", "F"]
+        positions = np.array([[0, 0, 0], [0.2, 0.95, 0], [1.442, 0, 0]])
+        forces = np.array([[0.1, 0.2, 0], [0, -0.3, 0], [-0.1, 0.1, 0.05]])
+        rotation = Rotation.random(random_state=3)
+        order = [2, 0, 1]
+        first, second = (
+            Molecule(
+                symbols=[symbols[i] for i in atoms],
+                positions=turn.apply(positions)[atoms],
+                forces=turn.apply(forces)[atoms],
+                frozen_atoms=[[-1, 0, 0][i] for i in atoms],
+                charge=0,
+                multiplicity=1,
+            )
+            for turn, atoms in (
+                (Rotation.identity(), [0, 1, 2]),
+                (rotation, order),
+            )
+        )
+        record = record_from_molecules([second], method="mp2")
+        record.molecules[0].update(
+            mulliken_atomic_charges={"F1": -0.1, "O2": -0.3, "H3": 0.4},
+            dipole_moment=rotation.apply([1.0, 2.0, 3.0]),
+            num_vibrational_modes=1,
+            vibrational_modes=[rotation.apply(forces)[order]],
+        )
+        db = Database(str(tmp_path / "same.db"))
+        db.create()
+        db.insert_record(record_from_molecules([first]))
+        db.insert_record(record)
+
+        assert db.count_structures() == 1
+        stored = db.get_record(record_id=record.record_id)["molecules"][0]
+        assert stored["chemical_symbols"] == symbols
+        assert np.allclose(stored["positions"], positions)
+        assert np.allclose(stored["forces"], forces)
+        assert np.allclose(stored["vibrational_modes"], [forces])
+        assert np.allclose(stored["dipole_moment"], [1, 2, 3])
+        assert stored["frozen_atoms"] == [-1, 0, 0]
+        assert stored["mulliken_atomic_charges"] == {
+            "O1": -0.3,
+            "H2": 0.4,
+            "F3": -0.1,
+        }
+
+    def test_steps_of_one_calculation_share_a_structure(self):
+        record = record_from_molecules(
+            self._bent_molecules(1.4420, 1.4429, 1.4470)
+        )
+        ids = [m["structure_id"] for m in record.molecules]
+        assert ids[0] == ids[1] != ids[2]
+        assert record.meta["trajectory_id"] == compute_trajectory_id(ids)
+
+
 class TestStaticDatabaseContent:
     def test_database_counts(self, database_chemsmart_file):
-        """The fixture holds exactly 47 records, 33 molecules, 314 structures."""
+        """The fixture holds exactly 47 records, 33 molecules, 306 structures."""
         db = Database(database_chemsmart_file)
         assert db.count_records() == 47
         assert db.count_molecules() == 33
-        assert db.count_structures() == 314
+        assert db.count_structures() == 306
 
     def test_program_distribution(self, database_chemsmart_file):
         """36 Gaussian records and 11 ORCA records are present."""
@@ -2006,7 +2153,7 @@ class TestStaticDatabaseContent:
         stats = inspector.overview()
         assert stats["num_records"] == 47
         assert stats["num_molecules"] == 33
-        assert stats["num_structures"] == 314
+        assert stats["num_structures"] == 306
         assert ("Gaussian", 36) in stats["programs"]
         assert ("ORCA", 11) in stats["programs"]
 
@@ -2045,11 +2192,11 @@ class TestStaticDatabaseContent:
         assert resolved == RECORD_ID_GAUSSIAN_MP2_WATER
 
     def test_xtb_database_counts(self, database_chemsmart_xtb_file):
-        """The xTB fixture holds exactly 7 records, 6 molecules, 41 structures."""
+        """The xTB fixture holds exactly 7 records, 6 molecules, 38 structures."""
         db = Database(database_chemsmart_xtb_file)
         assert db.count_records() == 7
         assert db.count_molecules() == 6
-        assert db.count_structures() == 41
+        assert db.count_structures() == 38
 
     def test_xtb_program_distribution(self, database_chemsmart_xtb_file):
         """All 7 records are xTB."""
@@ -2181,7 +2328,7 @@ class TestStaticDatabaseContent:
         stats = inspector.overview()
         assert stats["num_records"] == 7
         assert stats["num_molecules"] == 6
-        assert stats["num_structures"] == 41
+        assert stats["num_structures"] == 38
         assert ("xTB", 7) in stats["programs"]
         assert ("gfn2", 7) in stats["methods"]
         assert ("default", 7) in stats["basis_sets"]
@@ -2240,7 +2387,9 @@ class TestAssembleFailedTermination:
         output.freq = False
         output.num_basis_functions = 10
         output.spin = "singlet"
-        molecule = SimpleNamespace(structure_id="mol-1")
+        molecule = Molecule(
+            symbols=["He"], positions=[[0, 0, 0]], charge=0, multiplicity=1
+        )
         assembler = _make_base_assembler(output, include_failed=True)
         with (
             patch.object(
@@ -2252,11 +2401,6 @@ class TestAssembleFailedTermination:
             patch.object(
                 BaseAssembler,
                 "get_calculation_results",
-                return_value={},
-            ),
-            patch.object(
-                BaseAssembler,
-                "get_molecule_info",
                 return_value={},
             ),
             patch.object(

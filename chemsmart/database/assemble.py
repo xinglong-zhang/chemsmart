@@ -25,6 +25,7 @@ from chemsmart.database.utils import (
     compute_trajectory_id,
     directory_size,
     file_size,
+    find_same_structure,
     get_record_id,
     is_custom_basis,
     is_custom_solvent,
@@ -194,11 +195,20 @@ class BaseAssembler(MoleculeInfoAssemblerMixin):
         results = self.get_calculation_results()
         provenance = self.build_provenance()
         molecules = []
+        different_structures = []
         for i, mol in enumerate(self.molecules_list):
             mol_entry = {"index": i + 1, **self.get_molecule_info(mol)}
+            # Steps that barely differ, e.g. at the end of an optimization,
+            # share one structure.
+            same = find_same_structure(mol_entry, different_structures)
+            if same is None:
+                different_structures.append(mol_entry)
+            else:
+                mol_entry["structure_id"] = same["structure_id"]
+                mol_entry["structure_label"] = same["structure_label"]
             molecules.append(mol_entry)
         trajectory_id = compute_trajectory_id(
-            [m.structure_id for m in self.molecules_list]
+            [molecule["structure_id"] for molecule in molecules]
         )
         meta = {**meta, "trajectory_id": trajectory_id}
         custom_basis_hash = canonical_custom_basis_hash(
@@ -216,12 +226,11 @@ class BaseAssembler(MoleculeInfoAssemblerMixin):
             ],
         )
         route_hash = canonical_json_hash(route_tokens)
-        record_id = get_record_id(
+        record_id_inputs = dict(
             program=provenance.get("program") or None,
             method=meta.get("method") or None,
             basis=meta.get("basis") or None,
             jobtype=meta.get("jobtype") or None,
-            trajectory_id=trajectory_id,
             custom_basis_hash=custom_basis_hash,
             solvent_model=meta.get("solvent_model"),
             solvent_id=meta.get("solvent_id"),
@@ -230,11 +239,14 @@ class BaseAssembler(MoleculeInfoAssemblerMixin):
         )
 
         return AssembledRecord(
-            record_id=record_id,
+            record_id=get_record_id(
+                trajectory_id=trajectory_id, **record_id_inputs
+            ),
             meta=meta,
             results=results,
             molecules=molecules,
             provenance=provenance,
+            record_id_inputs=record_id_inputs,
         )
 
     def get_meta_data(self):

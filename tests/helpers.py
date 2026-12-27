@@ -39,6 +39,7 @@ from chemsmart.cli.pyscf import pyscf
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
 from chemsmart.cli.thermochemistry.thermochemistry import thermochemistry
+from chemsmart.database.assemble import BaseAssembler
 from chemsmart.io.mecp import (
     SEAM_CURVATURE_CRITERION,
     ProjectedFrequencyAnalysis,
@@ -2846,3 +2847,36 @@ def make_conda_installation(root):
     """Create a conda root; return its ``conda`` executable."""
     write_text_file(root / "etc" / "profile.d" / "conda.sh", "")
     return write_text_file(root / "bin" / "conda", "")
+
+
+def record_from_molecules(molecules, method="b3lyp"):
+    """Assemble a record from molecules instead of an output file."""
+    output = MagicMock(
+        normal_termination=True,
+        route_string=f"# {method} opt",
+        method=method,
+        basis="def2svp",
+        jobtype="opt",
+        solvent_model=None,
+        solvent_id=None,
+        solvent_on=False,
+        freq=False,
+        num_basis_functions=10,
+        spin="singlet",
+    )
+    assembler = BaseAssembler.__new__(BaseAssembler)
+    assembler.output = output
+    assembler.include_failed = False
+    assembler.target = "molecules"
+    with (
+        patch.object(BaseAssembler, "molecules_list", molecules),
+        patch.object(
+            BaseAssembler, "get_calculation_results", return_value={}
+        ),
+        patch.object(
+            BaseAssembler,
+            "build_provenance",
+            return_value={"program": "Gaussian"},
+        ),
+    ):
+        return assembler.assemble()

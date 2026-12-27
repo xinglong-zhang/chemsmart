@@ -10,6 +10,10 @@ from chemsmart.database.assemble import (
     SingleFolderAssembler,
 )
 from chemsmart.database.database import Database
+from chemsmart.database.utils import (
+    check_schema_version,
+    is_chemsmart_database,
+)
 from chemsmart.io.folder import BaseFolder
 from chemsmart.io.npz import NPZ_DATASETS
 from chemsmart.io.xtb.folder import XTBFolder
@@ -88,6 +92,15 @@ def assemble(
     # Ensure the output filename ends with .db
     if not output.lower().endswith(".db"):
         output = output + ".db"
+
+    # Check before parsing, which can take long
+    if is_chemsmart_database(output):
+        try:
+            check_schema_version(output)
+        except RuntimeError as e:
+            raise click.UsageError(
+                f"Cannot add to {output}. {e} Choose a new file with -o."
+            )
 
     if file is not None:
         if not file.lower().endswith(".npz"):
