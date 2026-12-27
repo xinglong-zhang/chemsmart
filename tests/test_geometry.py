@@ -726,6 +726,24 @@ class TestCanonicalizePositions:
                 [[0, 0, 1.16], [0, 0, 0], [0, 0, -1.16]],
                 id="carbon-dioxide-along-z",
             ),
+            pytest.param(
+                [195.0, 19.0, 35.5, 19.0, 35.5],
+                [
+                    [0, 0, 0],
+                    [1.9, 0, 0],
+                    [0, 2.3, 0],
+                    [-1.9, 0, 0],
+                    [0, -2.3, 0],
+                ],
+                [
+                    [0, 0, 0],
+                    [0, 1.9, 0],
+                    [0, 0, 2.3],
+                    [0, -1.9, 0],
+                    [0, 0, -2.3],
+                ],
+                id="trans-PtCl2F2-heavier-Cl-on-z",
+            ),
         ],
     )
     def test_frame_convention(self, masses, coords, expected):

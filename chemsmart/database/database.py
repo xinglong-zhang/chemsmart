@@ -444,9 +444,6 @@ class Database:
         ).fetchone()
         if row is not None:
             return to_molecule(row)
-        moments = molecule.get("moments_of_inertia")
-        if moments is None:
-            return None
         # The moments rule out most other conformers without reading their
         # coordinates.
         margin = same_structure_moment_margin(molecule)
@@ -463,7 +460,11 @@ class Database:
                 molecule.get("molecule_id"),
                 molecule.get("charge"),
                 molecule.get("multiplicity"),
-                *(value for moment in moments for value in (moment, margin)),
+                *(
+                    value
+                    for moment in molecule["moments_of_inertia"]
+                    for value in (moment, margin)
+                ),
             ),
         )
         return find_same_structure(molecule, map(to_molecule, rows))

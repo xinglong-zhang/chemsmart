@@ -1,5 +1,6 @@
 import copy
 import csv
+import dataclasses
 import json
 import sqlite3
 from contextlib import closing
@@ -29,6 +30,7 @@ from chemsmart.database.utils import (
     check_schema_version,
     compute_trajectory_id,
     convert_numpy,
+    express_in_frame_of,
     format_energy,
     format_float,
     format_kv,
@@ -1933,7 +1935,29 @@ class TestSameStructure:
         )
         assert db.count_structures() == 2
 
-    def test_atomic_data_match_the_shared_coordinates(self, tmp_path):
+    def test_record_without_id_inputs_keeps_its_id(self, tmp_path):
+        """Its record_id cannot be recomputed, but the structure is shared."""
+        first, near = self._bent_molecules(1.4420, 1.4429)
+        record = dataclasses.replace(
+            record_from_molecules([near], method="mp2"), record_id_inputs=None
+        )
+        db = Database(str(tmp_path / "same.db"))
+        db.create()
+        db.insert_records([record_from_molecules([first]), record])
+        assert db.count_structures() == 1
+        stored = db.get_record(record_id=record.record_id)
+        assert stored["molecules"][0]["structure_id"] == first.structure_id
+
+    @pytest.mark.parametrize(
+        "frozen, frozen_in_order, expected",
+        [
+            pytest.param([-1, 0, 0], [0, -1, 0], [-1, 0, 0], id="gaussian"),
+            pytest.param([1, 3], [2, 1], [1, 3], id="orca"),
+        ],
+    )
+    def test_atomic_data_match_the_shared_coordinates(
+        self, tmp_path, frozen, frozen_in_order, expected
+    ):
         """Forces etc. of a second calculation, in another orientation and
         atom order, are stored for the coordinates of the first."""
         symbols = ["O", "H", "F"]
@@ -1946,13 +1970,13 @@ class TestSameStructure:
                 symbols=[symbols[i] for i in atoms],
                 positions=turn.apply(positions)[atoms],
                 forces=turn.apply(forces)[atoms],
-                frozen_atoms=[[-1, 0, 0][i] for i in atoms],
+                frozen_atoms=frozen_atoms,
                 charge=0,
                 multiplicity=1,
             )
-            for turn, atoms in (
-                (Rotation.identity(), [0, 1, 2]),
-                (rotation, order),
+            for turn, atoms, frozen_atoms in (
+                (Rotation.identity(), [0, 1, 2], frozen),
+                (rotation, order, frozen_in_order),
             )
         )
         record = record_from_molecules([second], method="mp2")
@@ -1974,7 +1998,7 @@ class TestSameStructure:
         assert np.allclose(stored["forces"], forces)
         assert np.allclose(stored["vibrational_modes"], [forces])
         assert np.allclose(stored["dipole_moment"], [1, 2, 3])
-        assert stored["frozen_atoms"] == [-1, 0, 0]
+        assert stored["frozen_atoms"] == expected
         assert stored["mulliken_atomic_charges"] == {
             "O1": -0.3,
             "H2": 0.4,
@@ -1988,6 +2012,20 @@ class TestSameStructure:
         ids = [m["structure_id"] for m in record.molecules]
         assert ids[0] == ids[1] != ids[2]
         assert record.meta["trajectory_id"] == compute_trajectory_id(ids)
+
+    def test_steps_in_different_states_do_not_share_a_structure(self):
+        first, near = self._bent_molecules(1.4420, 1.4429)
+        near.multiplicity = 3
+        record = record_from_molecules([first, near])
+        ids = [m["structure_id"] for m in record.molecules]
+        assert ids == [first.structure_id, near.structure_id]
+
+    def test_warns_if_data_cannot_be_matched(self, caplog):
+        """Data of a geometry that does not fit are kept as they are."""
+        record = record_from_molecules(self._bent_molecules(1.442, 1.6))
+        stored, other = record.molecules
+        assert express_in_frame_of(other, stored) is other
+        assert "Could not overlay structure" in caplog.text
 
 
 class TestStaticDatabaseContent:
