@@ -1545,8 +1545,9 @@ class TestMolCLIVisualizeCommand:
         ],
     )
     def test_visualize_palette_validation_errors(
-        self, tmp_path, single_molecule_xyz_file, setup, message
+        self, tmp_path, single_molecule_xyz_file, setup, message, monkeypatch
     ):
+        monkeypatch.chdir(tmp_path)
         palette_file = tmp_path / "palettes.json"
         args = [
             "-f",
@@ -1621,6 +1622,10 @@ class TestMolCLIVisualizeCommand:
         result = invoke_mol_cli(args)
         assert result.exit_code == 2
         assert message in result.output
+        if setup == "invalid-json":
+            template = tmp_path / "template_hybrid_palettes.json"
+            assert f"Wrote template JSON file {template}." in result.output
+            assert template.is_file()
 
 
 def _invoke_mol_qmmm_callback(**overrides):

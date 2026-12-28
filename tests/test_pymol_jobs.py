@@ -1883,6 +1883,25 @@ class TestPyMOLJobRunnerBaseHelpers:
         assert schemes["teal"] == {"C": [0.11, 0.22, 0.33]}
         assert schemes["metal-halide"]["Fe"] == [0.80, 0.36, 0.14]
 
+    def test_load_palette_schemes_rejects_invalid_json(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        monkeypatch.chdir(tmp_path)
+        palette_file = tmp_path / "palettes.json"
+        palette_file.write_text("{", encoding="utf-8")
+        template = tmp_path / "template_hybrid_palettes.json"
+        with caplog.at_level("INFO"):
+            with pytest.raises(ValueError, match="Invalid JSON") as exc_info:
+                PyMOLHybridVisualizationJob.load_palette_schemes(palette_file)
+        assert str(template) in str(exc_info.value)
+        assert f"Wrote template JSON file {template}." in str(exc_info.value)
+        assert f"Wrote template palette file {template}." in caplog.text
+        assert template.read_text(encoding="utf-8") == (
+            PyMOLHybridVisualizationJob.builtin_palette_file().read_text(
+                encoding="utf-8"
+            )
+        )
+
     def test_load_palette_schemes_rejects_unreadable_file(
         self, tmp_path, monkeypatch
     ):
