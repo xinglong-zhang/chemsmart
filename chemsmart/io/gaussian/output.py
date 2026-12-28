@@ -23,6 +23,7 @@ from chemsmart.utils.repattern import (
     f_pattern,
     float_pattern,
     frozen_coordinates_pattern,
+    gaussian_charge_multiplicity_pattern,
     mp2_energy_pattern,
     nm_pattern,
     normal_mode_pattern,
@@ -608,9 +609,7 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
     @cached_property
     def _charge_and_multiplicity(self):
         """Read the first charge and multiplicity, including ONIOM records."""
-        pattern = re.compile(
-            r"Charge\s*=\s*([+-]?\d+)\s+Multiplicity\s*=\s*([+-]?\d+)(?:\s|$)"
-        )
+        pattern = re.compile(gaussian_charge_multiplicity_pattern)
         for line in self.contents:
             match = pattern.match(line)
             if match:
