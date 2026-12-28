@@ -9,11 +9,19 @@ from pathlib import Path
 
 import numpy as np
 
+from chemsmart.utils.geometry import find_overlay
+from chemsmart.utils.periodictable import PeriodicTable
 from chemsmart.utils.repattern import route_split_pattern
 
 logger = logging.getLogger(__name__)
+periodic_table = PeriodicTable()
 
-SCHEMA_VERSION = 1
+# Version 2: canonical geometry unique for symmetric molecules, and one
+# structure_id for structures within SAME_STRUCTURE_TOL.
+SCHEMA_VERSION = 2
+
+# Structures whose atoms all overlay within this distance (Å) are the same
+SAME_STRUCTURE_TOL = 1e-3
 
 # Width of the separator lines
 LINE_WIDTH = 100
@@ -56,7 +64,8 @@ def is_chemsmart_database(filepath):
     A valid chemsmart database contains the four tables:
     'records', 'molecules', 'structures', and 'record_structures'.
     """
-    if not is_database_file(filepath):
+    # Connecting to a missing file would create it.
+    if not is_database_file(filepath) or not os.path.isfile(filepath):
         return False
 
     required_tables = {
@@ -199,6 +208,149 @@ def canonical_custom_basis_hash(custom_basis):
             "heavy_elements_basis_functions"
         )
     return canonical_json_hash(identity)
+
+
+def _atomic_masses(molecule):
+    """Return the atomic masses of a molecule given as database fields."""
+    return np.array(
+        [
+            periodic_table.to_atomic_mass(symbol)
+            for symbol in molecule["chemical_symbols"]
+        ]
+    )
+
+
+def same_structure_moment_margin(molecule):
+    """Largest difference in a moment of inertia between same structures.
+
+    It follows from each atom and the centre of mass moving by
+    SAME_STRUCTURE_TOL.
+    """
+    masses = _atomic_masses(molecule)
+    positions = np.array(molecule["positions"], dtype=float)
+    distances = np.linalg.norm(
+        positions - np.average(positions, axis=0, weights=masses), axis=1
+    )
+    shift = 2 * SAME_STRUCTURE_TOL
+    return float(masses @ (2 * distances * shift + shift**2))
+
+
+def find_same_structure(molecule, candidates):
+    """Return the first candidate that is the same structure, or None.
+
+    The same structure means the same molecule_id, charge and multiplicity,
+    and atoms that all overlay within SAME_STRUCTURE_TOL. Taking the first
+    candidate, not the closest, keeps the ID of a structure when it is
+    assembled again after others were added.
+
+    Args:
+        molecule: Database fields of a molecule, see
+            MoleculeInfoAssemblerMixin.get_molecule_info.
+        candidates: Iterable of the same fields, in the order of storage.
+    """
+    keys = ("molecule_id", "charge", "multiplicity")
+    masses = _atomic_masses(molecule)
+    moments = np.array(molecule["moments_of_inertia"], dtype=float)
+    margin = same_structure_moment_margin(molecule)
+    for candidate in candidates:
+        if candidate["structure_id"] == molecule["structure_id"]:
+            return candidate
+        if any(candidate[key] != molecule[key] for key in keys):
+            continue
+        if any(abs(moments - candidate["moments_of_inertia"]) > margin):
+            continue
+        overlay = find_overlay(
+            _atomic_masses(candidate),
+            candidate["positions"],
+            masses,
+            molecule["positions"],
+            tolerance=SAME_STRUCTURE_TOL,
+        )
+        if overlay is not None:
+            return candidate
+    return None
+
+
+def express_in_frame_of(molecule, stored):
+    """Match a molecule's per-atom and vector data to stored coordinates.
+
+    One set of coordinates is stored for a structure, but the forces and
+    other results of each calculation. These refer to the atom order and
+    orientation of that calculation, so they are reordered and rotated to
+    fit the stored coordinates.
+
+    Args:
+        molecule: Database fields of a molecule, see
+            MoleculeInfoAssemblerMixin.get_molecule_info.
+        stored: The same fields of the structure whose coordinates are kept.
+
+    Returns:
+        dict: ``molecule`` itself if its data already fit.
+    """
+    if molecule is stored or not (
+        molecule.get("chemical_symbols") and stored.get("chemical_symbols")
+    ):
+        return molecule
+    overlay = find_overlay(
+        _atomic_masses(stored),
+        stored["positions"],
+        _atomic_masses(molecule),
+        molecule["positions"],
+        # Both may match a third structure, and equal IDs allow a rounding
+        # difference in x, y and z.
+        tolerance=3 * SAME_STRUCTURE_TOL,
+    )
+    if overlay is None:
+        logger.warning(
+            f"Could not overlay structure {molecule.get('structure_id')} on "
+            f"its stored coordinates; its forces and other atomic data may "
+            f"not match them."
+        )
+        return molecule
+    order, rotation = overlay
+    n_atoms = len(order)
+    if np.array_equal(order, np.arange(n_atoms)) and np.array_equal(
+        rotation, np.eye(3)
+    ):
+        return molecule
+
+    def rotate(vectors):
+        return (np.array(vectors, dtype=float) @ rotation.T).tolist()
+
+    def rotate_atoms(vectors):
+        return rotate(np.array(vectors, dtype=float)[order])
+
+    def reorder(values):
+        # Atomic data are given as, e.g., {"O1": -0.36, "H2": 0.18}.
+        values = list(values.values())
+        return {
+            f"{symbol}{i + 1}": values[order[i]]
+            for i, symbol in enumerate(stored["chemical_symbols"])
+        }
+
+    def reorder_frozen(frozen):
+        if len(frozen) == n_atoms and set(frozen) <= {-1, 0}:
+            # Gaussian: -1 for each frozen atom, 0 for the others.
+            return [frozen[i] for i in order]
+        # ORCA: 1-based indices of the frozen atoms.
+        return [i + 1 for i in range(n_atoms) if order[i] + 1 in frozen]
+
+    changes = {
+        "forces": rotate_atoms,
+        "dipole_moment": rotate,
+        "vibrational_modes": lambda modes: [rotate_atoms(m) for m in modes],
+        "mulliken_atomic_charges": reorder,
+        "mulliken_spin_densities": reorder,
+        "frozen_atoms": reorder_frozen,
+    }
+    return {
+        **molecule,
+        **{
+            key: change(molecule[key])
+            for key, change in changes.items()
+            if molecule.get(key) is not None and len(molecule[key]) > 0
+        },
+    }
 
 
 def compute_trajectory_id(structure_ids):

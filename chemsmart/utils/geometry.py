@@ -13,12 +13,14 @@ Key functionality includes:
 - Molecular volume calculations using various methods
 """
 
+import itertools
 import logging
 import math
 
 import numpy as np
 
 from chemsmart.utils.periodictable import PeriodicTable
+from chemsmart.utils.utils import kabsch_align
 
 logger = logging.getLogger(__name__)
 _pt = PeriodicTable()
@@ -275,30 +277,245 @@ def calculate_moments_of_inertia(mass, coords):
     return moi_tensor, evals, evecs.transpose()
 
 
-def canonicalize_positions(masses, coords, moment_tol=1e-6):
+# Tolerances used to choose the canonical frame. They are much larger than the
+# rounding noise of parsed coordinates (~1e-6 Å), so that noise does not decide
+# which rule applies.
+_DEGENERACY_TOL = 1e-2  # relative gap below which two moments count as equal
+_ON_AXIS_TOL = 1e-2  # distance from an axis for an atom to lie on it (Å)
+_EQUAL_DISTANCE_TOL = 1e-3  # difference for two distances to be equal (Å)
+_LINEAR_TOL = 1e-4  # largest offset from z in a linear molecule (Å)
+_FLOAT_TOL = 1e-9  # so that a difference of exactly a tolerance passes (Å)
+_FRAME_TIE_TOL = 1e-5  # difference for two frames to look the same
+
+
+def _frame_from_axes(z_axis, y_direction):
+    """Return a right-handed frame, with x, y and z as rows.
+
+    ``y_direction`` only needs a component perpendicular to ``z_axis``.
+    """
+    y_axis = y_direction - (y_direction @ z_axis) * z_axis
+    y_axis = y_axis / np.linalg.norm(y_axis)
+    return np.array([np.cross(y_axis, z_axis), y_axis, z_axis])
+
+
+def _perpendicular_offsets(positions, axis):
+    """Return each position's offset from an axis, and its length."""
+    offsets = positions - np.outer(positions @ axis, axis)
+    return offsets, np.linalg.norm(offsets, axis=1)
+
+
+def _y_direction(offset, z_axis):
+    """Return an atom's offset from z, or any perpendicular if it is on z."""
+    if np.linalg.norm(offset) <= _LINEAR_TOL:
+        return np.eye(3)[np.argmin(np.abs(z_axis))]
+    return offset
+
+
+def _top_atom_on_axis(masses, positions, axis):
+    """Describe the atom that defines the upward direction of an axis.
+
+    This is the heaviest atom on the axis away from the centre of mass, and
+    the farthest of them if several are equally heavy.
+
+    Returns
+    -------
+    tuple or None
+        Its mass, its distance from the centre of mass, and the sign that
+        points the axis to it: both signs if equivalent atoms lie at the two
+        ends. None if no atom lies on the axis.
+    """
+    heights = positions @ axis
+    offsets = np.linalg.norm(positions - np.outer(heights, axis), axis=1)
+    on_axis = (offsets <= _ON_AXIS_TOL) & (np.abs(heights) > _ON_AXIS_TOL)
+    if not on_axis.any():
+        return None
+    mass = masses[on_axis].max()
+    heights = heights[on_axis & (masses == mass)]
+    distance = np.abs(heights).max()
+    farthest = heights[np.abs(heights) >= distance - _EQUAL_DISTANCE_TOL]
+    signs = [sign for sign in (1, -1) if (sign * farthest > 0).any()]
+    return mass, distance, signs
+
+
+def _frames_for_equal_moments(masses, positions, unique_axis=None):
+    """Right-handed frames for a molecule with equal principal moments.
+
+    The principal axes with equal moments are arbitrary, so atoms define the
+    axes instead. Equivalent atoms give several frames.
+
+    ``unique_axis`` is the principal axis of a symmetric or linear top whose
+    moment differs from the other two; it is None for a spherical top.
+    """
+    top_atom = None
+    if unique_axis is not None:
+        top_atom = _top_atom_on_axis(masses, positions, unique_axis)
+    if top_atom is not None:
+        z_axes = [sign * unique_axis for sign in top_atom[2]]
+    else:
+        distances = np.linalg.norm(positions, axis=1)
+        farthest = distances >= distances.max() - _EQUAL_DISTANCE_TOL
+        z_axes = positions[farthest] / distances[farthest, None]
+
+    frames = []
+    for z_axis in z_axes:
+        offsets, distances = _perpendicular_offsets(positions, z_axis)
+        if distances.max() <= _LINEAR_TOL:
+            # Linear molecule: any direction perpendicular to z will do.
+            y_directions = offsets[:1]
+        else:
+            y_directions = offsets[
+                (distances >= distances.max() - _EQUAL_DISTANCE_TOL)
+                & (distances > _LINEAR_TOL)
+            ]
+        frames.extend(
+            _frame_from_axes(z_axis, _y_direction(y, z_axis))
+            for y in y_directions
+        )
+    return frames
+
+
+def _principal_axes_with_atom_on_z(masses, positions, axes):
+    """Reorder distinct principal axes so that atoms on one of them lie on z.
+
+    ``axes`` holds the principal axes as rows, by ascending moment. The axis
+    with the heaviest atom becomes z, and the other two become y and x, by
+    ascending moment.
+
+    Returns
+    -------
+    tuple
+        The axes as rows x, y, z, and the allowed signs of z. Without atoms
+        on any axis, the axes are unchanged and the signs are None.
+    """
+    best = None
+    for i, axis in enumerate(axes):
+        top_atom = _top_atom_on_axis(masses, positions, axis)
+        if top_atom is None:
+            continue
+        mass, distance, signs = top_atom
+        if (
+            best is None
+            or mass > best[0]
+            or (mass == best[0] and distance > best[1] + _EQUAL_DISTANCE_TOL)
+        ):
+            best = mass, distance, signs, i
+    if best is None:
+        return axes, None
+    _, _, z_signs, z_index = best
+    y_index, x_index = (i for i in range(3) if i != z_index)
+    return axes[[x_index, y_index, z_index]], z_signs
+
+
+def _right_handed_frames(masses, positions, axes, z_signs, moment_tol):
+    """Point each principal axis to the side with the positive third moment.
+
+    ``z_signs`` replaces this rule for z if atoms on z define its direction.
+    An axis whose third moment is zero by symmetry may point either way, so
+    several right-handed frames can result.
+    """
+    third_moments = masses @ (positions @ axes.T) ** 3
+    scale = masses @ np.linalg.norm(positions, axis=1) ** 3
+    choices = [
+        (np.sign(moment),) if abs(moment) > moment_tol * scale else (1, -1)
+        for moment in third_moments
+    ]
+    reversible = [0, 1, 2]
+    if z_signs is not None:
+        choices[2] = z_signs
+        reversible = [0, 1]
+
+    handedness = np.linalg.det(axes)
+    signs = [
+        np.array(combination)
+        for combination in itertools.product(*choices)
+        if np.prod(combination) * handedness > 0
+    ]
+    if not signs:
+        # Every sign is fixed, but the frame is left-handed.
+        weakest = min(reversible, key=lambda i: abs(third_moments[i]))
+        signs = [np.array([choice[0] for choice in choices])]
+        signs[0][weakest] *= -1
+    return [axis_signs[:, None] * axes for axis_signs in signs]
+
+
+def _select_frame(masses, positions, frames):
+    """Choose one of the candidate frames from the geometry alone.
+
+    The frames are compared by sums of x^a y^b z^c over the atoms, which do
+    not depend on the atom order. The sum that differs most between the frames
+    decides, so that a nearly symmetric molecule is not decided by noise.
+    Frames that agree on all sums are related by a symmetry of the molecule
+    and give the same geometry.
+    """
+    if len(frames) == 1:
+        return frames[0]
+    # Light atoms must count too, but elements must stay distinguishable.
+    weights = 1.0 + masses / masses.max()
+    scaled = positions / np.linalg.norm(positions, axis=1).max()
+    coords = np.einsum("fij,nj->fni", np.array(frames), scaled)
+    sums = np.array(
+        [
+            np.prod(coords**exponents, axis=2) @ weights
+            for exponents in itertools.product(range(7), repeat=3)
+            if 1 <= sum(exponents) <= 6
+        ]
+    )
+    remaining = np.arange(len(frames))
+    while len(remaining) > 1:
+        values = sums[:, remaining]
+        spreads = np.ptp(values, axis=1)
+        if spreads.max() <= _FRAME_TIE_TOL:
+            break
+        # The first of equally large spreads, which symmetry can cause.
+        deciding = np.argmax(spreads >= 0.999 * spreads.max())
+        lowest_kept = values[deciding].max() - 0.01 * spreads[deciding]
+        remaining = remaining[values[deciding] >= lowest_kept]
+    return frames[remaining[0]]
+
+
+def canonicalize_positions(masses, coords, moment_tol=1e-5):
     """Compute deterministic canonical atomic positions.
 
-    The canonical frame is translation- and rotation-invariant:
+    Molecules that can be overlaid by translation and rotation get the same
+    canonical geometry, whatever their symmetry and atom order. Mirror images
+    stay distinct.
 
     Algorithm
     ---------
     1. Translate the coordinates so that the centre of mass is at the origin.
     2. Rotate coordinates into the principal-axes frame obtained from the
-       moment-of-inertia tensor (eigenvalues sorted in ascending order).
+       moment-of-inertia tensor (eigenvalues sorted in ascending order), with
+       two changes that also cover symmetric molecules:
+
+       - If atoms lie on a principal axis with a moment of its own, that axis
+         is z. The remaining axis with the smaller moment is y. Linear
+         molecules therefore lie along z.
+       - Principal axes with equal moments are arbitrary, so atoms define
+         them. If no atom lies on an axis with a moment of its own, the atom
+         farthest from the centre of mass is on +z (e.g. methane, SF6,
+         benzene). The atom farthest from z is then on the +y side of the yz
+         plane.
+
     3. Apply a deterministic sign convention to each principal axis so that the
-       result is unique.
-    4. Enforce a right-handed coordinate system.
+       result is unique. The heaviest atom on z, other than one at the centre
+       of mass, points up: N of ammonia and O of water are above the centre of
+       mass, with the lone pairs up and the hydrogens below. Other axes point
+       to the side with the positive third moment.
+    4. Enforce a right-handed coordinate system: with z up and y to the right,
+       x points to the front. If all signs are fixed but give a left-handed
+       frame, the axis with the smallest third moment is reversed.
+
+    Symmetry can leave several frames after these steps, e.g. one for each
+    hydrogen of methane, or for each sign of an axis whose third moment is zero
+    in a molecule with a centre of inversion. One is then chosen by comparing
+    the geometries they give, see _select_frame.
 
     Notes
     -----
-    - This is a practical heuristic for structure normalization, not a
-      mathematically perfect canonicalization.
-    - Near-degenerate or highly symmetric cases may remain numerically
-      sensitive because the principal axes themselves may not be uniquely
-      defined.
-    - In the centre-of-mass frame, the first mass-weighted coordinate moment
-      along each axis is theoretically zero, so in practice the third and
-      fifth moments are the main sign-disambiguation criteria.
+    - Atoms related by symmetry may be exchanged between two results, so
+      compare them without regard to the order of equal atoms.
+    - The rules use tolerances, so a molecule right at one of them (e.g. two
+      moments that differ by 1 %) can still be sensitive to coordinate noise.
 
     Parameters
     ----------
@@ -307,98 +524,155 @@ def canonicalize_positions(masses, coords, moment_tol=1e-6):
     coords : array-like
         Cartesian coordinates, shape (N, 3).
     moment_tol : float, optional
-        Tolerance for treating a mass-weighted moment as zero (default 1e-6).
+        Tolerance for treating a mass-weighted third moment as zero, relative
+        to that of the distances from the centre of mass (default 1e-5).
 
     Returns
     -------
     canonical : np.ndarray
-        Canonical coordinates, shape (N, 3).
+        Canonical coordinates, shape (N, 3), in the input atom order.
     """
     masses = np.asarray(masses, dtype=float)
     coords = np.asarray(coords, dtype=float)
-    n_atoms = len(masses)
 
     # --- Step 1: translate to centre of mass ----------------------------
     com = np.average(coords, axis=0, weights=masses)
     shifted = coords - com
 
-    # --- Edge case: single atom -----------------------------------------
-    if n_atoms == 1:
+    # --- Edge case: single atom, or all atoms at the same point ---------
+    if np.linalg.norm(shifted, axis=1).max() < 1e-14:
         return shifted
 
-    # --- Edge case: diatomic → align along z-axis -----------------------
-    if n_atoms == 2:
-        vec = shifted[1] - shifted[0]
-        norm = np.linalg.norm(vec)
-        if norm < 1e-14:
-            return shifted
-        z_hat = vec / norm
-        # Build a right-handed frame with z_hat as the third axis.
-        trial = np.array([1.0, 0.0, 0.0])
-        if abs(np.dot(z_hat, trial)) > 0.9:
-            trial = np.array([0.0, 1.0, 0.0])
-        x_hat = np.cross(z_hat, trial)
-        x_hat /= np.linalg.norm(x_hat)
-        y_hat = np.cross(z_hat, x_hat)
-        y_hat /= np.linalg.norm(y_hat)
-        R = np.vstack(
-            [x_hat, y_hat, z_hat]
-        )  # rotation matrix (rows = new axes)
-        rotated = shifted @ R.T
-
-        # Deterministic z-axis sign convention
-        if masses[0] > masses[1]:
-            rotated[:, 2] *= -1
-        elif masses[0] == masses[1]:
-            if rotated[0, 2] > 0:
-                rotated[:, 2] *= -1
-        return rotated
-
     # --- Step 2: compute principal-axes frame ---------------------------
-    moi_tensor, evals, evecs_rows = calculate_moments_of_inertia(
-        masses, coords
-    )
+    _, evals, evecs_rows = calculate_moments_of_inertia(masses, coords)
+    lower_equal, upper_equal = np.diff(evals) <= _DEGENERACY_TOL * evals[-1]
 
-    # evecs_rows has shape (3, 3), each row is a principal axis
-    rotated = shifted @ evecs_rows.T
-
-    # --- Step 3: deterministic sign convention --------------------------
-    axis_scores = []
-    axis_signs = np.ones(3, dtype=float)
-    for i in range(3):
-        # In COM frame this is theoretically zero, but we keep it as the
-        # first numerical check.
-        first_moment = np.dot(masses, rotated[:, i])
-
-        if abs(first_moment) > moment_tol:
-            if first_moment < 0:
-                rotated[:, i] *= -1
-                axis_signs[i] = -1
-            score = abs(first_moment)
+    if lower_equal or upper_equal:
+        # Atoms define the axes, including steps 3 and 4.
+        if lower_equal and upper_equal:
+            unique_axis = None
         else:
-            third_moment = np.dot(masses, rotated[:, i] ** 3)
-            if abs(third_moment) > moment_tol:
-                if third_moment < 0:
-                    rotated[:, i] *= -1
-                    axis_signs[i] = -1
-                score = abs(third_moment)
-            else:
-                fifth_moment = np.dot(masses, rotated[:, i] ** 5)
-                if fifth_moment < -moment_tol:
-                    rotated[:, i] *= -1
-                    axis_signs[i] = -1
-                score = abs(fifth_moment)
+            unique_axis = evecs_rows[2] if lower_equal else evecs_rows[0]
+        frames = _frames_for_equal_moments(masses, shifted, unique_axis)
+    else:
+        axes, z_signs = _principal_axes_with_atom_on_z(
+            masses, shifted, evecs_rows
+        )
+        # --- Steps 3 and 4: sign convention, right-handed system --------
+        frames = _right_handed_frames(
+            masses, shifted, axes, z_signs, moment_tol
+        )
 
-        axis_scores.append(score)
+    return shifted @ _select_frame(masses, shifted, frames).T
 
-    # --- Step 4: ensure right-handed coordinate system ------------------
-    # effective determinant after all sign flips
-    effective_det = np.linalg.det(evecs_rows) * np.prod(axis_signs)
-    if effective_det < 0:
-        idx_flip = int(np.argmin(axis_scores))
-        rotated[:, idx_flip] *= -1
 
-    return rotated
+def _overlay_matched_atoms(positions, others, order, tolerance):
+    """Overlay others[order] on positions; return the rotation or None."""
+    matched = others[order]
+    limit = tolerance + _FLOAT_TOL
+    # The best superposition decides, so that the orientation does not matter.
+    fitted, target, rotation, *_ = kabsch_align(matched, positions)
+    if np.linalg.norm(fitted - target, axis=1).max() > limit:
+        return None
+    if np.linalg.norm(matched - positions, axis=1).max() <= limit:
+        # Already overlaid.
+        return np.eye(3)
+    return rotation
+
+
+def find_overlay(masses, coords, other_masses, other_coords, tolerance=1e-3):
+    """Overlay a second molecule on a first, whatever its atom order.
+
+    Mirror images do not overlay. Unlike comparing canonical positions, this
+    does not depend on both geometries being given the same canonical frame,
+    which a small difference can change.
+
+    Parameters
+    ----------
+    masses, other_masses : array-like
+        Atomic masses, which identify the elements, shape (N,).
+    coords, other_coords : array-like
+        Cartesian coordinates, shape (N, 3).
+    tolerance : float, optional
+        Largest distance between two overlaid atoms after the superposition
+        with the lowest RMSD (default 1e-3 Å).
+
+    Returns
+    -------
+    tuple or None
+        ``order`` and ``rotation``: atom ``order[i]`` of the second molecule
+        lies on atom ``i`` of the first, and ``vectors[order] @ rotation.T``
+        turns vectors of the second molecule, such as forces, into the frame
+        of the first. The atom order and orientation are kept if they already
+        fit. None if the molecules do not overlay.
+    """
+    masses = np.asarray(masses, dtype=float)
+    other_masses = np.asarray(other_masses, dtype=float)
+    if not np.array_equal(np.sort(masses), np.sort(other_masses)):
+        return None
+    coords = np.asarray(coords, dtype=float)
+    other_coords = np.asarray(other_coords, dtype=float)
+    positions = coords - np.average(coords, axis=0, weights=masses)
+    others = other_coords - np.average(
+        other_coords, axis=0, weights=other_masses
+    )
+    distances = np.linalg.norm(positions, axis=1)
+    other_distances = np.linalg.norm(others, axis=1)
+
+    # An overlaid atom and the centre of mass may each move by the tolerance,
+    # at both ends of a distance.
+    margin = 4 * tolerance
+    by_distance = np.lexsort((distances, masses))
+    other_by_distance = np.lexsort((other_distances, other_masses))
+    differences = distances[by_distance] - other_distances[other_by_distance]
+    if np.abs(differences).max() > margin:
+        return None
+
+    if np.array_equal(masses, other_masses):
+        order = np.arange(len(masses))
+        rotation = _overlay_matched_atoms(positions, others, order, tolerance)
+        if rotation is not None:
+            return order, rotation
+
+    # Two atoms fix the orientation: the farthest from the centre of mass and
+    # the farthest from the axis through it. Try all atoms of the other
+    # molecule that could overlay them.
+    first = np.argmax(distances)
+    z_axis = positions[first] / distances[first]
+    offsets, lengths = _perpendicular_offsets(positions, z_axis)
+    second = np.argmax(lengths)
+    frame = _frame_from_axes(z_axis, _y_direction(offsets[second], z_axis))
+    aligned = positions @ frame.T
+    different_element = masses[:, None] != other_masses[None, :]
+
+    first_candidates = np.flatnonzero(
+        (other_masses == masses[first])
+        & (np.abs(other_distances - distances[first]) <= margin)
+        & (other_distances > 0)
+    )
+    for i in first_candidates:
+        z_axis = others[i] / other_distances[i]
+        offsets, other_lengths = _perpendicular_offsets(others, z_axis)
+        second_candidates = np.flatnonzero(
+            (other_masses == masses[second])
+            & (np.abs(other_lengths - lengths[second]) <= 2 * margin)
+        )
+        for j in second_candidates:
+            frame = _frame_from_axes(z_axis, _y_direction(offsets[j], z_axis))
+            other_aligned = others @ frame.T
+            separations = np.linalg.norm(
+                aligned[:, None] - other_aligned[None, :], axis=2
+            )
+            separations[different_element] = np.inf
+            order = np.argmin(separations, axis=1)
+            if len(np.unique(order)) != len(order):
+                continue
+            rotation = _overlay_matched_atoms(
+                positions, others, order, tolerance
+            )
+            if rotation is not None:
+                return order, rotation
+    return None
 
 
 def calculate_voronoi_dirichlet_occupied_volume(

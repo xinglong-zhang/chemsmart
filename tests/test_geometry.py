@@ -2,6 +2,8 @@
 
 import numpy as np
 import pytest
+from ase.build import molecule as ase_molecule
+from scipy.spatial.transform import Rotation
 
 from chemsmart.utils.geometry import (
     calculate_crude_occupied_volume,
@@ -12,6 +14,7 @@ from chemsmart.utils.geometry import (
     calculate_voronoi_dirichlet_occupied_volume,
     canonicalize_positions,
     clean_rotational_constants_by_geometry,
+    find_overlay,
     get_coordinating_atoms,
     is_collinear,
 )
@@ -599,9 +602,10 @@ class TestCanonicalizePositions:
         masses = [14.0, 14.0]
         coords = [[1.0, 2.0, 3.0], [2.0, 4.0, 5.0]]
         result = canonicalize_positions(masses, coords)
-        # bond length = ||r2 - r1|| = sqrt(1^2 + 2^2 + 2^2) = 3
-        # canonical positions = (0,0,±|v|/2) = (0,0,±1.5)
-        assert np.allclose(result, [[0.0, 0.0, -1.5], [0.0, 0.0, 1.5]])
+        # bond length = ||r2 - r1|| = sqrt(1^2 + 2^2 + 2^2) = 3; either of
+        # the two equal atoms may be the upper one
+        assert np.allclose(result[:, :2], 0.0)
+        assert np.allclose(sorted(result[:, 2]), [-1.5, 1.5])
 
     def test_diatomic_zero_length_bond_returns_shifted(self):
         """Two atoms at the same position give a zero-length bond
@@ -636,24 +640,6 @@ class TestCanonicalizePositions:
         )
         assert result[0, 2] < 0
         assert result[1, 2] > 0
-
-    def test_diatomic_equal_masses_z_sign_flip_branch_is_unreachable(self):
-        """For equal masses, COM is the exact midpoint, so
-        shifted[0] == -shifted[1] and z_hat is built from
-        shifted[1] - shifted[0]. This makes rotated[0, 2] =
-        shifted[0] . z_hat = -norm(vec) / 2, which is always
-        negative -- so "if rotated[0, 2] > 0:" can never be True and
-        the equal-mass sign-flip body is dead code. See
-        BUGS_FOUND.md for the full writeup. Sampled many random bond
-        directions to confirm this holds generally, not just for one
-        geometry."""
-        rng = np.random.default_rng(0)
-        for _ in range(200):
-            v = rng.normal(size=3)
-            v = v / np.linalg.norm(v)
-            coords = [[0.0, 0.0, 0.0], (v * 2.0).tolist()]
-            result = canonicalize_positions([14.0, 14.0], coords)
-            assert result[0, 2] <= 0
 
     def test_translation_invariance(self):
         """Translating all atoms by a constant vector must not change the result."""
@@ -696,6 +682,138 @@ class TestCanonicalizePositions:
         canon_original = canonicalize_positions(masses, coords)
         canon_rotated = canonicalize_positions(masses, rotated)
         assert np.allclose(canon_original, canon_rotated, atol=1e-6)
+
+    @pytest.mark.parametrize(
+        "masses, coords, expected",
+        [
+            pytest.param(
+                [12.011, 1.008, 1.008, 1.008, 1.008],
+                [[0, 0, 0], [1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]],
+                [
+                    [0, 0, 0],
+                    [0, 0, 3**0.5],
+                    [0, 8**0.5 / 3**0.5, -1 / 3**0.5],
+                    [2**0.5, -(2**0.5) / 3**0.5, -1 / 3**0.5],
+                    [-(2**0.5), -(2**0.5) / 3**0.5, -1 / 3**0.5],
+                ],
+                id="methane-H-on-z",
+            ),
+            pytest.param(
+                [14.0, 1.0, 1.0, 1.0],
+                [
+                    [0, 0, 0],
+                    [0.34, 0, 0.9],
+                    [0.34, 0.9 * 0.75**0.5, -0.45],
+                    [0.34, -0.9 * 0.75**0.5, -0.45],
+                ],
+                [
+                    [0, 0, 0.06],
+                    [0, 0.9, -0.28],
+                    [0.9 * 0.75**0.5, -0.45, -0.28],
+                    [-0.9 * 0.75**0.5, -0.45, -0.28],
+                ],
+                id="ammonia-N-up",
+            ),
+            pytest.param(
+                [16.0, 1.0, 1.0],
+                [[0, 0, 0], [0.54, 0.75, 0], [0.54, -0.75, 0]],
+                [[0, 0, 0.06], [0, 0.75, -0.48], [0, -0.75, -0.48]],
+                id="water-O-up",
+            ),
+            pytest.param(
+                [16.0, 12.0, 16.0],
+                [[1.16, 0, 0], [0, 0, 0], [-1.16, 0, 0]],
+                [[0, 0, 1.16], [0, 0, 0], [0, 0, -1.16]],
+                id="carbon-dioxide-along-z",
+            ),
+            pytest.param(
+                [195.0, 19.0, 35.5, 19.0, 35.5],
+                [
+                    [0, 0, 0],
+                    [1.9, 0, 0],
+                    [0, 2.3, 0],
+                    [-1.9, 0, 0],
+                    [0, -2.3, 0],
+                ],
+                [
+                    [0, 0, 0],
+                    [0, 1.9, 0],
+                    [0, 0, 2.3],
+                    [0, -1.9, 0],
+                    [0, 0, -2.3],
+                ],
+                id="trans-PtCl2F2-heavier-Cl-on-z",
+            ),
+        ],
+    )
+    def test_frame_convention(self, masses, coords, expected):
+        """Atoms related by symmetry may be exchanged, so each expected
+        position must be taken by an atom of the same mass."""
+        result = canonicalize_positions(masses, coords)
+        for mass, position in zip(masses, expected):
+            same_mass = result[np.array(masses) == mass]
+            distances = np.linalg.norm(same_mass - position, axis=1)
+            assert distances.min() < 1e-6
+
+
+class TestFindOverlay:
+    """Tests for the find_overlay function."""
+
+    @pytest.mark.parametrize(
+        "name", "CH4 NH3 H2O BF3 C6H6 C2H6 CO2 HCN N2 CH3CHO".split()
+    )
+    @pytest.mark.parametrize(
+        "bond_change, same", [(0, True), (5e-4, True), (5e-3, False)]
+    )
+    def test_overlay_in_any_orientation(self, name, bond_change, same):
+        atoms = ase_molecule(name)
+        rng = np.random.default_rng(0)
+        changed = atoms.positions.copy()
+        bond = changed[-1] - changed[0]
+        changed[-1] += bond_change * bond / np.linalg.norm(bond)
+        masses = atoms.get_masses()
+        for rotation in Rotation.random(10, random_state=0):
+            order = rng.permutation(len(atoms))
+            other = rotation.apply(changed)[order] + rng.normal(size=3)
+            overlay = find_overlay(
+                masses, atoms.positions, masses[order], other
+            )
+            assert (overlay is not None) is same
+            if same:
+                found, turn = overlay
+                fitted = other[found] @ turn.T
+                fitted += atoms.positions.mean(axis=0) - fitted.mean(axis=0)
+                assert np.array_equal(masses[order][found], masses)
+                assert np.allclose(fitted, atoms.positions, atol=1e-3)
+                assert np.isclose(np.linalg.det(turn), 1.0)
+
+    def test_borderline_result_does_not_depend_on_orientation(self):
+        """Near the tolerance, the same pair must give the same answer
+        whether or not the molecules are already aligned."""
+        atoms = ase_molecule("CH3CHO")
+        masses, coords = atoms.get_masses(), atoms.positions
+        rng = np.random.default_rng(0)
+        results = []
+        for rotation in Rotation.random(200, random_state=0):
+            shifts = rng.normal(size=coords.shape)
+            shifts *= 1e-3 / np.linalg.norm(shifts, axis=1).max()
+            other = coords + shifts
+            aligned = find_overlay(masses, coords, masses, other)
+            turned = find_overlay(
+                masses, coords, masses, rotation.apply(other)
+            )
+            assert (aligned is None) is (turned is None)
+            results.append(aligned is None)
+        assert len(set(results)) == 2
+
+    def test_mirror_image_and_other_element_differ(self):
+        masses = [12.0, 1.0, 19.0, 35.45, 79.9]
+        coords = np.array(
+            [[0, 0, 0], [1, 1, 1], [1, -1, -1], [-1.2, 1.2, -1.2], [-1, -1, 1]]
+        )
+        assert find_overlay(masses, coords, masses, -coords) is None
+        other_element = [12.0, 1.0, 19.0, 35.45, 126.9]
+        assert find_overlay(masses, coords, other_element, coords) is None
 
 
 class TestGetCoordinatingAtoms:

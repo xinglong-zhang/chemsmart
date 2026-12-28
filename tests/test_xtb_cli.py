@@ -515,7 +515,7 @@ class TestXTBCLIGroupValidation:
                 "-f",
                 database_chemsmart_file,
                 "--sid",
-                "f751bb2c27e2",
+                "7d2aff2319f0",
                 "sp",
             ],
         )
@@ -533,7 +533,7 @@ class TestXTBCLIGroupValidation:
                 "-f",
                 database_chemsmart_file,
                 "--sid",
-                "f751bb2c27e2",
+                "7d2aff2319f0",
                 "-a",
                 "suffix",
                 "sp",
@@ -541,7 +541,7 @@ class TestXTBCLIGroupValidation:
         )
         assert result.exit_code == 0, result.output
         label = mock_job_cls.call_args[1]["label"]
-        assert "SID-f751bb2c27e2" in label
+        assert "SID-7d2aff2319f0" in label
 
     def test_chemsmart_db_append_label_includes_record_id_suffix(
         self, database_chemsmart_file
@@ -554,7 +554,7 @@ class TestXTBCLIGroupValidation:
                 "-f",
                 database_chemsmart_file,
                 "--rid",
-                "6de213a0",
+                "32e55e79",
                 "-a",
                 "suffix",
                 "sp",
@@ -562,7 +562,7 @@ class TestXTBCLIGroupValidation:
         )
         assert result.exit_code == 0, result.output
         label = mock_job_cls.call_args[1]["label"]
-        assert "RID-6de213a0" in label
+        assert "RID-32e55e79" in label
 
     def test_chemsmart_db_default_label_includes_record_id_suffix(
         self, database_chemsmart_file
@@ -575,13 +575,13 @@ class TestXTBCLIGroupValidation:
                 "-f",
                 database_chemsmart_file,
                 "--rid",
-                "6de213a0",
+                "32e55e79",
                 "sp",
             ],
         )
         assert result.exit_code == 0, result.output
         label = mock_job_cls.call_args[1]["label"]
-        assert "RID-6de213a0" in label
+        assert "RID-32e55e79" in label
 
     def test_chemsmart_db_append_label_includes_record_index_suffix(
         self, database_chemsmart_file

@@ -11,11 +11,13 @@ import networkx as nx
 import numpy as np
 import pytest
 from ase import Atoms
+from ase.build import molecule as ase_molecule
 from ase.io.formats import UnknownFileTypeError
 from pymatgen.core.structure import Molecule as PMGMolecule
 from rdkit import Chem
 from rdkit.Chem import rdMolTransforms
 from rdkit.Chem.rdchem import Mol as RDKitMolecule
+from scipy.spatial.transform import Rotation
 
 import chemsmart.io.molecules.structure as structure_module
 from chemsmart.io.file import CDXFile, PKaCDXFile
@@ -5241,30 +5243,88 @@ class TestMoleculeAndStructureIdentifiers:
         assert mol_ref.molecule_id == mol_tr.molecule_id
         assert mol_ref.molecule_label == mol_tr.molecule_label
 
-    @pytest.mark.xfail(
-        strict=False,
-        reason=(
-            "Methane is a spherical top (Td symmetry): all three principal moments "
-            "of inertia are theoretically equal, making the eigenvectors of the "
-            "inertia tensor numerically arbitrary. The canonicalization algorithm "
-            "cannot guarantee a unique frame for such molecules. This test currently "
-            "passes only because the stored coordinates contain a small numerical "
-            "asymmetry (moments: ~3.2312, ~3.2314, ~3.2327 amu·Å^2) that makes the "
-            "three eigenvalues distinguishable at machine precision. For ideally "
-            "symmetric Td coordinates the test would fail."
-        ),
-    )
     def test_rigid_transform_preserves_both_ids_methane(
         self, canonical_methane_file, canonical_methane_trans_rot_file
     ):
-        """Translating and rotating methane (Td, spherical top) should preserve
-        both structure_id and molecule_id (xfail: canonicalization not guaranteed
-        for degenerate inertia tensors)."""
+        """Translating and rotating methane (Td, spherical top) must preserve
+        both structure_id and molecule_id."""
         mol_ref = Molecule.from_filepath(canonical_methane_file)
         mol_tr = Molecule.from_filepath(canonical_methane_trans_rot_file)
         assert mol_ref.canonical_geometry == mol_tr.canonical_geometry
         assert mol_ref.structure_id == mol_tr.structure_id
         assert mol_ref.molecule_id == mol_tr.molecule_id
+
+    @pytest.mark.parametrize("distortion", [0.0, 2e-3])
+    @pytest.mark.parametrize(
+        "atoms",
+        [
+            *(
+                pytest.param(ase_molecule(name), id=name)
+                for name in (
+                    "CH4 NH3 H2O BF3 SiF4 C6H6 C2H6 CH3Cl CO2 HCN N2".split()
+                )
+            ),
+            pytest.param(
+                Atoms("OCO", [[0, 0, -1.1625], [0, 0, 0], [0, 0, 1.1625]]),
+                id="CO2-halfway-between-rounded-values",
+            ),
+            pytest.param(
+                Atoms(
+                    "CClHCClH",
+                    [
+                        [0.55, 0.37, 0],
+                        [2.2, -0.25, 0],
+                        [0.5, 1.45, 0],
+                        [-0.55, -0.37, 0],
+                        [-2.2, 0.25, 0],
+                        [-0.5, -1.45, 0],
+                    ],
+                ),
+                id="trans-C2H2Cl2",
+            ),
+            pytest.param(
+                Atoms(
+                    "CFClHCFClH",
+                    [
+                        [0.6, 0.4, 0.1],
+                        [1.1, 1.3, 0.9],
+                        [1.9, -0.9, 0.3],
+                        [0.3, 0.8, -1.0],
+                        [-0.6, -0.4, -0.1],
+                        [-1.1, -1.3, -0.9],
+                        [-1.9, 0.9, -0.3],
+                        [-0.3, -0.8, 1.0],
+                    ],
+                ),
+                id="meso-CHFCl-CHFCl",
+            ),
+        ],
+    )
+    def test_structure_id_of_symmetric_molecule_is_unique(
+        self, atoms, distortion
+    ):
+        """Any orientation and atom order must give the same structure_id, for
+        ideal symmetric molecules and for slightly distorted ones.
+
+        Several have equal principal moments, so that their principal axes
+        are arbitrary. The last two have a centre of inversion, so that no
+        axis has a preferred direction."""
+        symbols, positions = atoms.get_chemical_symbols(), atoms.positions
+        rng = np.random.default_rng(0)
+        positions = positions + distortion * rng.normal(size=positions.shape)
+
+        ids = set()
+        for rotation in Rotation.random(20, random_state=1):
+            order = rng.permutation(len(symbols))
+            molecule = Molecule(
+                symbols=[symbols[i] for i in order],
+                positions=rotation.apply(positions)[order]
+                + rng.normal(size=3),
+                charge=0,
+                multiplicity=1,
+            )
+            ids.add(molecule.structure_id)
+        assert len(ids) == 1
 
     def test_rigid_transform_preserves_both_ids_3b(
         self, canonical_3b_file, canonical_3b_trans_rot_file

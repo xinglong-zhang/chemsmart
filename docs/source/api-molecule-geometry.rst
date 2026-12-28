@@ -116,16 +116,35 @@ Canonical Geometry
 
 These properties yield representations invariant to translation, rotation, and atom-index permutation:
 
--  ``canonical_positions`` (numpy.ndarray) — Coordinates translated to centre-of-mass and rotated into principal axes
-   frame.
--  ``canonical_geometry`` (tuple) — A hashable, sorted descriptor of the canonical geometry (used for ``structure_id`` /
+-  ``canonical_positions`` (numpy.ndarray) — Coordinates with the centre of mass at the origin, in the canonical frame
+   described below.
+-  ``canonical_geometry`` (str) — A hashable, sorted descriptor of the canonical geometry (used for ``structure_id`` /
    ``structure_label``).
 
 .. note::
 
-   Canonical positions are translated to the centre of mass and rotated into the principal-axes frame of the
-   moment-of-inertia tensor. The :attr:`structure_id` is a SHA-256 hash of the canonical geometry, charge, and
-   multiplicity.
+   The canonical frame is right-handed: with z up and y to the right, x points to the front.
+
+   -  Linear molecules lie along z, with the heavier end atom up.
+
+   -  If atoms lie on a principal axis with a moment of its own, that axis is z and its heaviest atom (other than one at
+      the centre of mass) points up. The N of ammonia and the O of water are therefore above the centre of mass, with
+      the lone pairs up and the hydrogens below.
+
+   -  Otherwise, if two or three principal moments are equal (e.g. methane, SF\ :sub:`6`, benzene), the atom farthest
+      from the centre of mass is on +z.
+
+   -  If two or three moments are equal, the atom farthest from z is on the +y side of the yz plane. If all moments
+      differ, y is the remaining principal axis with the smaller moment.
+
+   -  If all moments differ and no atom lies on a principal axis, as in most molecules without symmetry, x, y and z are
+      the principal axes by ascending moment.
+
+   Molecules that can be overlaid by translation and rotation therefore get one canonical geometry, whatever their
+   symmetry. Coordinates are rounded to 3 decimals (1e-3 Å), so noise in printed coordinates can still change the last
+   digit of a value next to a rounding boundary.
+
+   The :attr:`structure_id` is a SHA-256 hash of the canonical geometry, charge, and multiplicity.
 
 Moments of Inertia and Rotational Temperatures
 ==============================================

@@ -1645,7 +1645,7 @@ class TestORCACLIGroupValidation:
                 "-f",
                 database_chemsmart_file,
                 "--sid",
-                "f751bb2c27e2",
+                "7d2aff2319f0",
                 "opt",
             ],
         )
@@ -1745,7 +1745,7 @@ class TestORCACLIGroupValidation:
                 "-f",
                 database_chemsmart_file,
                 "--rid",
-                "6de213a0",
+                "32e55e79",
                 "-a",
                 "suffix",
                 "opt",

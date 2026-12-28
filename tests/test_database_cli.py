@@ -2,6 +2,8 @@
 
 import importlib
 import shutil
+import sqlite3
+from contextlib import closing
 from unittest.mock import MagicMock
 
 import click
@@ -9,6 +11,7 @@ import pytest
 from click.testing import CliRunner
 
 from chemsmart.cli.database import database
+from chemsmart.database.database import Database
 
 # `chemsmart.cli.database`'s __init__.py rebinds the package attribute
 # ``database`` to the Click group, shadowing the submodule of the same
@@ -44,6 +47,22 @@ class TestAssembleCommand:
         assert f"Assembled 1 record(s) into database: {database}" in (
             result.output
         )
+
+    def test_refuses_to_add_to_older_database(
+        self, tmp_path, gaussian_co2_opt_outfile
+    ):
+        shutil.copy(gaussian_co2_opt_outfile, tmp_path)
+        old = str(tmp_path / "old.db")
+        Database(old).create()
+        with closing(sqlite3.connect(old)) as conn:
+            conn.execute("PRAGMA user_version = 1")
+        result = invoke(["assemble", "-d", str(tmp_path), "-o", old])
+        assert result.exit_code == 2
+        # The message is wrapped to the terminal width
+        message = " ".join(result.output.split())
+        assert "Cannot add to" in message
+        assert "Choose a new file with -o." in message
+        assert Database(old).count_records() == 0
 
     def test_appends_db_extension_when_missing(self, mocker, tmp_path):
         mocker.patch.object(
