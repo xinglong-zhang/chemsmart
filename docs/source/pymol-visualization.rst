@@ -322,10 +322,11 @@ does not redefine remain available.
 The preset RGB values are in that JSON file.
 
 A palette file is a JSON object whose ``schemes`` mapping names each palette. Each palette maps element symbols to 0-1
-RGB colors. A palette may omit elements; omitted elements keep their current color. ``-P`` selects one palette per
-``-G`` group, in the same order. If ``--palette-file`` is given and ``-P`` is omitted, the file must contain at least
-one scheme per group; the first schemes are applied in order, one per group. Palette colors apply only to matching
-elements inside that group.
+RGB colors. If the file is not valid JSON, CHEMSMART writes ``template_hybrid_palettes.json`` to the current working
+directory and reports that the file was written. A palette may omit elements; omitted elements keep their current color.
+``-P`` selects one palette per ``-G`` group, in the same order. If ``--palette-file`` is given and ``-P`` is omitted,
+the file must contain at least one scheme per group; the first schemes are applied in order, one per group. Palette
+colors apply only to matching elements inside that group.
 
 ``-C/--colors`` cannot be combined with palette mode. Existing ``-C`` CBA presets are unchanged.
 

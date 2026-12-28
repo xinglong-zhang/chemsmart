@@ -9,6 +9,7 @@ infrastructure for file management and execution via job runners.
 
 import json
 import logging
+import shutil
 from pathlib import Path
 
 from chemsmart.jobs.mol.job import PyMOLJob
@@ -242,6 +243,14 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         )
 
     @classmethod
+    def write_user_palette_template(cls):
+        """Copy the built-in palettes to the current working directory."""
+        dest = Path.cwd() / "template_hybrid_palettes.json"
+        shutil.copy(cls.builtin_palette_file(), dest)
+        logger.info(f"Wrote template palette file {dest}.")
+        return dest
+
+    @classmethod
     def load_palette_schemes(cls, palette_file):
         """Load and validate named element-color schemes from *palette_file*.
 
@@ -263,9 +272,14 @@ class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
-            raise ValueError(
-                f"Invalid JSON in palette file {palette_file}: {exc}"
-            ) from exc
+            message = f"Invalid JSON in palette file {palette_file}: {exc}."
+            try:
+                template_file = cls.write_user_palette_template()
+            except OSError:
+                template_file = None
+            if template_file is not None:
+                message += f" Wrote template JSON file {template_file}."
+            raise ValueError(message) from exc
         except OSError as exc:
             raise ValueError(
                 f"Could not read palette file {palette_file}: {exc}"
