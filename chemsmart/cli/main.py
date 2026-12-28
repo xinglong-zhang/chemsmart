@@ -9,13 +9,18 @@ banner display.
 import click
 
 from chemsmart import __version__
-from chemsmart.utils.cli import MyGroup
+from chemsmart.cli.logger import VERBOSE_META_KEY
+from chemsmart.utils.cli import LazyMyGroup
 
-from .config import config
-from .logger import VERBOSE_META_KEY
-from .run import run
-from .sub import sub
-from .update import update
+# Descriptions shown by ``chemsmart --help``; see
+# ``chemsmart.cli.subcommands.subcommand_help``.
+_COMMAND_HELP = {
+    "config": "Set up configuration files and environment variables.",
+    "run": "Main command for running chemsmart jobs.",
+    "sub": "Main command for submitting chemsmart jobs to queuing systems.",
+    "update": "Manage updates in the chemsmart package.",
+}
+_COMMANDS = {name: f"chemsmart.cli.{name}:{name}" for name in _COMMAND_HELP}
 
 # ASCII art for CHEMSMART
 BANNER_LINES = (
@@ -30,7 +35,9 @@ BANNER_LINES = (
 )
 
 
-@click.group(cls=MyGroup)
+@click.group(
+    cls=LazyMyGroup, lazy_subcommands=_COMMANDS, lazy_help=_COMMAND_HELP
+)
 @click.pass_context
 @click.version_option(version=__version__, prog_name="CHEMSMART")
 @click.option(
@@ -54,12 +61,6 @@ def entry_point(ctx, verbose):
     show = logger.info if verbose else click.echo
     for line in BANNER_LINES:
         show(line)
-
-
-entry_point.add_command(run)
-entry_point.add_command(sub)
-entry_point.add_command(config)
-entry_point.add_command(update)
 
 
 def main():  # pragma: no cover

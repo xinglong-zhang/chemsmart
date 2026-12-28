@@ -19,10 +19,6 @@ from chemsmart.settings.ccdc import CCDCSection, ccdc_path
 from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from chemsmart.settings.user import CHEMSMARTUserSettings
 from chemsmart.utils import environment
-from chemsmart.utils.io import (
-    update_powershell_profiles,
-    update_shell_config,
-)
 from chemsmart.utils.logger import create_logger
 
 logger = logging.getLogger(__name__)
@@ -289,6 +285,10 @@ class Config:
 
         Delegates to :func:`chemsmart.utils.io.update_shell_config`.
         """
+        # chemsmart.utils.io imports Molecule (ase, rdkit, scipy); load it
+        # only when the shell setup runs, not on every CLI start.
+        from chemsmart.utils.io import update_shell_config
+
         update_shell_config(shell_file, self.env_vars)
 
     # ------------------------------------------------------------------ #
@@ -369,6 +369,10 @@ class Config:
 
         Delegates to :func:`chemsmart.utils.io.update_powershell_profiles`.
         """
+        # chemsmart.utils.io imports Molecule (ase, rdkit, scipy); load it
+        # only when the shell setup runs, not on every CLI start.
+        from chemsmart.utils.io import update_powershell_profiles
+
         update_powershell_profiles(profiles, self.ps_env_vars)
 
     # ------------------------------------------------------------------ #

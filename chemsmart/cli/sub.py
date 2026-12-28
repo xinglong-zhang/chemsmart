@@ -13,7 +13,7 @@ from click.core import ParameterSource
 
 from chemsmart.cli.jobrunner import click_jobrunner_options
 from chemsmart.cli.logger import logger_options
-from chemsmart.cli.subcommands import subcommands
+from chemsmart.cli.subcommands import subcommand_help, subcommands
 from chemsmart.jobs.batch import (
     BatchJob,
     get_nestable_array_children,
@@ -28,13 +28,18 @@ from chemsmart.settings.server import (
     SchedulerArrayPolicy,
     Server,
 )
-from chemsmart.utils.cli import CtxObjArguments, MyGroup
+from chemsmart.utils.cli import CtxObjArguments, LazyMyGroup
 from chemsmart.utils.logger import create_logger
 
 logger = logging.getLogger(__name__)
 
 
-@click.group(name="sub", cls=MyGroup)
+@click.group(
+    name="sub",
+    cls=LazyMyGroup,
+    lazy_subcommands=subcommands,
+    lazy_help=subcommand_help,
+)
 @click.pass_context
 @click_jobrunner_options(entry_point="sub")
 @logger_options
@@ -421,7 +426,3 @@ def process_pipeline(ctx, *args, **kwargs):
             _process_node_batch([job], [_reconstruct_cli_args(ctx, job)])
         else:
             _process_single_job(job=job)
-
-
-for subcommand in subcommands:
-    sub.add_command(subcommand)
