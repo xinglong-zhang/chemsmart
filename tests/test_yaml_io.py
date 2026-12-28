@@ -104,3 +104,25 @@ class TestYAMLSection:
         assert section.lines[-1] == "# about B"
         section.replace_literal_block("RUN", block)
         assert section.text == self.TEXT + "\n"
+
+    def test_own_lines_leave_out_the_comment_of_the_next_section(self):
+        section = YAMLSection.find(self.TEXT, "A")
+        assert section.own_lines[-1] == "  LAST: 9"
+
+    def test_entry(self):
+        section = YAMLSection.find(self.TEXT, "A")
+        assert section.entry("ONE").lines == ("  ONE: 1",)
+        assert section.entry("RUN").lines == (
+            "  RUN: |  # note",
+            "    first",
+            "",
+            "    # THREE: 3",
+        )
+        assert section.entry("TWO") is None
+        assert YAMLSection.find(self.TEXT, "B").entry("X") is None
+
+    def test_append_to_an_entry_stays_within_it(self):
+        text = "A:\n  B:\n    X: 1\n\n  C: 2\n"
+        entry = YAMLSection.find(text, "A").entry("B")
+        entry.append(["Y: 2"])
+        assert entry.text == "A:\n  B:\n    X: 1\n    Y: 2\n\n  C: 2\n"

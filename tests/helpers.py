@@ -490,9 +490,9 @@ def write_text_file(path, content):
     return path
 
 
-def invoke_update_projects(config_root):
+def invoke_update_projects(config_root, command="projects"):
     """Invoke ``chemsmart update projects`` against ``config_root`` via
-    Click's CliRunner::
+    Click's CliRunner; ``command="programs"`` runs that one instead::
 
         result = invoke_update_projects(tmp_path)
         assert result.exit_code == 0
@@ -501,7 +501,7 @@ def invoke_update_projects(config_root):
 
     return CliRunner().invoke(
         update,
-        ["projects"],
+        [command],
         env={"CHEMSMART_CONFIG_DIR": str(config_root)},
     )
 

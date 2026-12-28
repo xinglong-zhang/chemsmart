@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, MutableMapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 import click
@@ -17,13 +18,21 @@ from chemsmart.io.yaml import (
     round_trip_yaml,
 )
 from chemsmart.settings.ccdc import CCDCSection
+from chemsmart.settings.project_file import (
+    ProjectFile,
+    ProjectTemplate,
+    ProjectUpdateReport,
+)
 from chemsmart.settings.server_file import (
     DEFAULT_SERVER_TEMPLATE,
     ServerFile,
     ServerUpdateError,
     ServerUpdateReport,
 )
-from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
+from chemsmart.settings.settings import (
+    PACKAGED_CONFIG_DIR,
+    is_project_defaults,
+)
 from chemsmart.utils import environment
 from chemsmart.utils.logger import create_logger
 from chemsmart.utils.repattern import yaml_commented_key_pattern
@@ -41,8 +50,12 @@ class TemplateUpdateError(Exception):
     """Raised when packaged templates cannot be copied safely."""
 
 
-class ProjectUpdateError(TemplateUpdateError):
-    """Raised when project templates cannot be added safely."""
+class ProgramUpdateError(TemplateUpdateError):
+    """Raised when program templates cannot be added safely."""
+
+
+class ProjectUpdateError(Exception):
+    """Raised when a project YAML file cannot be updated safely."""
 
 
 class Updater(ABC):
@@ -502,16 +515,16 @@ class TemplateUpdater(Updater):
         return True
 
 
-class ProjectUpdater(TemplateUpdater):
-    """Add missing project template directories and files.
+class ProgramUpdater(TemplateUpdater):
+    """Add missing program folders and the project templates in them.
 
     Copies the program folders (``gaussian/``, ``orca/``, ...) only; the
     ``server`` folder and top-level files such as ``usersettings.yaml`` are
     left to ``chemsmart config``.
     """
 
-    ERROR = ProjectUpdateError
-    DESCRIPTION = "project templates"
+    ERROR = ProgramUpdateError
+    DESCRIPTION = "program templates"
 
     def _includes(self, template: Path) -> bool:
         return template.is_dir() and super()._includes(template)
@@ -686,6 +699,78 @@ class UserSettingsUpdater(YAMLUpdater):
             return text, ()
         added = section.add_missing(template_section, commented=True)
         return (section.text if added else text), added
+
+
+class ProjectUpdater(YAMLUpdater):
+    """Add settings missing from the project files
+    ``~/.chemsmart/<program>/*.yaml``, as comments.
+
+    Each file is compared with the bundled template of the same name, or
+    else with the program's ``test.yaml``; see
+    :class:`~chemsmart.settings.project_file.ProjectFile`.
+    """
+
+    ERROR = ProjectUpdateError
+    EMPTY_FILE_OK = True
+
+    def __init__(self, config_dir: str | os.PathLike | None = None):
+        """
+        Args:
+            config_dir: Configuration folder; defaults to the resolved
+                CHEMSMART configuration folder.
+        """
+        self.config_dir = None if config_dir is None else Path(config_dir)
+
+    def update(self) -> list[ProjectUpdateReport]:
+        """Add the missing settings to every project file.
+
+        Missing files and folders are not created; :class:`ProgramUpdater`
+        does that. A file that cannot be updated, such as one with invalid
+        YAML, does not stop the others; its report gives the ``problem``.
+        """
+        config_dir = self.config_dir or self._config_dir()
+        reports = []
+        for folder in self._program_templates():
+            files = sorted(
+                path
+                for path in (config_dir / folder.name).glob("*.yaml")
+                if path.is_file()
+                and not is_project_defaults(folder.name, path.stem)
+            )
+            if files:
+                templates = self._load_templates(folder)
+                reports += [self._update_file(f, templates) for f in files]
+        return reports
+
+    @staticmethod
+    def _program_templates() -> list[Path]:
+        """Return the packaged template folders of the programs."""
+        return sorted(
+            path
+            for path in Path(PACKAGED_CONFIG_DIR).iterdir()
+            if path.is_dir() and path.name != "server"
+        )
+
+    def _load_templates(self, folder: Path) -> list[ProjectTemplate]:
+        """Load the project templates of one program."""
+        return [
+            ProjectTemplate(path.name, *self._load_user_yaml(path))
+            for path in sorted(folder.glob("*.yaml"))
+        ]
+
+    def _update_file(
+        self, path: Path, templates: Sequence[ProjectTemplate]
+    ) -> ProjectUpdateReport:
+        """Update one project file and write it if it changed."""
+        name = f"{path.parent.name}/{path.name}"
+        try:
+            project = ProjectFile(name, *self._load_user_yaml(path), templates)
+            report = project.update()
+            if report.changed:
+                self._atomic_write_text(path, project.text)
+        except ProjectUpdateError as exc:
+            return ProjectUpdateReport(name=name, problem=str(exc))
+        return report
 
 
 class ServerUpdater(YAMLUpdater):
@@ -1005,21 +1090,77 @@ def version(version_number: str):
     logger.info("Update complete.")
 
 
-@update.command(name="projects")
-def projects():
-    """Add missing project directories and files from bundled templates."""
+@update.command(name="programs")
+def programs():
+    """Add missing program folders and project templates to ~/.chemsmart.
 
+    Copies the bundled files that are missing, e.g. the folder of a newly
+    supported program. Existing files are left as they are.
+    """
     try:
-        updated_projects = ProjectUpdater().update()
-    except ProjectUpdateError as exc:
+        updated_programs = ProgramUpdater().update()
+    except ProgramUpdateError as exc:
         raise click.ClickException(str(exc)) from exc
 
-    if updated_projects:
-        click.echo("Updated project templates:")
-        for project in updated_projects:
-            click.echo(f"  added missing content: {project}")
+    if updated_programs:
+        click.echo("Updated program templates:")
+        for program in updated_programs:
+            click.echo(f"  added missing content: {program}")
     else:
-        click.echo("Project templates are already up to date.")
+        click.echo("Program templates are already up to date.")
+
+
+@contextmanager
+def ruamel_install_hint(command: str):
+    """Turn a missing ruamel.yaml into an error that says how to install it.
+
+    Raises:
+        click.ClickException: If ruamel.yaml is missing.
+    """
+    try:
+        yield
+    except ModuleNotFoundError as exc:
+        if exc.name in {"ruamel", "ruamel.yaml"}:
+            raise click.ClickException(
+                f"ruamel.yaml is required for '{command}'.\n"
+                "Install it with `pip install 'ruamel.yaml>=0.18.16'`\n"
+                "or rerun `make env`."
+            ) from exc
+        raise
+
+
+@update.command(name="projects")
+def projects():
+    """Add new settings to the project YAML files in ~/.chemsmart.
+
+    \b
+    Every ~/.chemsmart/<program>/*.yaml is compared with the bundled template
+    of the same name, or else with the program's test.yaml. Settings and
+    sections (gas, solv, td, ...) that it lacks are added as comments, for
+    you to uncomment and edit if you need them, so calculations do not
+    change. Missing files are added by `chemsmart update programs`.
+    """
+    with ruamel_install_hint("chemsmart update projects"):
+        reports = ProjectUpdater().update()
+
+    if not reports:
+        click.echo(
+            "No project files found. Run `chemsmart update programs` to add "
+            "the bundled ones."
+        )
+        return
+    for report in reports:
+        for line in report.summary_lines():
+            click.echo(line)
+    if any(report.changed for report in reports):
+        click.echo("Uncomment and edit the added settings that you need.")
+    problems = sum(report.problem is not None for report in reports)
+    if problems:
+        raise click.ClickException(
+            f"{problems} project file(s) could not be updated."
+        )
+    if not any(report.changed for report in reports):
+        click.echo("Project files are already up to date.")
 
 
 def run_server_update(updater: ServerUpdater, command: str):
@@ -1029,15 +1170,8 @@ def run_server_update(updater: ServerUpdater, command: str):
         click.ClickException: If ruamel.yaml is missing or the update fails.
     """
     try:
-        reports = updater.update()
-    except ModuleNotFoundError as exc:
-        if exc.name in {"ruamel", "ruamel.yaml"}:
-            raise click.ClickException(
-                f"ruamel.yaml is required for '{command}'.\n"
-                "Install it with `pip install 'ruamel.yaml>=0.18.16'`\n"
-                "or rerun `make env`."
-            ) from exc
-        raise
+        with ruamel_install_hint(command):
+            reports = updater.update()
     except ServerUpdateError as exc:
         raise click.ClickException(str(exc)) from exc
 

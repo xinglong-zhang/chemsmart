@@ -4,19 +4,36 @@
 
 Configure project-specific settings for Gaussian, ORCA, xTB, and CREST calculations.
 
-****************************
- Updating Project Templates
-****************************
+***************************
+ Updating Project Settings
+***************************
 
-To add project directories and files introduced in newer CHEMSMART version, run:
+Newer versions of CHEMSMART may support more programs and more settings. Two commands add them to ``~/.chemsmart``:
 
 .. code:: bash
 
-   chemsmart update projects
+   chemsmart update programs   # add missing program folders and template files
+   chemsmart update projects   # add missing settings to your project files
 
-The command only adds missing project directories and files. Existing project files and user-created files are
-preserved. Running ``chemsmart config`` (or ``make configure``) performs this update automatically, and also copies the
+``chemsmart update programs`` copies the program folders and project templates that are missing. Existing files are left
+as they are. Running ``chemsmart config`` (or ``make configure``) does this automatically, and also copies the
 ``server`` folder and ``usersettings.yaml`` from the templates when they are missing from ``~/.chemsmart``.
+
+``chemsmart update projects`` compares every project file, ``~/.chemsmart/<program>/*.yaml``, with the bundled template
+of the same name, or else with the ``test.yaml`` of that program. Settings and whole sections (``gas``, ``solv``, ``td``
+...) that a file lacks are added **as comments**, so your calculations do not change:
+
+.. code:: yaml
+
+   gas:
+     functional: pbe1pbe
+     basis: def2svp
+     # Optional settings from the template; uncomment and edit if needed:
+     # solvent_model: smd
+     # solvent_id: dichloroethane
+
+Uncomment and edit those you need; the values shown are only examples from the template. Settings that you have
+commented out, and sections set to ``Null``, are left alone. Running the command again adds nothing twice.
 
 ***************************
  Gaussian Project Settings

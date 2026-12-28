@@ -1,5 +1,6 @@
 import builtins
 import os
+import re
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -12,7 +13,8 @@ from click.testing import CliRunner
 import chemsmart.cli.update as update_module
 from chemsmart.cli.update import (
     DependencyUpdater,
-    ProjectUpdateError,
+    ProgramUpdateError,
+    ProgramUpdater,
     ProjectUpdater,
     ServerUpdateError,
     ServerUpdater,
@@ -420,11 +422,11 @@ class TestConfigsUpdater:
         assert "Traceback" not in result.output
 
 
-class TestProjectUpdater:
-    def test_update_projects_adds_missing_template_content_without_overwriting(
+class TestProgramUpdater:
+    def test_update_programs_adds_missing_template_content_without_overwriting(
         self, tmp_path, monkeypatch
     ):
-        assert ProjectUpdater._template_config_dir().is_dir()
+        assert ProgramUpdater._template_config_dir().is_dir()
 
         template_root = tmp_path / "templates" / ".chemsmart"
         config_root = tmp_path / "user" / ".chemsmart"
@@ -461,12 +463,12 @@ class TestProjectUpdater:
         )
 
         monkeypatch.setattr(
-            ProjectUpdater,
+            ProgramUpdater,
             "_template_config_dir",
             staticmethod(lambda: template_root),
         )
 
-        result = invoke_update_projects(config_root)
+        result = invoke_update_projects(config_root, "programs")
 
         assert result.exit_code == 0, result.output
         assert "added missing content: fake_a" in result.output
@@ -493,7 +495,7 @@ class TestProjectUpdater:
             for path in config_root.rglob("*")
             if path.is_file()
         }
-        repeated = invoke_update_projects(config_root)
+        repeated = invoke_update_projects(config_root, "programs")
         files_after = {
             path.relative_to(config_root): path.read_bytes()
             for path in config_root.rglob("*")
@@ -504,7 +506,7 @@ class TestProjectUpdater:
         assert "already up to date" in repeated.output
         assert files_after == files_before
 
-    def test_update_projects_reports_errors_without_damaging_user_content(
+    def test_update_programs_reports_errors_without_damaging_user_content(
         self, tmp_path, monkeypatch
     ):
         template_root = tmp_path / "templates" / ".chemsmart"
@@ -517,12 +519,12 @@ class TestProjectUpdater:
         )
 
         monkeypatch.setattr(
-            ProjectUpdater,
+            ProgramUpdater,
             "_template_config_dir",
             staticmethod(lambda: template_root),
         )
 
-        result = invoke_update_projects(config_root)
+        result = invoke_update_projects(config_root, "programs")
 
         assert result.exit_code != 0
         assert "Expected a directory" in result.output
@@ -542,12 +544,191 @@ class TestProjectUpdater:
             update_module.shutil, "copyfileobj", fail_during_copy
         )
 
-        copy_result = invoke_update_projects(copy_config_root)
+        copy_result = invoke_update_projects(copy_config_root, "programs")
 
         assert copy_result.exit_code != 0
         assert "copy failed" in copy_result.output
         assert not (copy_config_root / "fake_a" / "settings.yaml").exists()
         assert custom.read_text(encoding="utf-8") == "user custom\n"
+
+
+class TestProjectUpdater:
+    """Settings missing from project files are added as comments."""
+
+    @staticmethod
+    def _update(config_dir, text, name="gaussian/mine.yaml"):
+        """Update one project file; return its report and new text."""
+        path = write_text_file(config_dir / name, text)
+        (report,) = ProjectUpdater(config_dir).update()
+        return report, path.read_text(encoding="utf-8")
+
+    @pytest.fixture()
+    def templates(self, tmp_path, monkeypatch):
+        """Write templates that replace the bundled ones."""
+        root = tmp_path / "templates"
+        monkeypatch.setattr(update_module, "PACKAGED_CONFIG_DIR", str(root))
+
+        def write(**texts):
+            for name, text in texts.items():
+                write_text_file(root / "gaussian" / f"{name}.yaml", text)
+
+        return write
+
+    def test_own_project_keeps_its_level_of_theory(self, tmp_path):
+        """A DFT project must not become the template's DLPNO-CCSD(T)."""
+        text = (
+            "gas:\n    functional: pbe0\n    basis: def2-svp\n"
+            "solv:\n    functional: pbe0\n    basis: def2-tzvp\n"
+        )
+        report, new = self._update(tmp_path, text, "orca/mine.yaml")
+        assert yaml.safe_load(new) == yaml.safe_load(text)
+        assert new.startswith(f"{text}    {COMMENTED_KEYS_NOTE}\n")
+        assert "    # ab_initio: DLPNO-CCSD(T)\n" in new
+        assert "ab_initio" in dict(report.commented_keys)["solv"]
+        assert "gas" not in dict(report.commented_keys)
+
+    @pytest.mark.parametrize("program", ["gaussian", "orca", "xtb", "pyscf"])
+    def test_uncommented_lines_give_the_template(self, tmp_path, program):
+        template = yaml.safe_load(
+            (Path(PACKAGED_CONFIG_DIR) / program / "test.yaml").read_text()
+        )
+        first = next(iter(template))
+        _, new = self._update(
+            tmp_path, f"{first}:\n    mine: 1\n", f"{program}/mine.yaml"
+        )
+        uncommented = "\n".join(
+            re.sub("^    # ", "    ", line).removeprefix("#")
+            for line in new.splitlines()
+            if line.strip() != COMMENTED_KEYS_NOTE
+        )
+        template[first]["mine"] = 1
+        assert yaml.safe_load(uncommented) == template
+
+    def test_second_update_changes_nothing(self, tmp_path):
+        self._update(tmp_path, "gas:\n  basis: def2svp\n")
+        (report,) = ProjectUpdater(tmp_path).update()
+        assert not report.changed
+        assert report.summary_lines() == []
+
+    def test_settings_added_to_the_template_later(self, tmp_path, templates):
+        """They join the earlier comments, below the same note."""
+        templates(test="gas:\n  a: 1\ntd:\n  b: 1\n")
+        _, text = self._update(tmp_path, "gas:\n  x: 1\nmine:\n  y: 1\n")
+        templates(test="gas:\n  a: 1\n  c: 1\ntd:\n  b: 1\nsolv:\n  d: 1\n")
+        report, new = self._update(tmp_path, text)
+        assert report.commented_keys == (("gas", ("c",)),)
+        assert report.commented_sections == ("solv",)
+        assert new.count(COMMENTED_KEYS_NOTE) == 2
+
+    def test_copied_templates_are_up_to_date(self, tmp_path):
+        ProgramUpdater(tmp_path).update()
+        reports = ProjectUpdater(tmp_path).update()
+        assert len(reports) > 10
+        assert not any(r.changed or r.problem for r in reports)
+
+    def test_template_of_the_same_name_comes_first(self, tmp_path, templates):
+        templates(
+            test="gas:\n  a: 1\ntd:\n  b: 1\n",
+            special="gas:\n  c: 1\n",
+        )
+        report, _ = self._update(
+            tmp_path, "gas:\n  x: 1\n", "gaussian/special.yaml"
+        )
+        assert report.commented_keys == (("gas", ("c",)),)
+        assert report.commented_sections == ()
+
+    def test_section_of_another_template_is_updated(self, tmp_path):
+        """``qmmm`` is only in test_qmmm.yaml, not in test.yaml."""
+        report, new = self._update(
+            tmp_path, "qmmm:\n  high_level_basis: def2svp\n"
+        )
+        assert "high_level_functional" in dict(report.commented_keys)["qmmm"]
+        assert report.commented_sections == ("gas", "solv", "td")
+        assert yaml.safe_load(new) == {"qmmm": {"high_level_basis": "def2svp"}}
+
+    def test_nested_settings_are_updated(self, tmp_path, templates):
+        templates(
+            test=(
+                "gas:\n  basis: a\n  opt:\n    basis: b\n    steps: 5\n"
+                "  ts:\n    basis: c\n"
+            )
+        )
+        text = "gas:\n  opt:\n    basis: mine\n  basis: mine\n"
+        report, new = self._update(tmp_path, text)
+        assert report.commented_keys == (
+            ("gas", ("ts",)),
+            ("gas.opt", ("steps",)),
+        )
+        assert "    basis: mine\n    " + COMMENTED_KEYS_NOTE in new
+        assert "    # steps: 5\n  basis: mine\n" in new
+        assert "  # ts:\n  #   basis: c\n" in new
+        assert yaml.safe_load(new) == yaml.safe_load(text)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "gas: Null\n#td:\n",
+            "gas:\n  # a: 2\n  x: 1\n#td:\n#  b: 1\n",
+        ],
+        ids=["null", "commented-out"],
+    )
+    def test_choices_of_the_user_are_left_alone(
+        self, tmp_path, templates, text
+    ):
+        templates(test="gas:\n  a: 1\ntd:\n  b: 1\n")
+        report, new = self._update(tmp_path, text)
+        assert not report.changed
+        assert new == text
+
+    def test_commented_section_does_not_hide_keys_above_it(
+        self, tmp_path, templates
+    ):
+        """``a`` is commented out in ``td``, but missing from ``gas``."""
+        templates(test="gas:\n  a: 1\ntd:\n  a: 1\n")
+        report, new = self._update(tmp_path, "gas:\n  x: 1\n#td:\n#  a: 1\n")
+        assert report.commented_keys == (("gas", ("a",)),)
+        assert new.endswith("  # a: 1\n#td:\n#  a: 1\n")
+
+    def test_empty_file_gains_only_comments(self, tmp_path, templates):
+        templates(test="gas:\n  a: 1\n")
+        _, new = self._update(tmp_path, "")
+        assert new == f"{COMMENTED_KEYS_NOTE}\n#gas:\n#  a: 1\n"
+
+    def test_program_defaults_are_not_a_project(self, tmp_path):
+        write_text_file(tmp_path / "gaussian" / "defaults.yaml", "freq: 1\n")
+        assert ProjectUpdater(tmp_path).update() == []
+
+    def test_command_reports_problems_and_updates_the_rest(self, tmp_path):
+        folder = tmp_path / "gaussian"
+        bad = write_text_file(folder / "bad.yaml", "gas: [\n")
+        good = write_text_file(folder / "good.yaml", "gas:\n  basis: b\n")
+        target = write_text_file(tmp_path / "shared.yaml", "gas:\n  x: 1\n")
+        (folder / "link.yaml").symlink_to(target)
+
+        result = invoke_update_projects(tmp_path)
+
+        assert result.exit_code == 1
+        assert "gaussian/bad.yaml:\n  not updated: " in result.output
+        assert "gaussian/link.yaml:\n  not updated: " in result.output
+        assert "2 project file(s) could not be updated" in result.output
+        assert "gaussian/good.yaml:\n  added to gas as" in result.output
+        assert "added sections as comments: solv, td" in result.output
+        assert bad.read_text() == "gas: [\n"
+        assert target.read_text() == "gas:\n  x: 1\n"
+        assert "# functional" in good.read_text()
+
+    def test_command_when_there_is_nothing_to_do(self, tmp_path):
+        """Missing files are not created, but the user is told how to."""
+        config_dir = tmp_path / "config"
+        result = invoke_update_projects(config_dir)
+        assert result.exit_code == 0
+        assert "chemsmart update programs" in result.output
+        assert not config_dir.exists()
+
+        invoke_update_projects(config_dir, "programs")
+        result = invoke_update_projects(config_dir)
+        assert result.exit_code == 0
+        assert "already up to date" in result.output
 
 
 class TestUpdaterAbstractBase:
@@ -1135,11 +1316,11 @@ class TestServerUpdaterExtraCommandsMarker:
 
 
 class TestTemplateUpdater:
-    def test_copies_top_level_files_but_projects_only_folders(
+    def test_copies_top_level_files_but_programs_only_folders(
         self, tmp_path, monkeypatch
     ):
         """TemplateUpdater copies every top-level entry but ``server``;
-        ProjectUpdater only the program folders."""
+        ProgramUpdater only the program folders."""
         template_root = tmp_path / "templates" / ".chemsmart"
         write_text_file(template_root / "gaussian" / "a.yaml", "a\n")
         write_text_file(template_root / "usersettings.yaml", "u\n")
@@ -1150,9 +1331,9 @@ class TestTemplateUpdater:
             staticmethod(lambda: template_root),
         )
 
-        projects_only = tmp_path / "projects"
-        assert ProjectUpdater(projects_only).update() == ("gaussian",)
-        assert not (projects_only / "usersettings.yaml").exists()
+        programs_only = tmp_path / "programs"
+        assert ProgramUpdater(programs_only).update() == ("gaussian",)
+        assert not (programs_only / "usersettings.yaml").exists()
 
         everything = tmp_path / "all"
         assert TemplateUpdater(everything).update() == (
@@ -1166,8 +1347,8 @@ class TestTemplateUpdater:
         target = write_text_file(tmp_path / "file", "x\n")
         with pytest.raises(TemplateUpdateError, match="Expected a directory"):
             TemplateUpdater(target).update()
-        with pytest.raises(ProjectUpdateError):
-            ProjectUpdater(target).update()
+        with pytest.raises(ProgramUpdateError):
+            ProgramUpdater(target).update()
 
 
 class TestUserSettingsUpdater:
@@ -1326,15 +1507,15 @@ class TestServerUpdateReportSummary:
         ]
 
 
-class TestProjectUpdaterSymlinkAndTypeErrors:
+class TestProgramUpdaterSymlinkAndTypeErrors:
     def test_ensure_directory_rejects_symlinked_config_dir(self, tmp_path):
         real_dir = tmp_path / "real"
         real_dir.mkdir()
         link = tmp_path / "link"
         link.symlink_to(real_dir, target_is_directory=True)
 
-        with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectUpdater()._ensure_directory(link)
+        with pytest.raises(ProgramUpdateError, match="Refusing to update"):
+            ProgramUpdater()._ensure_directory(link)
 
     def test_copy_missing_rejects_symlinked_source(self, tmp_path):
         real_file = write_text_file(tmp_path / "real.yaml", "content\n")
@@ -1342,8 +1523,8 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         source_link.symlink_to(real_file)
         destination = tmp_path / "dest" / "source_link.yaml"
 
-        with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectUpdater().copy_missing(source_link, destination)
+        with pytest.raises(ProgramUpdateError, match="Refusing to update"):
+            ProgramUpdater().copy_missing(source_link, destination)
 
     def test_copy_missing_rejects_symlinked_destination(self, tmp_path):
         source = write_text_file(tmp_path / "source.yaml", "content\n")
@@ -1353,8 +1534,8 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         destination = tmp_path / "dest_link.yaml"
         destination.symlink_to(real_dest_target)
 
-        with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectUpdater().copy_missing(source, destination)
+        with pytest.raises(ProgramUpdateError, match="Refusing to update"):
+            ProgramUpdater().copy_missing(source, destination)
 
     def test_copy_missing_rejects_unsupported_source_entry(
         self, tmp_path, monkeypatch
@@ -1366,9 +1547,9 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(Path, "is_file", lambda self: False)
 
         with pytest.raises(
-            ProjectUpdateError, match="Unsupported template entry"
+            ProgramUpdateError, match="Unsupported template entry"
         ):
-            ProjectUpdater().copy_missing(source, destination)
+            ProgramUpdater().copy_missing(source, destination)
 
     def test_copy_missing_rejects_destination_that_is_a_directory(
         self, tmp_path
@@ -1377,8 +1558,8 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         destination = tmp_path / "dest.yaml"
         destination.mkdir()
 
-        with pytest.raises(ProjectUpdateError, match="Expected a file"):
-            ProjectUpdater().copy_missing(source, destination)
+        with pytest.raises(ProgramUpdateError, match="Expected a file"):
+            ProgramUpdater().copy_missing(source, destination)
 
     def test_copy_missing_cleans_up_partial_file_when_open_fails_early(
         self, tmp_path, monkeypatch
@@ -1399,7 +1580,7 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(Path, "open", failing_open)
 
         with pytest.raises(OSError, match="cannot create destination"):
-            ProjectUpdater().copy_missing(source, destination)
+            ProgramUpdater().copy_missing(source, destination)
         assert not destination.exists()
 
     def test_copy_missing_ignores_filenotfound_when_cleaning_up(
@@ -1418,7 +1599,7 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(update_module.shutil, "copystat", failing_copystat)
 
         with pytest.raises(OSError, match="copystat failed"):
-            ProjectUpdater().copy_missing(source, destination)
+            ProgramUpdater().copy_missing(source, destination)
         assert not destination.exists()
 
 
