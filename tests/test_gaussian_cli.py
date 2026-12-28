@@ -3009,7 +3009,7 @@ class TestQmmmCallbackDirectInvocation:
 
 
 class TestClickGaussianQmmmOptionsIsUnusedDeadCode:
-    """Documents BUGS_FOUND.md #56: click_gaussian_qmmm_options in
+    """Documents BUGS_FOUND.md #55: click_gaussian_qmmm_options in
     chemsmart/cli/gaussian/gaussian.py is defined but never applied
     anywhere -- create_qmmm_subcommand in cli/gaussian/qmmm.py defines
     its own separate, near-identical set of click.option decorators
@@ -3091,7 +3091,7 @@ def _invoke_gaussian_group_forcing_qmmm_subcommand(single_molecule_xyz_file):
 
 
 class TestQmmmMoleculeConversionBlockInGaussianGroup:
-    """Documents BUGS_FOUND.md #57: gaussian()'s own
+    """Documents BUGS_FOUND.md #56: gaussian()'s own
     `if ctx.invoked_subcommand == "qmmm":` early-conversion block can
     never fire through any genuine CLI invocation, because "qmmm" is
     always a grandchild subcommand attached to opt/ts/sp/scan/modred/
@@ -3146,7 +3146,7 @@ class TestQmmmMoleculeConversionBlockInGaussianGroup:
         ``Molecule.__dict__`` always contains private/derived keys
         (``_positions``, ``_num_atoms``, ...) that the constructor
         rejects, so the real fallback can never actually succeed for a
-        real ``Molecule`` -- see BUGS_FOUND.md #57's note on this."""
+        real ``Molecule`` -- see BUGS_FOUND.md #56's note on this."""
         from chemsmart.io.molecules.structure import QMMMMolecule
 
         call_kwargs = []

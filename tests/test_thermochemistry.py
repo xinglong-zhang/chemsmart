@@ -5270,12 +5270,9 @@ class TestBoltzmannJobPaths:
 
 class TestBoltzmannJobFromFiles:
     def test_from_files_requires_filename_workaround(self):
-        """Demonstrates the underlying bug (see BUGS_FOUND.md #1):
-        ``from_files`` alone (as used by the CLI) crashes because no
-        ``filename`` is ever supplied. ``ThermochemistryJob.__init__``
-        now guards against this explicitly, so the crash is a clear
-        ``ValueError`` rather than the previous confusing
-        ``AttributeError``, but the CLI still never passes ``filename``."""
+        """``from_files`` needs a ``filename`` as well: without one,
+        ``ThermochemistryJob.__init__`` raises a clear ``ValueError``
+        rather than the previous confusing ``AttributeError``."""
         with pytest.raises(ValueError, match="'filename' must be provided"):
             BoltzmannAverageThermochemistryJob.from_files(
                 files=["a.log", "b.log"]
@@ -5948,9 +5945,9 @@ class TestThermochemistryJobRunnerPostrun:
 
 
 class TestThermochemistryBoltzmannCommand:
-    """See BUGS_FOUND.md #1: the CLI now passes a real `filename` to
-    BoltzmannAverageThermochemistryJob (previously omitted entirely,
-    which crashed on every invocation)."""
+    """Regression tests: the CLI passes a real `filename` to
+    BoltzmannAverageThermochemistryJob. It used to be omitted, which
+    crashed on every invocation."""
 
     def test_single_file_passes_it_as_filename(self, gaussian_co2_opt_outfile):
         result, kwargs, instance = run_boltzmann_and_capture_kwargs(
