@@ -41,8 +41,8 @@ class TemplateUpdateError(Exception):
     """Raised when packaged templates cannot be copied safely."""
 
 
-class ProjectUpdateError(TemplateUpdateError):
-    """Raised when project templates cannot be added safely."""
+class ProgramUpdateError(TemplateUpdateError):
+    """Raised when program templates cannot be added safely."""
 
 
 class Updater(ABC):
@@ -502,16 +502,17 @@ class TemplateUpdater(Updater):
         return True
 
 
-class ProjectUpdater(TemplateUpdater):
-    """Add missing project template directories and files.
+class ProgramUpdater(TemplateUpdater):
+    """Add missing program folders and the project templates in them.
 
     Copies the program folders (``gaussian/``, ``orca/``, ...) only; the
     ``server`` folder and top-level files such as ``usersettings.yaml`` are
-    left to ``chemsmart config``.
+    left to ``chemsmart config``. Existing project files are never changed,
+    since calculations that use them may still be running.
     """
 
-    ERROR = ProjectUpdateError
-    DESCRIPTION = "project templates"
+    ERROR = ProgramUpdateError
+    DESCRIPTION = "program templates"
 
     def _includes(self, template: Path) -> bool:
         return template.is_dir() and super()._includes(template)
@@ -1005,21 +1006,41 @@ def version(version_number: str):
     logger.info("Update complete.")
 
 
-@update.command(name="projects")
-def projects():
-    """Add missing project directories and files from bundled templates."""
-
+def update_program_templates():
+    """Add missing program templates and echo what was added; see
+    :func:`programs`."""
     try:
-        updated_projects = ProjectUpdater().update()
-    except ProjectUpdateError as exc:
+        updated_programs = ProgramUpdater().update()
+    except ProgramUpdateError as exc:
         raise click.ClickException(str(exc)) from exc
 
-    if updated_projects:
-        click.echo("Updated project templates:")
-        for project in updated_projects:
-            click.echo(f"  added missing content: {project}")
+    if updated_programs:
+        click.echo("Updated program templates:")
+        for program in updated_programs:
+            click.echo(f"  added missing content: {program}")
     else:
-        click.echo("Project templates are already up to date.")
+        click.echo("Program templates are already up to date.")
+
+
+@update.command(name="programs")
+def programs():
+    """Add missing program folders and templates.
+
+    Copies the bundled project templates, ~/.chemsmart/<program>/*.yaml,
+    that are missing, e.g. those of a newly supported program. Existing
+    files are never changed, as running calculations may use them.
+    """
+    update_program_templates()
+
+
+@update.command(name="projects", hidden=True)
+def projects():
+    """Deprecated alias of `chemsmart update programs`."""
+    logger.warning(
+        "`chemsmart update projects` is deprecated; use "
+        "`chemsmart update programs`."
+    )
+    update_program_templates()
 
 
 def run_server_update(updater: ServerUpdater, command: str):
