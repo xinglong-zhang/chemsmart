@@ -506,18 +506,18 @@ def write_text_file(path, content):
     return path
 
 
-def invoke_update_projects(config_root):
-    """Invoke ``chemsmart update projects`` against ``config_root`` via
-    Click's CliRunner::
+def invoke_update_programs(config_root, command="programs"):
+    """Invoke ``chemsmart update programs`` against ``config_root`` via
+    Click's CliRunner; ``command="projects"`` runs the deprecated alias::
 
-        result = invoke_update_projects(tmp_path)
+        result = invoke_update_programs(tmp_path)
         assert result.exit_code == 0
     """
     from chemsmart.cli.update import update
 
     return CliRunner().invoke(
         update,
-        ["projects"],
+        [command],
         env={"CHEMSMART_CONFIG_DIR": str(config_root)},
     )
 

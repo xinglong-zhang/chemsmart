@@ -5,18 +5,20 @@
 Configure project-specific settings for Gaussian, ORCA, xTB, and CREST calculations.
 
 ****************************
- Updating Project Templates
+ Updating Program Templates
 ****************************
 
-To add project directories and files introduced in newer CHEMSMART version, run:
+To add the program folders and project templates introduced in newer CHEMSMART versions, run:
 
 .. code:: bash
 
-   chemsmart update projects
+   chemsmart update programs
 
-The command only adds missing project directories and files. Existing project files and user-created files are
-preserved. Running ``chemsmart config`` (or ``make configure``) performs this update automatically, and also copies the
-``server`` folder and ``usersettings.yaml`` from the templates when they are missing from ``~/.chemsmart``.
+The command only adds missing folders and files. Existing project files in ``~/.chemsmart/<program>/`` are never
+changed, since calculations that use them may still be running. To use a setting introduced in a newer version, add it
+to your project file yourself; the settings are described below. Running ``chemsmart config`` (or ``make configure``)
+performs this update automatically, and also copies the ``server`` folder and ``usersettings.yaml`` from the templates
+when they are missing from ``~/.chemsmart``. The older ``chemsmart update projects`` still works, but is deprecated.
 
 ***************************
  Gaussian Project Settings

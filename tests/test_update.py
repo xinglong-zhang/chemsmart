@@ -12,8 +12,8 @@ from click.testing import CliRunner
 import chemsmart.cli.update as update_module
 from chemsmart.cli.update import (
     DependencyUpdater,
-    ProjectUpdateError,
-    ProjectUpdater,
+    ProgramUpdateError,
+    ProgramUpdater,
     ServerUpdateError,
     ServerUpdater,
     ServerUpdateReport,
@@ -33,7 +33,7 @@ from chemsmart.settings.server_file import (
 from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from tests.helpers import (
     FakeYamlParser,
-    invoke_update_projects,
+    invoke_update_programs,
     invoke_update_server,
     read_yaml_file,
     write_server_yaml,
@@ -420,11 +420,11 @@ class TestConfigsUpdater:
         assert "Traceback" not in result.output
 
 
-class TestProjectUpdater:
-    def test_update_projects_adds_missing_template_content_without_overwriting(
+class TestProgramUpdater:
+    def test_update_programs_adds_missing_template_content_without_overwriting(
         self, tmp_path, monkeypatch
     ):
-        assert ProjectUpdater._template_config_dir().is_dir()
+        assert ProgramUpdater._template_config_dir().is_dir()
 
         template_root = tmp_path / "templates" / ".chemsmart"
         config_root = tmp_path / "user" / ".chemsmart"
@@ -461,12 +461,12 @@ class TestProjectUpdater:
         )
 
         monkeypatch.setattr(
-            ProjectUpdater,
+            ProgramUpdater,
             "_template_config_dir",
             staticmethod(lambda: template_root),
         )
 
-        result = invoke_update_projects(config_root)
+        result = invoke_update_programs(config_root)
 
         assert result.exit_code == 0, result.output
         assert "added missing content: fake_a" in result.output
@@ -493,7 +493,7 @@ class TestProjectUpdater:
             for path in config_root.rglob("*")
             if path.is_file()
         }
-        repeated = invoke_update_projects(config_root)
+        repeated = invoke_update_programs(config_root)
         files_after = {
             path.relative_to(config_root): path.read_bytes()
             for path in config_root.rglob("*")
@@ -504,7 +504,7 @@ class TestProjectUpdater:
         assert "already up to date" in repeated.output
         assert files_after == files_before
 
-    def test_update_projects_reports_errors_without_damaging_user_content(
+    def test_update_programs_reports_errors_without_damaging_user_content(
         self, tmp_path, monkeypatch
     ):
         template_root = tmp_path / "templates" / ".chemsmart"
@@ -517,12 +517,12 @@ class TestProjectUpdater:
         )
 
         monkeypatch.setattr(
-            ProjectUpdater,
+            ProgramUpdater,
             "_template_config_dir",
             staticmethod(lambda: template_root),
         )
 
-        result = invoke_update_projects(config_root)
+        result = invoke_update_programs(config_root)
 
         assert result.exit_code != 0
         assert "Expected a directory" in result.output
@@ -542,12 +542,36 @@ class TestProjectUpdater:
             update_module.shutil, "copyfileobj", fail_during_copy
         )
 
-        copy_result = invoke_update_projects(copy_config_root)
+        copy_result = invoke_update_programs(copy_config_root)
 
         assert copy_result.exit_code != 0
         assert "copy failed" in copy_result.output
         assert not (copy_config_root / "fake_a" / "settings.yaml").exists()
         assert custom.read_text(encoding="utf-8") == "user custom\n"
+
+    @pytest.mark.parametrize("command", ["programs", "projects"])
+    def test_existing_projects_are_never_changed(
+        self, tmp_path, caplog, command
+    ):
+        """Calculations may be running with them, so neither command adds
+        the settings they lack; ``projects`` is a deprecated alias."""
+        folder = tmp_path / "gaussian"
+        files = [
+            write_text_file(folder / name, "gas:\n  basis: mine\n")
+            for name in ("test.yaml", "own.yaml")
+        ]
+        before = [file.stat().st_mtime_ns for file in files]
+
+        result = invoke_update_programs(tmp_path, command)
+
+        assert result.exit_code == 0, result.output
+        assert (folder / "test2.yaml").is_file()
+        assert (tmp_path / "orca" / "test.yaml").is_file()
+        for file in files:
+            assert file.read_text() == "gas:\n  basis: mine\n"
+        assert [file.stat().st_mtime_ns for file in files] == before
+        deprecated = "`chemsmart update projects` is deprecated" in caplog.text
+        assert deprecated is (command == "projects")
 
 
 class TestUpdaterAbstractBase:
@@ -1135,11 +1159,11 @@ class TestServerUpdaterExtraCommandsMarker:
 
 
 class TestTemplateUpdater:
-    def test_copies_top_level_files_but_projects_only_folders(
+    def test_copies_top_level_files_but_programs_only_folders(
         self, tmp_path, monkeypatch
     ):
         """TemplateUpdater copies every top-level entry but ``server``;
-        ProjectUpdater only the program folders."""
+        ProgramUpdater only the program folders."""
         template_root = tmp_path / "templates" / ".chemsmart"
         write_text_file(template_root / "gaussian" / "a.yaml", "a\n")
         write_text_file(template_root / "usersettings.yaml", "u\n")
@@ -1150,9 +1174,9 @@ class TestTemplateUpdater:
             staticmethod(lambda: template_root),
         )
 
-        projects_only = tmp_path / "projects"
-        assert ProjectUpdater(projects_only).update() == ("gaussian",)
-        assert not (projects_only / "usersettings.yaml").exists()
+        programs_only = tmp_path / "programs"
+        assert ProgramUpdater(programs_only).update() == ("gaussian",)
+        assert not (programs_only / "usersettings.yaml").exists()
 
         everything = tmp_path / "all"
         assert TemplateUpdater(everything).update() == (
@@ -1166,8 +1190,8 @@ class TestTemplateUpdater:
         target = write_text_file(tmp_path / "file", "x\n")
         with pytest.raises(TemplateUpdateError, match="Expected a directory"):
             TemplateUpdater(target).update()
-        with pytest.raises(ProjectUpdateError):
-            ProjectUpdater(target).update()
+        with pytest.raises(ProgramUpdateError):
+            ProgramUpdater(target).update()
 
 
 class TestUserSettingsUpdater:
@@ -1326,15 +1350,15 @@ class TestServerUpdateReportSummary:
         ]
 
 
-class TestProjectUpdaterSymlinkAndTypeErrors:
+class TestProgramUpdaterSymlinkAndTypeErrors:
     def test_ensure_directory_rejects_symlinked_config_dir(self, tmp_path):
         real_dir = tmp_path / "real"
         real_dir.mkdir()
         link = tmp_path / "link"
         link.symlink_to(real_dir, target_is_directory=True)
 
-        with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectUpdater()._ensure_directory(link)
+        with pytest.raises(ProgramUpdateError, match="Refusing to update"):
+            ProgramUpdater()._ensure_directory(link)
 
     def test_copy_missing_rejects_symlinked_source(self, tmp_path):
         real_file = write_text_file(tmp_path / "real.yaml", "content\n")
@@ -1342,8 +1366,8 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         source_link.symlink_to(real_file)
         destination = tmp_path / "dest" / "source_link.yaml"
 
-        with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectUpdater().copy_missing(source_link, destination)
+        with pytest.raises(ProgramUpdateError, match="Refusing to update"):
+            ProgramUpdater().copy_missing(source_link, destination)
 
     def test_copy_missing_rejects_symlinked_destination(self, tmp_path):
         source = write_text_file(tmp_path / "source.yaml", "content\n")
@@ -1353,8 +1377,8 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         destination = tmp_path / "dest_link.yaml"
         destination.symlink_to(real_dest_target)
 
-        with pytest.raises(ProjectUpdateError, match="Refusing to update"):
-            ProjectUpdater().copy_missing(source, destination)
+        with pytest.raises(ProgramUpdateError, match="Refusing to update"):
+            ProgramUpdater().copy_missing(source, destination)
 
     def test_copy_missing_rejects_unsupported_source_entry(
         self, tmp_path, monkeypatch
@@ -1366,9 +1390,9 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(Path, "is_file", lambda self: False)
 
         with pytest.raises(
-            ProjectUpdateError, match="Unsupported template entry"
+            ProgramUpdateError, match="Unsupported template entry"
         ):
-            ProjectUpdater().copy_missing(source, destination)
+            ProgramUpdater().copy_missing(source, destination)
 
     def test_copy_missing_rejects_destination_that_is_a_directory(
         self, tmp_path
@@ -1377,8 +1401,8 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         destination = tmp_path / "dest.yaml"
         destination.mkdir()
 
-        with pytest.raises(ProjectUpdateError, match="Expected a file"):
-            ProjectUpdater().copy_missing(source, destination)
+        with pytest.raises(ProgramUpdateError, match="Expected a file"):
+            ProgramUpdater().copy_missing(source, destination)
 
     def test_copy_missing_cleans_up_partial_file_when_open_fails_early(
         self, tmp_path, monkeypatch
@@ -1399,7 +1423,7 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(Path, "open", failing_open)
 
         with pytest.raises(OSError, match="cannot create destination"):
-            ProjectUpdater().copy_missing(source, destination)
+            ProgramUpdater().copy_missing(source, destination)
         assert not destination.exists()
 
     def test_copy_missing_ignores_filenotfound_when_cleaning_up(
@@ -1418,7 +1442,7 @@ class TestProjectUpdaterSymlinkAndTypeErrors:
         monkeypatch.setattr(update_module.shutil, "copystat", failing_copystat)
 
         with pytest.raises(OSError, match="copystat failed"):
-            ProjectUpdater().copy_missing(source, destination)
+            ProgramUpdater().copy_missing(source, destination)
         assert not destination.exists()
 
 
