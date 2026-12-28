@@ -1041,13 +1041,22 @@ class TestExecutableScratchDir:
         )
         assert exe.scratch_dir == "/tmp/scratch"
 
+    def test_scratch_dir_with_spaces_is_unquoted(self):
+        exe = Executable(envars='export SCRATCH="/scratch/my user"  # quoted')
+        assert exe.scratch_dir == "/scratch/my user"
+
+    def test_scratch_dir_needs_the_exact_name(self):
+        exe = Executable(envars="export NO_SCRATCH_CLEANUP=1\n")
+        assert exe.scratch_dir is None
+
 
 class TestExecutableEnv:
     def test_env_none_without_envars(self):
         exe = Executable()
         assert exe.env is None
 
-    def test_env_parses_export_lines(self):
+    def test_env_parses_export_lines(self, monkeypatch):
+        monkeypatch.setenv("PATH", "/usr/bin")
         exe = Executable(
             envars=(
                 "export PATH=/opt/bin:$PATH\n" "export SCRATCH=/tmp/scratch\n"
@@ -1055,7 +1064,7 @@ class TestExecutableEnv:
         )
         env = exe.env
         assert env == {
-            "PATH": "/opt/bin:$PATH",
+            "PATH": "/opt/bin:/usr/bin",
             "SCRATCH": "/tmp/scratch",
         }
 

@@ -66,8 +66,10 @@ paths that contain spaces.
    every path it puts into a command line or a submission script, so ``/opt/My Programs/orca_6_0_0`` is passed to ORCA
    as one path.
 
--  **Shell blocks are copied as written.** ``ENVARS``, ``MODULES``, ``CONDA_ENV`` and ``SCRIPTS`` are pasted into the
-   run script unchanged, so CHEMSMART cannot quote paths inside them. Quote any path with spaces yourself:
+-  **Shell blocks are not expanded or quoted.** The commands in ``ENVARS``, ``MODULES``, ``CONDA_ENV`` and ``SCRIPTS``
+   are copied into the submission script and run by the shell there. Only comments, blank lines and indentation are
+   removed; a ``#`` starts a comment even within quotes, so do not use one in a value. Quote any path with spaces
+   yourself:
 
    .. code:: yaml
 
@@ -77,6 +79,11 @@ paths that contain spaces.
 
    The SCRATCH folder prompt in ``make configure`` writes into such a line, so choose a scratch path without spaces
    there, or add the quotes afterwards.
+
+   CHEMSMART also reads the ``export NAME=value`` and ``NAME=value`` lines in ``ENVARS`` itself, to pass the variables
+   to the program it runs. It replaces ``~`` and variables such as ``$HOME`` and ``$PATH``, but does not run commands: a
+   line such as ``export ORCA_DIR=$(which orca)`` is skipped with a warning, so write the value out instead. Do not put
+   ``export`` lines inside ``if`` blocks: CHEMSMART does not check the condition and always uses them.
 
 -  **~** is expanded to your home folder when the job runs, so a configuration copied to another account still points at
    that account's home folder.

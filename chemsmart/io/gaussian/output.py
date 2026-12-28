@@ -23,6 +23,7 @@ from chemsmart.utils.repattern import (
     f_pattern,
     float_pattern,
     frozen_coordinates_pattern,
+    gaussian_charge_multiplicity_pattern,
     mp2_energy_pattern,
     nm_pattern,
     normal_mode_pattern,
@@ -605,29 +606,25 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
             )
         return result
 
+    @cached_property
+    def _charge_and_multiplicity(self):
+        """Read the first charge and multiplicity, including ONIOM records."""
+        pattern = re.compile(gaussian_charge_multiplicity_pattern)
+        for line in self.contents:
+            match = pattern.match(line)
+            if match:
+                return int(match[1]), int(match[2])
+        return None, None
+
     @property
     def charge(self):
-        """
-        Charge of the molecule.
-        """
-        for line in self.contents:
-            if "Charge" in line and "Multiplicity" in line:
-                line_elem = line.split()
-                return int(line_elem[2])
+        """Charge of the molecule."""
+        return self._charge_and_multiplicity[0]
 
     @property
     def multiplicity(self):
-        """
-        Multiplicity of the molecule.
-        """
-        for line in self.contents:
-            if "Charge" in line and "Multiplicity" in line:
-                line_elem = line.split()
-                # return int(line_elem[-1])
-                # # in qmmm, not always last, e.g.,
-                # # Charge = 1 Multiplicity = 2 for
-                # low level calculation on real system.
-                return int(line_elem[5])
+        """Multiplicity of the molecule."""
+        return self._charge_and_multiplicity[1]
 
     @property
     def spin(self):

@@ -202,7 +202,7 @@ def make_pbs_submitter_with_executable(pbs_test_server, monkeypatch):
     ``envars`` set to ``None`` unless overridden by keyword. The patch is
     undone automatically at teardown::
 
-        submitter = make_pbs_submitter_with_executable(modules=["module load g16\n"])
+        submitter = make_pbs_submitter_with_executable(modules="module load g16")
     """
 
     def _make(**exec_kwargs):

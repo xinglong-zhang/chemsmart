@@ -4736,6 +4736,25 @@ class TestGaussian16OutputAdditionalCoverage:
         g16 = Gaussian16Output(filename=outputfile)
         assert g16.input_coordinates_block.coordinate_block == []
 
+    @pytest.mark.parametrize(
+        ("record", "expected"),
+        [
+            ("Charge =-10 Multiplicity = 2", (-10, 2)),
+            ("Charge=+10 Multiplicity=12", (10, 12)),
+            (
+                "Charge =  1 Multiplicity = 2 for low   level calculation "
+                "on real  system.\n Charge = 0 Multiplicity = 1",
+                (1, 2),
+            ),
+        ],
+    )
+    def test_charge_multiplicity_with_variable_spacing(
+        self, write_tmp_file, record, expected
+    ):
+        outputfile = write_tmp_file("charge_multiplicity.log", record + "\n")
+        g16 = Gaussian16Output(filename=outputfile)
+        assert (g16.charge, g16.multiplicity) == expected
+
     def test_num_atoms_charge_multiplicity_none_when_absent(
         self, write_tmp_file
     ):

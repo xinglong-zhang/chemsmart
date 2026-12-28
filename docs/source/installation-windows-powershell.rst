@@ -97,8 +97,9 @@ What ``make configure`` does on Anaconda / Miniconda PowerShell:
    files. A newly copied ``server`` folder is configured for your machine (CHEMSMART exports and conda paths), as
    ``chemsmart config server`` does.
 
-#. **Updates PowerShell profiles** — writes a ``$env:PYTHONPATH`` entry and a ``Set-Alias -Name chemsmart -Value
-   chemsmart.exe`` declaration to:
+#. **Updates PowerShell profiles** — writes a ``Set-Alias -Name chemsmart -Value chemsmart.exe`` declaration (plus a
+   ``$env:PYTHONPATH`` entry for editable / source-checkout installs; omitted for standard ``site-packages`` installs)
+   to:
 
    -  ``~/Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1`` (Windows PowerShell 5.x, used by Anaconda /
       Miniconda prompts)

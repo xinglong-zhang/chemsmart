@@ -88,8 +88,11 @@ What ``make configure`` does on Linux and macOS:
    files. A newly copied ``server`` folder is configured for your machine (CHEMSMART exports and conda paths), as
    ``chemsmart config server`` does.
 
-#. **Updates your shell rc file** — appends ``export PATH=...`` and ``export PYTHONPATH=...`` lines to ``~/.bashrc``
-   (bash) or ``~/.zshrc`` (zsh) so that the ``chemsmart`` command is available in new terminal sessions.
+#. **Updates your shell rc file** — writes CHEMSMART environment exports to ``~/.bashrc`` (bash) or ``~/.zshrc`` (zsh):
+   for editable / source-checkout installs (``make install-dev``), it exports the checkout directory, ``chemsmart/cli``
+   and ``chemsmart/scripts`` on ``PATH`` together with ``PYTHONPATH``; for standard ``site-packages`` installs (``make
+   install``), ``PYTHONPATH`` is omitted (only the ``chemsmart/scripts`` ``PATH`` entry is written) and the
+   ``chemsmart`` command is available after running ``conda activate chemsmart``.
 
 #. **Prompts for software paths** — after setting up the shell environment, ``make configure`` interactively asks for
    the installation folders of the following software:
@@ -105,9 +108,11 @@ What ``make configure`` does on Linux and macOS:
    and skipped. These prompts use Python's ``click.prompt()`` and work correctly on all platforms.
 
 #. **Configures the conda path** — auto-detects the conda installation in use and, when ``chemsmart config server`` sets
-   up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the conda paths of existing
-   server YAML files, run ``chemsmart update server``. If conda is not found, a message is logged — add conda to your
-   PATH and re-run ``chemsmart update server``.
+   up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the CHEMSMART exports and
+   conda paths of existing server YAML files, run ``chemsmart update server``. Do this too if you used ``make install``
+   with an older version: it removes the old ``PYTHONPATH`` export of ``site-packages``, which can break other Python
+   environments. If conda is not found, a message is logged — add conda to your PATH and re-run ``chemsmart update
+   server``.
 
 #. **Automatically sources your shell config** — after writing the ``export`` lines, ``make configure`` sources every
    shell rc file that exists (``~/.bashrc``, ``~/.zshrc``, ``~/.profile``) so that ``chemsmart`` is active for the rest
