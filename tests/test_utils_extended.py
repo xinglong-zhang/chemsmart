@@ -445,8 +445,12 @@ class TestTwoFilesHaveSimilarContents:
     def test_identical_files(self):
         """Test identical files return True."""
         with (
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f1,
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f2,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f1,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f2,
         ):
             f1.write("line1\nline2\n")
             f2.write("line1\nline2\n")
@@ -464,8 +468,12 @@ class TestTwoFilesHaveSimilarContents:
     def test_different_files(self):
         """Test different files return False."""
         with (
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f1,
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f2,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f1,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f2,
         ):
             f1.write("line1\nline2\n")
             f2.write("line1\nline3\n")
@@ -483,8 +491,12 @@ class TestTwoFilesHaveSimilarContents:
     def test_with_ignored_string(self):
         """Test with ignored string."""
         with (
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f1,
-            tempfile.NamedTemporaryFile(mode="w", delete=False) as f2,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f1,
+            tempfile.NamedTemporaryFile(
+                mode="w", delete=False, encoding="utf-8"
+            ) as f2,
         ):
             f1.write("line1\ntimestamp: 12345\n")
             f2.write("line1\ntimestamp: 67890\n")

@@ -8,6 +8,7 @@ YAML file handling, and folder operations.
 
 Key mixin classes:
 - FileMixin: Basic file reading and property extraction
+- ThermochemistryMixin: Entropy terms shared by program output parsers
 - GaussianFileMixin: Gaussian-specific file parsing
 - ORCAFileMixin: ORCA-specific file parsing
 - YAMLFileMixin: YAML file handling
@@ -28,6 +29,7 @@ from chemsmart.io.crest.route import CRESTRoute
 from chemsmart.io.gaussian.route import GaussianRoute
 from chemsmart.io.orca.route import ORCARoute
 from chemsmart.io.xtb.route import XTBRoute
+from chemsmart.utils.constants import joule_per_mol_to_hartree
 from chemsmart.utils.repattern import (
     gaussian_date_pattern,
     orca_date_pattern,
@@ -456,6 +458,83 @@ class FileMixin:
         }
 
 
+class ThermochemistryMixin:
+    """
+    Mixin class for thermochemistry shared by program output parsers.
+
+    Provides the entropies in Hartree/K and ``entropy_times_temperature`` in
+    Hartree, so that every program reports them in the same units. This only
+    converts values that a program reports; use
+    :class:`~chemsmart.analysis.thermochemistry.Thermochemistry` to compute
+    them from the vibrational frequencies.
+
+    To support a new program, add this mixin to its output class and define
+    these properties, each returning a value in J/mol/K or None if it is not
+    available:
+
+    - ``electronic_entropy_in_si_units``
+    - ``vibrational_entropy_in_si_units``
+    - ``rotational_entropy_in_si_units``
+    - ``translational_entropy_in_si_units``
+    - ``entropy_in_J_per_mol_per_K`` (total entropy)
+
+    The class must also define ``temperature_in_K``, or override
+    ``entropy_times_temperature`` if the program reports that value itself.
+    """
+
+    @staticmethod
+    def _entropy_in_hartree(entropy_in_si):
+        """Convert an entropy from J/mol/K to Hartree/K, keeping None."""
+        if entropy_in_si is None:
+            return None
+        return entropy_in_si * joule_per_mol_to_hartree
+
+    @cached_property
+    def electronic_entropy(self):
+        """
+        Electronic entropy in Hartree/K.
+        """
+        return self._entropy_in_hartree(self.electronic_entropy_in_si_units)
+
+    @cached_property
+    def vibrational_entropy(self):
+        """
+        Vibrational entropy in Hartree/K.
+        """
+        return self._entropy_in_hartree(self.vibrational_entropy_in_si_units)
+
+    @cached_property
+    def rotational_entropy(self):
+        """
+        Rotational entropy in Hartree/K.
+        """
+        return self._entropy_in_hartree(self.rotational_entropy_in_si_units)
+
+    @cached_property
+    def translational_entropy(self):
+        """
+        Translational entropy in Hartree/K.
+        """
+        return self._entropy_in_hartree(self.translational_entropy_in_si_units)
+
+    @cached_property
+    def entropy(self):
+        """
+        Total entropy in Hartree/K.
+        """
+        return self._entropy_in_hartree(self.entropy_in_J_per_mol_per_K)
+
+    @cached_property
+    def entropy_times_temperature(self):
+        """
+        The entropy contributions are T*S = T*(S(el)+S(vib)+S(rot)+S(trans)).
+        Return value in Hartree.
+        """
+        if not self.temperature_in_K or self.entropy is None:
+            return None
+        return self.entropy * self.temperature_in_K
+
+
 class GaussianFileMixin(FileMixin):
     """
     Mixin class for Gaussian computational chemistry files.
@@ -576,14 +655,26 @@ class GaussianFileMixin(FileMixin):
         """
         Check if file contains a Gaussian link job.
 
-        Searches for link job indicators such as 'stable=opt' in
-        route lines to determine if this is a multi-step job.
+        Searches for link job indicators such as ``stable=opt`` in complete
+        route blocks. Gaussian may wrap a route across multiple lines.
 
         Returns:
             bool: True if link job detected, False otherwise.
         """
-        for line in self.contents:
-            if line.startswith("#") and "stable=opt" in line:
+        lines = self.contents
+        for i, line in enumerate(lines):
+            if not line.startswith("#"):
+                continue
+
+            route_lines = [line]
+            for continuation in lines[i + 1 :]:
+                if not continuation or continuation.startswith(
+                    ("------", "#")
+                ):
+                    break
+                route_lines.append(continuation)
+
+            if "stable=opt" in "".join(route_lines).lower():
                 return True
         return False
 

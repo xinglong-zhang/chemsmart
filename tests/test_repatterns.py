@@ -1,6 +1,14 @@
 import re
 
+import pytest
+
 from chemsmart.utils.repattern import (
+    ccdc_any_key_line_pattern,
+    ccdc_block_header_pattern,
+    ccdc_commented_key_line_pattern,
+    ccdc_key_line_pattern,
+    ccdc_live_key_line_pattern,
+    ccdc_placeholder_line_pattern,
     gaussian_dias_filename_point_with_fragment1,
     gaussian_dias_filename_point_with_fragment2,
     gaussian_dias_filename_point_without_fragment_without_reactant,
@@ -309,3 +317,96 @@ class TestGaussianDiasRegexPatterns:
         assert (
             pattern.match("test_p123.log") is None
         ), "Should not match: test_p123.log"
+
+
+class TestCCDCSettingsPatterns:
+    """Line patterns used by ``chemsmart config ccdc`` to edit the CCDC
+    section of ~/.chemsmart/usersettings.yaml as text."""
+
+    @pytest.mark.parametrize(
+        "line, matches",
+        [
+            ("CCDC:", True),
+            ("CCDC:   ", True),
+            ("CCDC:  # installation paths", True),
+            ("CCDC: {CSDHOME: /x}", False),
+            ("CCDC: /old/licence", False),
+            ("  CCDC:", False),
+            ("#CCDC:", False),
+            ("CCDCX:", False),
+        ],
+    )
+    def test_block_header(self, line, matches):
+        assert bool(re.match(ccdc_block_header_pattern, line)) is matches
+
+    @pytest.mark.parametrize(
+        "line, expected",
+        [
+            ("  CSDHOME: /x", ("", "CSDHOME")),
+            ("#  GOLD_DIR: /y", ("#", "GOLD_DIR")),
+            ("#GOLD_DIR : /y", ("#", "GOLD_DIR")),
+            ("  - item", None),
+            ("# a note without key", None),
+            ("  9KEY: x", None),
+        ],
+    )
+    def test_key_line(self, line, expected):
+        match = re.match(ccdc_key_line_pattern, line)
+        assert (match.groups() if match else None) == expected
+
+    @pytest.mark.parametrize(
+        "line, expected",
+        [
+            (
+                "#  GOLD_DIR: /path/to/CCDC/ccdc-software/gold/GOLD",
+                ("#  GOLD_DIR: ", "GOLD_DIR", "/ccdc-software/gold/GOLD"),
+            ),
+            ("  CSDHOME: /path/to/CCDC", ("  CSDHOME: ", "CSDHOME", None)),
+            ("  CSDHOME: /path/to/CCDC-real/x", None),
+            ("  CSDHOME: /other/path/to/CCDC/x", None),
+            ("  CSDHOME: /path/to/CCDC/x  # note", None),
+            ("  X: /path/to/site-packages/ccdc/mogul.ini", None),
+        ],
+    )
+    def test_placeholder_line(self, line, expected):
+        pattern = ccdc_placeholder_line_pattern.format(
+            placeholder=re.escape("/path/to/CCDC")
+        )
+        match = re.match(pattern, line)
+        assert (
+            (match.group("lead"), match.group("key"), match.group("rest"))
+            if match
+            else None
+        ) == expected
+
+    @pytest.mark.parametrize(
+        "line, live, commented",
+        [
+            ("  CSDHOME: /x", True, False),
+            ("\tCSDHOME : /x", True, False),
+            ("#  CSDHOME: /x", False, True),
+            ("#CSDHOME: /x", False, True),
+            ("CSDHOME: /x", False, False),
+            ("  CSDHOME_X: /x", False, False),
+            ("  MY_CSDHOME: /x", False, False),
+        ],
+    )
+    def test_key_templates(self, line, live, commented):
+        key = re.escape("CSDHOME")
+        live_match = re.match(ccdc_live_key_line_pattern.format(key=key), line)
+        assert bool(live_match) is live
+        if live_match:
+            assert (
+                live_match.group("indent")
+                == line[: len(line) - len(line.lstrip())]
+            )
+        assert (
+            bool(
+                re.match(ccdc_commented_key_line_pattern.format(key=key), line)
+            )
+            is commented
+        )
+        any_match = re.match(ccdc_any_key_line_pattern.format(key=key), line)
+        assert bool(any_match) is (
+            live or commented or line.startswith("CSDHOME")
+        )

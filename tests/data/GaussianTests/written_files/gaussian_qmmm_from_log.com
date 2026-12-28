@@ -1,7 +1,7 @@
 %chk=gaussian_qmmm_from_log.chk
 %nprocshared=64
 %mem=375GB
-# freq oniom(MN15/def2svp:PBE/6-31g(d,p)/auto:UFF) geom=connectivity
+#p freq oniom(MN15/def2svp:PBE/6-31g(d,p)/auto:UFF) geom=connectivity
 
 Gaussian QM/MM job
 
@@ -49,7 +49,7 @@ F       -5.8786510000   -1.1600890000    1.1374510000 L
 
 1 6 1.5 7 1.5
 2 5 2.0 7 1.5 8 1.0
-3 4 1.0 7 1.0 14 1.0
+3 4 1.0 7 1.0 11 1.0 14 1.0
 4
 5 6 1.0
 6 25 1.0

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 import os
-import re
+
+from chemsmart.utils.datasets import normalize_header
 
 logger = logging.getLogger(__name__)
 
@@ -22,13 +23,6 @@ class TabularDataset:
 
     def __len__(self):
         return len(self.dataframe)
-
-    @staticmethod
-    def normalize_header(header):
-        header = str(header).strip().lower()
-        header = re.sub(r"[^0-9a-zA-Z]+", "_", header)
-        header = re.sub(r"_+", "_", header).strip("_")
-        return header
 
     @classmethod
     def parse_table(cls, table_path, delimiter=None, comment="#"):
@@ -60,16 +54,14 @@ class TabularDataset:
         if df.empty:
             raise ValueError(f"No valid entries found in table: {table_path}")
 
-        df = df.rename(
-            columns={c: cls.normalize_header(c) for c in df.columns}
-        )
+        df = df.rename(columns={c: normalize_header(c) for c in df.columns})
         return cls(df, source_path=table_path)
 
     @staticmethod
     def resolve_column(columns, candidates, required=True):
-        normalized = {TabularDataset.normalize_header(c): c for c in columns}
+        normalized = {normalize_header(c): c for c in columns}
         for candidate in candidates:
-            key = TabularDataset.normalize_header(candidate)
+            key = normalize_header(candidate)
             if key in normalized:
                 return normalized[key]
         if required:

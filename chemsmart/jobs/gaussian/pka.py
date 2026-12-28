@@ -8,6 +8,17 @@ calculations using Gaussian with a proper thermodynamic cycle:
 
 Using the same level of theory ensures proper error cancellation for
 solvation free energy calculations.
+
+Execution parallelism
+---------------------
+Within one ``GaussianpKaJob`` (a single target molecule), sub-jobs in each
+workflow phase (HA opt, A- opt, HA SP, A- SP, and reference legs) always run
+sequentially via ``run_phase_jobs``. The CLI ``--run-in-parallel`` flag does
+not submit HA and A- optimizations concurrently inside one pKa job.
+
+Parallelism applies only across separate pKa target jobs (for example
+multi-molecule ``GaussianBatchJob`` fan-out), not within the thermodynamic-cycle
+sub-jobs of a single molecule.
 """
 
 import logging
@@ -18,6 +29,7 @@ from chemsmart.jobs.gaussian.opt import GaussianOptJob
 from chemsmart.jobs.gaussian.settings import GaussianpKaJobSettings
 from chemsmart.jobs.gaussian.singlepoint import GaussianSinglePointJob
 from chemsmart.jobs.runner import decide_phase_transition, run_phase_jobs
+from chemsmart.utils.datasets import pka_output_name, regular_output_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +44,10 @@ class GaussianpKaJob(GaussianJob):
     3. Run SP on optimized HA in solution - get E(HA)_aq
     4. Run SP on optimized A- in solution - get E(A-)_aq
     5. Calculate solvation free energies and pKa
+
+    Intra-molecule execution is strictly sequential: HA and A- sub-jobs within
+    each phase (gas opt, solvation SP, etc.) never run in parallel. Use
+    ``BatchJob`` fan-out for parallelism across multiple target molecules.
 
     Attributes:
         TYPE (str): Job type identifier ('g16pka').
@@ -131,14 +147,14 @@ class GaussianpKaJob(GaussianJob):
         self.protonated_job = GaussianOptJob(
             molecule=prot_mol,
             settings=prot_opt_settings,
-            label=f"{self.label}_HA_opt",
+            label=pka_output_name(self.label, "_HA_opt"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         self.conjugate_base_job = GaussianOptJob(
             molecule=conj_mol,
             settings=conj_opt_settings,
-            label=f"{self.label}_A_opt",
+            label=pka_output_name(self.label, "_A_opt"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
@@ -165,14 +181,14 @@ class GaussianpKaJob(GaussianJob):
         ref_acid_job = GaussianOptJob(
             molecule=ref_acid_mol,
             settings=ref_acid_settings,
-            label=f"{self.label}_HRef_opt",
+            label=pka_output_name(self.label, "_HRef_opt"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         ref_conjugate_base_job = GaussianOptJob(
             molecule=ref_conjugate_base_mol,
             settings=ref_conjugate_base_settings,
-            label=f"{self.label}_Ref_opt",
+            label=pka_output_name(self.label, "_Ref_opt"),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
@@ -185,8 +201,12 @@ class GaussianpKaJob(GaussianJob):
             return out.molecule
         return fallback_molecule
 
+    # Intra-molecule phases always run sequentially via run_phase_jobs.
+    # --run-in-parallel only affects separate pKa BatchJob targets, not
+    # concurrent HA/A submission within one thermodynamic cycle.
+
     def _run_opt_jobs(self):
-        """Run gas phase optimization jobs."""
+        """Run gas phase optimization jobs (HA then A- sequentially)."""
         run_phase_jobs(
             parent_runner=self.jobrunner,
             jobs=self.opt_jobs,
@@ -267,14 +287,20 @@ class GaussianpKaJob(GaussianJob):
         self.protonated_sp_job = GaussianSinglePointJob(
             molecule=prot_opt_mol,
             settings=prot_sp_settings,
-            label=f"{self.label}_HA_sp",
+            label=pka_output_name(
+                self.label,
+                f"_HA_{regular_output_suffix('sp', prot_sp_settings)}",
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         self.conjugate_base_sp_job = GaussianSinglePointJob(
             molecule=conj_opt_mol,
             settings=conj_sp_settings,
-            label=f"{self.label}_A_sp",
+            label=pka_output_name(
+                self.label,
+                f"_A_{regular_output_suffix('sp', conj_sp_settings)}",
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
@@ -304,14 +330,20 @@ class GaussianpKaJob(GaussianJob):
         self.ref_acid_sp_job = GaussianSinglePointJob(
             molecule=ref_acid_opt_mol,
             settings=ref_acid_sp_settings,
-            label=f"{self.label}_HRef_sp",
+            label=pka_output_name(
+                self.label,
+                f"_HRef_{regular_output_suffix('sp', ref_acid_sp_settings)}",
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )
         self.ref_conjugate_base_sp_job = GaussianSinglePointJob(
             molecule=ref_conjugate_base_opt_mol,
             settings=ref_conjugate_base_sp_settings,
-            label=f"{self.label}_Ref_sp",
+            label=pka_output_name(
+                self.label,
+                f"_Ref_{regular_output_suffix('sp', ref_conjugate_base_sp_settings)}",
+            ),
             jobrunner=self.jobrunner,
             skip_completed=self.skip_completed,
         )

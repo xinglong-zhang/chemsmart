@@ -277,7 +277,7 @@ class CubeFileOperator:
         else:
             raise ValueError(f"Unknown operation given: {self.operation}!")
 
-        with open(self.output_cubefile, "w") as f:
+        with open(self.output_cubefile, "w", encoding="utf-8") as f:
             self._write_header(f)  # Write first 2 lines
             self._write_num_atoms(f)  # Write 3rd line
             self._write_grids(f)  # Write next 3 lines

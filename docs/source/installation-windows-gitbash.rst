@@ -93,11 +93,16 @@ What ``make configure`` does on Git Bash:
 
 #. **Copies templates** — copies the bundled ``.chemsmart`` configuration templates to ``~/.chemsmart``.
 
-#. **Updates project templates** — adds missing project directories and files from newer bundled templates without
-   overwriting existing or user-created files.
+#. **Updates project templates** — adds missing project directories and files from newer bundled templates, and copies
+   the ``server`` folder and ``usersettings.yaml`` if they are missing, without overwriting existing or user-created
+   files. A newly copied ``server`` folder is configured for your machine (CHEMSMART exports and conda paths), as
+   ``chemsmart config server`` does.
 
-#. **Updates** ``~/.bashrc`` — appends ``export PATH=...`` and ``export PYTHONPATH=...`` lines so that the ``chemsmart``
-   command is available in new Git Bash sessions.
+#. **Updates** ``~/.bashrc`` — writes CHEMSMART environment exports: for editable / source-checkout installs (``make
+   install-dev``), it exports the checkout directory, ``chemsmart/cli`` and ``chemsmart/scripts`` on ``PATH`` together
+   with ``PYTHONPATH``; for standard ``site-packages`` installs (``make install``), ``PYTHONPATH`` is omitted (only the
+   ``chemsmart/scripts`` ``PATH`` entry is written) and the ``chemsmart`` command is available after running ``conda
+   activate chemsmart``.
 
 #. **Prompts for software paths** — after setting up the shell environment, ``make configure`` interactively asks for
    the installation folders of the following software:
@@ -105,13 +110,24 @@ What ``make configure`` does on Git Bash:
    -  Gaussian g16
    -  ORCA
    -  NCIPLOT
+   -  CCDC installation folder (e.g. ``~/CCDC``, containing ``ccdc-software`` and ``ccdc-data``)
 
-   Press **Enter** to skip any prompt you don't need. The entered paths are written to ``~/.chemsmart/server/*.yaml``.
-   These prompts use Python's ``click.prompt()`` and work correctly on all platforms.
+   Press **Enter** to skip any prompt you don't need. The software paths are written to ``~/.chemsmart/server/*.yaml``;
+   the CCDC folder replaces the ``/path/to/CCDC`` placeholder in ``~/.chemsmart/usersettings.yaml``, as ``chemsmart
+   config ccdc --folder <CCDC_FOLDER>`` does. A CCDC folder that does not exist or has no ``ccdc-software`` is reported
+   and skipped. These prompts use Python's ``click.prompt()`` and work correctly on all platforms.
 
-#. **Configures the conda path** — auto-detects your conda installation via ``which conda`` and updates the
-   ``~/.chemsmart/server/*.yaml`` files with the correct conda path for your remote HPC cluster. If conda is not found
-   in PATH, a message is logged — add conda to your PATH and re-run ``chemsmart config server``.
+   Type Windows folders as you normally would, e.g. ``C:\Program Files\g16`` or ``C:/Program Files/g16``; spaces and
+   backslashes are kept. Even so, folders without spaces are strongly recommended (e.g. ``C:\programs\g16`` rather than
+   ``C:\Program Files\g16``). The SCRATCH folder in particular must not contain spaces, because it is also written into
+   ``export SCRATCH=...`` shell lines. See :ref:`config-paths` for editing paths in the YAML files by hand.
+
+#. **Configures the conda path** — auto-detects the conda installation in use and, when ``chemsmart config server`` sets
+   up a new ``~/.chemsmart/server`` folder, writes it into the copied YAML files. To update the CHEMSMART exports and
+   conda paths of existing server YAML files, run ``chemsmart update server``. Do this too if you used ``make install``
+   with an older version: it removes the old ``PYTHONPATH`` export of ``site-packages``, which can break other Python
+   environments. If conda is not found, a message is logged — add conda to your PATH and re-run ``chemsmart update
+   server``.
 
 #. **Automatically sources** ``~/.bashrc`` — after writing to ``~/.bashrc``, ``make configure`` automatically runs ``.
    ~/.bashrc`` so that ``chemsmart`` is active for the rest of the current make session.

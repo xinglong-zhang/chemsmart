@@ -288,6 +288,9 @@ class DatabaseInspector:
                     "light_elements_basis",
                     "heavy_elements",
                     "heavy_elements_basis",
+                    "heavy_elements_basis_functions",
+                    "heavy_elements_basis_by_element",
+                    "heavy_elements_ecp_functions",
                 )
             )
             if not has_detail:
@@ -302,18 +305,33 @@ class DatabaseInspector:
             light_basis = custom_basis.get("light_elements_basis")
             heavy_elems = custom_basis.get("heavy_elements")
             heavy_basis = custom_basis.get("heavy_elements_basis")
-            heavy_ecp = custom_basis.get("heavy_elements_ecp")
+            heavy_functions = custom_basis.get(
+                "heavy_elements_basis_functions"
+            )
+            if isinstance(heavy_basis, dict):
+                # Databases built before the split stored the parsed shells
+                # under heavy_elements_basis, which now holds the name.
+                heavy_functions = heavy_functions or heavy_basis
+                heavy_basis = None
+            heavy_ecp = custom_basis.get("heavy_elements_ecp_functions")
             if light_elems:
                 light_str = ", ".join(light_elems)
                 if light_basis:
                     light_str += f"  [{light_basis}]"
                 lines.append(format_kv("  Light Elements", light_str))
             if heavy_elems:
-                lines.append(
-                    format_kv("  Heavy Elements", ", ".join(heavy_elems))
-                )
-            if heavy_basis:
-                for elem, shells in heavy_basis.items():
+                heavy_str = ", ".join(heavy_elems)
+                if heavy_basis:
+                    heavy_str += f"  [{heavy_basis}]"
+                lines.append(format_kv("  Heavy Elements", heavy_str))
+            basis_names = custom_basis.get("heavy_elements_basis_by_element")
+            if basis_names:
+                for elem, name in basis_names.items():
+                    lines.append(
+                        format_kv(f"    {elem} Basis", name or "unidentified")
+                    )
+            if heavy_functions:
+                for elem, shells in heavy_functions.items():
                     shell_types = ", ".join(s["shell"] for s in shells)
                     lines.append(format_kv(f"    {elem} Shells", shell_types))
             if heavy_ecp:
@@ -358,8 +376,25 @@ class DatabaseInspector:
                 "Unpaired Electrons", results.get("num_unpaired_electrons")
             )
         )
-        # Closed-shell orbitals
-        if results.get("num_unpaired_electrons") == 0:
+        # Dataset records can have orbital energies but no spin information.
+        unpaired = results.get("num_unpaired_electrons")
+        has_orbital_energy = any(
+            results.get(key) is not None
+            for key in ("homo_energy", "lumo_energy")
+        )
+        has_spin_orbital_data = any(
+            results.get(key) is not None
+            for key in (
+                "alpha_homo_energy",
+                "beta_homo_energy",
+                "alpha_lumo_energy",
+                "beta_lumo_energy",
+                "alpha_fmo_gap",
+                "beta_fmo_gap",
+                "somo_energies",
+            )
+        )
+        if unpaired == 0 or (unpaired is None and has_orbital_energy):
             lines.append(
                 format_kv(
                     "HOMO Energy (eV)",
@@ -372,7 +407,11 @@ class DatabaseInspector:
                     format_energy(results.get("lumo_energy")),
                 )
             )
-        else:
+        if unpaired != 0 and (
+            unpaired is not None
+            or has_spin_orbital_data
+            or not has_orbital_energy
+        ):
             lines.append(
                 format_kv(
                     "α-HOMO Energy (eV)",

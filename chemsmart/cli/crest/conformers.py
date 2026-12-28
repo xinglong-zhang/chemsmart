@@ -37,6 +37,7 @@ def conformers(ctx, skip_completed, constraints, force_constant, **kwargs):
         f"{conformers_settings.__dict__}"
     )
 
+    from chemsmart.jobs.crest.batch import CRESTBatchJob
     from chemsmart.jobs.crest.conformers import CRESTConformerSearchJob
 
     return build_jobs(
@@ -45,4 +46,5 @@ def conformers(ctx, skip_completed, constraints, force_constant, **kwargs):
         conformers_settings,
         skip_completed,
         kwargs,
+        batch_cls=CRESTBatchJob,
     )

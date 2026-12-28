@@ -3,6 +3,7 @@ import os
 
 import yaml
 
+from chemsmart.settings.user import PROJECT_DEFAULTS_NAME
 from chemsmart.utils.utils import update_dict_with_existing_keys
 
 logger = logging.getLogger(__name__)
@@ -119,7 +120,7 @@ class MolecularJobSettings:
             raise ValueError(f"File {filename} does not exist!")
 
         # path to the file for custom_solvent parameters
-        with open(filename) as f:
+        with open(filename, encoding="utf-8") as f:
             lines = f.readlines()
 
         lines = [line.strip() for line in lines]
@@ -226,62 +227,77 @@ class MolecularJobSettings:
         return settings
 
 
-def read_molecular_job_yaml(filename, program="gaussian"):
-    # read in defaults, if exists
+def read_molecular_job_yaml(
+    filename, job_settings_class=None, gas_phase_jobs=None, sp_jobs=None
+):
+    """Read a project YAML into one settings dict per jobtype.
+
+    Args:
+        filename: Path to the project YAML.
+        job_settings_class: The program's job-settings class (e.g.
+            ``GaussianJobSettings``); its ``default()`` supplies the
+            built-in defaults and so the keys a project may use. ``None``
+            starts from no defaults.
+        gas_phase_jobs: Jobtypes fed by the ``gas:`` section. ``None`` keeps
+            the historical Gaussian/ORCA list, so existing callers are
+            unaffected.
+        sp_jobs: Jobtypes fed by the ``solv:`` section. ``None`` keeps
+            ``["sp"]``.
+
+    A program that supports only a few jobtypes should pass its own lists
+    rather than inheriting the 15-entry default, which would fabricate
+    configs for jobtypes it cannot run.
+    """
+    # The program's built-in defaults set which keys a project may use; a
+    # ``defaults.yaml`` beside the project file overrides their values (and
+    # may add keys). It must not narrow the keys: a project using a key it
+    # omits (e.g. ORCA ``scf_tol``) would otherwise be rejected.
     file_directory = os.path.dirname(filename)
-    default_file = os.path.join(file_directory, "defaults.yaml")
-    default_config = {}
+    default_file = os.path.join(
+        file_directory, f"{PROJECT_DEFAULTS_NAME}.yaml"
+    )
+    default_config = (
+        dict(job_settings_class.default().__dict__)
+        if job_settings_class is not None
+        else {}
+    )
     if os.path.exists(default_file):
-        with open(default_file) as f:
-            default_config = yaml.safe_load(f)
-        logger.debug(
-            f"Using the following pre-set defaults: \n{default_config}"
-        )
+        with open(default_file, encoding="utf-8") as f:
+            default_config.update(yaml.safe_load(f) or {})
     else:
-        logger.warning("Default file settings does not exist.\n")
-        if program == "gaussian":
-            from chemsmart.settings.gaussian import GaussianJobSettings
-
-            default_config = GaussianJobSettings.default().__dict__
-        elif program == "orca":
-            from chemsmart.settings.orca import ORCAJobSettings
-
-            default_config = ORCAJobSettings.default().__dict__
-        elif program == "xtb":
-            from chemsmart.jobs.xtb.settings import XTBJobSettings
-
-            default_config = XTBJobSettings.default().__dict__
-        else:
-            # other programs may be implemented in future
-            pass
         logger.debug(
-            f"Using the following pre-set defaults: \n{default_config}"
+            f"No defaults.yaml beside {filename}; using the built-in "
+            "defaults only."
         )
+    logger.debug(f"Using the following pre-set defaults: \n{default_config}")
 
     # job types
-    gas_phase_jobs = [
-        "opt",
-        "modred",
-        "ts",
-        "irc",
-        "scan",
-        "nci",
-        "crest",
-        "dias",
-        "resp",
-        "set",
-        "traj",
-        "uvvis",
-        "wbi",
-        "neb",  # NEB uses gas settings, with NEB-specific options from CLI
-    ]
-    sp_job = ["sp"]
+    if gas_phase_jobs is None:
+        gas_phase_jobs = [
+            "opt",
+            "modred",
+            "ts",
+            "irc",
+            "scan",
+            "nci",
+            "crest",
+            "dias",
+            "resp",
+            "set",
+            "traj",
+            "uvvis",
+            "wbi",
+            "neb",  # NEB uses gas settings, with NEB options from CLI
+        ]
+    else:
+        gas_phase_jobs = list(gas_phase_jobs)
+    sp_job = ["sp"] if sp_jobs is None else list(sp_jobs)
     td_job = ["td"]
     qmmm_job = ["qmmm"]
     all_jobs = gas_phase_jobs + sp_job + td_job
 
     # read in project config
-    with open(filename) as f:
+    with open(filename, encoding="utf-8") as f:
         project_config = yaml.safe_load(f)
         logger.debug(
             f"Project settings from yaml {filename}: \n{project_config}"

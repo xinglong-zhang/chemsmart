@@ -1,12 +1,18 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from click.testing import CliRunner
 
 from chemsmart.cli.crest.crest import crest
 from chemsmart.cli.run import run
 from chemsmart.cli.sub import sub
 from chemsmart.jobs.crest import CRESTConformerSearchJob
+from tests.helpers import (
+    assert_batch_rewriter_bound_to,
+    invoke_engine_multi_index_batch,
+    run_crest_and_capture_settings,
+)
 
 
 class TestCRESTHelp:
@@ -20,6 +26,7 @@ class TestCRESTHelp:
         assert result.exit_code == 0, result.output
         assert "crest" in result.output
 
+    @pytest.mark.usefixtures("current_server_is_local")
     def test_crest_help_lists_subcommands(self):
         result = CliRunner().invoke(run, ["crest", "--help"])
         assert result.exit_code == 0, result.output
@@ -27,9 +34,7 @@ class TestCRESTHelp:
 
 
 class TestCRESTCLISettings:
-    def test_conformers_settings_merge(
-        self, single_molecule_xyz_file, run_crest_and_capture_settings
-    ):
+    def test_conformers_settings_merge(self, single_molecule_xyz_file):
         result, settings, mock_job_cls = run_crest_and_capture_settings(
             "chemsmart.jobs.crest.conformers.CRESTConformerSearchJob",
             [
@@ -64,9 +69,7 @@ class TestCRESTCLISettings:
         assert settings.solvent_id == "water"
         assert settings.energy_window == 8.0
 
-    def test_conformers_default_settings(
-        self, single_molecule_xyz_file, run_crest_and_capture_settings
-    ):
+    def test_conformers_default_settings(self, single_molecule_xyz_file):
         result, settings, _ = run_crest_and_capture_settings(
             "chemsmart.jobs.crest.conformers.CRESTConformerSearchJob",
             [
@@ -86,9 +89,7 @@ class TestCRESTCLISettings:
         assert settings.gfn_version == "gfn2"
         assert settings.constraints is None
 
-    def test_constrained_settings(
-        self, single_molecule_xyz_file, run_crest_and_capture_settings
-    ):
+    def test_constrained_settings(self, single_molecule_xyz_file):
         result, settings, _ = run_crest_and_capture_settings(
             "chemsmart.jobs.crest.conformers.CRESTConformerSearchJob",
             [
@@ -180,10 +181,11 @@ class TestCRESTCLILabelFallback:
             )
         assert result.exit_code == 0, result.output
         label = mock_job_cls.call_args[1]["label"]
-        assert label == "output_suffix"
+        # the same fallback name as without -a
+        assert label == "crest_output_suffix"
 
     def test_append_label_suffixes_filename_derived_label(
-        self, single_molecule_xyz_file, run_crest_and_capture_settings
+        self, single_molecule_xyz_file
     ):
         result, _, mock_job_cls = run_crest_and_capture_settings(
             "chemsmart.jobs.crest.conformers.CRESTConformerSearchJob",
@@ -209,6 +211,35 @@ class TestCRESTCLILabelFallback:
 class TestCRESTJobClasses:
     def test_crest_job_types_are_distinct(self):
         assert CRESTConformerSearchJob.TYPE == "crestconformers"
+
+
+class TestCRESTMultiStructureBatch:
+    """Several selected structures become one ``CRESTBatchJob``, so ``sub``
+    submits a single array whose tasks each replay one ``--index``."""
+
+    def test_multi_index_builds_batch_of_per_index_jobs(
+        self, multiple_molecules_xyz_file
+    ):
+        result, job_cls, batch_cls = invoke_engine_multi_index_batch(
+            crest,
+            "chemsmart.jobs.crest.conformers.CRESTConformerSearchJob",
+            "chemsmart.jobs.crest.batch.CRESTBatchJob",
+            ["-p", "test", "-f", multiple_molecules_xyz_file, "-i", "1,3"]
+            + ["-c", "0", "-m", "1", "conformers"],
+            ctx_obj={"jobrunner": MagicMock()},
+        )
+        assert result.exit_code == 0, result.output
+        stem = Path(multiple_molecules_xyz_file).stem
+        batch_cls.assert_called_once()
+        batch_kwargs = batch_cls.call_args.kwargs
+        assert [job.label for job in batch_kwargs["jobs"]] == [
+            f"{stem}_idx1_conformers",
+            f"{stem}_idx3_conformers",
+        ]
+        assert batch_kwargs["label"] == f"{stem}_conformers_batch"
+        assert_batch_rewriter_bound_to(
+            batch_kwargs["rewrite_cli"], "conformers"
+        )
 
 
 class TestCRESTSubmission:
@@ -247,9 +278,10 @@ class TestCRESTSubmission:
         submit_script = tmp_path / "chemsmart_sub_crest_1-mer_conformers.sh"
         assert run_script.exists()
         assert submit_script.exists()
-        assert "'--test'" not in run_script.read_text()
-        assert "'crest'" in run_script.read_text()
+        assert "'--test'" not in run_script.read_text(encoding="utf-8")
+        assert "'crest'" in run_script.read_text(encoding="utf-8")
+        # The server's CREST CONDA_ENV reaches the submission script.
         assert (
             "conda activate ~/anaconda3/envs/chemsmart"
-            in submit_script.read_text()
+            in submit_script.read_text(encoding="utf-8")
         )

@@ -14,6 +14,7 @@ import click
 
 from chemsmart.cli.job import click_job_options
 from chemsmart.cli.orca.orca import click_orca_solvent_options, orca
+from chemsmart.cli.utils import build_jobs
 from chemsmart.utils.cli import MyCommand
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -300,25 +301,16 @@ def irc(
     # validate charge and multiplicity consistency
     check_charge_and_multiplicity(irc_settings)
 
-    # get molecule from context (use the last molecule if multiple)
-    molecules = ctx.obj["molecules"]
-    molecule = molecules[-1]  # get last molecule from list of molecules
-    logger.info(f"Running IRC calculation on molecule: {molecule}")
-
-    # get label for the job output files
-    label = ctx.obj["label"]
-    logger.debug(f"Job label: {label}")
-
     logger.info(f"Final IRC job settings: {irc_settings.__dict__}")
 
+    from chemsmart.jobs.orca.batch import ORCABatchJob
     from chemsmart.jobs.orca.irc import ORCAIRCJob
 
-    job = ORCAIRCJob(
-        molecule=molecule,
-        settings=irc_settings,
-        label=label,
-        skip_completed=skip_completed,
-        **kwargs,
+    return build_jobs(
+        ctx,
+        ORCAIRCJob,
+        irc_settings,
+        skip_completed,
+        kwargs,
+        batch_cls=ORCABatchJob,
     )
-    logger.debug(f"Created ORCA IRC job: {job}")
-    return job

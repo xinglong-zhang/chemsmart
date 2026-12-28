@@ -4,17 +4,22 @@ from functools import cached_property
 
 import numpy as np
 
-from chemsmart.utils.constants import cal_to_joules, joule_per_mol_to_hartree
-from chemsmart.utils.mixins import FileMixin, XTBFileMixin
+from chemsmart.utils.constants import cal_to_joules
+from chemsmart.utils.mixins import (
+    FileMixin,
+    ThermochemistryMixin,
+    XTBFileMixin,
+)
 from chemsmart.utils.periodictable import PeriodicTable as pt
 from chemsmart.utils.repattern import normal_mode_pattern
+from chemsmart.utils.utils import sum_time_hours
 
 p = pt()
 
 logger = logging.getLogger(__name__)
 
 
-class XTBMainOut(XTBFileMixin):
+class XTBMainOut(ThermochemistryMixin, XTBFileMixin):
     """
     Parse xTB main output file (*.out) containing calculation results.
 
@@ -1099,7 +1104,7 @@ class XTBMainOut(XTBFileMixin):
         return None
 
     @cached_property
-    def electronic_entropy_no_temperature_in_SI(self):
+    def electronic_entropy_in_si_units(self):
         """
         Electronic entropy in J/mol/K.
 
@@ -1107,33 +1112,21 @@ class XTBMainOut(XTBFileMixin):
         total minus vibrational, rotational and translational contributions.
         """
         if (
-            self.entropy_no_temperature_in_SI is not None
-            and self.vibrational_entropy_no_temperature_in_SI is not None
-            and self.rotational_entropy_no_temperature_in_SI is not None
-            and self.translational_entropy_no_temperature_in_SI is not None
+            self.entropy_in_J_per_mol_per_K is not None
+            and self.vibrational_entropy_in_si_units is not None
+            and self.rotational_entropy_in_si_units is not None
+            and self.translational_entropy_in_si_units is not None
         ):
             return (
-                self.entropy_no_temperature_in_SI
-                - self.vibrational_entropy_no_temperature_in_SI
-                - self.rotational_entropy_no_temperature_in_SI
-                - self.translational_entropy_no_temperature_in_SI
+                self.entropy_in_J_per_mol_per_K
+                - self.vibrational_entropy_in_si_units
+                - self.rotational_entropy_in_si_units
+                - self.translational_entropy_in_si_units
             )
         return None
 
     @cached_property
-    def electronic_entropy(self):
-        """
-        Electronic entropy in Hartree/K.
-        """
-        if self.electronic_entropy_no_temperature_in_SI is not None:
-            return (
-                self.electronic_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-        return None
-
-    @cached_property
-    def vibrational_entropy_no_temperature_in_SI(self):
+    def vibrational_entropy_in_si_units(self):
         """
         Vibrational entropy in J/mol/K.
         """
@@ -1147,19 +1140,7 @@ class XTBMainOut(XTBFileMixin):
         return None
 
     @cached_property
-    def vibrational_entropy(self):
-        """
-        Vibrational entropy in Hartree/K.
-        """
-        if self.vibrational_entropy_no_temperature_in_SI is not None:
-            return (
-                self.vibrational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-        return None
-
-    @cached_property
-    def rotational_entropy_no_temperature_in_SI(self):
+    def rotational_entropy_in_si_units(self):
         """
         Rotational entropy in J/mol/K.
         """
@@ -1173,19 +1154,7 @@ class XTBMainOut(XTBFileMixin):
         return None
 
     @cached_property
-    def rotational_entropy(self):
-        """
-        Rotational entropy in Hartree/K.
-        """
-        if self.rotational_entropy_no_temperature_in_SI is not None:
-            return (
-                self.rotational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-        return None
-
-    @cached_property
-    def translational_entropy_no_temperature_in_SI(self):
+    def translational_entropy_in_si_units(self):
         """
         Translational entropy in J/mol/K.
         """
@@ -1199,19 +1168,7 @@ class XTBMainOut(XTBFileMixin):
         return None
 
     @cached_property
-    def translational_entropy(self):
-        """
-        Translational entropy in Hartree/K.
-        """
-        if self.translational_entropy_no_temperature_in_SI is not None:
-            return (
-                self.translational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-        return None
-
-    @cached_property
-    def entropy_no_temperature_in_SI(self):
+    def entropy_in_J_per_mol_per_K(self):
         """
         Total entropy in J/mol/K.
         """
@@ -1224,58 +1181,16 @@ class XTBMainOut(XTBFileMixin):
                         return float(line_j.split()[-2]) * cal_to_joules
         return None
 
-    @cached_property
-    def entropy(self):
-        """
-        Total entropy in Hartree/K.
-        """
-        if self.entropy_no_temperature_in_SI is not None:
-            return self.entropy_no_temperature_in_SI * joule_per_mol_to_hartree
-        return None
-
-    @cached_property
-    def entropy_times_temperature(self):
-        """
-        The entropy contributions are T*S = T*(S(el)+S(vib)+S(rot)+S(trans)).
-        Return value in Hartree.
-        """
-        if (
-            self.temperature_in_K
-            and self.entropy_no_temperature_in_SI is not None
-        ):
-            return (
-                self.entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-                * self.temperature_in_K
-            )
-        return None
-
     @property
     def pressure_in_atm(self):
         return None
-
-    @staticmethod
-    def sum_time_hours(line):
-        """Parse a time string from xTB output and return the total time in hours."""
-        n_days = float(line.split(" d,")[0].split()[-1])
-        n_hours = float(line.split(" h,")[0].split()[-1])
-        n_minutes = float(line.split(" min,")[0].split()[-1])
-        n_seconds = float(line.split(" sec")[0].split()[-1])
-        total_seconds = (
-            n_days * 24 * 60 * 60
-            + n_hours * 60 * 60
-            + n_minutes * 60
-            + n_seconds
-        )
-        total_hours = total_seconds / 3600
-        return total_hours
 
     def elapsed_walltime_by_jobs(self, task_name):
         """Returns a list of wall times (in hours) for each job matching the given task name."""
         elapsed_walltime = []
         for i, line in enumerate(self.contents):
             if task_name in self.contents[i - 1] and "wall-time:" in line:
-                total_hours = self.sum_time_hours(line)
+                total_hours = sum_time_hours(line)
                 elapsed_walltime.append(total_hours)
         if elapsed_walltime:
             return elapsed_walltime
@@ -1286,7 +1201,7 @@ class XTBMainOut(XTBFileMixin):
         cpu_runtime = []
         for i, line in enumerate(self.contents):
             if task_name in self.contents[i - 2] and "cpu-time:" in line:
-                total_hours = self.sum_time_hours(line)
+                total_hours = sum_time_hours(line)
                 cpu_runtime.append(total_hours)
         if cpu_runtime:
             return cpu_runtime

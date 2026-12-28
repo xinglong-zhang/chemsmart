@@ -15,6 +15,7 @@ All grouper algorithm implementations have been split into separate files:
 import logging
 import os
 
+from chemsmart.jobs.grouper.base import check_groups_found
 from chemsmart.jobs.runner import JobRunner
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,9 @@ class GrouperJobRunner(JobRunner):
         try:
             grouper = self._create_grouper(job)
             groups, group_indices = grouper.group()
+            check_groups_found(
+                groups, job.grouping_strategy, job.num_molecules
+            )
             job._grouper = grouper
             job._groups = groups
             job._group_indices = group_indices
@@ -73,7 +77,7 @@ class GrouperJobRunner(JobRunner):
             return 0
         except Exception as e:
             logger.error(f"Error during grouping: {str(e)}")
-            with open(job.errfile, "w") as err:
+            with open(job.errfile, "w", encoding="utf-8") as err:
                 err.write(f"Error during grouping: {str(e)}\n")
             return 1
 
@@ -180,7 +184,7 @@ class GrouperJobRunner(JobRunner):
             group_filename = os.path.join(
                 job.output_dir, f"{file_prefix}_{i+1}.xyz"
             )
-            with open(group_filename, "w") as f:
+            with open(group_filename, "w", encoding="utf-8") as f:
                 for j, (mol, original_idx) in enumerate(ordered_pairs):
                     # Write the molecule coordinates
                     f.write(f"{mol.num_atoms}\n")
@@ -219,7 +223,11 @@ class GrouperJobRunner(JobRunner):
         )
 
     def _run(self, process, **kwargs):
-        pass
+        """Fail the job when grouping failed, so that a scheduler sees it."""
+        if process != 0:
+            raise RuntimeError(
+                "Grouping failed. The reason is in the job's .err file."
+            )
 
     def _postrun(self, job, **kwargs):
         pass

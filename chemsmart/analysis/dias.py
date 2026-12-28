@@ -257,7 +257,7 @@ class DIASOutputFolder(BaseFolder):
             total_interaction_energies,
         ) = self.get_data()
 
-        with open(outfile_path, "w") as f:
+        with open(outfile_path, "w", encoding="utf-8") as f:
             f.write(
                 "#   Reaction_coordinate    total    distortion    interaction\n"
             )
@@ -417,11 +417,11 @@ class GaussianDIASLogFolder(DIASOutputFolder):
 
     @property
     def job_basename(self):
-        full_molecule_a = glob(f"{self.folder}/*_p?_f1*.log")
+        full_molecule_a = glob(os.path.join(self.folder, "*_p?_f1*.log"))
         assert (
             full_molecule_a
         ), f"No files named *_p?_f1.log in folder {self.folder}."
-        full_molecule_a1 = full_molecule_a[0].split("/")[-1]
+        full_molecule_a1 = os.path.basename(full_molecule_a[0])
         return full_molecule_a1.split("_p")[0]
 
     def _get_all_files_full_molecule(self):
@@ -433,7 +433,7 @@ class GaussianDIASLogFolder(DIASOutputFolder):
         )
 
         # file all the files that match
-        for filename in glob(f"{self.folder}/*.log"):
+        for filename in glob(os.path.join(self.folder, "*.log")):
             match = full_molecule_pattern.match(filename)
             if match:
                 number_after_p = int(match.group(1))
@@ -458,7 +458,7 @@ class GaussianDIASLogFolder(DIASOutputFolder):
             gaussian_dias_filename_point_with_fragment1
         )
 
-        for filename in glob(f"{self.folder}/*.log"):
+        for filename in glob(os.path.join(self.folder, "*.log")):
             match = fragment1_pattern.match(filename)
             if match:
                 number_after_p = int(match.group(1))
@@ -481,7 +481,7 @@ class GaussianDIASLogFolder(DIASOutputFolder):
             gaussian_dias_filename_point_with_fragment2
         )
 
-        for filename in glob(f"{self.folder}/*.log"):
+        for filename in glob(os.path.join(self.folder, "*.log")):
             match = fragment2_pattern.match(filename)
             if match:
                 number_after_p = int(match.group(1))
@@ -502,7 +502,7 @@ class GaussianDIASLogFolder(DIASOutputFolder):
 
         reactants_pattern = re.compile(gaussian_dias_filename_with_reactant)
 
-        for filename in glob(f"{self.folder}/*.log"):
+        for filename in glob(os.path.join(self.folder, "*.log")):
             match = reactants_pattern.match(filename)
             if match:
                 number_after_r = int(match.group(1))
@@ -550,11 +550,11 @@ class ORCADIASOutFolder(DIASOutputFolder):
 
     @property
     def job_basename(self):
-        full_molecule_a = glob(f"{self.folder}/*_p?_f1*out")
+        full_molecule_a = glob(os.path.join(self.folder, "*_p?_f1*out"))
         assert (
             full_molecule_a
         ), f"No files named *_p?_f1*out in folder {self.folder}."
-        full_molecule_a1 = full_molecule_a[0].split("/")[-1]
+        full_molecule_a1 = os.path.basename(full_molecule_a[0])
         return full_molecule_a1.split("_p")[0]
 
     def _get_all_files_full_molecule(self):
@@ -566,7 +566,7 @@ class ORCADIASOutFolder(DIASOutputFolder):
         )
 
         # file all the files that match
-        for filename in glob(f"{self.folder}/*.out"):
+        for filename in glob(os.path.join(self.folder, "*.out")):
             match = full_molecule_pattern.match(filename)
             if match:
                 number_after_p = int(match.group(1))
@@ -587,7 +587,7 @@ class ORCADIASOutFolder(DIASOutputFolder):
 
         fragment1_pattern = re.compile(orca_dias_filename_point_with_fragment1)
 
-        for filename in glob(f"{self.folder}/*.out"):
+        for filename in glob(os.path.join(self.folder, "*.out")):
             match = fragment1_pattern.match(filename)
             if match:
                 number_after_p = int(match.group(1))
@@ -608,7 +608,7 @@ class ORCADIASOutFolder(DIASOutputFolder):
 
         fragment2_pattern = re.compile(orca_dias_filename_point_with_fragment2)
 
-        for filename in glob(f"{self.folder}/*.out"):
+        for filename in glob(os.path.join(self.folder, "*.out")):
             match = fragment2_pattern.match(filename)
             if match:
                 number_after_p = int(match.group(1))
@@ -629,7 +629,7 @@ class ORCADIASOutFolder(DIASOutputFolder):
 
         reactants_pattern = re.compile(orca_dias_filename_with_reactant)
 
-        for filename in glob(f"{self.folder}/*.out"):
+        for filename in glob(os.path.join(self.folder, "*.out")):
             match = reactants_pattern.match(filename)
             if match:
                 number_after_r = int(match.group(1))

@@ -152,7 +152,7 @@ Basic Usage
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f molecule.xyz resp
+   chemsmart sub gaussian -p project -f molecule.xyz -c 0 -m 1 resp
 
 .. note::
 
@@ -174,7 +174,7 @@ Basic Usage
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f complex.xyz nci
+   chemsmart sub gaussian -p project -f complex.xyz -c 0 -m 1 nci
 
 *************
  TD-DFT Jobs
@@ -220,19 +220,19 @@ Standard TD-DFT calculation:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f molecule.xyz td
+   chemsmart sub gaussian -p project -f molecule.xyz -c 0 -m 1 td
 
 Calculate triplet states:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f molecule.xyz td -s triplets -n 5
+   chemsmart sub gaussian -p project -f molecule.xyz -c 0 -m 1 td -s triplets -n 5
 
 Calculate 50-50 singlet-triplet mix:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f molecule.xyz td -s 50-50 -n 4
+   chemsmart sub gaussian -p project -f molecule.xyz -c 0 -m 1 td -s 50-50 -n 4
 
 Solvated TD-DFT
 ---------------

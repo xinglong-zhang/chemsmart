@@ -9,11 +9,10 @@ from chemsmart.io.molecules.structure import CoordinateBlock
 from chemsmart.utils.constants import (
     cal_to_joules,
     energy_conversion,
-    joule_per_mol_to_hartree,
     kcal_per_mol_to_hartree,
 )
 from chemsmart.utils.io import clean_duplicate_structure, create_molecule_list
-from chemsmart.utils.mixins import GaussianFileMixin
+from chemsmart.utils.mixins import GaussianFileMixin, ThermochemistryMixin
 from chemsmart.utils.periodictable import PeriodicTable
 from chemsmart.utils.repattern import (
     basis_primitive_line_pattern,
@@ -24,12 +23,15 @@ from chemsmart.utils.repattern import (
     f_pattern,
     float_pattern,
     frozen_coordinates_pattern,
+    gaussian_charge_multiplicity_pattern,
     mp2_energy_pattern,
     nm_pattern,
     normal_mode_pattern,
     oniom_energy_pattern,
     oniom_gridpoint_pattern,
     scf_energy_pattern,
+    spin_squared_pattern,
+    td_energy_pattern,
 )
 from chemsmart.utils.utils import (
     get_range_from_list,
@@ -41,7 +43,7 @@ p = PeriodicTable()
 logger = logging.getLogger(__name__)
 
 
-class Gaussian16Output(GaussianFileMixin):
+class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
     """Comprehensive parser for Gaussian 16 output files.
 
     This class provides extensive parsing capabilities for Gaussian output
@@ -89,29 +91,116 @@ class Gaussian16Output(GaussianFileMixin):
             if not line:
                 continue
             if "Normal termination of Gaussian" in line:
-                logger.debug(f"File {self.filename} terminated normally.")
+                logger.debug(f"{self.filename} terminated normally.")
                 return True
             break
 
-        logger.debug(f"File {self.filename} has error termination.")
+        logger.debug(f"{self.filename} has error termination.")
         return False
 
     @property
     def heavy_elements(self):
-        """List of element symbols that use an explicitly defined basis set
-        in the gen/genecp section.
+        """List of element symbols that use an explicitly defined
+        basis set in the gen/genecp section.
         """
         return self._genecp_info["heavy_elements"]
 
     @property
     def heavy_elements_basis(self):
+        """Basis set name for heavy elements, like the input file's
+        ``heavy_elements_basis``.
+
+        Gaussian prints the heavy elements' basis functions, not the name of
+        the basis set they came from, so the name is worked out by matching
+        :attr:`heavy_elements_basis_functions` (and any ECP in
+        :attr:`heavy_elements_ecp_functions`) against the Basis Set Exchange
+        library.
+
+        Returns the name when all heavy elements use the same basis set,
+        e.g. ``"def2-tzvp"``. When they use different ones, returns one name
+        per element in the order of :attr:`heavy_elements`, e.g.
+        ``"6-311g, 6-31g"`` for ``["Cl", "Br"]``. Returns None when any
+        element is not identified. See
+        :attr:`heavy_elements_basis_by_element`.
         """
-        Structured basis specification for heavy elements.
-        When the route string starts with #p, Gaussian prints the expanded
-        orbital exponents and coefficients for elements that use an explicitly
-        defined gen/genecp basis.  This property parses that information into
-        a dict keyed by element symbol, where each value is an ordered list of
-        shell dicts:
+        names = self.heavy_elements_basis_by_element
+        if not names or any(name is None for name in names.values()):
+            return None
+        unique_names = set(names.values())
+        if len(unique_names) == 1:
+            return next(iter(unique_names))
+        order = [e for e in (self.heavy_elements or []) if e in names]
+        order += [e for e in names if e not in order]
+        return ", ".join(names[element] for element in order)
+
+    @cached_property
+    def heavy_elements_basis_by_element(self):
+        """Identified basis set name for each heavy element; None for an
+        element whose functions and ECP match no Basis Set Exchange entry.
+
+        A name shared by all heavy elements is preferred; otherwise the
+        shortest matching name is chosen per element (e.g. ``def2-tzvp``
+        over ``def2-tzvpd`` when both have identical functions). A name is
+        only used when its ECP, or the lack of one, also matches.
+        """
+        candidates = self.heavy_elements_basis_candidates
+        if not candidates:
+            return None
+        from chemsmart.io.gaussian import BSEMetadata
+
+        metadata = BSEMetadata()
+        ecps = self.heavy_elements_ecp_functions or {}
+        matches = {
+            element: {
+                name
+                for name in names
+                if metadata.basis_ecp_matches(element, name, ecps.get(element))
+            }
+            for element, names in candidates.items()
+        }
+        common = set.intersection(*matches.values())
+        if common:
+            name = min(common, key=lambda value: (len(value), value))
+            return dict.fromkeys(matches, name)
+        return {
+            element: (
+                min(names, key=lambda value: (len(value), value))
+                if names
+                else None
+            )
+            for element, names in matches.items()
+        }
+
+    @cached_property
+    def heavy_elements_basis_candidates(self):
+        """
+        Basis Set Exchange basis set names (lowercase) whose orbital
+        functions are identical to :attr:`heavy_elements_basis_functions`,
+        keyed by element symbol, e.g. {'Ag': ['def2-tzvp', 'def2-tzvpd']}.
+        ECPs are not compared here. Returns None when the basis functions
+        are unavailable. The first lookup for an element scans the library
+        (about 1-6 s); results are cached for the session.
+        """
+        functions = self.heavy_elements_basis_functions
+        if not functions:
+            return None
+        from chemsmart.io.gaussian import BSEMetadata
+
+        bse_metadata = BSEMetadata()
+        return {
+            element: bse_metadata.basis_names_matching(element, shells)
+            for element, shells in functions.items()
+        }
+
+    @property
+    def heavy_elements_basis_functions(self):
+        """
+        Structured basis functions specification for heavy elements.
+        When the route string starts with #p, Gaussian prints the orbital
+        exponents and coefficients for elements that use an explicitly
+        defined gen/genecp basis.
+        This property parses that information into a dict keyed by
+        element symbol, where each value is an ordered list of shell dicts:
             {
                 'Br': [
                     {'shell': 'S', 'primitives': [(exp, coef), ...]},
@@ -119,12 +208,13 @@ class Gaussian16Output(GaussianFileMixin):
                     {'shell': 'F', 'primitives': [(exp, coef)]},
                 ],
             }
+
         Returns None when the information is unavailable.
         """
-        return self._genecp_info["heavy_elements_basis"]
+        return self._genecp_info["heavy_elements_basis_functions"]
 
     @property
-    def heavy_elements_ecp(self):
+    def heavy_elements_ecp_functions(self):
         """
         ECP (effective core potential) specification for heavy elements.
         Only available for genecp calculations with #p verbose output.
@@ -143,7 +233,7 @@ class Gaussian16Output(GaussianFileMixin):
             }
         Returns None when not a genecp calculation or information is unavailable.
         """
-        return self._genecp_info["heavy_elements_ecp"]
+        return self._genecp_info["heavy_elements_ecp_functions"]
 
     @property
     def light_elements(self):
@@ -167,14 +257,14 @@ class Gaussian16Output(GaussianFileMixin):
             "light_elements": None,
             "light_elements_basis": None,
             "heavy_elements": None,
-            "heavy_elements_basis": None,
-            "heavy_elements_ecp": None,
+            "heavy_elements_basis_functions": None,
+            "heavy_elements_ecp_functions": None,
         }
         if self.gen_genecp is None:
             return result
         try:
             atom_symbols = self.symbols
-        except Exception:
+        except AttributeError:
             return result
         if not atom_symbols:
             return result
@@ -249,10 +339,10 @@ class Gaussian16Output(GaussianFileMixin):
             result["heavy_elements"] = p.sorted_periodic_table_list(
                 list(heavy_basis_by_element.keys())
             )
-            result["heavy_elements_basis"] = heavy_basis_by_element
+            result["heavy_elements_basis_functions"] = heavy_basis_by_element
         ecp = self._parse_pseudopotential_section()
         if ecp:
-            result["heavy_elements_ecp"] = ecp
+            result["heavy_elements_ecp_functions"] = ecp
 
         return result
 
@@ -262,8 +352,9 @@ class Gaussian16Output(GaussianFileMixin):
         Parse lines of an explicitly printed Gaussian basis block into a
         list of shell dictionaries.
         Each dict has the keys:
-            shell – angular-momentum letter ('S', 'P', 'D', 'F', 'H')
-            primitives – list of (exponent, coefficient) float tuples
+            shell – angular-momentum label ('S', 'SP', 'P', 'D', 'F', ...)
+            primitives – list of (exponent, coefficient) float tuples, or
+                (exponent, S coefficient, P coefficient) for an SP shell
         """
         shell_header = re.compile(basis_shell_header_pattern)
         primitive_line = re.compile(basis_primitive_line_pattern)
@@ -278,9 +369,14 @@ class Gaussian16Output(GaussianFileMixin):
                     shells.append(current_shell)
                 current_shell = {"shell": m_shell.group(1), "primitives": []}
             elif m_prim and current_shell is not None:
-                exp = float(m_prim.group(1).upper().replace("D", "E"))
-                coef = float(m_prim.group(2).upper().replace("D", "E"))
-                current_shell["primitives"].append((exp, coef))
+                # (exponent, coefficient), or (exponent, S coefficient,
+                # P coefficient) for an SP shell
+                primitive = tuple(
+                    float(value.upper().replace("D", "E"))
+                    for value in m_prim.groups()
+                    if value is not None
+                )
+                current_shell["primitives"].append(primitive)
         if current_shell is not None:
             shells.append(current_shell)
         return shells
@@ -460,29 +556,75 @@ class Gaussian16Output(GaussianFileMixin):
             if line.startswith("NAtoms="):
                 return int(line.split()[1])
 
+    def read_cartesian_hessian(self):
+        """Read the last complete lower-triangular Hessian (Hartree/Bohr²).
+
+        Requires Gaussian #p output. Reject incomplete matrices rather than
+        silently treating missing force constants as zeros.
+        """
+        path = self.filepath
+        if not self.num_atoms or self.num_atoms < 1:
+            raise RuntimeError(f"Missing or invalid atom count in {path}.")
+        size = 3 * self.num_atoms
+        result = None
+        matrix = None
+        columns = []
+        with open(path, encoding="utf-8") as stream:
+            for line in stream:
+                if "Force constants in Cartesian coordinates:" in line:
+                    matrix = np.full((size, size), np.nan)
+                    columns = []
+                    continue
+                if matrix is None:
+                    continue
+                fields = line.split()
+                if not fields:
+                    continue
+                if all(field.isdigit() for field in fields):
+                    columns = [int(field) - 1 for field in fields]
+                    continue
+                if not fields[0].isdigit() or not columns:
+                    continue
+                row = int(fields[0]) - 1
+                try:
+                    values = [
+                        float(value.replace("D", "E")) for value in fields[1:]
+                    ]
+                except ValueError:
+                    continue
+                if not 0 <= row < size:
+                    continue
+                for col, value in zip(columns, values):
+                    if 0 <= col <= row:
+                        matrix[row, col] = matrix[col, row] = value
+                if np.isfinite(matrix).all():
+                    result = matrix.copy()
+                    matrix = None
+        if matrix is not None or result is None:
+            raise RuntimeError(
+                f"Missing or incomplete Cartesian Hessian in {path}."
+            )
+        return result
+
+    @cached_property
+    def _charge_and_multiplicity(self):
+        """Read the first charge and multiplicity, including ONIOM records."""
+        pattern = re.compile(gaussian_charge_multiplicity_pattern)
+        for line in self.contents:
+            match = pattern.match(line)
+            if match:
+                return int(match[1]), int(match[2])
+        return None, None
+
     @property
     def charge(self):
-        """
-        Charge of the molecule.
-        """
-        for line in self.contents:
-            if "Charge" in line and "Multiplicity" in line:
-                line_elem = line.split()
-                return int(line_elem[2])
+        """Charge of the molecule."""
+        return self._charge_and_multiplicity[0]
 
     @property
     def multiplicity(self):
-        """
-        Multiplicity of the molecule.
-        """
-        for line in self.contents:
-            if "Charge" in line and "Multiplicity" in line:
-                line_elem = line.split()
-                # return int(line_elem[-1])
-                # # in qmmm, not always last, e.g.,
-                # # Charge = 1 Multiplicity = 2 for
-                # low level calculation on real system.
-                return int(line_elem[5])
+        """Multiplicity of the molecule."""
+        return self._charge_and_multiplicity[1]
 
     @property
     def spin(self):
@@ -505,6 +647,31 @@ class Gaussian16Output(GaussianFileMixin):
                     spin = None
                 return spin
         return None
+
+    def _final_spin_squared_values(self):
+        """Return the final printed S**2 values before and after annihilation."""
+        values = None
+        pattern = re.compile(spin_squared_pattern)
+        for line in self.contents:
+            match = pattern.search(line)
+            if match:
+                values = tuple(
+                    float(value.replace("D", "E").replace("d", "e"))
+                    for value in match.groups()
+                )
+        return values
+
+    @property
+    def spin_squared_before_annihilation(self):
+        """Return the final pre-annihilation S**2 value, if printed."""
+        values = self._final_spin_squared_values()
+        return None if values is None else values[0]
+
+    @property
+    def spin_squared_after_annihilation(self):
+        """Return the final post-annihilation S**2 value, if printed."""
+        values = self._final_spin_squared_values()
+        return None if values is None else values[1]
 
     @cached_property
     def input_coordinates_block(self):
@@ -612,12 +779,16 @@ class Gaussian16Output(GaussianFileMixin):
           1) standard_orientations (+ PBC)
           2) input_orientations   (+ PBC)
 
+        For link jobs, also include Input orientations printed after the
+        last Standard orientation (e.g. a subsequent IRC calculation).
+
         Special handling (as per design):
           - Non-link & normal termination:
           de-duplicate the terminal (e.g. freq) frame.
           - Non-link & abnormal termination: use safe_min_lengths.
-          - Link & normal termination: drop the first frame, then behave like
-            normal termination (incl. de-dup).
+          - Link & normal termination: drop the first frame only when
+            multiple frames are available, then behave like normal
+            termination (incl. de-dup).
           - Link & abnormal termination:
               * if multiple frames: drop the first
               (carry-over), then use safe_min_lengths.
@@ -632,6 +803,25 @@ class Gaussian16Output(GaussianFileMixin):
         if self.standard_orientations:
             orientations = list(self.standard_orientations)
             orientations_pbc = list(self.standard_orientations_pbc or [])
+            if self.is_link:
+                # IRC can switch to Input-only output after the stability
+                # check. Preserve these newer frames as well as their PBC.
+                last_standard = max(
+                    i
+                    for i, line in enumerate(self.contents)
+                    if line.startswith("Standard orientation:")
+                )
+                trailing_inputs = sum(
+                    line.startswith("Input orientation:")
+                    for line in self.contents[last_standard + 1 :]
+                )
+                if trailing_inputs:
+                    orientations.extend(
+                        self.input_orientations[-trailing_inputs:]
+                    )
+                    orientations_pbc.extend(
+                        self.input_orientations_pbc[-trailing_inputs:]
+                    )
         elif self.input_orientations:
             orientations = list(self.input_orientations)
             orientations_pbc = list(self.input_orientations_pbc or [])
@@ -698,10 +888,12 @@ class Gaussian16Output(GaussianFileMixin):
         # 2) Handle link jobs
         if self.is_link:
             if self.normal_termination:
-                logger.debug(
-                    "Link job with normal termination: dropping first frame."
-                )
-                if orientations:  # drop carried-over first frame if present
+                # Keep the only available geometry so a normally terminated
+                # link job can still be used as input for another calculation.
+                if len(orientations) > 1:
+                    logger.debug(
+                        "Link job with normal termination: dropping first frame."
+                    )
                     drop_first()
 
                 # Single-point link jobs: keep only the last frame (after drop)
@@ -914,32 +1106,35 @@ class Gaussian16Output(GaussianFileMixin):
     def modredundant_group(self):
         return self._get_modredundant_group()
 
-    def _get_route(self):
+    def _route_blocks(self):
+        """Yield the line index and text lines of each echoed route."""
         lines = self.contents
         for i, line in enumerate(lines):
-            if line.startswith("#") and "stable=opt" in line:
+            if not line.startswith("#"):
                 continue
-            elif line.startswith("#"):
-                if lines[i + 1].startswith("------"):
-                    # route string in a single line
-                    route = line.lower()
-                elif not lines[i + 1].startswith("------") and lines[
-                    i + 2
-                ].startswith("------"):
-                    # route string spans two lines
-                    route = line.lower()
-                    route += lines[i + 1].strip().lower()
-                elif not lines[i + 1].startswith("------") and not lines[
-                    i + 2
-                ].startswith("------"):
-                    # route string spans three lines
-                    route = line.lower()
-                    route += lines[i + 1].lower()
-                    route += lines[i + 2].lower()
-                else:
-                    route = None
-                return route
-        return None
+
+            route_lines = [line]
+            for j in range(i + 1, len(lines)):
+                continuation = lines[j]
+                if not continuation or continuation.startswith(
+                    ("------", "#")
+                ):
+                    break
+                route_lines.append(continuation)
+
+            yield i, route_lines
+
+    def _get_route(self):
+        stable_route = None
+        for _, route_lines in self._route_blocks():
+            route = "".join(route_lines).lower()
+            if "stable=opt" in route:
+                # Prefer a subsequent calculation route for Link jobs, but
+                # retain the stable route when no subsequent route exists.
+                stable_route = route
+                continue
+            return route
+        return stable_route
 
     def _get_modredundant_group(self):
         if "modred" in self.route_string:
@@ -1372,11 +1567,135 @@ class Gaussian16Output(GaussianFileMixin):
                 layer_energies[formatted_layer] = float(line.split()[-1])
         return layer_energies
 
+    @property
+    def _td_sections(self):
+        """Return the TD route sections through the selected calculation."""
+        # Gaussian can wrap a route within a keyword or between keywords.
+        routes = [
+            (start, (" ".join(lines).lower(), "".join(lines).lower()))
+            for start, lines in self._route_blocks()
+        ]
+        td_keyword = re.compile(r"(?:^|[\s#])(?:td|tda)(?=[\s=(/]|$)")
+        td_steps = [
+            i
+            for i, (_, forms) in enumerate(routes)
+            if any(td_keyword.search(route) for route in forms)
+        ]
+        if not td_steps:
+            return None
+
+        # Pair the electronic energy with the frequency calculation when a
+        # separate Link1 step (for example a vertical TD calculation) follows it.
+        freq_keyword = re.compile(r"(?:^|[\s#])freq(?=[\s=(]|$)")
+        target = next(
+            (
+                i
+                for i in range(len(routes) - 1, -1, -1)
+                if any(freq_keyword.search(route) for route in routes[i][1])
+            ),
+            len(routes) - 1,
+        )
+        if target not in td_steps:
+            return None
+
+        return [
+            (
+                routes[step][0],
+                (
+                    routes[step + 1][0]
+                    if step + 1 < len(routes)
+                    else len(self.contents)
+                ),
+                routes[step][1],
+            )
+            for step in td_steps
+            if step <= target
+        ]
+
+    def _td_energy_records(self, start, end):
+        """Yield finite TD total energies and their explicitly selected roots."""
+        pattern = re.compile(td_energy_pattern)
+        state_pattern = re.compile(r"^Excited State\s+(\d+)\s*:")
+        state = selected_root = None
+        for line in self.contents[start:end]:
+            match = state_pattern.match(line)
+            if match:
+                state = int(match[1])
+                selected_root = None
+            elif line.startswith("This state for optimization"):
+                selected_root = state
+            elif line.startswith("Total Energy,"):
+                match = pattern.fullmatch(line)
+                if match:
+                    energy = float(match[1].lower().replace("d", "e"))
+                    if np.isfinite(energy):
+                        yield energy, selected_root
+                selected_root = None
+
+    @property
+    def td_root(self):
+        """Return the root for the final TD energy, or an explicit route root.
+
+        Return None if the final valid energy has no state marker and the
+        selected route has no Root option. Root is relative to the reference
+        state used by Gaussian.
+        """
+        sections = self._td_sections
+        if sections is None:
+            return None
+        start, end, forms = sections[-1]
+        records = list(self._td_energy_records(start, end))
+        if records and records[-1][1] is not None:
+            return records[-1][1]
+        pattern = re.compile(
+            r"(?:^|[\s#])(?:td|tda)\s*(?:=\s*)?"
+            r"(?:\([^)]*?\b)?root\s*=\s*(\d+)\b"
+        )
+        for route in forms:
+            match = pattern.search(route)
+            if match:
+                return int(match[1])
+        return None
+
+    @property
+    def td_energies(self):
+        """Return selected-root totals in Hartree through the selected step.
+
+        Return None for a non-TD step. Raise ValueError if the selected
+        TD step has no valid total energy.
+        """
+        sections = self._td_sections
+        if sections is None:
+            return None
+
+        energies = []
+        for start, end, _ in sections:
+            step_energies = [
+                energy for energy, _ in self._td_energy_records(start, end)
+            ]
+            if start == sections[-1][0] and not step_energies:
+                raise ValueError(
+                    f"{self.filename}: TD calculation has no target-state "
+                    "total electronic energy (Total Energy, E(TD-HF/TD-DFT))."
+                )
+            energies.extend(step_energies)
+        return energies
+
     @cached_property
     def energies(self):
         """
         Return energies of the system.
         """
+        td_energies = self.td_energies
+        if td_energies is not None:
+            if self.is_link:
+                # Keep the stability energy aligned with its geometry frame.
+                first_td_line = self._td_sections[0][0]
+                for line in reversed(self.contents[:first_td_line]):
+                    match = re.search(scf_energy_pattern, line)
+                    if match:
+                        return [float(match[1]), *td_energies]
+            return td_energies
         if len(self.mp2_energies) == 0 and len(self.oniom_energies) == 0:
             return self.scf_energies
         elif len(self.mp2_energies) != 0:
@@ -1490,7 +1809,7 @@ class Gaussian16Output(GaussianFileMixin):
         return None
 
     @cached_property
-    def electronic_entropy_no_temperature_in_SI(self):
+    def electronic_entropy_in_si_units(self):
         """
         Electronic entropy in J/mol/K.
         """
@@ -1502,20 +1821,7 @@ class Gaussian16Output(GaussianFileMixin):
         return None
 
     @cached_property
-    def electronic_entropy(self):
-        """
-        Electronic entropy in Hartree/K.
-        """
-        if self.electronic_entropy_no_temperature_in_SI is not None:
-            electronic_entropy_hartree = (
-                self.electronic_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-            return electronic_entropy_hartree
-        return None
-
-    @cached_property
-    def vibrational_entropy_no_temperature_in_SI(self):
+    def vibrational_entropy_in_si_units(self):
         """
         Vibrational entropy in J/mol/K.
         """
@@ -1527,20 +1833,7 @@ class Gaussian16Output(GaussianFileMixin):
         return None
 
     @cached_property
-    def vibrational_entropy(self):
-        """
-        Vibrational entropy in Hartree/K.
-        """
-        if self.vibrational_entropy_no_temperature_in_SI is not None:
-            vibrational_entropy_hartree = (
-                self.vibrational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-            return vibrational_entropy_hartree
-        return None
-
-    @cached_property
-    def rotational_entropy_no_temperature_in_SI(self):
+    def rotational_entropy_in_si_units(self):
         """
         Rotational entropy in J/mol/K.
         """
@@ -1552,20 +1845,7 @@ class Gaussian16Output(GaussianFileMixin):
         return None
 
     @cached_property
-    def rotational_entropy(self):
-        """
-        Rotational entropy in Hartree/K.
-        """
-        if self.rotational_entropy_no_temperature_in_SI is not None:
-            rotational_entropy_hartree = (
-                self.rotational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-            return rotational_entropy_hartree
-        return None
-
-    @cached_property
-    def translational_entropy_no_temperature_in_SI(self):
+    def translational_entropy_in_si_units(self):
         """
         Translational entropy in J/mol/K.
         """
@@ -1574,19 +1854,6 @@ class Gaussian16Output(GaussianFileMixin):
                 for line_j in self.contents[i + 1 :]:
                     if "Translational" in line_j:
                         return float(line_j.split()[-1]) * cal_to_joules
-        return None
-
-    @cached_property
-    def translational_entropy(self):
-        """
-        Translational entropy in Hartree/K.
-        """
-        if self.translational_entropy_no_temperature_in_SI is not None:
-            translational_entropy_hartree = (
-                self.translational_entropy_no_temperature_in_SI
-                * joule_per_mol_to_hartree
-            )
-            return translational_entropy_hartree
         return None
 
     @cached_property
@@ -1599,36 +1866,6 @@ class Gaussian16Output(GaussianFileMixin):
                 for line_j in self.contents[i + 1 :]:
                     if "Total" in line_j:
                         return float(line_j.split()[-1]) * cal_to_joules
-        return None
-
-    @cached_property
-    def entropy(self):
-        """
-        Total entropy in Hartree/K.
-        """
-        if self.entropy_in_J_per_mol_per_K is not None:
-            total_entropy_hartree = (
-                self.entropy_in_J_per_mol_per_K * joule_per_mol_to_hartree
-            )
-            return total_entropy_hartree
-        return None
-
-    @cached_property
-    def entropy_times_temperature(self):
-        """
-        The entropy contributions are T*S = T*(S(el)+S(vib)+S(rot)+S(trans)).
-        Return value in Hartree.
-        """
-        if (
-            self.temperature_in_K
-            and self.entropy_in_J_per_mol_per_K is not None
-        ):
-            entropy_ts_hartree = (
-                self.entropy_in_J_per_mol_per_K
-                * joule_per_mol_to_hartree
-                * self.temperature_in_K
-            )
-            return entropy_ts_hartree
         return None
 
     @cached_property

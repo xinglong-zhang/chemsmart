@@ -10,10 +10,12 @@ from chemsmart.cli.mol.mol import (
     mol,
 )
 from chemsmart.jobs.mol.runner import (
+    PyMOLVisualizationJobRunner,
     is_pymol_derived_style,
     normalize_pymol_style,
 )
 from chemsmart.utils.cli import MyCommand
+from chemsmart.utils.utils import get_list_from_string_range
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +28,13 @@ logger = logging.getLogger(__name__)
 @click_job_options
 @click_pymol_visualization_options(include_visualize_styles=True)
 @click_pymol_hybrid_visualization_options
+@click.option(
+    "--hide-hydrogens",
+    is_flag=True,
+    default=False,
+    help="Hide all PyMOL representations of hydrogen atoms. "
+    "Defaults to False.",
+)
 @click.pass_context
 def visualize(
     ctx,
@@ -38,6 +47,7 @@ def visualize(
     coordinates,
     skip_completed,
     hybrid,
+    hide_hydrogens,
     **kwargs,
 ):
     """CLI subcommand for running automatic
@@ -53,11 +63,11 @@ def visualize(
     vhr_ox_modred_ts10_visualize.pse and add in additional coordinates
     (bonds, angles and dihedrals) for labelling.
 
-    When --hybrid flag is used, the hybrid visualization mode is enabled,
+    Use -H surface or -H transparent for hybrid visualization,
     which allows the user to draw different groups in different styles.
-    Example usage:
+    A bare -H selects surface. Example usage:
     chemsmart run mol -f 'structure_file' visualize
-    -G '233,468-512' -G '308,397-414,416-423'
+    -H transparent -G '233,468-512' -G '308,397-414,416-423'
 
     Derived styles from zhang_group_scientific_styles.py are selected with -s. Examples:
         chemsmart run mol -f complex.xyz visualize -s glossy
@@ -107,45 +117,141 @@ def visualize(
     else:
         visualization_job = PyMOLVisualizationJob
 
-    hybrid_opts = {}
+    mode_options = {
+        "surface": {
+            "surface_color": "-SC/--surface-color",
+            "surface_transparency": "-ST/--surface-transparency",
+            "surface_atoms": "-SA/--surface-atoms",
+        },
+        "transparent": {
+            "atom_transparency": "-AT/--atom-transparency",
+            "bond_transparency": "-BT/--bond-transparency",
+        },
+    }
+    for mode, options in mode_options.items():
+        for name, option in options.items():
+            if kwargs[name] in (None, ()):
+                del kwargs[name]
+            elif hybrid != mode:
+                raise click.UsageError(
+                    f"{option} requires -H/--hybrid {mode}."
+                )
 
-    groups = kwargs.pop("groups", ())
-    hybrid_opts["groups"] = groups
-    colors = kwargs.pop("colors", ())
-    hybrid_opts["colors"] = colors
+    new_color_options = {
+        "new_color_carbon": "-NC/--new-color-carbon",
+        "new_color_nitrogen": "-NN/--new-color-nitrogen",
+        "new_color_oxygen": "-NO/--new-color-oxygen",
+        "new_color_phosphorus": "-NP/--new-color-phosphorus",
+        "new_color_sulfur": "-NS/--new-color-sulfur",
+    }
+    for name, option in new_color_options.items():
+        if kwargs[name] is None:
+            del kwargs[name]
+        elif not hybrid:
+            raise click.UsageError(f"{option} requires -H/--hybrid.")
 
-    hybrid_only_opts = [
-        "groups",
-        "colors",
-        "surface_color",
-        "surface_transparency",
-        "new_color_carbon",
-        "new_color_nitrogen",
-        "new_color_oxygen",
-        "new_color_sulfur",
-        "new_color_phosphorus",
-    ]
-    if any(kwargs.get(opt) for opt in hybrid_only_opts) and not hybrid:
+    colors = kwargs.pop("colors")
+    palettes = kwargs.pop("palette")
+    palette_file = kwargs.pop("palette_file")
+    stick_radius = kwargs.pop("stick_radius")
+    sphere_scale = kwargs.pop("sphere_scale")
+
+    if colors:
+        if not hybrid:
+            raise click.UsageError("-C/--colors requires -H/--hybrid.")
+        kwargs["colors"] = colors
+    if (palettes or palette_file) and colors:
         raise click.UsageError(
-            "The options '-G/--groups', '-C/--colors', '--surface-color', "
-            "'--surface-transparency', and '--new-color-*' can only be used "
-            "with '-H/--hybrid'. Please enable hybrid visualization mode "
-            "with '-H/--hybrid'."
+            "-C/--colors and -P/--palette cannot be used together."
         )
+    if (palettes or palette_file) and not hybrid:
+        raise click.UsageError(
+            "-P/--palette and --palette-file require -H/--hybrid."
+        )
+    if stick_radius is not None:
+        if not hybrid:
+            raise click.UsageError("--stick-radius requires -H/--hybrid.")
+        if (
+            stick_radius
+            <= PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET
+        ):
+            raise click.UsageError(
+                "--stick-radius must be greater than "
+                f"{PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET}."
+            )
+        kwargs["stick_radius"] = stick_radius
+    if sphere_scale is not None:
+        if not hybrid:
+            raise click.UsageError("--sphere-scale requires -H/--hybrid.")
+        if (
+            sphere_scale
+            <= PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET
+        ):
+            raise click.UsageError(
+                "--sphere-scale must be greater than "
+                f"{PyMOLVisualizationJobRunner.HYBRID_BACKGROUND_SIZE_OFFSET}."
+            )
+        kwargs["sphere_scale"] = sphere_scale
 
-    for hybrid_opt in [
-        "surface_color",
-        "surface_transparency",
-        "new_color_carbon",
-        "new_color_nitrogen",
-        "new_color_oxygen",
-        "new_color_sulfur",
-        "new_color_phosphorus",
-    ]:
-        if kwargs.get(hybrid_opt):
-            hybrid_opts[hybrid_opt] = kwargs.pop(hybrid_opt)
-
-    logger.info(f"Hybrid visualization job options: {hybrid_opts}")
+    if not hybrid and kwargs["groups"]:
+        raise click.UsageError("Groups require -H/--hybrid.")
+    if hybrid == "transparent":
+        if not kwargs["groups"]:
+            raise click.UsageError("-H transparent requires -G/--groups.")
+        if vdw:
+            raise click.UsageError("-H transparent cannot use -v/--vdw.")
+    if palettes or palette_file:
+        try:
+            schemes = PyMOLHybridVisualizationJob.load_hybrid_palette_schemes(
+                palette_file
+            )
+            if palettes:
+                palette_names = palettes
+                allow_extra = False
+            else:
+                palette_names = list(
+                    PyMOLHybridVisualizationJob.load_palette_schemes(
+                        palette_file
+                    )
+                )
+                allow_extra = True
+            kwargs["group_palettes"] = (
+                PyMOLHybridVisualizationJob.resolve_group_palettes(
+                    palette_names,
+                    schemes,
+                    len(kwargs["groups"]),
+                    allow_extra=allow_extra,
+                )
+            )
+        except ValueError as exc:
+            raise click.UsageError(str(exc)) from exc
+    molecules_to_check = (
+        molecules if isinstance(molecules, list) else [molecules]
+    )
+    try:
+        for group in kwargs["groups"]:
+            for molecule in molecules_to_check:
+                max_index = (
+                    molecule.num_atoms if molecule is not None else None
+                )
+                get_list_from_string_range(group, max_index=max_index)
+    except (TypeError, ValueError) as exc:
+        raise click.UsageError(
+            f"Invalid -G/--groups selection: {exc}"
+        ) from exc
+    surface_atoms = kwargs.get("surface_atoms")
+    if surface_atoms is not None:
+        try:
+            for molecule in molecules_to_check:
+                get_list_from_string_range(
+                    surface_atoms, max_index=molecule.num_atoms
+                )
+        except (TypeError, ValueError) as exc:
+            raise click.UsageError(
+                f"Invalid -SA/--surface-atoms selection: {exc}"
+            ) from exc
+    if hybrid:
+        kwargs["hybrid_mode"] = hybrid
 
     job_kwargs = dict(
         molecule=molecules,
@@ -157,7 +263,7 @@ def visualize(
         command_line_only=command_line_only,
         coordinates=coordinates,
         skip_completed=skip_completed,
-        **hybrid_opts,
+        hide_hydrogens=hide_hydrogens,
         **kwargs,
     )
 

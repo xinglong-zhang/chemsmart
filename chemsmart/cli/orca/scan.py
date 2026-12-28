@@ -19,6 +19,7 @@ from chemsmart.cli.orca.orca import (
     orca,
 )
 from chemsmart.cli.orca.qmmm import create_orca_qmmm_subcommand
+from chemsmart.cli.utils import build_jobs
 from chemsmart.utils.cli import MyGroup, get_setting_from_jobtype_for_orca
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -118,54 +119,22 @@ def scan(
     ctx.obj["parent_settings"] = scan_settings
     ctx.obj["parent_jobtype"] = jobtype
 
-    molecules = ctx.obj["molecules"]
-    label = ctx.obj["label"]
-    logger.debug(f"Job label: {label}")
-
     if ctx.invoked_subcommand is None:
 
+        from chemsmart.jobs.orca.batch import ORCABatchJob
         from chemsmart.jobs.orca.scan import ORCAScanJob
 
         # validate charge and multiplicity consistency
         check_charge_and_multiplicity(scan_settings)
 
-        # Get the original molecule indices from context
-        molecule_indices = ctx.obj["molecule_indices"]
-
-        # Handle multiple molecules: create one job per molecule
-        if len(molecules) > 1 and molecule_indices is not None:
-            logger.info(f"Creating {len(molecules)} ORCA scan jobs")
-            jobs = []
-            for molecule, idx in zip(molecules, molecule_indices):
-                molecule_label = f"{label}_idx{idx}"
-                logger.info(
-                    f"Running coordinate scan for molecule {idx}: {molecule} with label {molecule_label}"
-                )
-
-                job = ORCAScanJob(
-                    molecule=molecule,
-                    settings=scan_settings,
-                    label=molecule_label,
-                    skip_completed=skip_completed,
-                    **kwargs,
-                )
-                jobs.append(job)
-            logger.debug(f"Created {len(jobs)} ORCA scan jobs")
-            return jobs
-        else:
-            # Single molecule case
-            molecule = molecules[-1]
-            logger.info(f"Running coordinate scan on molecule: {molecule}")
-
-            job = ORCAScanJob(
-                molecule=molecule,
-                settings=scan_settings,
-                label=label,
-                skip_completed=skip_completed,
-                **kwargs,
-            )
-            logger.debug(f"Created ORCA scan job: {job}")
-            return job
+        return build_jobs(
+            ctx,
+            ORCAScanJob,
+            scan_settings,
+            skip_completed,
+            kwargs,
+            batch_cls=ORCABatchJob,
+        )
 
 
 # Register qmmm subcommand

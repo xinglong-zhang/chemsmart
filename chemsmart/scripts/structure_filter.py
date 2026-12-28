@@ -14,6 +14,7 @@ import click
 
 from chemsmart.io.folder import BaseFolder
 from chemsmart.io.molecules.structure import Molecule
+from chemsmart.jobs.grouper.base import check_groups_found
 from chemsmart.utils.grouper import StructureGrouperFactory
 from chemsmart.utils.logger import create_logger
 from chemsmart.utils.utils import extract_number
@@ -122,6 +123,7 @@ def entry_point(
 
     # Perform grouping analysis
     groups, group_indices = grouper.group()
+    check_groups_found(groups, grouping_strategy, len(molecules))
     unique_structures = grouper.unique()
     logger.info(f"Identified {len(unique_structures)} unique structures.")
 
@@ -130,7 +132,7 @@ def entry_point(
         directory, f"filter_{base_filename}_{filetype}files.txt"
     )
 
-    f = open(output_file, "w")
+    f = open(output_file, "w", encoding="utf-8")
 
     f.write(f"Initial number of structures to filter: {len(molecules)}\n")
     f.write(f"Final unique number of structures to filter: {len(molecules)}\n")
@@ -148,7 +150,11 @@ def entry_point(
     f.close()
 
     # Write unique structure filenames to separate file
-    g = open(f"unique_structures_{base_filename}_{filetype}.txt", "w")
+    g = open(
+        f"unique_structures_{base_filename}_{filetype}.txt",
+        "w",
+        encoding="utf-8",
+    )
     logger.info("Writing unique structures to file.")
     for group_index in group_indices:
         unique_file = sorted_filenames[group_index[0]]

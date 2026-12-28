@@ -1,7 +1,7 @@
 %chk=gaussian_pm6_opt.chk
 %nprocshared=64
 %mem=375GB
-# opt freq PM6
+#p opt freq PM6
 
 Gaussian job
 

@@ -42,7 +42,8 @@ Project and File Options
 
    -  -  ``-l, --label``
       -  string
-      -  Custom output filename (without extension)
+      -  Custom output filename (without extension). The job type, e.g. ``opt``, is appended if the label doesn't
+         contain it.
 
    -  -  ``-a, --append-label``
       -  string
@@ -126,7 +127,7 @@ Method and Basis Set Options
 
    -  -  ``-B, --aux-basis``
       -  string
-      -  Auxiliary basis set
+      -  Auxiliary basis set (``-a`` is reserved for ``--append-label``)
 
    -  -  ``-e, --extrapolation-basis``
       -  string
@@ -407,13 +408,13 @@ Examples:
    chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm smd -si water opt
 
    # SMD with a surface-type option (goes into %cpcm block)
-   chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm smd -si water -so 'SurfaceType gepol_ses' opt
+   chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm smd -si water -so "SurfaceType gepol_ses" opt
 
    # CPCMC with custom dielectric (no named solvent; replaces old COSMO usage)
    chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm cpcmc -so $'Epsilon 16.7\nRefrac 1.275' sp
 
    # openCOSMO-RS with a named solvent and temperature (route: ! COSMORS(water))
-   chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm cosmors -si water -so 'temp 298.15' sp
+   chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm cosmors -si water -so "temp 298.15" sp
 
    # openCOSMO-RS with a named solvent and a custom .cosmorsxyz file
    chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm cosmors -si water -sf /path/to/water.cosmorsxyz sp
@@ -426,7 +427,7 @@ Examples:
    chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 --remove-solvent sp -sm cpcm -so $'Epsilon 16.7\nRefrac 1.275'
 
    # Subcommand-level override (overrides group-level solvent)
-   chemsmart sub orca -p myproject -f molecule.xyz -sm smd -si water sp -sm smd -si toluene
+   chemsmart sub orca -p myproject -f molecule.xyz -c 0 -m 1 -sm smd -si water sp -sm smd -si toluene
 
    # Remove solvent defined in project settings
    chemsmart sub orca -p solv_project -f molecule.xyz -c 0 -m 1 --remove-solvent sp
@@ -700,6 +701,11 @@ inside the same single ``%tddft`` block.
    UHF/UKS, double-hybrids, or ECPs may need a manual ORCA input via ``orca inp``; CHEMSMART does not auto-inject
    ``ForceECP`` or reshape the reference multiplicity.
 
+MECP analysis and seam following
+================================
+
+See :doc:`orca-mecp` for optimization, frequency analysis, seam following and supported states.
+
 QM/MM
 =====
 
@@ -714,5 +720,6 @@ For detailed information on each job type:
 
 -  :doc:`orca-structure-optimization`
 -  :doc:`orca-transition-state`
+-  :doc:`orca-mecp`
 -  :doc:`orca-direct-input`
 -  :doc:`orca-multiscale-calculations`

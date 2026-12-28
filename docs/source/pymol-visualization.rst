@@ -5,6 +5,11 @@
 This page covers molecular visualization capabilities using PyMOL for creating high-quality graphics and interactive
 session files.
 
+.. note::
+
+   Quote option values that contain brackets, parentheses or ``*``, as in the examples below. See
+   :ref:`quoting-special-characters`.
+
 ********************
  Visualization Jobs
 ********************
@@ -54,6 +59,10 @@ Visualization Options
       -  string
       -  Coordinates for labeling (1-indexed)
 
+   -  -  ``--hide-hydrogens``
+      -  bool
+      -  Hide all PyMOL representations of hydrogen atoms (default: disabled)
+
 Basic Usage
 ===========
 
@@ -73,7 +82,7 @@ With coordinate labeling:
 
 .. code:: bash
 
-   chemsmart run mol -f structure.xyz visualize -c [[1,2,3]]
+   chemsmart run mol -f structure.xyz visualize -c "[[1,2,3]]"
 
 Custom style:
 
@@ -120,13 +129,9 @@ Basic Usage
  Hybrid Visualization
 **********************
 
-Create visualizations with different groups displayed in different styles.
+Use ``-H`` to highlight selected atoms on a molecular surface or against a transparent ball-and-stick background.
 
-.. code:: bash
-
-   chemsmart run [OPTIONS] mol [MOL_OPTIONS] visualize --hybrid [SUBCMD_OPTIONS]
-
-Hybrid Options
+Shared Options
 ==============
 
 .. list-table::
@@ -138,16 +143,77 @@ Hybrid Options
       -  Description
 
    -  -  ``-H, --hybrid``
-      -  bool
-      -  Enable hybrid visualization mode
+      -  choice
+      -  ``surface`` (default when ``-H`` is used alone) or ``transparent``
 
-   -  -  ``-G, --group``
+   -  -  ``-G, --groups``
       -  string
-      -  Atom indices for a group (repeatable)
+      -  One-based atom indices or ranges, e.g. ``-G '1-4,7'``. Repeat ``-G`` for multiple groups.
 
-   -  -  ``-C, --color``
+   -  -  ``-SR, --stick-radius``
+      -  float
+      -  Stick radius for the highlighted hybrid region. Background sticks use this value minus 0.05. When both ``-SR``
+         and ``-SS`` are given, bonds take the colors of the atoms they connect.
+
+   -  -  ``-SS, --sphere-scale``
+      -  float
+      -  Sphere scale for the highlighted hybrid region. Background spheres use this value minus 0.05. When both ``-SR``
+         and ``-SS`` are given, bonds take the colors of the atoms they connect.
+
+   -  -  ``--palette-file``
+
+      -  path
+
+      -  JSON file of named element-color palettes. Optional. If omitted, ``-P/--palette`` uses the preset schemes in
+         ``chemsmart/jobs/mol/templates/hybrid_palettes.json``. If given, file schemes override presets with the same
+         name and add names that the presets do not define.
+
+   -  -  ``-P, --palette``
+
       -  string
-      -  Color for each group (repeatable)
+
+      -  Palette name for the matching ``-G/--groups`` group. Repeat once per group. Preset names are ``slate``,
+         ``teal``, ``violet``, ``orange``, ``metal``, and ``context``. ``--palette-file`` can override these names and
+         add new ones. If ``--palette-file`` is given without ``-P``, the file must contain at least one scheme per
+         ``-G`` group; the first schemes are used in order.
+
+   -  -  ``-C, --colors``
+      -  string
+      -  CBA color scheme for each group (repeatable). Mutually exclusive with palette mode.
+
+   -  -  ``-NC, --new-color-carbon``
+      -  string
+      -  Carbon atom color (RGB list). On ``transparent``, this recolors background carbon atoms.
+
+   -  -  ``-NN, --new-color-nitrogen``
+      -  string
+      -  Nitrogen atom color (RGB list). On ``transparent``, this recolors background nitrogen atoms.
+
+   -  -  ``-NO, --new-color-oxygen``
+      -  string
+      -  Oxygen atom color (RGB list). On ``transparent``, this recolors background oxygen atoms.
+
+   -  -  ``-NS, --new-color-sulfur``
+      -  string
+      -  Sulfur atom color (RGB list). On ``transparent``, this recolors background sulfur atoms.
+
+   -  -  ``-NP, --new-color-phosphorus``
+      -  string
+      -  Phosphorus atom color (RGB list). On ``transparent``, this recolors background phosphorus atoms.
+
+Surface
+=======
+
+Use ``-H`` or ``-H surface`` to color each group and display a molecular surface. The session is saved as
+``<label>_surface_hybrid_visualization.pse``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 15 60
+
+   -  -  Option
+      -  Type
+      -  Description
 
    -  -  ``-SC, --surface-color``
       -  string
@@ -157,49 +223,139 @@ Hybrid Options
       -  string
       -  Surface transparency (default: 0.7)
 
-   -  -  ``-NC, --new-color-carbon``
+   -  -  ``-SA, --surface-atoms``
+
       -  string
-      -  Carbon atom color (RGB list)
 
-   -  -  ``-NN, --new-color-nitrogen``
-      -  string
-      -  Nitrogen atom color (RGB list)
-
-   -  -  ``-NO, --new-color-oxygen``
-      -  string
-      -  Oxygen atom color (RGB list)
-
-Basic Usage
-===========
-
-Basic hybrid visualization:
+      -  One-based atom indices for a separate surface object. Comma or whitespace separators are accepted. The selected
+         atoms are copied from the input molecule and shown as a surface. The original molecule keeps its ball-and-stick
+         view. ``-SC`` and ``-ST`` apply to this object. Defaults to a whole-molecule surface. Every visualized
+         structure must contain the selected indices.
 
 .. code:: bash
 
-   chemsmart run mol -f molecule.xyz visualize --hybrid -G '1,2,3'
-
-Custom colors:
-
-.. code:: bash
-
-   chemsmart run mol -f molecule.log visualize --hybrid -G '1,2,3' -G '4,5,6' -C cbay -C cbak
-
-Custom background settings:
-
-.. code:: bash
-
-   chemsmart run mol -f structure.xyz visualize --hybrid -G '1,2,3' -ST 0.8 -NC '[0.8, 0.8, 0.9]'
-
-Example
--------
-
-.. code:: bash
-
-   chemsmart run mol -f molecule.xyz visualize --hybrid -G '417-418,422-424' -G '336,397-412'
+   chemsmart run mol -f molecule.xyz visualize -H -G "417-418,422-424" -G "336,397-412"
 
 .. image:: _static/B_in_R.png
    :width: 60%
    :align: center
+   :alt: Highlighted atom groups within a translucent molecular surface.
+
+To customize group colors or the background, use the surface options together with ``-G``.
+
+.. code:: bash
+
+   chemsmart run mol -f molecule.log visualize -H surface -G "1,2,3" -G "4,5,6" -C cbay -C cbak
+   chemsmart run mol -f structure.xyz visualize -H surface -G "1,2,3" -ST 0.8 -NC "[0.8, 0.8, 0.9]"
+
+``-SA/--surface-atoms`` copies the selected atoms into a separate surface object. The figure below shows atoms ``27-55``
+as a translucent ligand surface while the original molecule remains in ball-and-stick.
+
+.. code:: bash
+
+   chemsmart run mol -f fe_terpy.xyz visualize --hide-hydrogens -H surface \\
+     -SA "27-55" \\
+     -G "1-2" -G "3-19" -G "20-26" \\
+     --palette-file palettes.json \\
+     -P metal-halide -P teal -P orange \\
+     -NC '[0.42, 0.46, 0.52]' \\
+     -NN '[0.20, 0.32, 0.78]' \\
+     --stick-radius 0.135 --sphere-scale 0.20
+
+.. image:: _static/fe_terpy_surface_hybrid_visualization.png
+   :width: 80%
+   :align: center
+   :alt: Fe terpyridine complex with a translucent surface on the selected ligand atoms.
+
+Transparent
+===========
+
+Use ``-H transparent`` with at least one ``-G`` group. The selected atoms and all bonds touching them stay opaque. The
+remaining atoms and bonds fade while retaining the template colors unless ``-C``, ``-P``, or ``--new-color-*`` is given.
+``-C`` and ``-P`` recolor the highlighted groups. The session is saved as
+``<label>_transparent_hybrid_visualization.pse``.
+
+Both transparency values range from 0 (opaque) to 1 (invisible).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 15 60
+
+   -  -  Option
+      -  Type
+      -  Description
+
+   -  -  ``-AT, --atom-transparency``
+      -  float
+      -  Background sphere transparency (default: 0.4)
+
+   -  -  ``-BT, --bond-transparency``
+      -  float
+      -  Background bond transparency (default: 0.8)
+
+.. code:: bash
+
+   chemsmart run mol -f case7_opt_c1.log visualize -H transparent -G "1-4,69,71,94,97,103,109" -AT 0.4 -BT 0.8
+   chemsmart run mol -f molecule.xyz visualize -H transparent -G "1-4" -C cbay
+   chemsmart run mol -f molecule.xyz visualize -H transparent -G "1-4" -NC "[0.8, 0.8, 0.9]"
+
+.. image:: _static/pymol_hybrid_transparent.png
+   :width: 80%
+   :align: center
+   :alt: Ball-and-stick view of a molecular complex with yellow dashed contacts near the phosphorus center.
+
+In PyMOL, edit the highlighted atoms via ``ts_core`` and the background via ``ts_bg``.
+
+Custom Element-Color Palettes
+=============================
+
+CHEMSMART ships preset palettes in ``chemsmart/jobs/mol/templates/hybrid_palettes.json``. The preset names are
+``slate``, ``teal``, ``violet``, ``orange``, ``metal``, and ``context``. ``--palette-file`` is optional. If
+``--palette-file`` is omitted, ``-P`` selects from these preset schemes. If ``--palette-file`` is given, a file scheme
+overrides the preset with the same name, and a name that the presets do not define is added. Preset names that the file
+does not redefine remain available.
+
+.. code:: bash
+
+   chemsmart run mol -f molecule.xyz visualize -H surface -G "1-12" -G "13-24" -P slate -P teal
+
+The preset RGB values are in that JSON file.
+
+A palette file is a JSON object whose ``schemes`` mapping names each palette. Each palette maps element symbols to 0-1
+RGB colors. If the file is not valid JSON, CHEMSMART writes ``template_hybrid_palettes.json`` to the current working
+directory and reports that the file was written. A palette may omit elements; omitted elements keep their current color.
+``-P`` selects one palette per ``-G`` group, in the same order. If ``--palette-file`` is given and ``-P`` is omitted,
+the file must contain at least one scheme per group; the first schemes are applied in order, one per group. Palette
+colors apply only to matching elements inside that group.
+
+``-C/--colors`` cannot be combined with palette mode. Existing ``-C`` CBA presets are unchanged.
+
+A custom ``palettes.json`` can override preset schemes with the same name and add names that the presets do not define.
+In this example, ``teal`` and ``orange`` replace the presets, and ``metal-halide`` is added. ``slate``, ``violet``,
+``metal``, and ``context`` remain available from the presets:
+
+.. code:: json
+
+   {
+     "schemes": {
+       "metal-halide": {
+         "Br": [0.65, 0.32, 0.17],
+         "Fe": [0.80, 0.36, 0.14]
+       },
+       "teal": {
+         "C": [0.02, 0.50, 0.58],
+         "N": [0.20, 0.32, 0.78]
+       },
+       "orange": {
+         "C": [0.82, 0.34, 0.11]
+       }
+     }
+   }
+
+.. code:: bash
+
+   chemsmart run mol -f molecule.xyz visualize -H surface -G "1-2" -G "3-19" -G "20-26" \\
+     --palette-file palettes.json -P metal-halide -P teal -P orange
 
 .. _visualization-styles:
 
@@ -293,7 +449,7 @@ labels are hidden so element labels remain visible. Other scientific styles keep
 .. code:: bash
 
    chemsmart run mol -f complex.xyz visualize -s comic \\
-       -c '[[1,2],[1,5],[1,36],[1,3],[1,15],[1,8]]'
+       -c "[[1,2],[1,5],[1,36],[1,3],[1,15],[1,8]]"
 
 .. note::
 
@@ -322,7 +478,7 @@ Comic
    :align: center
    :width: 70%
 
-   ``chemsmart run mol -f complex.xyz visualize -s comic -c '[[1,2],[1,5],[1,36],[1,3],[1,15],[1,8]]'``
+   ``chemsmart run mol -f complex.xyz visualize -s comic -c "[[1,2],[1,5],[1,36],[1,3],[1,15],[1,8]]"``
 
 Soft cartoon
 ------------

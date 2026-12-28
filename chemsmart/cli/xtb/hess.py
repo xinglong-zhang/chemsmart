@@ -23,6 +23,14 @@ def hess(ctx, skip_completed, **kwargs):
     check_charge_and_multiplicity(hess_settings)
     logger.info(f"Final xTB hess settings: {hess_settings.__dict__}")
 
+    from chemsmart.jobs.xtb.batch import XTBBatchJob
     from chemsmart.jobs.xtb.hess import XTBHessJob
 
-    return build_jobs(ctx, XTBHessJob, hess_settings, skip_completed, kwargs)
+    return build_jobs(
+        ctx,
+        XTBHessJob,
+        hess_settings,
+        skip_completed,
+        kwargs,
+        batch_cls=XTBBatchJob,
+    )

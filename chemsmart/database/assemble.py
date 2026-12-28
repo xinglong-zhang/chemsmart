@@ -12,12 +12,14 @@ This module consolidates the assembler pipeline:
 - build_provenance: provenance metadata builder
 """
 
+import hashlib
 import logging
 from functools import cached_property
 
 from chemsmart import __version__ as chemsmart_version
 from chemsmart.database.records import AssembledRecord
 from chemsmart.database.utils import (
+    canonical_custom_basis_hash,
     canonical_json_hash,
     canonicalize_route_string,
     compute_trajectory_id,
@@ -27,170 +29,24 @@ from chemsmart.database.utils import (
     is_custom_basis,
     is_custom_solvent,
     sha256_content,
+    sha256_file,
     standardize_basis_set,
     utcnow_iso,
 )
 from chemsmart.io.folder import BaseFolder
 from chemsmart.io.gaussian.output import Gaussian16Output
 from chemsmart.io.molecules.structure import Molecule
+from chemsmart.io.npz import NPZFile
 from chemsmart.io.orca.output import ORCAOutput
+from chemsmart.io.pyscf.output import PySCFOutput
 from chemsmart.io.xtb.output import XTBOutput
 from chemsmart.utils.io import get_program_type_from_file
 
 logger = logging.getLogger(__name__)
 
 
-class BaseAssembler:
-    OUTPUT_CLASS = None  # To be defined in subclasses
-    PROGRAM = "unknown"  # To be defined in subclasses
-    FOLDER_BASED = False
-
-    def __init__(
-        self, filename=None, folder=None, index=":", include_failed=False
-    ):
-        self.filename = filename
-        self.folder = folder
-        self.index = index
-        self.include_failed = include_failed
-        self.target = self.folder if self.FOLDER_BASED else self.filename
-        self.output = self.OUTPUT_CLASS(self.target)
-
-    @property
-    def molecules_list(self):
-        if self.FOLDER_BASED:
-            molecules = Molecule.from_directorypath(
-                self.folder,
-                program=self.PROGRAM.lower(),
-                index=self.index,
-            )
-            return molecules if isinstance(molecules, list) else [molecules]
-        return Molecule.from_filepath(
-            self.filename, index=self.index, return_list=True
-        )
-
-    def build_provenance(self):
-        """Build provenance metadata for an assembled record."""
-        target = self.target
-        output = self.output
-
-        if self.FOLDER_BASED:
-            hash_source = output.main_out
-            source_size = directory_size(target)
-        else:
-            hash_source = output
-            source_size = file_size(target)
-
-        return {
-            "source": target,
-            "source_file_hash": (
-                sha256_content(hash_source) if hash_source else None
-            ),
-            "source_size": source_size,
-            "source_date": output.file_date,
-            "program": self.PROGRAM,
-            "program_version": output.version,
-            "parser": output.__class__.__name__,
-            "chemsmart_version": chemsmart_version,
-            "assembled_at": utcnow_iso(),
-            "normal_termination": output.normal_termination,
-        }
-
-    def assemble(self):
-        if not self.output.normal_termination:
-            if not self.include_failed:
-                logger.warning(
-                    f"Calculation in {self.target} did not terminate normally, "
-                    f"skip assembling..."
-                )
-                return None
-            else:
-                logger.warning(
-                    f"Calculation in {self.target} did not terminate normally, "
-                    f"assembling partial data..."
-                )
-        if not self.molecules_list:
-            logger.error(f"No molecules parsed from {self.target}.")
-            return None
-
-        meta = self.get_meta_data()
-        results = self.get_calculation_results()
-        provenance = self.build_provenance()
-        molecules = []
-        for i, mol in enumerate(self.molecules_list):
-            mol_entry = {"index": i + 1, **self.get_molecule_info(mol)}
-            molecules.append(mol_entry)
-        trajectory_id = compute_trajectory_id(
-            [m.structure_id for m in self.molecules_list]
-        )
-        meta = {**meta, "trajectory_id": trajectory_id}
-        custom_basis_hash = canonical_json_hash(meta.get("custom_basis"))
-        custom_solvent_hash = canonical_json_hash(meta.get("custom_solvent"))
-        route_tokens = canonicalize_route_string(
-            self.output.route_string,
-            drop_terms=[
-                self.output.method,
-                self.output.basis,
-                self.output.jobtype,
-                self.output.solvent_model,
-                self.output.solvent_id,
-            ],
-        )
-        route_hash = canonical_json_hash(route_tokens)
-        record_id = get_record_id(
-            program=provenance.get("program") or None,
-            method=meta.get("method") or None,
-            basis=meta.get("basis") or None,
-            jobtype=meta.get("jobtype") or None,
-            trajectory_id=trajectory_id,
-            custom_basis_hash=custom_basis_hash,
-            solvent_model=meta.get("solvent_model"),
-            solvent_id=meta.get("solvent_id"),
-            custom_solvent_hash=custom_solvent_hash,
-            route_hash=route_hash,
-        )
-
-        return AssembledRecord(
-            record_id=record_id,
-            meta=meta,
-            results=results,
-            molecules=molecules,
-            provenance=provenance,
-        )
-
-    def get_meta_data(self):
-        basis = self.output.basis
-        if is_custom_basis(basis):
-            basis = "customized_basis"
-        else:
-            basis = standardize_basis_set(basis)
-        meta_data = {
-            "method": self.output.method,
-            "basis": basis,
-            "num_basis_functions": self.output.num_basis_functions,
-            "spin": self.output.spin,
-            "jobtype": self.output.jobtype,
-            "solvent_on": self.output.solvent_on,
-            "route_string": self.output.route_string,
-        }
-        if self.output.solvent_on:
-            solvent_id = self.output.solvent_id
-            if is_custom_solvent(solvent_id):
-                solvent_id = "customized_solvent"
-            meta_data.update(
-                {
-                    "solvent_model": self.output.solvent_model,
-                    "solvent_id": solvent_id,
-                    "custom_solvent": self.output.custom_solvent,
-                }
-            )
-        if self.output.freq:
-            meta_data.update(
-                {
-                    "temperature_in_K": self.output.temperature_in_K,
-                    "pressure_in_atm": self.output.pressure_in_atm,
-                }
-            )
-        return meta_data
+class MoleculeInfoAssemblerMixin:
+    """Shared conversion from a molecule to database fields."""
 
     def get_molecule_info(self, mol):
         molecule_info = {
@@ -259,6 +115,163 @@ class BaseAssembler:
             )
         return molecule_info
 
+
+class BaseAssembler(MoleculeInfoAssemblerMixin):
+    OUTPUT_CLASS = None  # To be defined in subclasses
+    PROGRAM = "unknown"  # To be defined in subclasses
+    FOLDER_BASED = False
+
+    def __init__(
+        self, filename=None, folder=None, index=":", include_failed=False
+    ):
+        self.filename = filename
+        self.folder = folder
+        self.index = index
+        self.include_failed = include_failed
+        self.target = self.folder if self.FOLDER_BASED else self.filename
+        self.output = self.OUTPUT_CLASS(self.target)
+
+    @property
+    def molecules_list(self):
+        if self.FOLDER_BASED:
+            molecules = Molecule.from_directorypath(
+                self.folder,
+                program=self.PROGRAM.lower(),
+                index=self.index,
+            )
+            return molecules if isinstance(molecules, list) else [molecules]
+        return Molecule.from_filepath(
+            self.filename,
+            index=self.index,
+            return_list=True,
+        )
+
+    def build_provenance(self):
+        """Build provenance metadata for an assembled record."""
+        target = self.target
+        output = self.output
+
+        if self.FOLDER_BASED:
+            hash_source = output.main_out
+            source_size = directory_size(target)
+        else:
+            hash_source = output
+            source_size = file_size(target)
+
+        return {
+            "source": target,
+            "source_file_hash": (
+                sha256_content(hash_source) if hash_source else None
+            ),
+            "source_size": source_size,
+            "source_date": output.file_date,
+            "program": self.PROGRAM,
+            "program_version": output.version,
+            "parser": output.__class__.__name__,
+            "chemsmart_version": chemsmart_version,
+            "assembled_at": utcnow_iso(),
+            "normal_termination": output.normal_termination,
+        }
+
+    def assemble(self):
+        if not self.output.normal_termination:
+            if not self.include_failed:
+                logger.warning(
+                    f"Calculation in {self.target} did not terminate normally, "
+                    f"skip assembling..."
+                )
+                return None
+            else:
+                logger.warning(
+                    f"Calculation in {self.target} did not terminate normally, "
+                    f"assembling partial data..."
+                )
+        if not self.molecules_list:
+            logger.error(f"No molecules parsed from {self.target}.")
+            return None
+
+        meta = self.get_meta_data()
+        results = self.get_calculation_results()
+        provenance = self.build_provenance()
+        molecules = []
+        for i, mol in enumerate(self.molecules_list):
+            mol_entry = {"index": i + 1, **self.get_molecule_info(mol)}
+            molecules.append(mol_entry)
+        trajectory_id = compute_trajectory_id(
+            [m.structure_id for m in self.molecules_list]
+        )
+        meta = {**meta, "trajectory_id": trajectory_id}
+        custom_basis_hash = canonical_custom_basis_hash(
+            meta.get("custom_basis")
+        )
+        custom_solvent_hash = canonical_json_hash(meta.get("custom_solvent"))
+        route_tokens = canonicalize_route_string(
+            self.output.route_string,
+            drop_terms=[
+                self.output.method,
+                self.output.basis,
+                self.output.jobtype,
+                self.output.solvent_model,
+                self.output.solvent_id,
+            ],
+        )
+        route_hash = canonical_json_hash(route_tokens)
+        record_id = get_record_id(
+            program=provenance.get("program") or None,
+            method=meta.get("method") or None,
+            basis=meta.get("basis") or None,
+            jobtype=meta.get("jobtype") or None,
+            trajectory_id=trajectory_id,
+            custom_basis_hash=custom_basis_hash,
+            solvent_model=meta.get("solvent_model"),
+            solvent_id=meta.get("solvent_id"),
+            custom_solvent_hash=custom_solvent_hash,
+            route_hash=route_hash,
+        )
+
+        return AssembledRecord(
+            record_id=record_id,
+            meta=meta,
+            results=results,
+            molecules=molecules,
+            provenance=provenance,
+        )
+
+    def get_meta_data(self):
+        basis = self.output.basis
+        if is_custom_basis(basis):
+            basis = "customized_basis"
+        else:
+            basis = standardize_basis_set(basis)
+        meta_data = {
+            "method": self.output.method,
+            "basis": basis,
+            "num_basis_functions": self.output.num_basis_functions,
+            "spin": self.output.spin,
+            "jobtype": self.output.jobtype,
+            "solvent_on": self.output.solvent_on,
+            "route_string": self.output.route_string,
+        }
+        if self.output.solvent_on:
+            solvent_id = self.output.solvent_id
+            if is_custom_solvent(solvent_id):
+                solvent_id = "customized_solvent"
+            meta_data.update(
+                {
+                    "solvent_model": self.output.solvent_model,
+                    "solvent_id": solvent_id,
+                    "custom_solvent": self.output.custom_solvent,
+                }
+            )
+        if self.output.freq:
+            meta_data.update(
+                {
+                    "temperature_in_K": self.output.temperature_in_K,
+                    "pressure_in_atm": self.output.pressure_in_atm,
+                }
+            )
+        return meta_data
+
     def get_calculation_results(self):
         calculation_results = {
             "total_energy": (
@@ -324,7 +337,9 @@ class GaussianAssembler(BaseAssembler):
             meta_data["custom_basis"] = {
                 "heavy_elements": self.output.heavy_elements,
                 "heavy_elements_basis": self.output.heavy_elements_basis,
-                "heavy_elements_ecp": self.output.heavy_elements_ecp,
+                "heavy_elements_basis_by_element": self.output.heavy_elements_basis_by_element,
+                "heavy_elements_basis_functions": self.output.heavy_elements_basis_functions,
+                "heavy_elements_ecp_functions": self.output.heavy_elements_ecp_functions,
                 "light_elements": self.output.light_elements,
                 "light_elements_basis": self.output.light_elements_basis,
             }
@@ -367,6 +382,27 @@ class ORCAAssembler(BaseAssembler):
         return calculation_results
 
 
+class PySCFAssembler(BaseAssembler):
+    """Assemble a database record from a PySCF calculation.
+
+    Short because ``BaseAssembler`` already does the work and ``PySCFOutput``
+    exposes the same property surface as the log-parsing readers -- the
+    difference is that its numbers come from a structured results file rather
+    than from regex over printed text.
+    """
+
+    OUTPUT_CLASS = PySCFOutput
+    PROGRAM = "PySCF"
+
+    def build_provenance(self):
+        """Identify the record by the results file that holds its numbers."""
+        provenance = super().build_provenance()
+        resultsfile = self.output.resultsfile
+        provenance["source_file_hash"] = sha256_file(resultsfile)
+        provenance["source_size"] = file_size(resultsfile)
+        return provenance
+
+
 class XTBAssembler(BaseAssembler):
     OUTPUT_CLASS = XTBOutput
     PROGRAM = "xTB"
@@ -396,6 +432,152 @@ class XTBAssembler(BaseAssembler):
             }
         )
         return calculation_results
+
+
+class NPZAssembler(MoleculeInfoAssemblerMixin):
+    """Build one database record per NPZ structure.
+
+    Attributes:
+        failed_structures (dict): 1-based structure index to the reason it
+            could not be assembled, filled while ``assemble`` is consumed.
+    """
+
+    def __init__(
+        self, filename, index=":", dataset=None, method=None, basis=None
+    ):
+        self.filename = filename
+        self.index = index
+        self.dataset = dataset
+        self.method = method
+        self.basis = basis
+        self.npz_file = NPZFile(filename, dataset=dataset)
+        self.failed_structures = {}
+
+    def assemble(self):
+        self.failed_structures = {}
+        schema = self.npz_file.schema
+        source_hash = sha256_file(self.filename)
+        source_size = file_size(self.filename)
+        if self.dataset is None:
+            logger.warning(
+                f"No dataset declared for {self.filename}: energies are "
+                f"recorded assuming the units of the detected {schema.name} "
+                f"layout. Use --dataset {schema.dataset} to confirm this and "
+                f"record its units, method and basis."
+            )
+        for index, molecule, error in self.npz_file.iter_molecule_results(
+            index=self.index
+        ):
+            try:
+                if error is not None:
+                    raise error
+                yield self._build_record(
+                    molecule, schema, source_hash, source_size
+                )
+            except ImportError:
+                # A missing dependency would fail every structure.
+                raise
+            except Exception as e:
+                logger.error(f"Skipping NPZ structure {index}: {e}")
+                self.failed_structures[index] = str(e)
+
+    def _build_record(self, molecule, schema, source_hash, source_size):
+        """Build the database record for one structure."""
+        index = molecule.structure_index_in_file
+        molecule_info = self.get_molecule_info(molecule)
+        dipole = getattr(molecule, schema.dipole_key)
+        if dipole is not None:
+            molecule_info["dipole_moment_magnitude"] = dipole
+        constants = self._rotational_constants_in_Hz(molecule, schema)
+        if constants is not None:
+            molecule_info["rotational_constants"] = constants
+        return AssembledRecord(
+            record_id=hashlib.sha256(
+                f"npz|{source_hash}|{index}".encode()
+            ).hexdigest(),
+            meta=self._get_meta(schema),
+            results=self._get_results(molecule, schema),
+            molecules=[
+                {
+                    "index": 1,
+                    **molecule_info,
+                    "dataset_source": molecule.dataset_source,
+                    "dataset_properties": self._get_dataset_properties(
+                        molecule, schema
+                    ),
+                }
+            ],
+            provenance={
+                "source": self.filename,
+                "source_file_hash": source_hash,
+                "source_size": source_size,
+                "program": schema.name if self.dataset else None,
+                "parser": "NPZFile",
+                "chemsmart_version": chemsmart_version,
+                "assembled_at": utcnow_iso(),
+                "normal_termination": None,
+            },
+        )
+
+    def _get_meta(self, schema):
+        """Return the method and basis, defaulting from a declared dataset."""
+        defaults = schema.meta if self.dataset else {}
+        return {
+            "method": self.method or defaults.get("method"),
+            "basis": self.basis or defaults.get("basis"),
+        }
+
+    def _get_results(self, molecule, schema):
+        """Convert dataset values to the record's energy conventions.
+
+        Each database column has a fixed unit, so the values are converted
+        using the units of the layout whether or not it was declared.
+        """
+        to_eV = schema.orbital_energy_to_eV
+        homo, lumo, gap = molecule.homo, molecule.lumo, molecule.gap
+        if gap is None and homo is not None and lumo is not None:
+            gap = lumo - homo
+        results = {"total_energy": molecule.energy}
+        if homo is not None:
+            results["homo_energy"] = homo * to_eV
+        if lumo is not None:
+            results["lumo_energy"] = lumo * to_eV
+        if gap is not None:
+            results["fmo_gap"] = gap * to_eV
+        # QM9's U0, U, H and G are atom-reference-adjusted, so they must not
+        # fill the columns holding absolute energies from other programs.
+        if molecule.zpve is not None:
+            results["zero_point_energy"] = (
+                molecule.zpve * schema.zpve_to_hartree
+            )
+        constants = self._rotational_constants_in_Hz(molecule, schema)
+        if constants is not None:
+            results["rotational_constants_in_Hz"] = constants
+        return results
+
+    @staticmethod
+    def _rotational_constants_in_Hz(molecule, schema):
+        """Return [A, B, C] in Hz, or None if the dataset does not have them."""
+        constants = [
+            getattr(molecule, key) for key in schema.rotational_constant_keys
+        ]
+        if not constants or None in constants:
+            return None
+        return [
+            constant * schema.rotational_constant_to_Hz
+            for constant in constants
+        ]
+
+    def _get_dataset_properties(self, molecule, schema):
+        """Describe the original values, with units once they are declared."""
+        return {
+            key: {
+                "value": getattr(molecule, key),
+                "unit": unit if self.dataset else None,
+            }
+            for key, unit in schema.property_units.items()
+            if getattr(molecule, key) is not None
+        }
 
 
 class SingleFileAssembler:
@@ -430,9 +612,15 @@ class SingleFileAssembler:
                 index=self.index,
                 include_failed=self.include_failed,
             )
+        if program == "pyscf":
+            return PySCFAssembler(
+                filename=path,
+                index=self.index,
+                include_failed=self.include_failed,
+            )
         raise ValueError(
             f"Unsupported file '{path}'. "
-            "Only 'gaussian' and 'orca' output files are supported."
+            "Only 'gaussian', 'orca' and 'pyscf' output files are supported."
         )
 
 

@@ -2,9 +2,11 @@ from .com import com
 from .crest import crest
 from .custom import userjob
 from .dias import dias
+from .fragment import fragment
 from .gaussian import gaussian
 from .irc import irc
 from .link import link
+from .mecp import mecp
 from .modred import modred
 from .nci import nci
 from .opt import opt
@@ -23,9 +25,11 @@ __all__ = [
     "crest",
     "userjob",
     "dias",
+    "fragment",
     "gaussian",
     "irc",
     "link",
+    "mecp",
     "modred",
     "nci",
     "opt",

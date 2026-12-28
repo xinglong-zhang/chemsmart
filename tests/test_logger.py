@@ -15,48 +15,16 @@ import sys
 import pytest
 
 from chemsmart.utils.logger import LogOnceFilter, create_logger
-
-
-@pytest.fixture()
-def clean_root_logger():
-    """Snapshot and restore the root logger around each test.
-
-    create_logger() mutates the (global, shared) root logger's level,
-    handlers, and filters, so tests must not leak that state into the
-    rest of the suite.
-    """
-    root = logging.getLogger()
-    original_handlers = root.handlers[:]
-    original_filters = root.filters[:]
-    original_level = root.level
-    yield root
-    for handler in root.handlers:
-        if handler not in original_handlers:
-            handler.close()
-    root.handlers = original_handlers
-    root.filters = original_filters
-    root.level = original_level
-
-
-def _make_record(msg, args=None):
-    return logging.LogRecord(
-        name="test",
-        level=logging.INFO,
-        pathname="",
-        lineno=0,
-        msg=msg,
-        args=args,
-        exc_info=None,
-    )
+from tests.helpers import make_log_record
 
 
 class TestLogOnceFilterFormatRecord:
     def test_formats_message_with_args(self):
-        record = _make_record("value is %s", args=("foo",))
+        record = make_log_record("value is %s", args=("foo",))
         assert LogOnceFilter.format_record(record) == "value is foo"
 
     def test_formats_message_without_args(self):
-        record = _make_record("plain message")
+        record = make_log_record("plain message")
         assert LogOnceFilter.format_record(record) == "plain message"
 
 
@@ -73,25 +41,25 @@ class TestLogOnceFilterRemoveTimestamp:
 class TestLogOnceFilterFilter:
     def test_first_occurrence_passes(self):
         log_filter = LogOnceFilter()
-        assert log_filter.filter(_make_record("hello")) is True
+        assert log_filter.filter(make_log_record("hello")) is True
 
     def test_duplicate_message_is_filtered_out(self):
         log_filter = LogOnceFilter()
-        log_filter.filter(_make_record("hello"))
-        assert log_filter.filter(_make_record("hello")) is False
+        log_filter.filter(make_log_record("hello"))
+        assert log_filter.filter(make_log_record("hello")) is False
 
     def test_distinct_messages_both_pass(self):
         log_filter = LogOnceFilter()
-        assert log_filter.filter(_make_record("hello")) is True
-        assert log_filter.filter(_make_record("world")) is True
+        assert log_filter.filter(make_log_record("hello")) is True
+        assert log_filter.filter(make_log_record("world")) is True
 
     def test_formatted_args_are_deduplicated(self):
         # Two records with the same msg template and args collapse to
         # the same formatted string and are deduplicated accordingly.
         log_filter = LogOnceFilter()
-        log_filter.filter(_make_record("value is %s", args=("foo",)))
+        log_filter.filter(make_log_record("value is %s", args=("foo",)))
         assert (
-            log_filter.filter(_make_record("value is %s", args=("foo",)))
+            log_filter.filter(make_log_record("value is %s", args=("foo",)))
             is False
         )
 
@@ -116,14 +84,40 @@ class TestCreateLogger:
         logger = create_logger(debug=False)
         assert logger.level == logging.INFO
 
+    @pytest.mark.parametrize("package", ["matplotlib", "h5py"])
+    def test_third_party_debug_messages_are_silenced(
+        self, clean_root_logger, monkeypatch, package
+    ):
+        third_party = logging.getLogger(package)
+        # Undo what importing the CLI may already have set.
+        monkeypatch.setattr(third_party, "level", logging.NOTSET)
+        create_logger(debug=True)
+        assert third_party.level == logging.WARNING
+
     def test_stream_false_omits_stdout_handler(self, clean_root_logger):
         logger = create_logger(stream=False)
         stream_handlers = [
             h for h in logger.handlers if isinstance(h, logging.StreamHandler)
         ]
-        # Only the always-on stderr error handler should be present.
+        # Only the stderr handler is present. It takes warnings too, as
+        # they no longer go to stdout.
         assert len(stream_handlers) == 1
         assert stream_handlers[0].stream is sys.stderr
+        assert stream_handlers[0].level == logging.WARNING
+
+    @pytest.mark.parametrize("stream", (True, False))
+    def test_warning_is_shown_once_on_the_right_stream(
+        self, clean_root_logger, capsys, stream
+    ):
+        create_logger(debug=False, stream=stream)
+        logging.getLogger("chemsmart.test").warning("No structures")
+        logging.getLogger("chemsmart.test").info("Reading file")
+        out, err = capsys.readouterr()
+        shown, other = (out, err) if stream else (err, out)
+        assert shown.count("No structures") == 1
+        assert "No structures" not in other
+        assert ("Reading file" in out) is stream
+        assert "Reading file" not in err
 
     def test_logfile_creates_file_handler_at_configured_level(
         self, clean_root_logger, tmp_path
@@ -139,6 +133,7 @@ class TestCreateLogger:
         assert len(file_handlers) == 1
         assert file_handlers[0].baseFilename == str(tmp_path / logfile)
         assert file_handlers[0].level == logging.INFO
+        assert (tmp_path / logfile).exists()
 
     def test_errfile_creates_file_handler_at_warning_level(
         self, clean_root_logger, tmp_path
@@ -152,6 +147,7 @@ class TestCreateLogger:
         assert len(file_handlers) == 1
         assert file_handlers[0].baseFilename == str(tmp_path / errfile)
         assert file_handlers[0].level == logging.WARNING
+        assert (tmp_path / errfile).exists()
 
     def test_logfile_and_errfile_both_create_separate_handlers(
         self, clean_root_logger, tmp_path
@@ -191,6 +187,14 @@ class TestCreateLogger:
 
         assert len(logger.handlers) == first_handler_count
         assert len(logger.filters) == first_filter_count
+
+    def test_removes_preexisting_handlers(self, clean_root_logger):
+        clean_root_logger.addHandler(logging.NullHandler())
+        create_logger(stream=False)
+        assert not any(
+            isinstance(h, logging.NullHandler)
+            for h in clean_root_logger.handlers
+        )
 
     def test_returns_root_logger(self, clean_root_logger):
         assert create_logger() is logging.getLogger()

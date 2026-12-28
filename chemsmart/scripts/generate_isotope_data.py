@@ -50,7 +50,7 @@ most_stable_mass_numbers = {
 
 def parse_isotope_file(filename):
     isotopes = {}
-    with open(filename, "r") as f:
+    with open(filename, "r", encoding="utf-8") as f:
         lines = f.readlines()
 
     for line in lines:
@@ -123,7 +123,7 @@ def generate_isotope_data_file(input_file, output_file):
 
     isotopes = parse_isotope_file(input_file)
 
-    with open(output_file, "w") as f:
+    with open(output_file, "w", encoding="utf-8") as f:
         f.write('''"""Isotope data extracted from NIST public website.
 
     Source data has been compiled by NIST:

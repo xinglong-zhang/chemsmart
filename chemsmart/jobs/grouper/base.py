@@ -23,6 +23,30 @@ from chemsmart.io.molecules.structure import Molecule
 logger = logging.getLogger(__name__)
 
 
+def check_groups_found(groups, strategy, num_molecules):
+    """
+    Raise an error if grouping returned no groups.
+
+    A grouper leaves out the structures it cannot process, so it returns no
+    groups when it cannot process any of them. Without this check, a job
+    would submit nothing and still look successful.
+
+    Args:
+        groups (list): Groups returned by ``MoleculeGrouper.group()``.
+        strategy (str): Name of the grouping strategy.
+        num_molecules (int): Number of structures given to the grouper.
+
+    Raises:
+        ValueError: If ``groups`` is empty.
+    """
+    if not groups:
+        raise ValueError(
+            f"{strategy} grouping produced no groups: none of the "
+            f"{num_molecules} structures could be processed. "
+            "See the log for the reason."
+        )
+
+
 class ResultsRecorder:
     """
     Unified results recorder for grouper output with multiple format support.
@@ -303,7 +327,7 @@ class ResultsRecorder:
         base_name = filename[:-4]  # Remove .csv extension
 
         # Write header info to main file
-        with open(filename, "w") as f:
+        with open(filename, "w", encoding="utf-8") as f:
             for key, value in header_info:
                 # Handle empty key (title lines)
                 if key and value is not None and value != "":
@@ -337,7 +361,7 @@ class ResultsRecorder:
         matrix_data: Optional[Tuple[str, np.ndarray, List[str]]] = None,
     ):
         """Write results to plain text format."""
-        with open(filename, "w") as f:
+        with open(filename, "w", encoding="utf-8") as f:
             # Write header info
             f.write("=" * 60 + "\n")
             for key, value in header_info:
@@ -741,7 +765,7 @@ class MoleculeGrouper(ABC):
             group_filename = os.path.join(
                 full_output_path, f"{file_prefix}_{i+1}.xyz"
             )
-            with open(group_filename, "w") as f:
+            with open(group_filename, "w", encoding="utf-8") as f:
                 for j, (mol, original_idx) in enumerate(ordered_pairs):
                     # Write the molecule coordinates
                     f.write(f"{mol.num_atoms}\n")

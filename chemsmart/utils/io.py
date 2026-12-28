@@ -28,6 +28,7 @@ from rdkit import Chem
 
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.utils.repattern import float_pattern_with_exponential
+from chemsmart.utils.shell import is_marker_line, write_commands_after_marker
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,20 @@ PROGRAM_INFO = {
         "keywords": ["x T B", "xtb version", "xtb is free software:"],
         "suffixes": [".out"],
     },
+    "pyscf": {
+        # "CHEMSMART PySCF driver" is the second line of the generated
+        # driver script, which PySCF echoes into the log before anything
+        # else. It is listed first because PySCF's own "PySCF version"
+        # banner is printed *after* that echo, and a large molecule can push
+        # it past the 200-line window this detection reads. The native
+        # banners still match a hand-run PySCF log.
+        "keywords": [
+            "CHEMSMART PySCF driver",
+            "PySCF version",
+            "PySCF path",
+        ],
+        "suffixes": [".out"],
+    },
 }
 SUPPORTED_PROGRAMS = set(PROGRAM_INFO.keys())
 ALL_SUFFIXES = tuple(
@@ -71,6 +86,20 @@ ALL_SUFFIXES = tuple(
 )
 # Folder-level detection is currently supported only for these programs
 PROGRAMS_WITH_FOLDER_DETECTION = {"xtb", "crest"}
+
+
+def file_content_begins_with(filepath, prefix):
+    """Return whether a text file begins with *prefix*.
+
+    Files are read as UTF-8 with undecodable bytes replaced.  An unreadable
+    file is treated as a non-match so callers can use this helper for format
+    detection without handling filesystem errors separately.
+    """
+    try:
+        with open(filepath, encoding="utf-8", errors="replace") as stream:
+            return stream.read(len(prefix)) == prefix
+    except OSError:
+        return False
 
 
 def get_program_output_extensions(program, default=(".log", ".out")):
@@ -396,6 +425,10 @@ def get_program_type_from_file(filepath):
         str: Program name ("gaussian", "orca", "xtb", "crest") or "unknown"
              if the format cannot be detected.
     """
+    # A binary results file has no text to scan. Only PySCF jobs write one.
+    if str(filepath).lower().endswith(".h5"):
+        return "pyscf"
+
     max_lines = 200
     try:
         with open(filepath, "r", encoding="utf-8") as f:
@@ -448,11 +481,11 @@ def discover_pka_target_companion_outputs(ha_gas_path, program=None):
 
 def check_program_availability_in_chemsmart(program_name):
     """Utility function to check if user-supplied program type is
-    supported in CHEMMART."""
-    if program_name.lower() not in {"gaussian", "orca", "xtb"}:
+    supported in CHEMSMART."""
+    if program_name.lower() not in {"gaussian", "orca", "pyscf", "xtb"}:
         raise ValueError(
             f"Unsupported program '{program_name}' for thermochemistry.\n"
-            f"Please choose one of ['gaussian', 'orca', 'xtb']."
+            f"Please choose one of ['gaussian', 'orca', 'pyscf', 'xtb']."
         )
 
 
@@ -710,6 +743,22 @@ def convert_string_indices_to_pymol_id_indices(string_indices: str) -> str:
     return " or ".join(f"id {part}" for part in parts)
 
 
+def convert_chemsmart_indices_to_pymol_id_indices(atom_indices: str) -> str:
+    """Convert a CHEMSMART atom-index string to a PyMOL ``id`` selection.
+
+    Accepts comma or whitespace separators and hyphen or colon ranges,
+    e.g. ``"1 2"`` or ``"1:2 4"``.
+    """
+    from chemsmart.utils.utils import (
+        get_list_from_string_range,
+        get_range_from_list,
+    )
+
+    return convert_string_indices_to_pymol_id_indices(
+        ",".join(get_range_from_list(get_list_from_string_range(atom_indices)))
+    )
+
+
 def obtain_mols_from_cdx_via_obabel(filename: str) -> List[Chem.Mol]:
     """
     Use the Open Babel CLI ('obabel') to convert a CDX file to SDF and
@@ -761,6 +810,18 @@ def obtain_mols_from_cdx_via_obabel(filename: str) -> List[Chem.Mol]:
     if not mols:
         raise ValueError(
             f"Open Babel produced no valid molecules from CDX file: {filename}"
+        )
+    # Some Open Babel builds (e.g. conda-forge on Windows) read element
+    # labels such as "N" as unknown atoms (atomic number 0). Using them
+    # would give a wrong structure, so report it instead.
+    unknown = sum(
+        atom.GetAtomicNum() == 0 for mol in mols for atom in mol.GetAtoms()
+    )
+    if unknown:
+        raise ValueError(
+            f"Open Babel could not identify the element of {unknown} "
+            f"atom(s) in CDX file {filename}. Save the ChemDraw file as "
+            "CDXML instead."
         )
 
     return mols
@@ -1037,7 +1098,7 @@ def attach_eta_bonds_for_cp_rings(
     plus an external hydrogen or substituent), and choosing a non-junction
     carbon keeps their implicit-H count intact.
 
-    After embedding, :func:`_reposition_rings_and_metal` rotates and
+    After embedding, :func:`reposition_rings_and_metal` rotates and
     translates all ring atoms and repositions the metal to achieve the correct
     η5 sandwich/half-sandwich coordination geometry.
 
@@ -1164,7 +1225,7 @@ def attach_eta_bonds_for_arene_rings(
     * Position 5: two S bonds from ring = 2 bonds → by default 2H, but we
       explicitly set NumExplicitHs=1 to enforce the correct sp2 value.
 
-    After embedding, :func:`_reposition_rings_and_metal` rotates and
+    After embedding, :func:`reposition_rings_and_metal` rotates and
     translates all ring atoms and repositions the metal to achieve the correct
     η6 sandwich/half-sandwich coordination geometry.
 
@@ -1326,7 +1387,7 @@ def _rotation_matrix_between_vectors(
     return np.eye(3) + K * cross_norm + K @ K * (1.0 - dot)
 
 
-def _reposition_rings_and_metal(
+def reposition_rings_and_metal(
     mol: Chem.Mol, metal_idxs: set[int]
 ) -> Chem.Mol:
     """
@@ -1335,9 +1396,8 @@ def _reposition_rings_and_metal(
     After ETKDG embedding with a single anchor bond per ring the metal and
     all ring atoms end up **coplanar** because the embedding engine treats the
     metal–carbon bond as an ordinary σ-bond and optimises bond angles
-    accordingly.  Simply moving the metal to the ring centroid (the previous
-    :func:`_adjust_metal_above_rings` approach) does not fix this because the
-    ring plane still contains the metal.
+    accordingly.  Simply moving the metal to the ring centroid does not fix
+    this because the ring plane still contains the metal.
 
     This function corrects the geometry by treating each η5/η6 ring as a
     **rigid body** and performing:
@@ -1680,31 +1740,59 @@ def attach_one_bond_per_cp_ring(
     return new_mol
 
 
+# Marker line above the CHEMSMART exports in a shell startup file.
+SHELL_CONFIG_MARKER = "# Added by chemsmart installer"
+
+
 def update_shell_config(shell_file: Path, env_vars: list) -> None:
     """
-    Append chemsmart ``export`` lines to *shell_file* (idempotent).
+    Write CHEMSMART ``export`` lines to *shell_file*, once.
 
     This is the POSIX equivalent of writing ``$env:PATH`` lines to a
-    PowerShell profile or updating the Windows registry.  The update is
-    idempotent: if the marker comment ``# Added by chemsmart installer`` is
-    already present the file is not modified again.
+    PowerShell profile or updating the Windows registry. Without the
+    :data:`SHELL_CONFIG_MARKER` line, or with that line commented out, a
+    marked block is appended. With it,
+    the lines are rewritten after the marker: earlier copies and CHEMSMART
+    exports written for another install folder (a moved or re-cloned
+    checkout) are replaced, so the file always points at the running
+    CHEMSMART (see :func:`chemsmart.utils.shell.write_commands_after_marker`).
+    Only the block, from the marker to the next blank line, is changed.
 
     Creates the file if it does not yet exist.
 
     Args:
         shell_file: Path to the shell startup file (e.g. ``~/.bashrc``).
-        env_vars: List of ``export VAR=...`` lines to append.
+        env_vars: List of ``export VAR=...`` lines to write.
     """
     if not shell_file.exists():
         shell_file.touch()
 
-    with shell_file.open("r+", encoding="utf-8") as f:
-        lines = f.readlines()
-        if not any("Added by chemsmart installer" in line for line in lines):
-            f.write("\n# Added by chemsmart installer\n")
-            for var in env_vars:
-                f.write(f"{var}\n")
-            f.write("\n")
+    text = shell_file.read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    start = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if is_marker_line(line, SHELL_CONFIG_MARKER)
+        ),
+        None,
+    )
+    if start is None:
+        block = "".join(f"{var}\n" for var in env_vars)
+        with shell_file.open("a", encoding="utf-8") as f:
+            f.write(f"\n{SHELL_CONFIG_MARKER}\n{block}\n")
+        logger.info(f"Updated shell config: {shell_file}")
+    else:
+        stop = next(
+            (i for i in range(start, len(lines)) if not lines[i].strip()),
+            len(lines),
+        )
+        block = write_commands_after_marker(
+            "".join(lines[start:stop]), SHELL_CONFIG_MARKER, env_vars
+        )
+        updated = "".join(lines[:start]) + block + "".join(lines[stop:])
+        if updated != text:
+            shell_file.write_text(updated, encoding="utf-8")
             logger.info(f"Updated shell config: {shell_file}")
         else:
             logger.info(f"Shell config already updated: {shell_file}")
@@ -1789,107 +1877,6 @@ def update_powershell_profiles(profiles: list, ps_env_vars: list) -> None:
         "To apply changes in the current PowerShell session, run:\n"
         "  . $PROFILE"
     )
-
-
-def update_windows_env(paths_to_add: list, pythonpath_entry: str) -> None:
-    """
-    Add directories to the Windows user PATH and PYTHONPATH via the registry.
-
-    This is the Windows equivalent of appending ``export PATH=...`` lines to
-    ``~/.bashrc``.  Changes take effect in **new** terminal sessions; users
-    must restart their terminal or execute the PowerShell one-liner below to
-    refresh the current session::
-
-        $env:PATH = [System.Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' +
-                    [System.Environment]::GetEnvironmentVariable('PATH', 'User')
-
-    Args:
-        paths_to_add: List of directory paths to append to the user PATH (only
-            entries that are not already present will be added).
-        pythonpath_entry: Single directory to append to the user PYTHONPATH (no-op
-            if already present).
-    """
-    try:
-        import winreg  # noqa: PLC0415 — Windows-only stdlib module
-    except ImportError:
-        logger.warning("winreg not available; skipping Windows PATH update.")
-        return
-
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            "Environment",
-            0,
-            winreg.KEY_READ | winreg.KEY_WRITE,
-        ) as key:
-            # ---- PATH ----
-            try:
-                current_path, _ = winreg.QueryValueEx(key, "PATH")
-            except FileNotFoundError:
-                current_path = ""
-
-            path_parts = [p for p in current_path.split(";") if p.strip()]
-            new_paths = [p for p in paths_to_add if p not in path_parts]
-            if new_paths:
-                winreg.SetValueEx(
-                    key,
-                    "PATH",
-                    0,
-                    winreg.REG_EXPAND_SZ,
-                    ";".join(path_parts + new_paths),
-                )
-                logger.info(f"Added to Windows user PATH: {new_paths}")
-            else:
-                logger.info(
-                    "Windows user PATH already contains all required paths."
-                )
-
-            # ---- PYTHONPATH ----
-            try:
-                current_pypath, _ = winreg.QueryValueEx(key, "PYTHONPATH")
-            except FileNotFoundError:
-                current_pypath = ""
-
-            pypath_parts = [p for p in current_pypath.split(";") if p.strip()]
-            if pythonpath_entry not in pypath_parts:
-                winreg.SetValueEx(
-                    key,
-                    "PYTHONPATH",
-                    0,
-                    winreg.REG_SZ,
-                    ";".join(pypath_parts + [pythonpath_entry]),
-                )
-                logger.info(
-                    f"Updated Windows PYTHONPATH to include: {pythonpath_entry}"
-                )
-            else:
-                logger.info(
-                    "Windows PYTHONPATH already contains the required path."
-                )
-
-        # Notify running applications about the environment change so
-        # that new terminal windows inherit the updated PATH immediately.
-        import ctypes
-
-        ctypes.windll.user32.SendMessageTimeoutW(
-            0xFFFF,  # HWND_BROADCAST
-            0x001A,  # WM_SETTINGCHANGE
-            0,
-            "Environment",
-            0x0002,  # SMTO_ABORTIFHUNG
-            5000,
-            None,
-        )
-        logger.info("Broadcasted environment change to Windows.")
-
-    except PermissionError:
-        logger.warning(
-            "Permission denied accessing Windows registry. "
-            "Run as administrator or add these paths to PATH manually:\n"
-            + "\n".join(f"  {p}" for p in paths_to_add)
-        )
-    except Exception as e:
-        logger.warning(f"Could not update Windows environment: {e}")
 
 
 def resolve_output_path(input_file, output_file):

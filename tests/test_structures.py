@@ -1,20 +1,26 @@
 import os
+import shutil
+import sys
+import tempfile
 from filecmp import cmp
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import networkx as nx
 import numpy as np
 import pytest
 from ase import Atoms
+from ase.io.formats import UnknownFileTypeError
 from pymatgen.core.structure import Molecule as PMGMolecule
 from rdkit import Chem
 from rdkit.Chem import rdMolTransforms
 from rdkit.Chem.rdchem import Mol as RDKitMolecule
 
+import chemsmart.io.molecules.structure as structure_module
 from chemsmart.io.file import CDXFile, PKaCDXFile
 from chemsmart.io.gaussian.input import Gaussian16Input
+from chemsmart.io.molecules.ccdc import CCDCReader
 from chemsmart.io.molecules.structure import (
     CoordinateBlock,
     Molecule,
@@ -28,6 +34,44 @@ from chemsmart.utils.cluster import (
     is_pubchem_network_available,
 )
 from chemsmart.utils.utils import cmp_with_ignore
+from tests.fixtures.structures import MINIMAL_TEST_CIF_CONTENT
+from tests.helpers import (
+    cxsmiles_core,
+    load_last_molecule,
+    rdkit_bond_orders,
+    rdkit_embed_and_optimize,
+    rdkit_mol_without_bonds,
+    read_stripped_text,
+)
+
+
+class TestCovalentRadiusAndBondCutoff:
+    """get_covalent_radius/get_bond_cutoff had no direct test coverage."""
+
+    def test_get_covalent_radius_known_element(self):
+        from chemsmart.io.molecules import get_covalent_radius
+
+        assert get_covalent_radius("c") == pytest.approx(0.76)
+
+    def test_get_covalent_radius_unknown_element_raises(self):
+        from chemsmart.io.molecules import get_covalent_radius
+
+        with pytest.raises(ValueError, match="Unknown element"):
+            get_covalent_radius("Xx")
+
+    def test_get_bond_cutoff_uses_default_buffer(self):
+        from chemsmart.io.molecules import (
+            DEFAULT_BUFFER,
+            get_bond_cutoff,
+            get_covalent_radius,
+        )
+
+        expected = (
+            get_covalent_radius("C")
+            + get_covalent_radius("H")
+            + DEFAULT_BUFFER
+        )
+        assert get_bond_cutoff("C", "H") == pytest.approx(expected)
 
 
 class TestCoordinateBlock:
@@ -281,6 +325,42 @@ class TestStructures:
         # test conversion to RDKit molecule
         rdkit_molecule = molecule.to_rdkit()
         assert isinstance(rdkit_molecule, RDKitMolecule)
+
+    def test_xyz_file_repr_and_str(self, single_molecule_xyz_file):
+        xyz_file = XYZFile(filename=single_molecule_xyz_file)
+        assert repr(xyz_file) == f"XYZFile({single_molecule_xyz_file})"
+        assert str(xyz_file) == (
+            f"XYZFile object with filename: {single_molecule_xyz_file}"
+        )
+
+    def test_xyz_file_molecule_and_comments_properties(
+        self, single_molecule_xyz_file
+    ):
+        xyz_file = XYZFile(filename=single_molecule_xyz_file)
+        assert isinstance(xyz_file.molecule, Molecule)
+        assert xyz_file.comments == xyz_file.get_comments(index="-1")
+
+    def test_xyz_file_get_comments(self, multiple_molecules_xyz_file):
+        xyz_file = XYZFile(filename=multiple_molecules_xyz_file)
+        all_comments = xyz_file.get_comments(index=":", return_list=True)
+        assert isinstance(all_comments, list)
+        assert len(all_comments) > 1
+        assert all(isinstance(c, str) for c in all_comments)
+
+        last_comment = xyz_file.get_comments(index="-1")
+        assert last_comment == all_comments[-1]
+
+    def test_xyz_file_empty_file_returns_none(self, write_tmp_file):
+        empty_file = write_tmp_file("empty.xyz", "")
+        xyz_file = XYZFile(filename=empty_file)
+        assert xyz_file.get_molecules(index=":", return_list=False) is None
+        assert xyz_file.get_molecules(index=":", return_list=True) == []
+
+    def test_xyz_file_zero_atoms_raises(self, write_tmp_file):
+        bad_file = write_tmp_file("zero_atoms.xyz", "0\ncomment\n")
+        xyz_file = XYZFile(filename=bad_file)
+        with pytest.raises(ValueError, match="Number of atoms .* is zero"):
+            xyz_file.get_molecules()
 
     def test_read_molecule_energy_from_xyz_file(
         self,
@@ -1420,7 +1500,7 @@ class TestMoleculeAdvanced:
         assert os.path.getsize(pdb_file) > 0
 
         # Read and verify content
-        with open(pdb_file, "r") as f:
+        with open(pdb_file, "r", encoding="utf-8") as f:
             content = f.read()
             assert "HETATM" in content or "ATOM" in content
             assert "END" in content
@@ -1441,7 +1521,7 @@ class TestMoleculeAdvanced:
         assert os.path.getsize(pdb_file) > 0
 
         # Read and verify content
-        with open(pdb_file, "r") as f:
+        with open(pdb_file, "r", encoding="utf-8") as f:
             content = f.read()
             assert "HETATM" in content or "ATOM" in content
 
@@ -1537,14 +1617,10 @@ class TestMoleculeAdvanced:
 
     def test_to_pdb_uses_molecule_attributes_for_chain_and_residue_metadata(
         self,
+        water_molecule,
     ):
         """Test chain/residue metadata taken directly from Molecule attributes."""
-        mol = Molecule(
-            symbols=["O", "H", "H"],
-            positions=np.array(
-                [[0.0, 0.0, 0.0], [0.96, 0.0, 0.0], [-0.24, 0.93, 0.0]]
-            ),
-        )
+        mol = water_molecule
         mol.chain_ids = ["A", "A", "A"]
         mol.residue_numbers = [7, 7, 7]
         mol.residue_names = ["HOH", "HOH", "HOH"]
@@ -1573,7 +1649,7 @@ class TestMoleculeAdvanced:
             "END\n"
         )
         pdb_file = os.path.join(tmpdir, "water.pdb")
-        with open(pdb_file, "w") as f:
+        with open(pdb_file, "w", encoding="utf-8") as f:
             f.write(pdb_content)
 
         mol = Molecule.from_filepath(pdb_file)
@@ -1607,7 +1683,7 @@ class TestMoleculeAdvanced:
             "END\n"
         )
         pdb_file = os.path.join(tmpdir, "blank_elements.pdb")
-        with open(pdb_file, "w") as f:
+        with open(pdb_file, "w", encoding="utf-8") as f:
             f.write(pdb_content)
 
         mol = Molecule.from_filepath(pdb_file)
@@ -1628,7 +1704,7 @@ class TestMoleculeAdvanced:
             "END\n"
         )
         pdb_file = os.path.join(tmpdir, "models.pdb")
-        with open(pdb_file, "w") as f:
+        with open(pdb_file, "w", encoding="utf-8") as f:
             f.write(pdb_content)
 
         models = Molecule.from_filepath(pdb_file, index=":", return_list=True)
@@ -1639,6 +1715,633 @@ class TestMoleculeAdvanced:
         last_model = Molecule.from_filepath(pdb_file, index="-1")
         assert np.allclose(last_model.positions, np.array([[1.5, 2.5, 3.5]]))
         assert last_model.residue_numbers == [2]
+
+
+class TestDescriptors:
+    def test_2d_descriptors_match_rdkit(self):
+        """2D Descriptors should match the result from rdkit"""
+
+        from rdkit.Chem import Descriptors
+
+        smiles = "CCO"  # Ethanol
+        rdkit_mol = rdkit_embed_and_optimize(smiles=smiles)
+
+        mol = Molecule.from_rdkit_mol(rdkit_mol)
+
+        desc2D = mol.twod_descriptors
+        expected = {
+            # Few important descriptors
+            "MolWt": Descriptors.MolWt(rdkit_mol),
+            "HeavyAtomMolWt": Descriptors.HeavyAtomMolWt(rdkit_mol),
+            "NumValenceElectrons": Descriptors.NumValenceElectrons(rdkit_mol),
+        }
+
+        assert isinstance(desc2D, dict)
+        for k, v in expected.items():
+            assert k in desc2D
+            assert isinstance(desc2D[k], (int, float))
+            assert np.isclose(desc2D[k], v)
+
+    def test_3d_descriptors_rotation_and_translation_invariance(self):
+        """3D descriptors should be invariant to rigid transforms (rotation+translation)."""
+        import math
+
+        smiles = "CCO"  # ethanol with a 3D conformer
+        rd_m = rdkit_embed_and_optimize(smiles, seed=42)
+        mol = Molecule.from_rdkit_mol(rd_m)
+        desc3_a = mol.threed_descriptors
+        assert isinstance(desc3_a, dict)
+        # basic value types
+        for k, v in desc3_a.items():
+            assert isinstance(v, (int, float))
+
+        # apply a random rigid rotation + translation to positions
+        pos = np.array(mol.positions, dtype=float)
+        # random rotation with deterministic seed
+        rng = np.random.RandomState(42)
+        theta = rng.rand() * 2 * math.pi
+        u = rng.randn(3)
+        u /= np.linalg.norm(u)
+        # Rodrigues' rotation formula
+        K = np.array([[0, -u[2], u[1]], [u[2], 0, -u[0]], [-u[1], u[0], 0]])
+        R = np.eye(3) + math.sin(theta) * K + (1 - math.cos(theta)) * (K @ K)
+        pos_rot = (pos @ R.T) + np.array([3.2, -1.7, 0.5])  # translate
+
+        mol2 = Molecule(symbols=mol.symbols, positions=pos_rot)
+        desc3_b = mol2.threed_descriptors
+
+        # same keys and numerically close values (allow small numerical tolerance)
+        assert set(desc3_a.keys()) == set(desc3_b.keys())
+        for k in desc3_a:
+            assert np.isclose(
+                desc3_a[k], desc3_b[k], rtol=1e-5, atol=1e-5
+            ), f"3D descriptor {k} changed under rigid transform: {desc3_a[k]} vs {desc3_b[k]}"
+
+    def test_descriptors_repeatability(self):
+        """Repeated access returns identical results (no caching flakiness)."""
+        rd_m = rdkit_embed_and_optimize("c1ccccc1")  # benzene
+        mol = Molecule.from_rdkit_mol(rd_m)
+        d1 = mol.twod_descriptors
+        d2 = mol.twod_descriptors
+        assert d1 == d2
+        e1 = mol.threed_descriptors
+        e2 = mol.threed_descriptors
+        # compare floats within tolerance
+        assert set(e1.keys()) == set(e2.keys())
+        for k in e1:
+            assert np.isclose(e1[k], e2[k], rtol=1e-5, atol=1e-5)
+
+    def test_sterimol_translation_rotation(self):
+        """Ensure the molecule rotates and translates properly."""
+        rdmol = Chem.AddHs(rdkit_embed_and_optimize("Cc1ccccc1"))
+        mol = Molecule.from_rdkit_mol(rdmol)
+        atom1, atom2 = 1, 2
+        mol.calculate_sterimol_parameters(atom1, atom2)
+        pos = mol.sterimol_parameter["pos"]
+
+        # atom1 at origin, atom2 on z-axis
+        assert np.allclose(pos[atom1 - 1], 0)
+        assert np.allclose(pos[atom2 - 1][:2], 0)
+
+        # all bond lengths preserved
+        rdmol = mol.to_rdkit()
+        for bond in rdmol.GetBonds():
+            i, j = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
+            assert np.isclose(
+                np.linalg.norm(mol.positions[i] - mol.positions[j]),
+                np.linalg.norm(pos[i] - pos[j]),
+            )
+
+    def test_sterimol_val(self):
+        """Ensure logic is correct by constructed molecule"""
+        symbol = np.array(["C", "H", "H", "H", "H"])
+        position = np.array(
+            [
+                [1, 2, 3],
+                [1, 2, 4.09],
+                [1, 0.97, 2.636],
+                [1.892, 1.485, 2.636],
+                [0.108, 1.485, 2.636],
+            ]
+        )
+        meth = Molecule(symbols=symbol, positions=position)
+        meth.calculate_sterimol_parameters(atom1=2, atom2=1)
+        sterimol = meth.sterimol_parameter
+        bmin = sterimol["B1"]
+        bmax = sterimol["B5"]
+        length = sterimol["L"]
+
+        # By hand calculation
+        # B1 = 1.70, B5 = 2.23, L = 2.79
+        assert bmin == pytest.approx(1.70)
+        assert bmax == pytest.approx(2.23)
+        assert length == pytest.approx(2.79)
+
+    def test_sterimol_symmetry(self):
+        """Ensure close bmin and bmax on symmetric molecules"""
+        smiles = "C(C)(C)(C)"
+        rdmol = rdkit_embed_and_optimize(smiles)
+        rdmol = Chem.AddHs(rdmol)
+        mol = Molecule.from_rdkit_mol(rdmol)
+        atom1 = 5
+        atom2 = 1
+
+        sterimol = mol.calculate_sterimol_parameters(atom1, atom2)
+        bmin = sterimol["B1"]
+        bmax = sterimol["B5"]
+        assert np.isclose(bmin, bmax, atol=0.5)
+
+    def test_sterimol_close_atoms(self):
+        """Ensure close atom1/atom2 are dealt with"""
+        symbol = np.array(["C", "H", "H", "H", "H"])
+        position = np.array(
+            [
+                [1, 2, 3],
+                [1, 2, 3],
+                [1, 0.97, 2.636],
+                [1.892, 1.485, 2.636],
+                [0.108, 1.485, 2.636],
+            ]
+        )
+        meth = Molecule(symbols=symbol, positions=position)
+
+        with pytest.raises(
+            ValueError, match="atom2 vector norm too close to zero"
+        ):
+            meth.calculate_sterimol_parameters(atom1=2, atom2=1)
+
+    def test_sterimol_flipped_molecules(self):
+        """Ensure same calculation for flipped molecules"""
+        symbol = np.array(["C", "H", "H", "H", "H"])
+        position = np.array(
+            [
+                [1, 2, 3],
+                [1, 2, 4.09],
+                [1, 0.97, 2.636],
+                [1.892, 1.485, 2.636],
+                [0.108, 1.485, 2.636],
+            ]
+        )
+        position = position * np.array([1, 1, -1])
+        meth = Molecule(symbols=symbol, positions=position)
+        meth.calculate_sterimol_parameters(atom1=2, atom2=1)
+        sterimol = meth.sterimol_parameter
+        bmin = sterimol["B1"]
+        bmax = sterimol["B5"]
+        length = sterimol["L"]
+
+        # By hand calculation
+        # B1 = 1.70, B5 = 2.23, L = 2.79
+        assert bmin == pytest.approx(1.70)
+        assert bmax == pytest.approx(2.23)
+        assert length == pytest.approx(2.79)
+
+    def test_sterimol_does_not_modify_molecule(self, sterimol_methyl_geometry):
+        """Positions are untouched, also when atom2 lies on -z."""
+        symbols, positions = sterimol_methyl_geometry
+        mol = Molecule(symbols=symbols, positions=positions.copy())
+
+        first = mol.calculate_sterimol_parameters(atom1=2, atom2=1)
+        assert np.array_equal(mol.positions, positions)
+
+        # a second calculation starts from the same geometry
+        second = mol.calculate_sterimol_parameters(atom1=2, atom2=1)
+        for key in ("L", "B1", "B5"):
+            assert second[key] == pytest.approx(first[key])
+
+    def test_sterimol_alignment_preserves_handedness(
+        self, sterimol_methyl_geometry
+    ):
+        """Aligning atom2 from -z must be a rotation, not an inversion."""
+        symbols, positions = sterimol_methyl_geometry
+        mol = Molecule(symbols=symbols, positions=positions.copy())
+        pos = mol.calculate_sterimol_parameters(atom1=2, atom2=1)["pos"]
+
+        assert pos[0] == pytest.approx([0.0, 0.0, 1.09])
+        assert np.linalg.det(pos[1:4] - pos[0]) == pytest.approx(
+            np.linalg.det(positions[1:4] - positions[0])
+        )
+
+    def test_sterimol_parameter_state(self, sterimol_methyl_geometry):
+        """The property reflects the latest calculation on this geometry."""
+        symbols, positions = sterimol_methyl_geometry
+        mol = Molecule(symbols=symbols, positions=positions.copy())
+        assert mol.sterimol_parameter is None
+
+        first = mol.calculate_sterimol_parameters(atom1=2, atom2=1)
+        assert mol.sterimol_parameter is first
+
+        second = mol.calculate_sterimol_parameters(atom1=3, atom2=1)
+        assert mol.sterimol_parameter is second
+        assert second["L"] != pytest.approx(first["L"])
+
+        mol.positions = positions + 1.0
+        assert mol.sterimol_parameter is None
+
+    def test_sterimol_excluded_atoms(self, sterimol_methyl_geometry):
+        """Excluded atoms behave as if they were absent from the molecule."""
+        symbols, positions = sterimol_methyl_geometry
+        mol = Molecule(symbols=symbols, positions=positions.copy())
+        result = mol.calculate_sterimol_parameters(
+            atom1=2, atom2=1, excluded_atoms=[3, 4, 5]
+        )
+        # only the carbon sphere is left, centred on the axis
+        assert result["L"] == pytest.approx(1.09 + 1.7)
+        assert result["B1"] == pytest.approx(1.7)
+        assert result["B5"] == pytest.approx(1.7)
+        assert len(result["pos"]) == len(symbols)
+
+        with pytest.raises(ValueError, match="cannot be in excluded_atoms"):
+            mol.calculate_sterimol_parameters(
+                atom1=2, atom2=1, excluded_atoms=[1]
+            )
+
+    @pytest.mark.parametrize(
+        "kwargs, error",
+        [
+            # 0 must not wrap around to the last atom
+            ({"atom1": 2, "atom2": 0}, IndexError),
+            ({"atom1": 0, "atom2": 1}, IndexError),
+            ({"atom1": 6, "atom2": 1}, IndexError),
+            ({"atom1": 2, "atom2": 1, "excluded_atoms": [0]}, IndexError),
+            ({"atom1": 2, "atom2": 1, "excluded_atoms": [6]}, IndexError),
+            ({"atom1": 2.0, "atom2": 1}, TypeError),
+            ({"atom1": 2, "atom2": 1, "excluded_atoms": ["3"]}, TypeError),
+        ],
+    )
+    def test_sterimol_rejects_invalid_indices(
+        self, sterimol_methyl_geometry, kwargs, error
+    ):
+        """Indices follow the same 1-based rules as the geometry methods."""
+        symbols, positions = sterimol_methyl_geometry
+        mol = Molecule(symbols=symbols, positions=positions.copy())
+
+        with pytest.raises(error):
+            mol.calculate_sterimol_parameters(**kwargs)
+        assert mol.sterimol_parameter is None
+
+    def test_sterimol_matches_morfeus_reference(
+        self, sterimol_halo_chain_geometry
+    ):
+        """Compare an asymmetric substituent with an independent code.
+
+        Reference values come from morfeus-ml 0.8.0 (Sterimol, using the same
+        RDKit radii, 36000 rotation vectors, L_value_uncorrected).
+        """
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        result = mol.calculate_sterimol_parameters(atom1=8, atom2=1)
+
+        assert result["L"] == pytest.approx(4.87845, abs=1e-4)
+        assert result["B5"] == pytest.approx(6.41933, abs=1e-4)
+        assert result["B1"] == pytest.approx(1.74748, abs=1e-3)
+
+    @pytest.mark.parametrize(
+        "atom1, atom2, expected",
+        [
+            (2, 4, [4, 5, 6, 7, 15, 16, 17]),
+            (4, 2, [1, 2, 3, 8, 9, 10, 11, 12, 13, 14]),
+            (4, 5, [5, 6, 7, 17]),
+            (2, 3, [3, 12, 13, 14]),
+            # a terminal atom on the parent side leaves everything else
+            (8, 1, [1, 2, 3, 4, 5, 6, 7, *range(9, 18)]),
+            # a single terminal atom is a valid substituent
+            (5, 6, [6]),
+        ],
+    )
+    def test_substituent_atoms_cut_the_bond(
+        self, sterimol_halo_chain_geometry, atom1, atom2, expected
+    ):
+        """The substituent is everything on the atom2 side of the bond."""
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        assert mol.get_substituent_atoms(atom1, atom2) == expected
+
+    def test_substituent_atoms_keep_long_polar_bond(
+        self, sterimol_halo_chain_geometry
+    ):
+        """Losing the 1.383 A C-F bond would silently shrink the group.
+
+        B5 of the 2->4 substituent would drop from 3.86 to 3.38 A.
+        """
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        assert 6 in mol.get_substituent_atoms(2, 4)
+
+    def test_substituent_atoms_warns_about_unconnected_atoms(
+        self, sterimol_methyl_geometry, caplog
+    ):
+        """Atoms attached to neither side are left out, with a warning."""
+        symbols, positions = sterimol_methyl_geometry
+        far_away = np.vstack([positions, [[20.0, 20.0, 20.0]]])
+        mol = Molecule(symbols=[*symbols, "Cl"], positions=far_away)
+
+        with caplog.at_level("WARNING"):
+            assert mol.get_substituent_atoms(2, 1) == [1, 3, 4, 5]
+        assert "Atoms [6] are connected to neither side" in caplog.text
+
+    def test_substituent_atoms_both_sides_of_toluene(
+        self, sterimol_toluene_molecule
+    ):
+        """The two sides of the methyl-ring bond are complementary."""
+        mol = sterimol_toluene_molecule
+        assert mol.get_substituent_atoms(2, 1) == [1, 8, 9, 10]
+        assert mol.get_substituent_atoms(1, 2) == [
+            *range(2, 8),
+            *range(11, 16),
+        ]
+
+    @pytest.mark.parametrize(
+        "atom1, atom2, message",
+        [(2, 3, "is in a ring"), (1, 4, "are not bonded")],
+    )
+    def test_substituent_atoms_rejects_inseparable_atoms(
+        self, sterimol_toluene_molecule, atom1, atom2, message
+    ):
+        """A ring bond or a non-bond does not define a substituent."""
+        with pytest.raises(ValueError, match=message):
+            sterimol_toluene_molecule.get_substituent_atoms(atom1, atom2)
+
+    def test_substituent_atoms_uses_one_based_indices(
+        self, sterimol_toluene_molecule
+    ):
+        """Index 0 must not wrap around to the last atom."""
+        with pytest.raises(IndexError, match="1-based"):
+            sterimol_toluene_molecule.get_substituent_atoms(0, 1)
+
+
+class TestToGraphConnectivity:
+    """The default graph finds long bonds without changing bond orders."""
+
+    def test_finds_long_bond_as_single_bond(
+        self, sterimol_halo_chain_geometry
+    ):
+        """C5-F6 is 1.383 A, beyond the radii sum plus the order buffer."""
+        symbols, positions = sterimol_halo_chain_geometry
+        graph = Molecule(symbols=symbols, positions=positions).to_graph()
+        assert graph.edges[4, 5]["bond_order"] == 1.0
+
+    def test_default_keeps_every_order_of_the_explicit_buffer(
+        self, sterimol_halo_chain_geometry
+    ):
+        """Raising the cutoff for orders would turn C-C into aromatic bonds."""
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        default = mol.to_graph()
+        explicit = mol.to_graph(bond_cutoff_buffer=0.05)
+
+        for i, j, data in explicit.edges(data=True):
+            assert default.edges[i, j]["bond_order"] == data["bond_order"]
+        added = {frozenset(e) for e in default.edges} - {
+            frozenset(e) for e in explicit.edges
+        }
+        assert added == {frozenset((4, 5))}
+
+    @pytest.mark.parametrize("buffer", [0.0, 0.05])
+    def test_explicit_buffer_does_not_add_long_bonds(
+        self, sterimol_halo_chain_geometry, buffer
+    ):
+        """Callers that choose a buffer get exactly that cutoff."""
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        graph = mol.to_graph(bond_cutoff_buffer=buffer)
+        assert not graph.has_edge(4, 5)
+
+    def test_does_not_add_long_bonds_to_hydrogen(
+        self, sterimol_methyl_geometry
+    ):
+        """A hydrogen 1.20 A away is not bonded: hydrogen stays at 0.05 A."""
+        symbols, positions = sterimol_methyl_geometry
+        stretched = positions.copy()
+        stretched[1] = positions[0] + [0.0, 0.0, 1.20]
+        graph = Molecule(symbols=symbols, positions=stretched).to_graph()
+        assert not graph.has_edge(0, 1)
+
+    def test_ignores_distant_atoms(self, sterimol_methyl_geometry):
+        """Beyond the connectivity buffer, atoms remain unbonded."""
+        symbols, positions = sterimol_methyl_geometry
+        far_away = np.vstack([positions, positions[0] + [1.0, 1.5, 0.0]])
+        graph = Molecule(
+            symbols=[*symbols, "F"], positions=far_away
+        ).to_graph()
+        assert not graph.has_edge(0, 5)
+
+    @pytest.mark.parametrize("buffer", [None, 0.05])
+    def test_non_vectorized_version_agrees(
+        self, sterimol_halo_chain_geometry, buffer
+    ):
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        vectorized = mol.to_graph(bond_cutoff_buffer=buffer)
+        non_vectorized = mol.to_graph_non_vectorized(bond_cutoff_buffer=buffer)
+
+        def orders(graph):
+            return {
+                frozenset((int(i), int(j))): float(data["bond_order"])
+                for i, j, data in graph.edges(data=True)
+            }
+
+        assert orders(vectorized) == orders(non_vectorized)
+
+
+class TestToRdkitConnectivity:
+    """to_rdkit() finds the bonds that to_graph() does, on the same molecules."""
+
+    def test_finds_long_bond_as_single_bond(
+        self, sterimol_halo_chain_geometry
+    ):
+        """Without the 1.383 A C5-F6 bond, F would be a separate fragment."""
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        rdkit_mol = mol.to_rdkit()
+
+        assert rdkit_bond_orders(rdkit_mol)[frozenset((4, 5))] == 1.0
+        assert len(Chem.GetMolFrags(rdkit_mol)) == 1
+
+    def test_default_keeps_every_bond_type_of_the_explicit_buffer(
+        self, sterimol_halo_chain_geometry
+    ):
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        default = rdkit_bond_orders(mol.to_rdkit())
+        explicit = rdkit_bond_orders(mol.to_rdkit(bond_cutoff_buffer=0.05))
+
+        assert {b: default[b] for b in explicit} == explicit
+        assert set(default) - set(explicit) == {frozenset((4, 5))}
+
+    def test_explicit_buffer_does_not_add_long_bonds(
+        self, sterimol_halo_chain_geometry
+    ):
+        """Callers that choose a buffer get exactly that cutoff."""
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        bonds = rdkit_bond_orders(mol.to_rdkit(bond_cutoff_buffer=0.05))
+        assert frozenset((4, 5)) not in bonds
+
+    def test_does_not_add_long_bonds_to_hydrogen(
+        self, sterimol_methyl_geometry
+    ):
+        """A hydrogen 1.20 A away stays unbonded."""
+        symbols, positions = sterimol_methyl_geometry
+        stretched = positions.copy()
+        stretched[1] = positions[0] + [0.0, 0.0, 1.20]
+        mol = Molecule(symbols=symbols, positions=stretched)
+        assert frozenset((0, 1)) not in rdkit_bond_orders(mol.to_rdkit())
+
+    def test_ignores_distant_atoms(self, sterimol_methyl_geometry):
+        """Beyond the connectivity buffer, atoms remain unbonded."""
+        symbols, positions = sterimol_methyl_geometry
+        far_away = np.vstack([positions, positions[0] + [1.0, 1.5, 0.0]])
+        mol = Molecule(symbols=[*symbols, "F"], positions=far_away)
+        assert frozenset((0, 5)) not in rdkit_bond_orders(mol.to_rdkit())
+
+    def test_finds_stretched_carbon_carbon_bond(
+        self, gaussian_singlet_opt_outfile
+    ):
+        """C3-C11 is 1.573 A in this optimized structure."""
+        mol = Molecule.from_filepath(gaussian_singlet_opt_outfile)
+        assert frozenset((2, 10)) in rdkit_bond_orders(mol.to_rdkit())
+        assert mol.to_graph().has_edge(2, 10)
+
+    @pytest.mark.parametrize(
+        "molecule_fixture",
+        [
+            "sterimol_halo_chain_geometry",
+            "sterimol_methyl_geometry",
+        ],
+    )
+    def test_matches_to_graph_connectivity(self, request, molecule_fixture):
+        symbols, positions = request.getfixturevalue(molecule_fixture)
+        mol = Molecule(symbols=symbols, positions=positions)
+        assert set(rdkit_bond_orders(mol.to_rdkit())) == {
+            frozenset((int(i), int(j))) for i, j in mol.to_graph().edges
+        }
+
+    def test_finds_the_bonds_of_the_large_to_graph_test_molecule(
+        self, single_molecule_xyz_file
+    ):
+        """No long bonds here: both methods still find the same 78 bonds."""
+        mol = Molecule.from_filepath(single_molecule_xyz_file)
+        graph_bonds = {
+            frozenset((int(i), int(j))) for i, j in mol.to_graph().edges
+        }
+        assert len(graph_bonds) == 78
+        assert set(rdkit_bond_orders(mol.to_rdkit())) == graph_bonds
+
+    def test_matches_to_graph_connectivity_for_rings(
+        self, sterimol_toluene_molecule
+    ):
+        mol = sterimol_toluene_molecule
+        assert set(rdkit_bond_orders(mol.to_rdkit())) == {
+            frozenset((int(i), int(j))) for i, j in mol.to_graph().edges
+        }
+
+    def test_vectorized_version_agrees(self, sterimol_halo_chain_geometry):
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        empty = rdkit_mol_without_bonds(symbols)
+        vectorized = mol._add_bonds_to_rdkit_mol_vectorized(empty)
+        assert rdkit_bond_orders(vectorized) == rdkit_bond_orders(
+            mol.to_rdkit()
+        )
+
+    def test_vectorized_version_keeps_an_explicit_buffer(
+        self, sterimol_halo_chain_geometry
+    ):
+        """Callers that choose a buffer get that cutoff, with no long bonds."""
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        vectorized = rdkit_bond_orders(
+            mol._add_bonds_to_rdkit_mol_vectorized(
+                rdkit_mol_without_bonds(symbols), bond_cutoff_buffer=0.05
+            )
+        )
+        assert frozenset((4, 5)) not in vectorized
+        assert vectorized == rdkit_bond_orders(
+            mol.to_rdkit(bond_cutoff_buffer=0.05)
+        )
+
+    def test_vectorized_version_computes_distances_once(
+        self, mocker, sterimol_halo_chain_geometry
+    ):
+        """distance_matrix recomputes on each use, so it must not be in a loop."""
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        empty = rdkit_mol_without_bonds(symbols)
+        spy = mocker.spy(structure_module, "cdist")
+        mol._add_bonds_to_rdkit_mol_vectorized(empty)
+        assert spy.call_count == 1
+
+    def test_pdb_output_uses_the_same_bonds(
+        self, sterimol_halo_chain_geometry
+    ):
+        """to_pdb() must not pin its own buffer and miss the long bond."""
+        symbols, positions = sterimol_halo_chain_geometry
+        mol = Molecule(symbols=symbols, positions=positions)
+        assert mol.to_pdb() != mol.to_pdb(bond_cutoff_buffer=0.05)
+        assert "CONECT" in mol.to_pdb()
+
+
+class TestDerivedPropertiesFollowState:
+    """Geometry-derived properties must not outlive the state they use."""
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "canonical_positions",
+            "canonical_geometry",
+            "structure_id",
+            "distance_matrix",
+            "moments_of_inertia",
+            "rotational_temperatures",
+            "bond_orders",
+        ],
+    )
+    def test_property_follows_new_positions(
+        self, sterimol_methyl_geometry, name
+    ):
+        symbols, positions = sterimol_methyl_geometry
+        mol = Molecule(symbols=symbols, positions=positions.copy())
+        before = getattr(mol, name)
+
+        mol.positions = positions * 1.5
+        expected = getattr(
+            Molecule(symbols=symbols, positions=positions * 1.5), name
+        )
+
+        assert np.array_equal(getattr(mol, name), expected)
+        assert not np.array_equal(before, expected)
+
+    def test_structure_id_follows_charge_and_multiplicity(
+        self, sterimol_methyl_geometry
+    ):
+        symbols, positions = sterimol_methyl_geometry
+        mol = Molecule(
+            symbols=symbols, positions=positions, charge=0, multiplicity=1
+        )
+        neutral = mol.structure_id
+        mol.charge = 1
+        cation = mol.structure_id
+        mol.multiplicity = 2
+        assert len({neutral, cation, mol.structure_id}) == 3
+
+    def test_displaced_frame_does_not_inherit_source_values(
+        self, water_with_vib_modes
+    ):
+        """vibrationally_displaced() copies the molecule, then moves it."""
+        source_distances = water_with_vib_modes.distance_matrix
+        source_id = water_with_vib_modes.structure_id
+
+        frame = water_with_vib_modes.vibrationally_displaced(mode_idx=1)
+
+        assert not np.array_equal(frame.distance_matrix, source_distances)
+        assert frame.structure_id != source_id
+        np.testing.assert_array_equal(
+            frame.distance_matrix,
+            Molecule(
+                symbols=frame.symbols, positions=frame.positions
+            ).distance_matrix,
+        )
 
 
 class TestCoordinateBlockAdvanced:
@@ -1679,7 +2382,7 @@ class TestFileHandlingAdvanced:
         )
 
         tmp_file = tmpdir.join("large.xyz")
-        with open(tmp_file, "w") as f:
+        with open(tmp_file, "w", encoding="utf-8") as f:
             f.write(large_xyz)
 
         mol = Molecule.from_filepath(tmp_file)
@@ -1689,7 +2392,7 @@ class TestFileHandlingAdvanced:
         """Test error handling for corrupted files."""
         corrupted_content = "Invalid file content"
         tmp_file = tmpdir.join("corrupted.xyz")
-        with open(tmp_file, "w") as f:
+        with open(tmp_file, "w", encoding="utf-8") as f:
             f.write(corrupted_content)
 
         with pytest.raises(ValueError):
@@ -1943,7 +2646,7 @@ class TestStructuresFromGaussianInput:
         g16_file = Gaussian16Input(filename=gaussian_opt_inputfile)
         molecule = g16_file.molecule
         tmp_file = os.path.join(tmpdir, "tmp.txt")
-        f = open(tmp_file, "w")
+        f = open(tmp_file, "w", encoding="utf-8")
         molecule.write_coordinates(f, program="gaussian")
         f.close()
         coordinates = """C       -0.5448210000   -1.1694570000    0.0001270000
@@ -1960,7 +2663,7 @@ C        2.9142600000    0.3363820000    0.0000140000
 O        3.6625230000   -0.6037690000   -0.0002940000
 H        3.3025560000    1.3842410000    0.0001510000
 Cl      -3.0556310000   -0.1578960000   -0.0001400000"""
-        with open(tmp_file, "r") as g:
+        with open(tmp_file, "r", encoding="utf-8") as g:
             written_coordinates = g.read()
         assert os.path.exists(tmp_file)
         assert all([a == b for a, b in zip(coordinates, written_coordinates)])
@@ -2097,7 +2800,7 @@ Cl      -3.0556310000   -0.1578960000   -0.0001400000"""
         assert g16_file.molecule.translation_vectors is None
         molecule = g16_file.molecule
         tmp_file = os.path.join(tmpdir, "tmp.txt")
-        f = open(tmp_file, "w")
+        f = open(tmp_file, "w", encoding="utf-8")
         molecule.write_coordinates(f, program="gaussian")
         f.close()
         coordinates = """C         -1   -0.5448210000   -1.1694570000    0.0001270000
@@ -2114,7 +2817,7 @@ C          0    2.9142600000    0.3363820000    0.0000140000
 O          0    3.6625230000   -0.6037690000   -0.0002940000
 H          0    3.3025560000    1.3842410000    0.0001510000
 Cl         0   -3.0556310000   -0.1578960000   -0.0001400000"""
-        with open(tmp_file, "r") as g:
+        with open(tmp_file, "r", encoding="utf-8") as g:
             written_coordinates = g.read()
         assert os.path.exists(tmp_file)
         assert all([a == b for a, b in zip(coordinates, written_coordinates)])
@@ -2138,7 +2841,7 @@ Cl         0   -3.0556310000   -0.1578960000   -0.0001400000"""
         ]
         molecule = g16_file.molecule
         tmp_file = os.path.join(tmpdir, "tmp.txt")
-        f = open(tmp_file, "w")
+        f = open(tmp_file, "w", encoding="utf-8")
         molecule.write_coordinates(f, program="gaussian")
         f.close()
         coordinates = """C       -1.9267226529    0.4060180273    0.0316702826
@@ -2152,16 +2855,14 @@ H        1.7722344520   -1.2511397907    0.9159625120
 H        2.3627869487   -1.0792380182   -0.7525115830
 Cl       0.6209825739    0.9860944599   -1.7876398696
 TV       4.8477468928    0.1714181332    0.5112729831"""
-        with open(tmp_file, "r") as g:
+        with open(tmp_file, "r", encoding="utf-8") as g:
             written_coordinates = g.read()
         assert os.path.exists(tmp_file)
         assert all([a == b for a, b in zip(coordinates, written_coordinates)])
 
 
 class TestQMMMinMolecule:
-    def test_atoms_in_levels_wrong_low_level(
-        self, tmpdir, methyl3hexane_molecule
-    ):
+    def test_atoms_in_levels_wrong_low_level(self, methyl3hexane_molecule):
         methyl_3_hexane = QMMMMolecule(molecule=methyl3hexane_molecule)
         methyl_3_hexane.high_level_atoms = [1, 2, 3]
         methyl_3_hexane.medium_level_atoms = [4, 5, 6]
@@ -2251,9 +2952,9 @@ class TestQMMMinMolecule:
         assert mol.bonded_atoms == [(1, 3)]
 
         written_input = os.path.join(tmpdir, "tmp.xyz")
-        with open(written_input, "w") as f:
+        with open(written_input, "w", encoding="utf-8") as f:
             mol._write_gaussian_coordinates(f)
-        with open(written_input, "r") as f:
+        with open(written_input, "r", encoding="utf-8") as f:
             lines = [line.strip() for line in f.readlines()]
 
             expected_lines = [
@@ -2441,7 +3142,7 @@ $$$$"""
         from chemsmart.io.file import SDFFile
 
         tmpfile = os.path.join(tmpdir, "test.sdf")
-        with open(tmpfile, "w") as f:
+        with open(tmpfile, "w", encoding="utf-8") as f:
             f.write(sdf_string)
         sdf_file = SDFFile(filename=tmpfile)
         sdf_molecule = sdf_file.molecule
@@ -2488,6 +3189,30 @@ $$$$"""
         )
 
         assert np.all(sdf_molecule.positions == structure_coords)
+
+    def test_get_molecule_no_matching_lines_raises(self, write_tmp_file):
+        """SDF text with no lines matching sdf_pattern raises ValueError."""
+        from chemsmart.io.file import SDFFile
+
+        tmpfile = write_tmp_file(
+            "no_coords.sdf", "just some text\nno coordinate lines here\n$$$$"
+        )
+        sdf_file = SDFFile(filename=tmpfile)
+        with pytest.raises(ValueError, match="No coordinates found"):
+            sdf_file.get_molecule()
+
+
+class TestFindElementParent:
+    """Tests for the module-level _find_element_parent helper."""
+
+    def test_returns_none_when_target_not_under_root(self):
+        import xml.etree.ElementTree as ET
+
+        from chemsmart.io.file import _find_element_parent
+
+        root = ET.fromstring("<a><b/></a>")
+        target = ET.fromstring("<c/>")
+        assert _find_element_parent(root, target) is None
 
 
 class TestCDXFile:
@@ -2642,6 +3367,12 @@ class TestCDXFile:
         # Benzene should have 6 C-C bonds + 6 C-H bonds = 12 bonds
         assert len(graph.edges) == 12
 
+    @pytest.mark.xfail(
+        sys.platform == "win32",
+        reason="conda-forge Open Babel on Windows reads some CDX element "
+        "labels as unknown atoms",
+        strict=True,
+    )
     def test_read_single_molecule_cdx_file_imidazole(
         self, single_molecule_cdx_file_imidazole
     ):
@@ -2660,6 +3391,12 @@ class TestCDXFile:
         assert mol.num_atoms == 21
         assert mol.is_aromatic
 
+    @pytest.mark.xfail(
+        sys.platform == "win32",
+        reason="conda-forge Open Babel on Windows reads some CDX element "
+        "labels as unknown atoms",
+        strict=True,
+    )
     def test_molecule_from_filepath_cdx(
         self, single_molecule_cdx_file_imidazole
     ):
@@ -2748,6 +3485,252 @@ class TestCDXFile:
         assert isinstance(mol, Molecule)
         assert mol.chemical_formula == "C6H10MnO6"
         assert mol.num_atoms == 23
+
+
+class TestCDXFileInternalBranches:
+    """Direct/mocked tests for CDXFile private helpers and edge-case branches
+    that are hard to reach through end-to-end fixture files alone.
+
+    NOTE: `_combine_metal_and_ligand_fragments.has_metal(None)`'s
+    `return False` is dead code -- its only call site (`has_metal(mol)`
+    inside the main while-loop) is always preceded by a `mol is None`
+    guard that already `continue`s, so `has_metal` is never invoked with
+    `None`. Left uncovered rather than forcing an artificial direct call.
+    """
+
+    # ------------------------------------------------------------------
+    # get_molecules
+    # ------------------------------------------------------------------
+
+    def test_get_molecules_with_slice_object(self, mocker):
+        """Passing an actual slice object hits the isinstance(..., slice)
+        branch directly rather than going through string2index_1based."""
+        cdx_file = CDXFile(filename="dummy.cdxml")
+        fake_mols = [1, 2, 3, 4, 5]
+        mocker.patch.object(
+            CDXFile,
+            "molecules",
+            new_callable=mocker.PropertyMock,
+            return_value=fake_mols,
+        )
+        result = cdx_file.get_molecules(index=slice(1, 3))
+        assert result == [2, 3]
+
+    # ------------------------------------------------------------------
+    # _parse_chemdraw_file
+    # ------------------------------------------------------------------
+
+    def test_parse_chemdraw_file_rdkit_exception_is_logged(
+        self, mocker, write_tmp_file
+    ):
+        """RDKit raising inside the try block hits the debug-log except
+        branch; since no molecules are produced, the final ValueError
+        is also raised."""
+        content = (
+            '<?xml version="1.0"?>\n'
+            '<CDXML><page><fragment id="1">'
+            '<n id="2" Element="6"/></fragment></page></CDXML>'
+        )
+        p = write_tmp_file("test.cdxml", content)
+        mocker.patch(
+            "rdkit.Chem.MolsFromCDXML", side_effect=RuntimeError("boom")
+        )
+        cdx_file = CDXFile(filename=p)
+        with pytest.raises(ValueError, match="No molecules could be read"):
+            cdx_file.molecules
+
+    def test_parse_chemdraw_file_cdx_obabel_fallback_raises(
+        self, tmp_path, mocker
+    ):
+        """A .cdx file RDKit can't parse falls back to the Open Babel
+        helper; forcing shutil.which to report no obabel makes that
+        helper raise too, exercising the fallback except branch and the
+        final 'no molecules could be read' ValueError."""
+        mocker.patch("chemsmart.utils.io.shutil.which", return_value=None)
+        bogus = tmp_path / "bogus.cdx"
+        bogus.write_bytes(b"not a real cdx file \x00\x01\x02")
+        cdx_file = CDXFile(filename=str(bogus))
+        with pytest.raises(ValueError, match="No molecules could be read"):
+            cdx_file.molecules
+
+    def test_parse_chemdraw_file_none_entry_and_processing_exception(
+        self, mocker, write_tmp_file
+    ):
+        """A None entry in the RDKit mol list is skipped (both in the
+        property-cache loop and after fragment combining), and when the
+        only real molecule fails processing, the final 'no valid
+        molecules' ValueError is raised."""
+        content = (
+            '<?xml version="1.0"?>\n'
+            '<CDXML><page><fragment id="1">'
+            '<n id="2" Element="6"/></fragment></page></CDXML>'
+        )
+        p = write_tmp_file("test.cdxml", content)
+
+        real_mol = Chem.MolFromSmiles("C", sanitize=False)
+        mocker.patch("rdkit.Chem.MolsFromCDXML", return_value=[None, real_mol])
+        mocker.patch.object(
+            CDXFile, "_process_cdx_molecule", side_effect=Exception("boom")
+        )
+
+        cdx_file = CDXFile(filename=p)
+        with pytest.raises(ValueError, match="No valid molecules"):
+            cdx_file.molecules
+
+    def test_parse_chemdraw_file_skips_none_after_combining(
+        self, mocker, write_tmp_file
+    ):
+        """`_combine_metal_and_ligand_fragments` normally filters out None
+        entries itself, so mock it directly to return a list containing a
+        None to exercise the 'if rdkit_mol is None: continue' branch in
+        the processing loop that follows it."""
+        content = (
+            '<?xml version="1.0"?>\n'
+            '<CDXML><page><fragment id="1">'
+            '<n id="2" Element="6"/></fragment></page></CDXML>'
+        )
+        p = write_tmp_file("test.cdxml", content)
+
+        real_mol = Chem.MolFromSmiles("c1ccccc1")
+        mocker.patch("rdkit.Chem.MolsFromCDXML", return_value=[real_mol])
+        mocker.patch.object(
+            CDXFile,
+            "_combine_metal_and_ligand_fragments",
+            return_value=[None, real_mol],
+        )
+
+        cdx_file = CDXFile(filename=p)
+        molecules = cdx_file.molecules
+        assert len(molecules) == 1
+
+    # ------------------------------------------------------------------
+    # _process_cdx_molecule
+    # ------------------------------------------------------------------
+
+    def test_process_cdx_molecule_embed_retry_succeeds(self, mocker):
+        """First EmbedMolecule call fails (-1); the retry with
+        useRandomCoords succeeds."""
+        mol = Chem.MolFromSmiles("c1ccccc1")
+        mocker.patch("rdkit.Chem.AllChem.EmbedMolecule", side_effect=[-1, 0])
+        cdx_file = CDXFile(filename="dummy.cdxml")
+        result = cdx_file._process_cdx_molecule(mol)
+        assert result is not None
+
+    def test_process_cdx_molecule_embed_retry_fails_raises(self, mocker):
+        """Both the initial embed and the retry fail (-1), raising
+        ValueError."""
+        mol = Chem.MolFromSmiles("c1ccccc1")
+        mocker.patch("rdkit.Chem.AllChem.EmbedMolecule", side_effect=[-1, -1])
+        cdx_file = CDXFile(filename="dummy.cdxml")
+        with pytest.raises(
+            ValueError, match="Could not generate 3D coordinates"
+        ):
+            cdx_file._process_cdx_molecule(mol)
+
+    def test_process_cdx_molecule_mmff_optimize_exception_logged(self, mocker):
+        """MMFFOptimizeMolecule raising is caught and logged; the
+        molecule is still returned."""
+        mol = Chem.MolFromSmiles("c1ccccc1")
+        mocker.patch(
+            "rdkit.Chem.AllChem.MMFFOptimizeMolecule",
+            side_effect=RuntimeError("boom"),
+        )
+        cdx_file = CDXFile(filename="dummy.cdxml")
+        result = cdx_file._process_cdx_molecule(mol)
+        assert result is not None
+
+    # ------------------------------------------------------------------
+    # _combine_metal_and_ligand_fragments
+    # ------------------------------------------------------------------
+
+    def test_combine_metal_ligand_fragments_none_lookahead_and_none_entry(
+        self,
+    ):
+        """A None fragment used as look-ahead ligand candidate is treated
+        as 'not a ligand ring' (is_small_ligand_ring(None) -> False), and
+        a later standalone None entry in the main loop is skipped via
+        i += 1; continue without being appended."""
+        cdx_file = CDXFile(filename="dummy.cdxml")
+        metal_mol = Chem.MolFromSmiles("[Fe]", sanitize=False)
+        metal_mol.UpdatePropertyCache(strict=False)
+        result = cdx_file._combine_metal_and_ligand_fragments(
+            [metal_mol, None]
+        )
+        # metal fragment appended unmodified (no ligands found);
+        # the trailing None is skipped, not appended.
+        assert result == [metal_mol]
+
+    def test_combine_metal_ligand_fragments_wrong_ring_size(self):
+        """A metal fragment followed by a 4-membered carbocycle is not a
+        valid Cp/benzene ring, so it is left uncombined."""
+        cdx_file = CDXFile(filename="dummy.cdxml")
+        metal_mol = Chem.MolFromSmiles("[Fe]", sanitize=False)
+        metal_mol.UpdatePropertyCache(strict=False)
+        ligand = Chem.MolFromSmiles("C1CCC1")  # cyclobutane, ring size 4
+        result = cdx_file._combine_metal_and_ligand_fragments(
+            [metal_mol, ligand]
+        )
+        assert len(result) == 2
+        assert result[0] is metal_mol
+        assert result[1] is ligand
+
+    def test_combine_metal_ligand_fragments_heteroatom_ring(self):
+        """A metal fragment followed by a 6-membered ring containing a
+        heteroatom (pyridine) is not an all-carbon ring, so it is left
+        uncombined."""
+        cdx_file = CDXFile(filename="dummy.cdxml")
+        metal_mol = Chem.MolFromSmiles("[Fe]", sanitize=False)
+        metal_mol.UpdatePropertyCache(strict=False)
+        ligand = Chem.MolFromSmiles("c1ccncc1")  # pyridine
+        result = cdx_file._combine_metal_and_ligand_fragments(
+            [metal_mol, ligand]
+        )
+        assert len(result) == 2
+        assert result[0] is metal_mol
+        assert result[1] is ligand
+
+    def test_combine_metal_ligand_fragments_no_stub_atoms(self):
+        """A metal fragment with no degree-1 carbon stub neighbours still
+        combines correctly with a valid ligand ring (the stub-removal
+        block is simply skipped)."""
+        cdx_file = CDXFile(filename="dummy.cdxml")
+        metal_mol = Chem.MolFromSmiles("[Fe]", sanitize=False)
+        metal_mol.UpdatePropertyCache(strict=False)
+        ligand = Chem.MolFromSmiles("c1ccccc1")
+        ligand.UpdatePropertyCache(strict=False)
+        result = cdx_file._combine_metal_and_ligand_fragments(
+            [metal_mol, ligand]
+        )
+        assert len(result) == 1
+        combined = result[0]
+        assert (
+            combined.GetNumAtoms()
+            == metal_mol.GetNumAtoms() + ligand.GetNumAtoms()
+        )
+
+    # ------------------------------------------------------------------
+    # _preprocess_cdxml_remove_multi_attachments
+    # ------------------------------------------------------------------
+
+    def test_preprocess_remove_multi_attachments_missing_and_present_id(
+        self, write_tmp_file
+    ):
+        """A MultiAttachment node without an id attribute is still
+        removed (the multi_ids.add call is simply skipped), alongside one
+        with an id (the main path)."""
+        content = (
+            '<?xml version="1.0"?>\n'
+            '<CDXML><page><fragment id="1">'
+            '<n id="2" Element="6"/>'
+            '<n NodeType="MultiAttachment"/>'
+            '<n id="4" NodeType="MultiAttachment"/>'
+            "</fragment></page></CDXML>"
+        )
+        p = write_tmp_file("multi.cdxml", content)
+        cleaned = CDXFile._preprocess_cdxml_remove_multi_attachments(p)
+        assert "MultiAttachment" not in cleaned
+        assert 'id="4"' not in cleaned
+        assert 'id="2"' in cleaned
 
 
 class TestpKaCDXFile:
@@ -3090,6 +4073,617 @@ class TestpKaCDXFile:
             assert a["symbol"] == b["symbol"]
 
 
+class TestPKaCDXFileInternalBranches:
+    """Direct/mocked tests for PKaCDXFile private helpers and edge-case
+    branches that are hard to reach through end-to-end fixture files
+    alone."""
+
+    # ------------------------------------------------------------------
+    # _resolve_proton_from_cdxml
+    # ------------------------------------------------------------------
+
+    def test_resolve_proton_from_cdxml_reraises_value_error(self, mocker):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        mocker.patch.object(
+            pka, "get_pka_molecules", side_effect=ValueError("bad")
+        )
+        with pytest.raises(ValueError, match="Could not auto-detect proton"):
+            pka._resolve_proton_from_cdxml()
+
+    def test_resolve_proton_from_cdxml_single_molecule_success(self, mocker):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        fake_pka_mol = mocker.MagicMock(proton_index=5)
+        mocker.patch.object(
+            pka, "get_pka_molecules", return_value=[fake_pka_mol]
+        )
+        idx, mols = pka._resolve_proton_from_cdxml()
+        assert idx == 5
+        assert mols is None
+
+    # ------------------------------------------------------------------
+    # resolve_reference_proton
+    # ------------------------------------------------------------------
+
+    def test_resolve_reference_proton_none_reference(self):
+        result = PKaCDXFile.resolve_reference_proton(None, None, None)
+        assert result is None
+
+    def test_resolve_reference_proton_explicit_index_bypasses(self):
+        result = PKaCDXFile.resolve_reference_proton("something", 5, None)
+        assert result == 5
+
+    def test_resolve_reference_proton_cdxml_file(
+        self, colored_proton_cdxml_file
+    ):
+        result = PKaCDXFile.resolve_reference_proton(
+            colored_proton_cdxml_file, None, None
+        )
+        assert result == 8
+
+    def test_resolve_reference_proton_non_cdx_with_color_code_raises(self):
+        with pytest.raises(ValueError, match="reference-color-code"):
+            PKaCDXFile.resolve_reference_proton("something.xyz", None, 3)
+
+    def test_resolve_reference_proton_non_cdx_without_color_code_returns_none(
+        self,
+    ):
+        """A non-cdx/cdxml reference with no reference_color_code falls
+        through to the final `return None`."""
+        result = PKaCDXFile.resolve_reference_proton(
+            "something.xyz", None, None
+        )
+        assert result is None
+
+    # ------------------------------------------------------------------
+    # _parse_cdxml_root
+    # ------------------------------------------------------------------
+
+    def test_parse_cdxml_root_invalid_xml_raises(self, write_tmp_file):
+        p = write_tmp_file("broken.cdxml", "<CDXML><fragment></CDXML>")
+        pka = PKaCDXFile(filename=p)
+        with pytest.raises(ValueError, match="Failed to parse CDXML"):
+            pka._parse_cdxml_root()
+
+    # ------------------------------------------------------------------
+    # _parse_fragment_nodes
+    # ------------------------------------------------------------------
+
+    def test_parse_fragment_nodes_edge_cases(self, write_tmp_file):
+        """Covers: ExternalConnectionPoint skip, whitespace-only span
+        text skip, and an invalid Element number falling back to '?'."""
+        content = (
+            '<?xml version="1.0"?>\n'
+            '<CDXML><page><fragment id="1">'
+            '<n id="2" NodeType="ExternalConnectionPoint"/>'
+            '<n id="3" Element="6"><t><s color="0">   </s></t></n>'
+            '<n id="4" Element="999"/>'
+            "</fragment></page></CDXML>"
+        )
+        p = write_tmp_file("edge.cdxml", content)
+        pka = PKaCDXFile(filename=p)
+        atoms = pka.parse_cdxml_element_colors()
+
+        assert len(atoms) == 2
+        assert atoms[0]["cdxml_id"] == "3"
+        assert atoms[1]["cdxml_id"] == "4"
+        assert atoms[1]["symbol"] == "?"
+
+    # ------------------------------------------------------------------
+    # _rdkit_atom_idx_by_cdxml_id
+    # ------------------------------------------------------------------
+
+    def test_rdkit_atom_idx_by_cdxml_id_none_mol(self):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        assert pka._rdkit_atom_idx_by_cdxml_id(None, "1") is None
+
+    # ------------------------------------------------------------------
+    # _nested_deprotonatable_cdxml_ids
+    # ------------------------------------------------------------------
+
+    def test_nested_deprotonatable_cdxml_ids_various(self, write_tmp_file):
+        content = (
+            '<?xml version="1.0"?>\n'
+            '<CDXML><page><fragment id="1">'
+            '<n id="10" NodeType="Fragment">'
+            '<fragment id="11">'
+            '<n id="12" NumHydrogens="0" Element="8"/>'
+            '<n NumHydrogens="1" Element="8"/>'
+            '<n id="14" NumHydrogens="1" Element="6"/>'
+            '<n id="15" NumHydrogens="1" Element="7"/>'
+            '<n id="16" NodeType="ExternalConnectionPoint" '
+            'NumHydrogens="1" Element="8"/>'
+            "</fragment>"
+            "</n>"
+            '<n id="20" NodeType="Unspecified"/>'
+            '<n id="30" NodeType="Fragment"/>'
+            "</fragment></page></CDXML>"
+        )
+        p = write_tmp_file("nested.cdxml", content)
+        pka = PKaCDXFile(filename=p)
+
+        # No node with this id exists at all -> loop exhausts, node is None.
+        assert pka._nested_deprotonatable_cdxml_ids("999") == []
+
+        # Node exists but is not a Fragment node.
+        assert pka._nested_deprotonatable_cdxml_ids("20") == []
+
+        # Node is a Fragment but has no nested <fragment> child.
+        assert pka._nested_deprotonatable_cdxml_ids("30") == []
+
+        # Node 10: id=12 has NumHydrogens=0 (skip); the id-less child
+        # has NumHydrogens=1/Element=8 but no id (skip append); id=14 is
+        # carbon (not in 1/7/8/16, skip); id=15 is nitrogen with H and an
+        # id (kept); id=16 is an ExternalConnectionPoint (skip).
+        result = pka._nested_deprotonatable_cdxml_ids("10")
+        assert result == ["15"]
+
+    # ------------------------------------------------------------------
+    # _rdkit_heavy_idx_for_implicit_h
+    # ------------------------------------------------------------------
+
+    def test_rdkit_heavy_idx_for_implicit_h_nested_match(self, mocker):
+        """Two nested candidate ids: the first fails to resolve (loop
+        continues back to the top), the second succeeds (loop breaks)."""
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        mocker.patch.object(
+            pka, "_rdkit_atom_idx_by_cdxml_id", side_effect=[None, None, 7]
+        )
+        mocker.patch.object(
+            pka,
+            "_nested_deprotonatable_cdxml_ids",
+            return_value=["98", "99"],
+        )
+        atom = {"cdxml_id": "5"}
+        result = pka._rdkit_heavy_idx_for_implicit_h(
+            mocker.MagicMock(), atom, local_idx=None
+        )
+        assert result == 7
+
+    def test_rdkit_heavy_idx_for_implicit_h_local_idx_fallback(self, mocker):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        mocker.patch.object(
+            pka, "_rdkit_atom_idx_by_cdxml_id", return_value=None
+        )
+        mocker.patch.object(
+            pka, "_nested_deprotonatable_cdxml_ids", return_value=[]
+        )
+        rdkit_mol_h = mocker.MagicMock()
+        rdkit_mol_h.GetNumAtoms.return_value = 10
+        atom = {"cdxml_id": "5"}
+        result = pka._rdkit_heavy_idx_for_implicit_h(
+            rdkit_mol_h, atom, local_idx=3
+        )
+        assert result == 3
+
+    def test_rdkit_heavy_idx_for_implicit_h_no_fallback_returns_none(
+        self, mocker
+    ):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        mocker.patch.object(
+            pka, "_rdkit_atom_idx_by_cdxml_id", return_value=None
+        )
+        mocker.patch.object(
+            pka, "_nested_deprotonatable_cdxml_ids", return_value=[]
+        )
+        rdkit_mol_h = mocker.MagicMock()
+        rdkit_mol_h.GetNumAtoms.return_value = 10
+        atom = {"cdxml_id": "5"}
+
+        assert (
+            pka._rdkit_heavy_idx_for_implicit_h(
+                rdkit_mol_h, atom, local_idx=None
+            )
+            is None
+        )
+        # Out-of-range local_idx also falls through to None.
+        assert (
+            pka._rdkit_heavy_idx_for_implicit_h(
+                rdkit_mol_h, atom, local_idx=99
+            )
+            is None
+        )
+
+    # ------------------------------------------------------------------
+    # _proton_index_from_rdkit_heavy
+    # ------------------------------------------------------------------
+
+    def test_proton_index_from_rdkit_heavy_no_hydrogen_raises(self):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        mol = Chem.MolFromSmiles("C(F)(F)(F)F")
+        mol = Chem.AddHs(mol)
+        atom = {"symbol": "C", "cdxml_id": "1"}
+        with pytest.raises(ValueError, match="No hydrogen bonded to"):
+            pka._proton_index_from_rdkit_heavy(mol, 0, atom)
+
+    # ------------------------------------------------------------------
+    # get_colored_proton_index / _proton_index_by_color / _proton_index_auto
+    # ------------------------------------------------------------------
+
+    def test_get_colored_proton_index_empty_atoms_raises(self, mocker):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        mocker.patch.object(pka, "parse_cdxml_element_colors", return_value=[])
+        with pytest.raises(ValueError, match="No atoms found"):
+            pka.get_colored_proton_index()
+
+    def test_proton_index_by_color_multiple_explicit_h_raises(self):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        atoms = [
+            {
+                "cdxml_id": "1",
+                "element": 1,
+                "color": 4,
+                "symbol": "H",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+            {
+                "cdxml_id": "2",
+                "element": 1,
+                "color": 4,
+                "symbol": "H",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+        ]
+        with pytest.raises(ValueError, match="Multiple explicit H atoms"):
+            pka._proton_index_by_color(atoms, 4)
+
+    def test_proton_index_by_color_non_hydrogen_match_raises(self):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        atoms = [
+            {
+                "cdxml_id": "1",
+                "element": 8,
+                "color": 4,
+                "symbol": "O",
+                "num_hydrogens": 0,
+                "implicit_h_color": None,
+            },
+        ]
+        with pytest.raises(ValueError, match="none are hydrogen"):
+            pka._proton_index_by_color(atoms, 4)
+
+    def test_proton_index_by_color_multiple_fg_matches_raises(self):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        atoms = [
+            {
+                "cdxml_id": "1",
+                "element": 8,
+                "color": 0,
+                "symbol": "O",
+                "num_hydrogens": 1,
+                "implicit_h_color": 4,
+            },
+            {
+                "cdxml_id": "2",
+                "element": 7,
+                "color": 0,
+                "symbol": "N",
+                "num_hydrogens": 1,
+                "implicit_h_color": 4,
+            },
+        ]
+        with pytest.raises(
+            ValueError, match="Multiple functional-group H spans"
+        ):
+            pka._proton_index_by_color(atoms, 4)
+
+    def test_proton_index_auto_single_functional_group_candidate(self, mocker):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        atoms = [
+            {
+                "cdxml_id": "1",
+                "element": 6,
+                "color": 0,
+                "symbol": "C",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+            {
+                "cdxml_id": "2",
+                "element": 8,
+                "color": 0,
+                "symbol": "O",
+                "num_hydrogens": 1,
+                "implicit_h_color": 4,
+            },
+        ]
+        mocker.patch.object(pka, "_resolve_implicit_h_index", return_value=42)
+        result = pka._proton_index_auto(atoms)
+        assert result == 42
+
+    def test_proton_index_auto_multiple_candidates_raises(self):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        atoms = [
+            {
+                "cdxml_id": "1",
+                "element": 6,
+                "color": 0,
+                "symbol": "C",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+            {
+                "cdxml_id": "2",
+                "element": 1,
+                "color": 4,
+                "symbol": "H",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+            {
+                "cdxml_id": "3",
+                "element": 1,
+                "color": 5,
+                "symbol": "H",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+        ]
+        with pytest.raises(
+            ValueError, match="Multiple uniquely coloured hydrogen atoms"
+        ):
+            pka._proton_index_auto(atoms)
+
+    # NOTE: `_proton_index_auto`'s "No uniquely coloured atom found"
+    # branch (total_candidates == 0 and not unique_atoms) appears to be
+    # dead code: any colour value beyond the majority necessarily comes
+    # from either an atom's own `color` (which makes it a member of
+    # `unique_atoms`) or its `implicit_h_color` (which makes it a member
+    # of `fg_h`, so total_candidates > 0). Unlike `_detect_proton_in_fragment`
+    # (see below), this method's `fg_h` has no `symbol != "H"` guard, so
+    # there is no way to have a second colour value that avoids both
+    # sets simultaneously. Left uncovered after this analysis rather than
+    # forcing an artificial/inconsistent atoms list.
+
+    # ------------------------------------------------------------------
+    # _resolve_implicit_h_index
+    # ------------------------------------------------------------------
+
+    def test_resolve_implicit_h_index_no_num_h_raises(self, mocker):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        mocker.patch.object(
+            pka, "_nested_deprotonatable_cdxml_ids", return_value=[]
+        )
+        atom = {"cdxml_id": "1", "symbol": "O", "num_hydrogens": None}
+        with pytest.raises(
+            ValueError, match="Cannot identify an implicit hydrogen"
+        ):
+            pka._resolve_implicit_h_index([atom], 0, atom)
+
+    def test_resolve_implicit_h_index_rdkit_no_mols_raises(self, mocker):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        mocker.patch.object(
+            pka, "_nested_deprotonatable_cdxml_ids", return_value=["2"]
+        )
+        mocker.patch("rdkit.Chem.MolsFromCDXMLFile", return_value=[])
+        atom = {"cdxml_id": "1", "symbol": "O", "num_hydrogens": 1}
+        with pytest.raises(ValueError, match="RDKit could not read"):
+            pka._resolve_implicit_h_index([atom], 0, atom)
+
+    def test_resolve_implicit_h_index_skips_none_and_failed_candidates(
+        self, mocker
+    ):
+        """Covers: a None entry in the RDKit mol list is skipped; a
+        candidate heavy atom that can't be mapped is skipped; success on
+        a later candidate."""
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        mocker.patch.object(
+            pka, "_nested_deprotonatable_cdxml_ids", return_value=[]
+        )
+        real_mol1 = Chem.MolFromSmiles("CO")
+        real_mol2 = Chem.MolFromSmiles("CO")
+        mocker.patch(
+            "rdkit.Chem.MolsFromCDXMLFile",
+            return_value=[None, real_mol1, real_mol2],
+        )
+        mocker.patch.object(
+            pka, "_rdkit_heavy_idx_for_implicit_h", side_effect=[None, 1]
+        )
+        mocker.patch.object(
+            pka, "_proton_index_from_rdkit_heavy", return_value=99
+        )
+        atom = {"cdxml_id": "1", "symbol": "O", "num_hydrogens": 1}
+        result = pka._resolve_implicit_h_index([atom], 0, atom)
+        assert result == 99
+
+    def test_resolve_implicit_h_index_exhausts_candidates_raises(self, mocker):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        mocker.patch.object(
+            pka, "_nested_deprotonatable_cdxml_ids", return_value=[]
+        )
+        real_mol = Chem.MolFromSmiles("CO")
+        mocker.patch("rdkit.Chem.MolsFromCDXMLFile", return_value=[real_mol])
+        mocker.patch.object(
+            pka, "_rdkit_heavy_idx_for_implicit_h", return_value=0
+        )
+        mocker.patch.object(
+            pka,
+            "_proton_index_from_rdkit_heavy",
+            side_effect=ValueError("no h"),
+        )
+        atom = {"cdxml_id": "1", "symbol": "O", "num_hydrogens": 1}
+        with pytest.raises(ValueError, match="No hydrogen bonded to"):
+            pka._resolve_implicit_h_index([atom], 0, atom)
+
+    # ------------------------------------------------------------------
+    # parse_cdxml_fragment_colors
+    # ------------------------------------------------------------------
+
+    def test_parse_cdxml_fragment_colors_skips_empty_fragment(
+        self, write_tmp_file
+    ):
+        content = (
+            '<?xml version="1.0"?>\n'
+            "<CDXML><page>"
+            '<fragment id="1">'
+            '<n id="2" NodeType="ExternalConnectionPoint"/>'
+            "</fragment>"
+            '<fragment id="3">'
+            '<n id="4" Element="6"/>'
+            "</fragment>"
+            "</page></CDXML>"
+        )
+        p = write_tmp_file("empty_frag.cdxml", content)
+        pka = PKaCDXFile(filename=p)
+        fragments = pka.parse_cdxml_fragment_colors()
+        assert len(fragments) == 1
+        assert fragments[0][0]["cdxml_id"] == "4"
+
+    # ------------------------------------------------------------------
+    # _detect_proton_in_fragment
+    # ------------------------------------------------------------------
+
+    def test_detect_proton_in_fragment_non_hydrogen_unique_raises(self):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        atoms = [
+            {
+                "cdxml_id": "1",
+                "element": 6,
+                "color": 0,
+                "symbol": "C",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+            {
+                "cdxml_id": "2",
+                "element": 8,
+                "color": 4,
+                "symbol": "O",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+        ]
+        with pytest.raises(ValueError, match="none are hydrogen"):
+            pka._detect_proton_in_fragment(atoms, fragment_index=2)
+
+    def test_detect_proton_in_fragment_multiple_candidates_raises(self):
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        atoms = [
+            {
+                "cdxml_id": "1",
+                "element": 6,
+                "color": 0,
+                "symbol": "C",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+            {
+                "cdxml_id": "2",
+                "element": 1,
+                "color": 4,
+                "symbol": "H",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+            {
+                "cdxml_id": "3",
+                "element": 1,
+                "color": 5,
+                "symbol": "H",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+        ]
+        with pytest.raises(
+            ValueError, match="Multiple uniquely coloured H atoms"
+        ):
+            pka._detect_proton_in_fragment(atoms, fragment_index=3)
+
+    def test_detect_proton_in_fragment_no_unique_atom_at_all(self):
+        """Unlike `_proton_index_auto`, `_detect_proton_in_fragment`'s
+        `fg_h` excludes atoms whose own symbol is "H". This lets an H
+        atom contribute a second colour via `implicit_h_color` while its
+        own `color` still equals the majority colour, so it lands in
+        neither `explicit_h` nor `fg_h` nor `unique_atoms` -- reaching
+        the true "No uniquely coloured atom found" branch."""
+        pka = PKaCDXFile(filename="dummy.cdxml")
+        atoms = [
+            {
+                "cdxml_id": "1",
+                "element": 6,
+                "color": 0,
+                "symbol": "C",
+                "num_hydrogens": None,
+                "implicit_h_color": None,
+            },
+            {
+                "cdxml_id": "2",
+                "element": 1,
+                "color": 0,
+                "symbol": "H",
+                "num_hydrogens": None,
+                "implicit_h_color": 5,
+            },
+        ]
+        with pytest.raises(
+            ValueError, match="No uniquely coloured atom found"
+        ):
+            pka._detect_proton_in_fragment(atoms, fragment_index=1)
+
+    # ------------------------------------------------------------------
+    # get_pka_molecules_auto
+    # ------------------------------------------------------------------
+
+    def test_get_pka_molecules_auto_fragment_count_mismatch_fallback(
+        self, mocker, colored_proton_cdxml_file
+    ):
+        pka = PKaCDXFile(filename=colored_proton_cdxml_file)
+        mocker.patch.object(
+            pka, "parse_cdxml_fragment_colors", return_value=[[], []]
+        )
+        result = pka.get_pka_molecules_auto()
+        assert len(result) == 1
+        assert result[0].proton_index == 8
+
+    def test_get_pka_molecules_auto_none_rdkit_mol_raises(
+        self, mocker, colored_proton_cdxml_file
+    ):
+        pka = PKaCDXFile(filename=colored_proton_cdxml_file)
+        mocker.patch("rdkit.Chem.MolsFromCDXMLFile", return_value=[None])
+        with pytest.raises(ValueError, match="is None"):
+            pka.get_pka_molecules_auto()
+
+    def test_get_pka_molecules_auto_explicit_fallback_to_local_idx(
+        self, mocker, colored_proton_cdxml_file
+    ):
+        pka = PKaCDXFile(filename=colored_proton_cdxml_file)
+        mocker.patch.object(
+            pka,
+            "_detect_proton_in_fragment",
+            return_value={
+                "type": "explicit",
+                "local_idx": 7,
+                "atom": {"cdxml_id": "999", "symbol": "H"},
+            },
+        )
+        mocker.patch.object(
+            pka, "_rdkit_atom_idx_by_cdxml_id", return_value=None
+        )
+        result = pka.get_pka_molecules_auto()
+        assert len(result) == 1
+        assert result[0].proton_index == 8  # local_idx(7) + 1, the H atom
+
+    def test_get_pka_molecules_auto_implicit_no_heavy_idx_raises(
+        self, mocker, colored_proton_cdxml_file
+    ):
+        pka = PKaCDXFile(filename=colored_proton_cdxml_file)
+        mocker.patch.object(
+            pka,
+            "_detect_proton_in_fragment",
+            return_value={
+                "type": "implicit",
+                "local_idx": 2,
+                "atom": {"cdxml_id": "999", "symbol": "O"},
+            },
+        )
+        mocker.patch.object(
+            pka, "_rdkit_heavy_idx_for_implicit_h", return_value=None
+        )
+        with pytest.raises(ValueError, match="No hydrogen bonded to"):
+            pka.get_pka_molecules_auto()
+
+
 class TestQMMMMolecule:
     """Tests for QMMMMolecule partitioning and related functionality."""
 
@@ -3138,9 +4732,9 @@ class TestQMMMMolecule:
             scale_factors="{(4, 5): [0.709]}",
         )
         written_input = os.path.join(tmpdir, "tmp.com")
-        with open(written_input, "w") as f:
+        with open(written_input, "w", encoding="utf-8") as f:
             mol._write_gaussian_coordinates(f)
-        with open(written_input, "r") as f:
+        with open(written_input, "r", encoding="utf-8") as f:
             lines = [line.strip() for line in f.readlines()]
         assert any("L H 4 0.709" in " ".join(line.split()) for line in lines)
         mol_list_keys = QMMMMolecule(
@@ -3151,9 +4745,9 @@ class TestQMMMMolecule:
             bonded_atoms="[[4, 5]]",
             scale_factors="{[4, 5]: [0.709]}",
         )
-        with open(written_input, "w") as f:
+        with open(written_input, "w", encoding="utf-8") as f:
             mol_list_keys._write_gaussian_coordinates(f)
-        with open(written_input, "r") as f:
+        with open(written_input, "r", encoding="utf-8") as f:
             lines = [line.strip() for line in f.readlines()]
         assert any("L H 4 0.709" in " ".join(line.split()) for line in lines)
 
@@ -3317,38 +4911,35 @@ class TestInChI:
     EXPECTED_NORMAL = "NNJYFTBCZFRDIO-UHFFFAOYSA-N"
     EXPECTED_R_ENANTIOMER = "YDCAVENCOFCEDV-HSZRJFAPSA-N"
     EXPECTED_S_ENANTIOMER = "YDCAVENCOFCEDV-QHCPKHFHSA-N"
-    EXPECTED_LARGE_C3 = "WYLDIUSELJCHHK-MMELAICESA-M"
-    EXPECTED_LARGE_C2 = "KRPJGRYSEYYRSW-YWQHEUOTSA-M"
+    # The two large Cu complexes (~530 atoms) are perceived differently by
+    # different Open Babel releases, so these keys are tied to the version
+    # pinned in environment.yml (openbabel=3.2.1). Under 3.1.1 they were
+    # WYLDIUSELJCHHK-MMELAICESA-M and KRPJGRYSEYYRSW-YWQHEUOTSA-M.
+    EXPECTED_LARGE_C3 = "VAFLQEKAEZNPGK-MMELAICESA-M"
+    EXPECTED_LARGE_C2 = "DEZXYXREAPNJFK-YWQHEUOTSA-M"
 
     # InChI constants (full InChI strings)
     EXPECTED_INCHI_NORMAL = "InChI=1S/C4H10O3P/c1-3-6-8(5)7-4-2/h3-4H2,1-2H3"
     EXPECTED_INCHI_R_ENANTIOMER = "InChI=1S/C23H22NO2P/c1-23(20-15-9-10-16-21(20)24(2)22(23)25)17-27(26,18-11-5-3-6-12-18)19-13-7-4-8-14-19/h3-16H,17H2,1-2H3/t23-/m1/s1"
     EXPECTED_INCHI_S_ENANTIOMER = "InChI=1S/C23H22NO2P/c1-23(20-15-9-10-16-21(20)24(2)22(23)25)17-27(26,18-11-5-3-6-12-18)19-13-7-4-8-14-19/h3-16H,17H2,1-2H3/t23-/m0/s1"
 
-    @staticmethod
-    def _load_molecule(filepath):
-        mol = Molecule.from_filepath(filepath)
-        if isinstance(mol, list):
-            mol = mol[-1]
-        return mol
-
     def test_regression_inchikey(self, inchikey_normal_file):
         """InChIKey for a simple small molecule should be
         deterministic across repeated calls."""
-        mol = self._load_molecule(inchikey_normal_file)
+        mol = load_last_molecule(inchikey_normal_file)
         for _ in range(3):
             assert mol.inchikey == self.EXPECTED_NORMAL
             assert mol.inchi == self.EXPECTED_INCHI_NORMAL
 
     def test_r_enantiomer_inchikey(self, inchikey_r_enantiomer_file):
         """InChIKey for the R-enantiomer should match the expected value."""
-        mol = self._load_molecule(inchikey_r_enantiomer_file)
+        mol = load_last_molecule(inchikey_r_enantiomer_file)
         assert mol.inchikey == self.EXPECTED_R_ENANTIOMER
         assert mol.inchi == self.EXPECTED_INCHI_R_ENANTIOMER
 
     def test_s_enantiomer_inchikey(self, inchikey_s_enantiomer_file):
         """InChIKey for the S-enantiomer should match the expected value."""
-        mol = self._load_molecule(inchikey_s_enantiomer_file)
+        mol = load_last_molecule(inchikey_s_enantiomer_file)
         assert mol.inchikey == self.EXPECTED_S_ENANTIOMER
         assert mol.inchi == self.EXPECTED_INCHI_S_ENANTIOMER
 
@@ -3358,8 +4949,8 @@ class TestInChI:
         """R and S enantiomers share the same first (connectivity) layer of
         the InChI and InChIKey (identical constitution) but differ in the stereo layer,
         confirming that Open Babel correctly resolves the axial chirality."""
-        mol_r = self._load_molecule(inchikey_r_enantiomer_file)
-        mol_s = self._load_molecule(inchikey_s_enantiomer_file)
+        mol_r = load_last_molecule(inchikey_r_enantiomer_file)
+        mol_s = load_last_molecule(inchikey_s_enantiomer_file)
         # First 14-character block: same connectivity in InChIKey
         assert mol_r.inchikey.split("-")[0] == mol_s.inchikey.split("-")[0]
         # Second block: stereo layer must differ for a chiral pair in InChIKey
@@ -3371,20 +4962,20 @@ class TestInChI:
 
     def test_large_molecule_c3_inchikey(self, inchikey_large_molecule_c3_file):
         """InChIKey for a large molecule (c3) should match the expected value."""
-        mol = self._load_molecule(inchikey_large_molecule_c3_file)
+        mol = load_last_molecule(inchikey_large_molecule_c3_file)
         assert mol.inchikey == self.EXPECTED_LARGE_C3
 
     def test_large_molecule_c2_inchikey(self, inchikey_large_molecule_c2_file):
         """InChIKey for a large molecule (c2) should match the expected value."""
-        mol = self._load_molecule(inchikey_large_molecule_c2_file)
+        mol = load_last_molecule(inchikey_large_molecule_c2_file)
         assert mol.inchikey == self.EXPECTED_LARGE_C2
 
     def test_large_molecules_differ(
         self, inchikey_large_molecule_c3_file, inchikey_large_molecule_c2_file
     ):
         """Two different large molecules should produce different InChIKeys and InChI strings."""
-        mol_c3 = self._load_molecule(inchikey_large_molecule_c3_file)
-        mol_c2 = self._load_molecule(inchikey_large_molecule_c2_file)
+        mol_c3 = load_last_molecule(inchikey_large_molecule_c3_file)
+        mol_c2 = load_last_molecule(inchikey_large_molecule_c2_file)
         assert mol_c3.inchikey != mol_c2.inchikey
         assert mol_c3.inchi != mol_c2.inchi
 
@@ -3511,38 +5102,21 @@ class TestCXSMILES:
         "-0.025656,-3.35336,-1.71819;-0.329772,-4.34179,-2.06987)|"
     )
 
-    @staticmethod
-    def _load_molecule(filepath):
-        mol = Molecule.from_filepath(filepath)
-        if isinstance(mol, list):
-            mol = mol[-1]
-        return mol
-
-    @staticmethod
-    def _smiles_core(cxsmiles):
-        """Extract the SMILES part before the CX coordinate extension."""
-        return cxsmiles.split(" |")[0]
-
-    @staticmethod
-    def _load_expected(filepath):
-        with open(filepath, "r") as f:
-            return f.read().strip()
-
     def test_regression_cxsmiles(self, cxsmiles_normal_file):
         """CXSMILES for a simple molecule should be deterministic across
         repeated calls."""
-        mol = self._load_molecule(cxsmiles_normal_file)
+        mol = load_last_molecule(cxsmiles_normal_file)
         for _ in range(3):
             assert mol.cxsmiles == self.EXPECTED_NORMAL
 
     def test_r_enantiomer_cxsmiles(self, cxsmiles_r_enantiomer_file):
         """CXSMILES for the R-enantiomer should match the expected value."""
-        mol = self._load_molecule(cxsmiles_r_enantiomer_file)
+        mol = load_last_molecule(cxsmiles_r_enantiomer_file)
         assert mol.cxsmiles == self.EXPECTED_R_ENANTIOMER
 
     def test_s_enantiomer_cxsmiles(self, cxsmiles_s_enantiomer_file):
         """CXSMILES for the S-enantiomer should match the expected value."""
-        mol = self._load_molecule(cxsmiles_s_enantiomer_file)
+        mol = load_last_molecule(cxsmiles_s_enantiomer_file)
         assert mol.cxsmiles == self.EXPECTED_S_ENANTIOMER
 
     def test_enantiomers_differ(
@@ -3550,10 +5124,10 @@ class TestCXSMILES:
     ):
         """R and S enantiomers must produce different CXSMILES.
         The SMILES core itself differs (@@/@ chirality annotation)."""
-        mol_r = self._load_molecule(cxsmiles_r_enantiomer_file)
-        mol_s = self._load_molecule(cxsmiles_s_enantiomer_file)
-        core_r = self._smiles_core(mol_r.cxsmiles)
-        core_s = self._smiles_core(mol_s.cxsmiles)
+        mol_r = load_last_molecule(cxsmiles_r_enantiomer_file)
+        mol_s = load_last_molecule(cxsmiles_s_enantiomer_file)
+        core_r = cxsmiles_core(mol_r.cxsmiles)
+        core_s = cxsmiles_core(mol_s.cxsmiles)
         # SMILES cores must differ (stereo annotation)
         assert core_r != core_s
         # Full CXSMILES must differ
@@ -3561,12 +5135,12 @@ class TestCXSMILES:
 
     def test_r_rotamer_cxsmiles(self, cxsmiles_r_rotamer_file):
         """CXSMILES for the R-rotamer should match the expected value."""
-        mol = self._load_molecule(cxsmiles_r_rotamer_file)
+        mol = load_last_molecule(cxsmiles_r_rotamer_file)
         assert mol.cxsmiles == self.EXPECTED_R_ROTAMER
 
     def test_s_rotamer_cxsmiles(self, cxsmiles_s_rotamer_file):
         """CXSMILES for the S-rotamer should match the expected value."""
-        mol = self._load_molecule(cxsmiles_s_rotamer_file)
+        mol = load_last_molecule(cxsmiles_s_rotamer_file)
         assert mol.cxsmiles == self.EXPECTED_S_ROTAMER
 
     def test_rotamers_differ(
@@ -3575,10 +5149,10 @@ class TestCXSMILES:
         """R and S rotamers must produce different CXSMILES.
         Rotamers share the same SMILES core (identical connectivity)
         but differ in the CX coordinate extension (3D geometry)."""
-        mol_r = self._load_molecule(cxsmiles_r_rotamer_file)
-        mol_s = self._load_molecule(cxsmiles_s_rotamer_file)
-        core_r = self._smiles_core(mol_r.cxsmiles)
-        core_s = self._smiles_core(mol_s.cxsmiles)
+        mol_r = load_last_molecule(cxsmiles_r_rotamer_file)
+        mol_s = load_last_molecule(cxsmiles_s_rotamer_file)
+        core_r = cxsmiles_core(mol_r.cxsmiles)
+        core_s = cxsmiles_core(mol_s.cxsmiles)
         # Rotamers share the same SMILES core
         assert core_r == core_s
         # Full CXSMILES must differ (different 3D coordinates)
@@ -3588,24 +5162,24 @@ class TestCXSMILES:
         self, cxsmiles_large_molecule_c2_file, cxsmiles_expected_large_c2_file
     ):
         """CXSMILES for a large molecule (c2) should match the expected value."""
-        expected = self._load_expected(cxsmiles_expected_large_c2_file)
-        mol = self._load_molecule(cxsmiles_large_molecule_c2_file)
+        expected = read_stripped_text(cxsmiles_expected_large_c2_file)
+        mol = load_last_molecule(cxsmiles_large_molecule_c2_file)
         assert mol.cxsmiles == expected
 
     def test_large_molecule_c3_cxsmiles(
         self, cxsmiles_large_molecule_c3_file, cxsmiles_expected_large_c3_file
     ):
         """CXSMILES for a large molecule (c3) should match the expected value."""
-        expected = self._load_expected(cxsmiles_expected_large_c3_file)
-        mol = self._load_molecule(cxsmiles_large_molecule_c3_file)
+        expected = read_stripped_text(cxsmiles_expected_large_c3_file)
+        mol = load_last_molecule(cxsmiles_large_molecule_c3_file)
         assert mol.cxsmiles == expected
 
     def test_large_molecules_differ(
         self, cxsmiles_large_molecule_c2_file, cxsmiles_large_molecule_c3_file
     ):
         """Two different large molecules should produce different CXSMILES."""
-        mol_c2 = self._load_molecule(cxsmiles_large_molecule_c2_file)
-        mol_c3 = self._load_molecule(cxsmiles_large_molecule_c3_file)
+        mol_c2 = load_last_molecule(cxsmiles_large_molecule_c2_file)
+        mol_c3 = load_last_molecule(cxsmiles_large_molecule_c3_file)
         assert mol_c2.cxsmiles != mol_c3.cxsmiles
 
 
@@ -3820,6 +5394,1553 @@ class TestMoleculeAndStructureIdentifiers:
         assert mol_ch2o.molecule_label != mol_ch4.molecule_label
 
 
+class TestMoleculeInitValidation:
+    """Direct coverage for Molecule.__init__ / positions setter validation."""
+
+    def test_init_raises_when_positions_is_none(self):
+        with pytest.raises(ValueError, match="symbols and positions"):
+            Molecule(symbols=["H"], positions=None)
+
+    def test_positions_setter_rejects_wrong_shape(self, water_molecule):
+        with pytest.raises(ValueError, match="positions must be"):
+            water_molecule.positions = np.zeros((3, 2))
+
+    def test_positions_setter_rejects_1d_array(self, water_molecule):
+        with pytest.raises(ValueError, match="positions must be"):
+            water_molecule.positions = np.zeros(3)
+
+    def test_positions_setter_stores_copy(self, water_molecule):
+        new_positions = np.array(
+            [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]]
+        )
+        water_molecule.positions = new_positions
+        new_positions[0, 0] = 99.0
+        assert water_molecule.positions[0, 0] == 1.0
+
+
+class TestMoleculeGetitem:
+    def test_getitem_returns_subset_molecule(self, methane_molecule):
+        subset = methane_molecule[[1, 2]]
+        assert isinstance(subset, Molecule)
+        assert subset.symbols == ["C", "H"]
+        assert subset.num_atoms == 2
+
+
+class TestMoleculeSimpleProperties:
+    def test_elements_returns_sorted_unique_symbols(self, methane_molecule):
+        assert methane_molecule.elements == ["C", "H"]
+
+    def test_element_counts(self, methane_molecule):
+        assert methane_molecule.element_counts == {"C": 1, "H": 4}
+
+    def test_chemical_symbols_none_when_symbols_unset(self, water_molecule):
+        # Bypass __init__ validation by clearing symbols on an existing
+        # instance before the cached_property has been accessed.
+        water_molecule.symbols = None
+        assert water_molecule.chemical_symbols is None
+
+    def test_pbc_property_true_when_all_conditions_zero(self, water_molecule):
+        water_molecule.pbc_conditions = [0, 0, 0]
+        assert water_molecule.pbc is True
+
+    def test_pbc_property_false_when_any_condition_nonzero(
+        self, water_molecule
+    ):
+        water_molecule.pbc_conditions = [1, 0, 0]
+        assert water_molecule.pbc is False
+
+    def test_from_ase_atoms(self):
+        atoms = Atoms(
+            symbols=["O", "H", "H"],
+            positions=[
+                [0.0, 0.0, 0.0],
+                [0.9572, 0.0, 0.0],
+                [-0.239, 0.927, 0.0],
+            ],
+        )
+        molecule = Molecule.from_ase_atoms(atoms)
+        assert isinstance(molecule, Molecule)
+        assert molecule.chemical_symbols == ["O", "H", "H"]
+
+    def test_from_filepath_wraps_single_molecule_in_list(
+        self, gaussian_opt_inputfile
+    ):
+        """_read_gaussian_inputfile (for .com/.gjf) always returns a
+        bare Molecule, ignoring return_list -- from_filepath must
+        wrap it in a list itself when return_list=True."""
+        result = Molecule.from_filepath(
+            gaussian_opt_inputfile, return_list=True
+        )
+        assert isinstance(result, list)
+        assert len(result) == 1
+        assert isinstance(result[0], Molecule)
+
+    def test_mass_weighted_properties(self, water_molecule):
+        assert water_molecule.mass > 0
+        assert water_molecule.natural_abundance_weighted_mass > 0
+        assert water_molecule.most_abundant_mass > 0
+        assert water_molecule.center_of_mass.shape == (3,)
+
+    def test_is_multicomponent_single_fragment(self, water_molecule):
+        assert water_molecule.is_multicomponent is False
+
+    def test_num_components_single_fragment(self, water_molecule):
+        assert water_molecule.num_components == 1
+
+    def test_is_multicomponent_two_fragments(self):
+        # Two well-separated H2 molecules -> two disconnected fragments.
+        mol = Molecule(
+            symbols=["H", "H", "H", "H"],
+            positions=np.array(
+                [
+                    [0.0, 0.0, 0.0],
+                    [0.74, 0.0, 0.0],
+                    [20.0, 0.0, 0.0],
+                    [20.74, 0.0, 0.0],
+                ]
+            ),
+        )
+        assert mol.is_multicomponent is True
+        assert mol.num_components == 2
+
+    def test_is_diatomic(self, hydrogen_molecule, water_molecule):
+        assert hydrogen_molecule.is_diatomic is True
+        assert water_molecule.is_diatomic is False
+
+    def test_is_linear_two_atom_molecule(self, hydrogen_molecule):
+        assert hydrogen_molecule.is_linear is True
+
+    def test_is_linear_single_atom_molecule(self, single_atom_molecule):
+        assert single_atom_molecule.is_linear is True
+
+
+class TestMoleculeMomentsOfInertia:
+    def test_moments_of_inertia_tensor(self, water_molecule):
+        tensor = water_molecule.moments_of_inertia_tensor
+        assert tensor.shape == (3, 3)
+
+    def test_moments_of_inertia_monoatomic(self, single_atom_molecule):
+        assert single_atom_molecule.moments_of_inertia == [0.0, 0.0, 0.0]
+
+    def test_moments_of_inertia_weighted_mass_monoatomic(
+        self, single_atom_molecule
+    ):
+        assert single_atom_molecule.moments_of_inertia_weighted_mass == [
+            0.0,
+            0.0,
+            0.0,
+        ]
+
+    def test_moments_of_inertia_most_abundant_mass_monoatomic(
+        self, single_atom_molecule
+    ):
+        assert single_atom_molecule.moments_of_inertia_most_abundant_mass == [
+            0.0,
+            0.0,
+            0.0,
+        ]
+
+    def test_get_moments_of_inertia_monoatomic_internal(
+        self, single_atom_molecule
+    ):
+        _, eigenvalues, _ = single_atom_molecule._moments_of_inertia
+        assert np.allclose(eigenvalues, np.zeros(3))
+
+    def test_get_moments_of_inertia_weighted_mass_monoatomic_internal(
+        self, single_atom_molecule
+    ):
+        _, eigenvalues, _ = (
+            single_atom_molecule._moments_of_inertia_weighted_mass
+        )
+        assert np.allclose(eigenvalues, np.zeros(3))
+
+    def test_get_moments_of_inertia_most_abundant_mass_monoatomic_internal(
+        self, single_atom_molecule
+    ):
+        _, eigenvalues, _ = (
+            single_atom_molecule._moments_of_inertia_most_abundant_mass
+        )
+        assert np.allclose(eigenvalues, np.zeros(3))
+
+    def test_rotational_temperatures_linear_molecule_has_infinite_axis(
+        self, hydrogen_molecule
+    ):
+        # A diatomic (linear) molecule has one zero moment of inertia
+        # (about the bond axis) -> infinite rotational temperature there,
+        # but only the finite perpendicular value is returned.
+        temps = hydrogen_molecule.rotational_temperatures
+        assert len(temps) == 1
+        assert np.isfinite(temps[0])
+
+    def test_rotational_temperatures_nonlinear_molecule(
+        self, methane_molecule
+    ):
+        temps = methane_molecule.rotational_temperatures
+        assert len(temps) == 3
+        assert all(np.isfinite(t) for t in temps)
+
+
+class TestMoleculeFilepathEdgeCases:
+    def test_from_filepath_returns_none_for_empty_file(self, write_tmp_file):
+        empty_file = write_tmp_file("empty.xyz", "")
+        assert Molecule.from_filepath(empty_file) is None
+
+    def test_from_directorypath_missing_folder_raises(self, tmp_path):
+        missing = tmp_path / "does_not_exist"
+        with pytest.raises(FileNotFoundError):
+            Molecule.from_directorypath(str(missing))
+
+    def test_from_directorypath_not_a_directory_raises(self, write_tmp_file):
+        a_file = write_tmp_file("afile.txt", "hello")
+        with pytest.raises(NotADirectoryError):
+            Molecule.from_directorypath(a_file)
+
+    def test_from_directorypath_unsupported_program_raises(
+        self, xtb_water_outfolder
+    ):
+        with pytest.raises(ValueError, match="Unsupported program"):
+            Molecule.from_directorypath(
+                xtb_water_outfolder, program="gaussian"
+            )
+
+    def test_from_directorypath_xtb_default(self, xtb_water_outfolder):
+        mol = Molecule.from_directorypath(xtb_water_outfolder)
+        assert isinstance(mol, Molecule)
+        assert mol.chemical_formula == "H2O"
+
+    def test_from_filepath_db_ase_database(self, database_ase_file):
+        result = Molecule.from_filepath(database_ase_file)
+        assert result is not None
+
+    def test_from_filepath_db_empty_database_raises(self, tmp_path):
+        # An ASE database with zero rows (but non-empty file size, unlike
+        # an empty .db file which short-circuits earlier via the
+        # zero-byte-file check) exercises the "empty result list" branch.
+        import ase.db
+        from ase import Atoms
+
+        db_path = tmp_path / "empty_valid.db"
+        db = ase.db.connect(str(db_path))
+        rowid = db.write(Atoms("H2", positions=[[0, 0, 0], [0.74, 0, 0]]))
+        db.delete([rowid])
+
+        with pytest.raises(ValueError, match="neither a valid chemsmart"):
+            Molecule.from_filepath(str(db_path), index=":")
+
+    def test_from_filepath_db_garbage_file_raises(self, write_tmp_file):
+        garbage = write_tmp_file(
+            "garbage.db", "this is not a valid database file at all\n"
+        )
+        with pytest.raises(ValueError, match="neither a valid chemsmart"):
+            Molecule.from_filepath(garbage)
+
+    def test_from_filepath_falls_back_to_ase_for_unhandled_extension(
+        self, tmp_path
+    ):
+        from ase import Atoms
+        from ase.io import write as ase_write
+
+        atoms = Atoms(
+            "H2O",
+            positions=[[0, 0, 0], [0.96, 0, 0], [-0.24, 0.93, 0]],
+        )
+        filepath = tmp_path / "mol.json"
+        ase_write(str(filepath), atoms)
+        result = Molecule.from_filepath(str(filepath))
+        assert isinstance(result, Molecule)
+        assert result.chemical_formula == "H2O"
+
+    def test_from_filepath_out_extension_gaussian(
+        self, tmp_path, monkeypatch, gaussian_singlet_opt_outfile
+    ):
+        # Exercise the ".out" -> gaussian branch of _read_filepath by
+        # forcing get_program_type_from_file to report "gaussian" for a
+        # renamed copy of a real Gaussian log file. A named fixture keeps
+        # the file the same on every OS (folder listing order differs).
+        import chemsmart.utils.io as chemsmart_io
+
+        monkeypatch.setattr(
+            chemsmart_io,
+            "get_program_type_from_file",
+            lambda _filepath: "gaussian",
+        )
+        out_path = tmp_path / "renamed.out"
+        shutil.copy(gaussian_singlet_opt_outfile, out_path)
+        result = Molecule.from_filepath(str(out_path))
+        assert isinstance(result, Molecule)
+        assert (
+            result.num_atoms
+            == Molecule.from_filepath(gaussian_singlet_opt_outfile).num_atoms
+        )
+
+    def test_from_filepath_out_extension_unsupported_program_raises(
+        self, monkeypatch, write_tmp_file
+    ):
+        import chemsmart.utils.io as chemsmart_io
+
+        monkeypatch.setattr(
+            chemsmart_io,
+            "get_program_type_from_file",
+            lambda _filepath: "nwchem",
+        )
+        out_path = write_tmp_file("unknown.out", "some content\n")
+        with pytest.raises(ValueError, match="Unsupported .out file"):
+            Molecule.from_filepath(out_path)
+
+    def test_read_gaussian_inputfile_wraps_value_error(self, write_tmp_file):
+        # Route section + title + charge/mult line with no parseable
+        # coordinate lines beneath it -> CoordinateBlock finds zero
+        # symbols, which Molecule.__init__ rejects; _read_gaussian_inputfile
+        # should catch and re-wrap that ValueError with a clearer message.
+        bad_com = write_tmp_file(
+            "bad.com",
+            "%chk=test.chk\n"
+            "# hf/sto-3g\n"
+            "\n"
+            "Title\n"
+            "\n"
+            "0 1\n"
+            "1 2 3\n",
+        )
+        with pytest.raises(ValueError, match="Failed to read Gaussian"):
+            Molecule.from_filepath(bad_com)
+
+    def test_from_filepath_gro_extension_falls_back_to_ase(
+        self, write_tmp_file
+    ):
+        """`.gro`/`.trr` have no dedicated GROMACS reader (the dispatch is
+        commented out), so they fall through to ASE's generic reader."""
+        gro_file = write_tmp_file("structure.gro", "fake gro content\n")
+        with pytest.raises(ValueError):
+            Molecule.from_filepath(gro_file)
+
+    def test_from_filepath_trr_extension_is_unsupported(self, write_tmp_file):
+        trr_file = write_tmp_file("structure.trr", "fake trr content\n")
+        with pytest.raises(UnknownFileTypeError):
+            Molecule.from_filepath(trr_file)
+
+    def test_from_filepath_missing_file_raises(self, tmp_path):
+        missing = tmp_path / "nope.xyz"
+        with pytest.raises(FileNotFoundError):
+            Molecule.from_filepath(str(missing))
+
+    def test_from_filepath_sdf_extension(self, write_tmp_file):
+        sdf_string = (
+            "water\n"
+            "  -CHEMSMART-3D\n"
+            "\n"
+            "  3  2  0  0  0  0  0  0  0  0999 V2000\n"
+            "    0.0000    0.0000    0.1173 O   0  0  0  0  0  0  0  0  0  0  0  0\n"
+            "    0.0000    0.7572   -0.4692 H   0  0  0  0  0  0  0  0  0  0  0  0\n"
+            "    0.0000   -0.7572   -0.4692 H   0  0  0  0  0  0  0  0  0  0  0  0\n"
+            "  1  2  1  0  0  0  0\n"
+            "  1  3  1  0  0  0  0\n"
+            "M  END\n"
+            "$$$$\n"
+        )
+        sdf_path = write_tmp_file("water.sdf", sdf_string)
+        result = Molecule.from_filepath(sdf_path)
+        assert isinstance(result, Molecule)
+        assert result.chemical_formula == "H2O"
+
+    def test_from_filepath_orca_inp_extension(self, water_sp_input_path):
+        result = Molecule.from_filepath(water_sp_input_path)
+        assert isinstance(result, Molecule)
+        assert result.chemical_formula == "H2O"
+
+    def test_from_filepath_orca_out_extension(self, water_sp_gas_path):
+        result = Molecule.from_filepath(water_sp_gas_path)
+        assert isinstance(result, Molecule)
+
+    def test_from_filepath_xtb_out_extension(self, xtb_water_outfolder):
+        xtb_out = os.path.join(xtb_water_outfolder, "water_ohess.out")
+        result = Molecule.from_filepath(xtb_out)
+        assert isinstance(result, Molecule)
+
+    def test_from_filepath_chemsmart_db_extension(
+        self, database_chemsmart_file
+    ):
+        result = Molecule.from_filepath(database_chemsmart_file, index=":")
+        assert result is not None
+
+
+class TestReadCHEMSMARTDbfileDispatch:
+    """Isolate Molecule._read_chemsmart_dbfile's dispatch logic from
+    DatabaseFile's own (separately, fully-tested) behavior via mocking."""
+
+    def test_dispatches_by_structure_id(self, mocker):
+        mock_cls = mocker.patch("chemsmart.io.database.DatabaseFile")
+        mock_cls.return_value.get_molecule_by_structure_id.return_value = (
+            "sentinel_structure"
+        )
+        result = Molecule._read_chemsmart_dbfile(
+            filepath="fake.db", structure_id="abc123"
+        )
+        mock_cls.return_value.get_molecule_by_structure_id.assert_called_once_with(
+            structure_id="abc123", return_list=False
+        )
+        assert result == "sentinel_structure"
+
+    def test_dispatches_by_molecule_id(self, mocker):
+        mock_cls = mocker.patch("chemsmart.io.database.DatabaseFile")
+        mock_cls.return_value.get_molecules_by_molecule_id.return_value = (
+            "sentinel_molecule"
+        )
+        result = Molecule._read_chemsmart_dbfile(
+            filepath="fake.db", molecule_id="mid123"
+        )
+        mock_cls.return_value.get_molecules_by_molecule_id.assert_called_once_with(
+            molecule_id="mid123", return_list=False
+        )
+        assert result == "sentinel_molecule"
+
+    def test_dispatches_by_record_index(self, mocker):
+        mock_cls = mocker.patch("chemsmart.io.database.DatabaseFile")
+        mock_cls.return_value.get_molecules_by_record.return_value = (
+            "sentinel_record"
+        )
+        result = Molecule._read_chemsmart_dbfile(
+            filepath="fake.db", record_index=2
+        )
+        mock_cls.return_value.get_molecules_by_record.assert_called_once_with(
+            record_index=2,
+            record_id=None,
+            structure_index="-1",
+            return_list=False,
+        )
+        assert result == "sentinel_record"
+
+    def test_dispatches_to_get_all_molecules_by_default(self, mocker):
+        mock_cls = mocker.patch("chemsmart.io.database.DatabaseFile")
+        mock_cls.return_value.get_all_molecules.return_value = "sentinel_all"
+        result = Molecule._read_chemsmart_dbfile(filepath="fake.db")
+        mock_cls.return_value.get_all_molecules.assert_called_once_with(
+            return_list=False
+        )
+        assert result == "sentinel_all"
+
+
+class TestInChIKeyInChIImportErrors:
+    def test_inchikey_raises_importerror_without_openbabel(
+        self, mocker, water_molecule
+    ):
+        mocker.patch.dict(
+            sys.modules, {"openbabel": None, "openbabel.pybel": None}
+        )
+        with pytest.raises(ImportError, match="Open Babel"):
+            _ = water_molecule.inchikey
+
+    def test_inchi_raises_importerror_without_openbabel(
+        self, mocker, water_molecule
+    ):
+        mocker.patch.dict(
+            sys.modules, {"openbabel": None, "openbabel.pybel": None}
+        )
+        with pytest.raises(ImportError, match="Open Babel"):
+            _ = water_molecule.inchi
+
+
+class TestMoleculeSmilesAndFormula:
+    def test_smiles_cached_property(self, water_molecule):
+        assert water_molecule.smiles == water_molecule.to_smiles()
+
+    def test_get_chemical_formula_returns_none_when_symbols_unset(
+        self, water_molecule
+    ):
+        water_molecule.symbols = None
+        assert water_molecule.get_chemical_formula() is None
+
+
+class TestMoleculeVibrationCounts:
+    def test_has_vibrations_false_by_default(self, water_molecule):
+        assert water_molecule.has_vibrations is False
+        assert water_molecule.num_vib_frequencies == 0
+        assert water_molecule.num_vib_modes == 0
+
+    def test_has_vibrations_true_when_frequencies_present(
+        self, hydrogen_molecule
+    ):
+        mol = Molecule(
+            symbols=list(hydrogen_molecule.chemical_symbols),
+            positions=hydrogen_molecule.positions.copy(),
+            vibrational_frequencies=[4400.0],
+        )
+        assert mol.has_vibrations is True
+        assert mol.num_vib_frequencies == 1
+
+
+class TestMoleculeConstructorsExtra:
+    def test_from_pubchem_returns_none_when_all_attempts_fail(self, mocker):
+        mock_search = mocker.patch(
+            "chemsmart.io.molecules.pubchem.pubchem_search",
+            return_value=None,
+        )
+        result = Molecule.from_pubchem("nonexistent_compound_zzz")
+        assert result is None
+        assert mock_search.call_count == 3  # smiles, name, conformer
+
+    def test_from_pubchem_returns_list_when_requested(
+        self, mocker, water_molecule
+    ):
+        mocker.patch(
+            "chemsmart.io.molecules.pubchem.pubchem_search",
+            return_value=water_molecule,
+        )
+        result = Molecule.from_pubchem(
+            "some_unique_identifier_for_list_test", return_list=True
+        )
+        assert result == [water_molecule]
+
+    def test_from_pubchem_falls_through_to_later_attribute(
+        self, mocker, water_molecule
+    ):
+        # First attribute (smiles) fails, second (name) succeeds.
+        mock_search = mocker.patch(
+            "chemsmart.io.molecules.pubchem.pubchem_search",
+            side_effect=[None, water_molecule],
+        )
+        result = Molecule.from_pubchem(
+            "some_unique_identifier_for_fallthrough_test"
+        )
+        assert result is water_molecule
+        assert mock_search.call_count == 2
+
+    def test_from_pubchem_numeric_identifier_uses_cid(self, mocker):
+        mock_search = mocker.patch(
+            "chemsmart.io.molecules.pubchem.pubchem_search",
+            return_value=None,
+        )
+        Molecule.from_pubchem("9999999999999")
+        mock_search.assert_called_once_with(cid="9999999999999")
+
+    def test_from_molecule_raises_due_to_internal_attribute_name_mismatch(
+        self, water_molecule
+    ):
+        """``Molecule.from_molecule`` forwards ``molecule.__dict__`` directly
+        as kwargs to ``cls(**...)``, but ``__dict__`` contains the internal
+        ``_positions``/``_energy`` attribute names (set by the property
+        setters in ``__init__``), which ``__init__`` does not accept as
+        keyword arguments. This always raises for any real Molecule.
+        See BUGS_FOUND.md."""
+        with pytest.raises(TypeError, match="_positions"):
+            Molecule.from_molecule(water_molecule)
+
+    def test_from_rdkit_mol_raises_on_none(self):
+        with pytest.raises(ValueError, match="Invalid RDKit molecule"):
+            Molecule.from_rdkit_mol(None)
+
+    def test_from_rdkit_mol_raises_on_no_conformers(self, water_molecule):
+        rdkit_mol = Chem.RWMol()
+        for symbol in water_molecule.symbols:
+            rdkit_mol.AddAtom(Chem.Atom(symbol))
+        with pytest.raises(ValueError, match="no conformers"):
+            Molecule.from_rdkit_mol(rdkit_mol.GetMol())
+
+    def test_from_rdkit_mol_raises_on_multiple_conformers(
+        self, water_molecule
+    ):
+        rdkit_mol = water_molecule.to_rdkit()
+        rw = Chem.RWMol(rdkit_mol)
+        conf = rw.GetConformer(0)
+        # RDKit's Conformer supports a copy constructor (deepcopy isn't
+        # supported, as it's a Boost.Python-wrapped C++ object).
+        conf2 = Chem.Conformer(conf)
+        rw.AddConformer(conf2, assignId=True)
+        with pytest.raises(ValueError, match="single conformer"):
+            Molecule.from_rdkit_mol(rw.GetMol())
+
+
+class TestMoleculeMomentsOfInertiaNonMonoatomic:
+    """Cover the non-monoatomic bodies of the weighted/most-abundant-mass
+    moment-of-inertia properties (the monoatomic short-circuit is covered
+    separately in TestMoleculeMomentsOfInertia)."""
+
+    def test_moments_of_inertia_weighted_mass_nonmonoatomic(
+        self, water_molecule
+    ):
+        result = water_molecule.moments_of_inertia_weighted_mass
+        assert len(result) == 3
+
+    def test_moments_of_inertia_most_abundant_mass_nonmonoatomic(
+        self, water_molecule
+    ):
+        result = water_molecule.moments_of_inertia_most_abundant_mass
+        assert len(result) == 3
+
+    def test_get_moments_of_inertia_weighted_mass_nonmonoatomic_internal(
+        self, water_molecule
+    ):
+        result = water_molecule._moments_of_inertia_weighted_mass
+        assert len(result[1]) == 3
+
+    def test_get_moments_of_inertia_most_abundant_mass_nonmonoatomic_internal(
+        self, water_molecule
+    ):
+        result = water_molecule._moments_of_inertia_most_abundant_mass
+        assert len(result[1]) == 3
+
+    def test_moments_of_inertia_principal_axes(self, water_molecule):
+        axes = water_molecule.moments_of_inertia_principal_axes
+        assert axes.shape == (3, 3)
+
+
+class TestMoleculeDetermineLevelFromAtomIndexBaseClass:
+    """The base Molecule class carries its own copy of
+    _determine_level_from_atom_index (separate from QMMMMolecule's
+    override); exercise it directly with synthetic high/medium/low
+    level attributes."""
+
+    def test_returns_none_when_high_level_atoms_unset(self, water_molecule):
+        water_molecule.high_level_atoms = None
+        assert water_molecule._determine_level_from_atom_index(1) is None
+
+    def test_returns_h_for_high_level_atom(self, water_molecule):
+        water_molecule.high_level_atoms = ["1"]
+        water_molecule.medium_level_atoms = None
+        assert water_molecule._determine_level_from_atom_index(1) == "H"
+
+    def test_returns_m_for_medium_level_atom(self, water_molecule):
+        water_molecule.high_level_atoms = ["1"]
+        water_molecule.medium_level_atoms = ["2"]
+        assert water_molecule._determine_level_from_atom_index(2) == "M"
+
+    def test_returns_l_when_not_high_and_no_medium_level_atoms(
+        self, water_molecule
+    ):
+        water_molecule.high_level_atoms = ["1"]
+        water_molecule.medium_level_atoms = None
+        assert water_molecule._determine_level_from_atom_index(3) == "L"
+
+    def test_returns_none_when_not_high_and_not_in_medium_level_atoms(
+        self, water_molecule
+    ):
+        """medium_level_atoms is set (truthy) but the atom index is
+        not in it -- falls through without an explicit return."""
+        water_molecule.high_level_atoms = ["1"]
+        water_molecule.medium_level_atoms = ["2"]
+        assert water_molecule._determine_level_from_atom_index(3) is None
+
+
+class TestMoleculeWriteMethods:
+    def test_write_coordinates_unsupported_program_raises(
+        self, water_molecule, tmp_path
+    ):
+        outfile = tmp_path / "out.txt"
+        with open(outfile, "w", encoding="utf-8") as f:
+            with pytest.raises(ValueError, match="not supported for writing"):
+                water_molecule.write_coordinates(f, program="nwchem")
+
+    def test_write_coordinates_default_program_is_gaussian(
+        self, water_molecule, tmp_path
+    ):
+        outfile = tmp_path / "out_default.txt"
+        with open(outfile, "w", encoding="utf-8") as f:
+            water_molecule.write_coordinates(f, program=None)
+        content = outfile.read_text(encoding="utf-8")
+        assert "O" in content
+
+    def test_write_coordinates_orca_program(self, water_molecule, tmp_path):
+        outfile = tmp_path / "out_orca.txt"
+        with open(outfile, "w", encoding="utf-8") as f:
+            water_molecule.write_coordinates(f, program="orca")
+        content = outfile.read_text(encoding="utf-8")
+        assert "O" in content
+
+    @pytest.mark.parametrize(
+        "molecule_cls,program,fragment_ids,match",
+        [
+            (Molecule, "orca", [1, 2], "only written in Gaussian format"),
+            (Molecule, "gaussian", [1], "Expected 2 fragment IDs, got 1"),
+            (QMMMMolecule, "gaussian", [1, 2], "not supported for ONIOM"),
+        ],
+    )
+    def test_write_coordinates_rejects_invalid_fragment_ids(
+        self, molecule_cls, program, fragment_ids, match
+    ):
+        molecule = molecule_cls(
+            symbols=["H", "H"], positions=[[0, 0, 0], [0, 0, 2]]
+        )
+        with pytest.raises(ValueError, match=match):
+            molecule.write_coordinates(
+                StringIO(), program=program, fragment_ids=fragment_ids
+            )
+
+    def test_write_unsupported_format_raises(self, water_molecule, tmp_path):
+        # Formats with no native writer now fall back to Open Babel; "foo"
+        # isn't a real Open Babel format either, so that fallback raises.
+        outfile = tmp_path / "out.foo"
+        with pytest.raises(ValueError, match="Open Babel could not write"):
+            water_molecule.write(str(outfile), format="foo")
+
+    def test_str_representation(self, water_molecule):
+        water_molecule.energy = -76.0
+        assert str(water_molecule) == (
+            f"Molecule<{water_molecule.empirical_formula},energy: -76.0>"
+        )
+
+    def test_to_cosmorsxyz(self, water_molecule):
+        water_molecule.charge = 0
+        water_molecule.multiplicity = 1
+        result = water_molecule.to_cosmorsxyz()
+        lines = result.split("\n")
+        assert lines[0] == "3"
+        assert lines[1] == "0 1"
+        assert len(lines) == 5
+
+    def test_write_cosmorsxyz(self, water_molecule, tmp_path):
+        water_molecule.charge = 0
+        water_molecule.multiplicity = 1
+        outfile = tmp_path / "out.cosmorsxyz"
+        water_molecule.write_cosmorsxyz(str(outfile))
+        content = outfile.read_text(encoding="utf-8")
+        # write_cosmorsxyz appends a trailing newline for POSIX-friendly
+        # text files; to_cosmorsxyz() itself returns the bare string.
+        assert content == water_molecule.to_cosmorsxyz() + "\n"
+
+    def test_write_com_format(self, water_molecule, tmp_path):
+        water_molecule.charge = 0
+        water_molecule.multiplicity = 1
+        outfile = tmp_path / "out.com"
+        water_molecule.write(str(outfile), format="com")
+        content = outfile.read_text(encoding="utf-8")
+        assert "%chk=out.chk" in content
+        assert "0 1\n" in content
+
+    def test_write_com_uses_default_charge_multiplicity_when_unset(
+        self, water_molecule, tmp_path
+    ):
+        water_molecule.charge = None
+        water_molecule.multiplicity = None
+        outfile = tmp_path / "out_default.com"
+        water_molecule.write_com(str(outfile), charge=2, multiplicity=3)
+        content = outfile.read_text(encoding="utf-8")
+        assert "2 3\n" in content
+
+    def test_write_xyz_includes_energy_when_present(
+        self, water_molecule, tmp_path
+    ):
+        water_molecule.energy = -76.123456
+        outfile = tmp_path / "out_energy.xyz"
+        water_molecule.write(str(outfile), format="xyz")
+        content = outfile.read_text(encoding="utf-8")
+        assert "Energy(Hartree): -76.123456" in content
+
+    def test_write_extxyz_without_forces(self, water_molecule, tmp_path):
+        outfile = tmp_path / "out.extxyz"
+        water_molecule.write(str(outfile), format="extxyz")
+        content = outfile.read_text(encoding="utf-8")
+        assert "Properties=species:S:1:pos:R:3" in content
+        assert "forces" not in content
+
+    def test_write_extxyz_with_energy(self, water_molecule, tmp_path):
+        water_molecule.energy = -76.0
+        outfile = tmp_path / "out.extxyz"
+        water_molecule.write_extxyz(str(outfile), mode="w")
+        content = outfile.read_text(encoding="utf-8")
+        assert "energy=" in content
+        assert 'energy_units="Hartree"' in content
+
+    def test_write_extxyz_with_valid_forces(self, water_molecule, tmp_path):
+        water_molecule.forces = np.zeros((3, 3))
+        outfile = tmp_path / "out.extxyz"
+        water_molecule.write_extxyz(str(outfile), mode="w")
+        content = outfile.read_text(encoding="utf-8")
+        assert "forces:R:3" in content
+        assert 'forces_units="Hartree/Bohr"' in content
+
+    def test_write_extxyz_with_invalid_forces_shape_ignored(
+        self, water_molecule, tmp_path
+    ):
+        # Wrong shape -> forces silently dropped from the extxyz header.
+        water_molecule.forces = np.zeros((2, 3))
+        outfile = tmp_path / "out.extxyz"
+        water_molecule.write_extxyz(str(outfile), mode="w")
+        content = outfile.read_text(encoding="utf-8")
+        assert "forces" not in content
+
+    def test_write_extxyz_with_non_numeric_forces_ignored(
+        self, water_molecule, tmp_path
+    ):
+        water_molecule.forces = "not an array"
+        outfile = tmp_path / "out.extxyz"
+        water_molecule.write_extxyz(str(outfile), mode="w")
+        content = outfile.read_text(encoding="utf-8")
+        assert "forces" not in content
+
+    def test_write_pdb_rejects_legacy_conf_id_kwargs(
+        self, water_molecule, tmp_path
+    ):
+        outfile = tmp_path / "out.pdb"
+        with pytest.raises(TypeError, match="Legacy conformer-selection"):
+            water_molecule.write_pdb(str(outfile), confId=0)
+
+    def test_write_pdb_pybabel_creates_file(self, water_molecule, tmp_path):
+        outfile = tmp_path / "out_pybabel.pdb"
+        water_molecule.write_pdb_pybabel(str(outfile))
+        assert outfile.exists()
+        assert outfile.read_text(encoding="utf-8").strip() != ""
+
+    def test_write_pdb_pybabel_no_cleanup_keeps_tempfile(
+        self, water_molecule, tmp_path
+    ):
+        outfile = tmp_path / "out_pybabel2.pdb"
+        water_molecule.write_pdb_pybabel(str(outfile), cleanup=False)
+        assert outfile.exists()
+
+    def test_write_pdb_pybabel_raises_importerror_without_openbabel(
+        self, mocker, water_molecule, tmp_path
+    ):
+        mocker.patch.dict(
+            sys.modules, {"openbabel": None, "openbabel.pybel": None}
+        )
+        outfile = tmp_path / "out_pybabel3.pdb"
+        with pytest.raises(ImportError, match="openbabel"):
+            water_molecule.write_pdb_pybabel(str(outfile))
+
+    def test_write_pdb_pybabel_importerror_no_cleanup(
+        self, mocker, water_molecule, tmp_path
+    ):
+        """cleanup=False skips the temp-file removal attempt entirely
+        in the ImportError branch."""
+        mocker.patch.dict(
+            sys.modules, {"openbabel": None, "openbabel.pybel": None}
+        )
+        outfile = tmp_path / "out_pybabel3b.pdb"
+        with pytest.raises(ImportError, match="openbabel"):
+            water_molecule.write_pdb_pybabel(str(outfile), cleanup=False)
+
+    def test_write_pdb_pybabel_importerror_cleanup_oserror_is_swallowed(
+        self, mocker, water_molecule, tmp_path
+    ):
+        """If the temp XYZ file cannot be removed during ImportError
+        cleanup, the OSError is swallowed and the original ImportError
+        still propagates."""
+        mocker.patch.dict(
+            sys.modules, {"openbabel": None, "openbabel.pybel": None}
+        )
+        mocker.patch("os.remove", side_effect=OSError("locked"))
+        outfile = tmp_path / "out_pybabel4.pdb"
+        with pytest.raises(ImportError, match="openbabel"):
+            water_molecule.write_pdb_pybabel(str(outfile))
+
+    def test_write_pdb_pybabel_raises_when_xyz_unreadable(
+        self, mocker, water_molecule, tmp_path
+    ):
+        mocker.patch("openbabel.pybel.readfile", return_value=iter([]))
+        outfile = tmp_path / "out_pybabel5.pdb"
+        with pytest.raises(ValueError, match="Unable to read molecule"):
+            water_molecule.write_pdb_pybabel(str(outfile))
+
+    def test_write_pdb_pybabel_final_cleanup_oserror_logs_warning(
+        self, mocker, water_molecule, tmp_path, caplog
+    ):
+        """If the temp XYZ file cannot be removed after a successful
+        conversion, the OSError is caught and logged as a warning
+        rather than propagating."""
+        mocker.patch("os.remove", side_effect=OSError("locked"))
+        outfile = tmp_path / "out_pybabel6.pdb"
+        with caplog.at_level("WARNING"):
+            water_molecule.write_pdb_pybabel(str(outfile))
+        assert outfile.exists()
+        assert any(
+            "Failed to remove temporary file" in record.message
+            for record in caplog.records
+        )
+
+
+class TestMoleculeBondingAndGraphExtra:
+    def test_bond_lengths_matches_get_all_distances(self, water_molecule):
+        assert (
+            water_molecule.bond_lengths() == water_molecule.get_all_distances()
+        )
+
+    def test_to_pdb_reraises_kekulize_error_when_add_bonds_false(
+        self, water_molecule, mocker
+    ):
+        mocker.patch(
+            "rdkit.Chem.MolToPDBBlock",
+            side_effect=Chem.KekulizeException("forced"),
+        )
+        with pytest.raises(Chem.KekulizeException):
+            water_molecule.to_pdb(add_bonds=False)
+
+    def test_add_bonds_to_rdkit_mol_without_adjust_h(self, water_molecule):
+        rdkit_mol = water_molecule.to_rdkit(adjust_H=False)
+        assert rdkit_mol.GetNumAtoms() == 3
+
+    def test_add_bonds_to_rdkit_mol_vectorized(self, water_molecule):
+        rdkit_mol = Chem.RWMol()
+        for symbol in water_molecule.symbols:
+            rdkit_mol.AddAtom(Chem.Atom(symbol))
+        result = water_molecule._add_bonds_to_rdkit_mol_vectorized(rdkit_mol)
+        assert result.GetNumBonds() == 2
+
+    def test_add_bonds_to_rdkit_mol_vectorized_no_adjust_h(
+        self, water_molecule
+    ):
+        rdkit_mol = Chem.RWMol()
+        for symbol in water_molecule.symbols:
+            rdkit_mol.AddAtom(Chem.Atom(symbol))
+        result = water_molecule._add_bonds_to_rdkit_mol_vectorized(
+            rdkit_mol, adjust_H=False
+        )
+        assert result.GetNumAtoms() == 3
+
+    def test_add_bonds_to_rdkit_mol_vectorized_non_h_pair_uses_default_buffer(
+        self, gaussian_acetone_opt_outfile
+    ):
+        """adjust_H=True (default) with a pair of non-H atoms exercises
+        the plain bond_cutoff_buffer branch, distinct from the H-H and
+        H-heavy special cases covered by the water_molecule tests."""
+        acetone = Molecule.from_filepath(gaussian_acetone_opt_outfile)
+        rdkit_mol = Chem.RWMol()
+        for symbol in acetone.symbols:
+            rdkit_mol.AddAtom(Chem.Atom(symbol))
+        result = acetone._add_bonds_to_rdkit_mol_vectorized(rdkit_mol)
+        assert result.GetNumBonds() > 0
+
+    def test_rdkit_fingerprints(self, water_molecule):
+        fp = water_molecule.rdkit_fingerprints
+        assert fp is not None
+
+    def test_get_bond_orders_from_graph(self, water_molecule):
+        orders = water_molecule.get_bond_orders_from_graph()
+        assert len(orders) == 2
+        assert all(o > 0 for o in orders)
+
+    def test_bond_orders_falls_back_to_rdkit_on_graph_failure(
+        self, mocker, water_molecule
+    ):
+        mocker.patch.object(
+            type(water_molecule),
+            "get_bond_orders_from_graph",
+            side_effect=RuntimeError("graph failure"),
+        )
+        assert water_molecule.bond_orders == (
+            water_molecule.get_bond_orders_from_rdkit_mol()
+        )
+
+    def test_to_graph_non_vectorized(self, water_molecule):
+        graph = water_molecule.to_graph_non_vectorized()
+        assert isinstance(graph, nx.Graph)
+        assert graph.number_of_nodes() == 3
+        assert graph.number_of_edges() == 2
+
+    def test_to_graph_non_vectorized_non_h_pair_uses_default_buffer(
+        self, gaussian_acetone_opt_outfile
+    ):
+        """adjust_H=True (default) with a pair of non-H atoms exercises
+        the plain bond_cutoff_buffer branch, distinct from the H-H and
+        H-heavy special cases covered by the water_molecule tests."""
+        acetone = Molecule.from_filepath(gaussian_acetone_opt_outfile)
+        graph = acetone.to_graph_non_vectorized()
+        assert graph.number_of_edges() > 0
+
+    def test_to_graph_non_vectorized_no_adjust_h(self, water_molecule):
+        graph = water_molecule.to_graph_non_vectorized(adjust_H=False)
+        assert isinstance(graph, nx.Graph)
+        assert graph.number_of_nodes() == 3
+
+    def test_to_graph_and_non_vectorized_agree(self, methane_molecule):
+        g1 = methane_molecule.to_graph()
+        g2 = methane_molecule.to_graph_non_vectorized()
+        assert set(g1.edges()) == set(g2.edges())
+
+
+class TestMoleculeToXData:
+    def test_to_x_data_basic(self, water_molecule):
+        x = water_molecule.to_X_data()
+        # 1 (energy) + num_atoms*3 (positions)
+        assert x.shape == (1, 1 + water_molecule.num_atoms * 3)
+
+    def test_to_x_data_with_wbo(self, water_molecule):
+        x = water_molecule.to_X_data(wbo=True)
+        assert x.shape[1] > 1 + water_molecule.num_atoms * 3
+
+    def test_to_x_data_raises_when_positions_none(self, water_molecule):
+        water_molecule._positions = None
+        with pytest.raises(ValueError, match="Positions are not available"):
+            water_molecule.to_X_data()
+
+    def test_to_x_data_defaults_energy_to_zero(self, water_molecule):
+        assert water_molecule.energy is None
+        x = water_molecule.to_X_data()
+        assert x[0, 0] == 0.0
+
+
+class TestMoleculeDeleteAtomsByIndicesExtra:
+    def test_delete_atoms_raises_when_indices_none(self, water_molecule):
+        with pytest.raises(ValueError, match="must be provided"):
+            water_molecule.delete_atoms_by_indices(None)
+
+    def test_delete_atoms_raises_on_non_int_non_iterable(self, water_molecule):
+        with pytest.raises(TypeError, match="int or iterable"):
+            water_molecule.delete_atoms_by_indices(3.14)
+
+    def test_delete_atoms_empty_iterable_returns_copy(self, water_molecule):
+        result = water_molecule.delete_atoms_by_indices([])
+        assert result.num_atoms == water_molecule.num_atoms
+        assert result is not water_molecule
+
+    def test_delete_atoms_raises_on_non_integer_index(self, water_molecule):
+        with pytest.raises(ValueError, match="not a valid integer"):
+            water_molecule.delete_atoms_by_indices(["abc"])
+
+    def test_delete_atoms_raises_on_out_of_range_index(self, water_molecule):
+        with pytest.raises(ValueError, match="out of range"):
+            water_molecule.delete_atoms_by_indices(99)
+
+    def test_delete_atoms_raises_when_all_atoms_removed(
+        self, hydrogen_molecule
+    ):
+        with pytest.raises(ValueError, match="empty molecule"):
+            hydrogen_molecule.delete_atoms_by_indices([1, 2])
+
+    def test_delete_atoms_zero_based_indexing(self, methane_molecule):
+        result = methane_molecule.delete_atoms_by_indices(0, one_based=False)
+        assert result.num_atoms == 4
+        assert "C" not in result.symbols
+
+    def test_delete_atoms_filters_forces_and_velocities(self, water_molecule):
+        mol = Molecule(
+            symbols=list(water_molecule.chemical_symbols),
+            positions=water_molecule.positions.copy(),
+            forces=np.array(
+                [[0.1, 0.0, 0.0], [0.2, 0.0, 0.0], [0.3, 0.0, 0.0]]
+            ),
+            velocities=[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            frozen_atoms=[0, 0, -1],
+        )
+        result = mol.delete_atoms_by_indices(2)
+        assert result.num_atoms == 2
+        assert len(result.forces) == 2
+        assert len(result.velocities) == 2
+        assert len(result.frozen_atoms) == 2
+
+    def test_delete_atoms_leaves_mismatched_length_seq_unfiltered(
+        self, water_molecule
+    ):
+        """A per-atom-shaped attribute whose length does not match
+        the number of atoms (e.g. a stale/malformed frozen_atoms list)
+        is returned unchanged rather than filtered."""
+        mol = Molecule(
+            symbols=list(water_molecule.chemical_symbols),
+            positions=water_molecule.positions.copy(),
+            frozen_atoms=[0, 0],
+        )
+        result = mol.delete_atoms_by_indices(2)
+        assert result.num_atoms == 2
+        assert result.frozen_atoms == [0, 0]
+
+    def test_delete_atoms_filters_vibrational_modes(self, water_molecule):
+        mol = Molecule(
+            symbols=list(water_molecule.chemical_symbols),
+            positions=water_molecule.positions.copy(),
+            vibrational_modes=[np.zeros((3, 3)), np.ones((3, 3))],
+        )
+        result = mol.delete_atoms_by_indices(1)
+        assert result.num_atoms == 2
+        assert len(result.vibrational_modes) == 2
+        assert result.vibrational_modes[0].shape == (2, 3)
+
+
+class TestVibrationallyDisplaced:
+    def test_positive_index_single_frame(self, water_with_vib_modes):
+        displaced = water_with_vib_modes.vibrationally_displaced(mode_idx=1)
+        assert isinstance(displaced, Molecule)
+        assert not np.allclose(
+            displaced.positions, water_with_vib_modes.positions
+        )
+
+    def test_negative_index_single_frame(self, water_with_vib_modes):
+        displaced = water_with_vib_modes.vibrationally_displaced(mode_idx=-1)
+        assert isinstance(displaced, Molecule)
+
+    def test_non_integer_mode_idx_raises(self, water_with_vib_modes):
+        with pytest.raises(ValueError, match="should be integer"):
+            water_with_vib_modes.vibrationally_displaced(mode_idx="1")
+
+    def test_wrong_shape_mode_raises(self, water_with_vib_modes):
+        water_with_vib_modes.vibrational_modes = [np.zeros((2, 3))]
+        with pytest.raises(ValueError, match="must have shape"):
+            water_with_vib_modes.vibrationally_displaced(mode_idx=1)
+
+    def test_normalize_true(self, water_with_vib_modes):
+        displaced = water_with_vib_modes.vibrationally_displaced(
+            mode_idx=1, normalize=True
+        )
+        assert isinstance(displaced, Molecule)
+
+    def test_normalize_zero_norm_mode_raises(self, water_with_vib_modes):
+        water_with_vib_modes.vibrational_modes = [np.zeros((3, 3))]
+        with pytest.raises(ValueError, match="zero norm"):
+            water_with_vib_modes.vibrationally_displaced(
+                mode_idx=1, normalize=True
+            )
+
+    def test_nframes_returns_list_of_molecules(self, water_with_vib_modes):
+        frames = water_with_vib_modes.vibrationally_displaced(
+            mode_idx=1, nframes=4
+        )
+        assert isinstance(frames, list)
+        assert len(frames) == 4
+        assert all(isinstance(m, Molecule) for m in frames)
+
+    def test_nframes_with_return_xyz(self, water_with_vib_modes):
+        xyz_string = water_with_vib_modes.vibrationally_displaced(
+            mode_idx=1, nframes=3, return_xyz=True
+        )
+        assert isinstance(xyz_string, str)
+        assert xyz_string.count("vib frame") == 3
+
+
+class TestCoordinateBlockEdgeCasesExtra:
+    def test_invalid_type_raises_typeerror(self):
+        with pytest.raises(TypeError, match="must be str or list"):
+            CoordinateBlock(coordinate_block=12345)
+
+    def test_get_symbols_raises_when_no_valid_lines(self):
+        cb = CoordinateBlock(coordinate_block=["too short"])
+        with pytest.raises(ValueError, match="No symbols found"):
+            cb._get_symbols()
+
+    def test_get_atomic_numbers_positions_raises_when_no_valid_lines(self):
+        cb = CoordinateBlock(coordinate_block=["too short"])
+        with pytest.raises(ValueError, match="No atomic numbers or positions"):
+            cb._get_atomic_numbers_positions_and_constraints()
+
+    def test_get_atomic_numbers_wrapper(self):
+        block = [
+            "C   0.000  0.000  0.000",
+            "H   1.089  0.000  0.000",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb._get_atomic_numbers() == [6, 1]
+
+    def test_get_constraints_returns_none_when_all_unconstrained(self):
+        block = [
+            "C   0      0.000  0.000  0.000",
+            "H   0      1.089  0.000  0.000",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb.constrained_atoms is None
+
+    def test_get_constraints_fills_omitted_flags_in_atom_order(self):
+        block = [
+            "C  -1      0.000  0.000  0.000",
+            "H          0.000  0.000  1.089",
+            "H   0      1.027  0.000 -0.363",
+            "H  -1     -0.513  0.889 -0.363",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb.constrained_atoms == [-1, 0, 0, -1]
+
+    def test_fragment_ids_skip_charge_line_and_keep_atom_order(self):
+        block = [
+            "0 1 0 2 0 -2",
+            "O(Fragment=2)  -1  0.000  0.000  0.000",
+            "H(fragment=1)      0.000  0.000  0.970",
+            "H                  0.940  0.000 -0.240",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb.fragment_ids == [2, 1, None]
+        assert cb.molecule.atomic_numbers == [8, 1, 1]
+
+    def test_fragment_ids_none_without_fragment_labels(self):
+        block = ["C 0.0 0.0 0.0", "H 0.0 0.0 1.089"]
+        assert CoordinateBlock(coordinate_block=block).fragment_ids is None
+
+    def test_non_integer_atomic_number_token_raises(self):
+        # First token "6.5" is a non-integer float -> hits the explicit
+        # `raise ValueError` inside the float-parsing branch, then falls
+        # through to the element-sanitize path (no regex match since it
+        # starts with a digit), and ultimately fails inside PeriodicTable.
+        cb = CoordinateBlock(coordinate_block=["6.5 0.0 0.0 0.0"])
+        with pytest.raises(ValueError):
+            cb._get_atomic_numbers_positions_and_constraints()
+
+    def test_unparseable_leading_token_raises(self):
+        cb = CoordinateBlock(coordinate_block=["123abc 0.0 0.0 0.0"])
+        with pytest.raises(ValueError):
+            cb._get_atomic_numbers_positions_and_constraints()
+
+    def test_non_numeric_second_token_raises_downstream(self):
+        # Second token isn't a valid constraint flag or coordinate,
+        # exercising the except (ValueError, IndexError) branch before
+        # ultimately failing to parse it as a coordinate.
+        cb = CoordinateBlock(coordinate_block=["C abc 1.0 2.0 3.0"])
+        with pytest.raises(ValueError):
+            cb._get_atomic_numbers_positions_and_constraints()
+
+    def test_get_symbols_logs_and_skips_on_unexpected_exception(self, mocker):
+        import chemsmart.io.molecules.structure as structure_module
+
+        mocker.patch.object(
+            structure_module.p,
+            "to_symbol",
+            side_effect=RuntimeError("boom"),
+        )
+        mocker.patch.object(
+            structure_module.p,
+            "to_element",
+            side_effect=RuntimeError("boom"),
+        )
+        cb = CoordinateBlock(
+            coordinate_block=["6 0.0 0.0 0.0", "C 1.0 0.0 0.0"]
+        )
+        with pytest.raises(ValueError, match="No symbols found"):
+            cb._get_symbols()
+
+    def test_frozen_atoms_with_partition_labels_cube_style(self):
+        # 6-token lines: symbol, constraint flag, x, y, z, partition label
+        # -- the "cube file and frozen atoms case" branch of _get_partitions.
+        block = [
+            "C   -1   0.000  0.000  0.000  H",
+            "H    0   1.089  0.000  0.000  M",
+            "H    0  -0.363  1.027  0.000  L",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        mol = cb.molecule
+        assert isinstance(mol, QMMMMolecule)
+        assert mol.high_level_atoms == [1]
+        assert mol.medium_level_atoms == [2]
+        assert mol.low_level_atoms == [3]
+
+    def test_translation_vector_line_with_extra_tokens(self):
+        block = [
+            "C   0.000  0.000  0.000",
+            "TV  label  1.0  2.0  3.0",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb.translation_vectors == [[1.0, 2.0, 3.0]]
+
+    def test_pbc_conditions_two_translation_vectors(self):
+        block = [
+            "C   0.000  0.000  0.000",
+            "TV  1.0  0.0  0.0",
+            "TV  0.0  1.0  0.0",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb.pbc_conditions == [1, 1, 0]
+
+    def test_pbc_conditions_three_translation_vectors(self):
+        block = [
+            "C   0.000  0.000  0.000",
+            "TV  1.0  0.0  0.0",
+            "TV  0.0  1.0  0.0",
+            "TV  0.0  0.0  1.0",
+        ]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb.pbc_conditions == [1, 1, 1]
+
+    def test_pbc_conditions_none_without_translation_vectors(self):
+        block = ["C   0.000  0.000  0.000"]
+        cb = CoordinateBlock(coordinate_block=block)
+        assert cb.pbc_conditions is None
+
+
+class TestPKaMoleculeValidation:
+    def test_raises_when_molecule_is_none(self):
+        with pytest.raises(ValueError, match="parent Molecule must be"):
+            PKaMolecule(molecule=None, proton_index=1)
+
+    def test_raises_when_proton_index_is_none(self, water_molecule):
+        with pytest.raises(ValueError, match="positive 1-based integer"):
+            PKaMolecule(molecule=water_molecule, proton_index=None)
+
+    def test_raises_when_proton_index_less_than_one(self, water_molecule):
+        with pytest.raises(ValueError, match="positive 1-based integer"):
+            PKaMolecule(molecule=water_molecule, proton_index=0)
+
+    def test_raises_when_proton_index_out_of_range(self, water_molecule):
+        with pytest.raises(ValueError, match="out of range"):
+            PKaMolecule(molecule=water_molecule, proton_index=99)
+
+    def test_raises_when_atom_is_not_hydrogen(self, water_molecule):
+        # Atom 1 is oxygen in the water_molecule fixture.
+        with pytest.raises(ValueError, match="not 'H'"):
+            PKaMolecule(molecule=water_molecule, proton_index=1)
+
+    def test_successful_construction_preserves_attributes(
+        self, water_molecule
+    ):
+        water_molecule.energy = -76.0
+        pka_mol = PKaMolecule(molecule=water_molecule, proton_index=2)
+        assert pka_mol.proton_index == 2
+        assert pka_mol.chemical_formula == "H2O"
+        assert pka_mol.energy == -76.0
+
+    def test_from_molecule_and_proton_index_classmethod(self, water_molecule):
+        pka_mol = PKaMolecule.from_molecule_and_proton_index(
+            molecule=water_molecule, proton_index=2
+        )
+        assert isinstance(pka_mol, PKaMolecule)
+        assert pka_mol.proton_index == 2
+
+
+class TestQMMMMoleculeExtra:
+    def test_init_without_molecule_behaves_like_molecule(self):
+        qmmm = QMMMMolecule(
+            symbols=["O", "H", "H"],
+            positions=np.array(
+                [[0.0, 0.0, 0.0], [0.96, 0.0, 0.0], [-0.24, 0.93, 0.0]]
+            ),
+        )
+        assert qmmm.chemical_formula == "H2O"
+        assert qmmm.high_level_atoms is None
+
+    def test_getattr_forwards_to_wrapped_molecule(self, water_molecule):
+        qmmm = QMMMMolecule(molecule=water_molecule)
+        # `is_linear` isn't set directly on QMMMMolecule.__dict__ (it's a
+        # property inherited via Molecule, so __getattr__ isn't actually
+        # invoked for it) -- use a genuinely-forwarded custom attribute.
+        water_molecule.custom_marker = "hello"
+        assert qmmm.custom_marker == "hello"
+
+    def test_getattr_raises_for_truly_missing_attribute(self, water_molecule):
+        qmmm = QMMMMolecule(molecule=water_molecule)
+        with pytest.raises(AttributeError):
+            qmmm.definitely_does_not_exist_anywhere
+
+    def test_getattr_raises_when_no_wrapped_molecule(self):
+        qmmm = QMMMMolecule(
+            symbols=["O", "H"],
+            positions=np.array([[0.0, 0.0, 0.0], [0.96, 0.0, 0.0]]),
+        )
+        with pytest.raises(AttributeError):
+            qmmm.definitely_does_not_exist_anywhere
+
+    def test_partition_level_strings_property(self, water_molecule):
+        qmmm = QMMMMolecule(
+            molecule=water_molecule,
+            high_level_atoms=[1],
+            medium_level_atoms=[2],
+            low_level_atoms=[3],
+        )
+        assert qmmm.partition_level_strings == ["H", "M", "L"]
+
+    def test_get_partition_levels_raises_when_high_level_atoms_none(
+        self, water_molecule
+    ):
+        qmmm = QMMMMolecule(molecule=water_molecule)
+        with pytest.raises(ValueError, match="High level atoms"):
+            qmmm._get_partition_levels()
+
+    def test_get_partition_levels_defaults_low_level_to_remainder(
+        self, water_molecule
+    ):
+        qmmm = QMMMMolecule(
+            molecule=water_molecule,
+            high_level_atoms=[1],
+            medium_level_atoms=[2],
+        )
+        high, medium, low = qmmm._get_partition_levels()
+        assert high == [1]
+        assert medium == [2]
+        assert low == [3]
+
+    def test_get_partition_levels_string_range_inputs(self, water_molecule):
+        qmmm = QMMMMolecule(
+            molecule=water_molecule,
+            high_level_atoms="1",
+            medium_level_atoms="2",
+            low_level_atoms="3",
+        )
+        high, medium, low = qmmm._get_partition_levels()
+        assert high == [1]
+        assert medium == [2]
+        assert low == [3]
+
+    def test_get_partition_levels_invalid_index_raises(self, water_molecule):
+        qmmm = QMMMMolecule(
+            molecule=water_molecule,
+            high_level_atoms=["not_an_int"],
+        )
+        with pytest.raises(ValueError, match="Invalid atom index"):
+            qmmm._get_partition_levels()
+
+    def test_get_partition_levels_overlap_high_low(self, water_molecule):
+        qmmm = QMMMMolecule(
+            molecule=water_molecule,
+            high_level_atoms=[1, 3],
+            medium_level_atoms=[2],
+            low_level_atoms=[3],
+        )
+        with pytest.raises(ValueError, match="Overlap"):
+            qmmm._get_partition_levels()
+
+    def test_get_partition_levels_overlap_medium_low(self, water_molecule):
+        qmmm = QMMMMolecule(
+            molecule=water_molecule,
+            high_level_atoms=[1],
+            medium_level_atoms=[2, 3],
+            low_level_atoms=[3],
+        )
+        with pytest.raises(ValueError, match="Overlap"):
+            qmmm._get_partition_levels()
+
+    def test_determine_level_from_atom_index_none_when_unset(
+        self, water_molecule
+    ):
+        qmmm = QMMMMolecule(molecule=water_molecule)
+        assert qmmm._determine_level_from_atom_index(1) is None
+
+    def test_write_gaussian_coordinates_bonded_atoms_string_literal(
+        self, tmp_path
+    ):
+        mol = QMMMMolecule(
+            symbols=["O", "H", "H", "Cl"],
+            positions=np.array(
+                [
+                    [-4.84098481, -0.56828899, 0.0],
+                    [-3.88098484, -0.56804789, 0.0],
+                    [-5.16121212, 0.33672729, 0.0],
+                    [-1.93181817, -0.59090908, 0.0],
+                ]
+            ),
+            high_level_atoms=[4],
+            medium_level_atoms=[3],
+            low_level_atoms=[1, 2],
+            bonded_atoms="[(1, 3)]",
+        )
+        outfile = tmp_path / "tmp.xyz"
+        with open(outfile, "w", encoding="utf-8") as f:
+            mol._write_gaussian_coordinates(f)
+        assert isinstance(mol.bonded_atoms, list)
+        assert mol.bonded_atoms == [(1, 3)]
+
+    def test_write_gaussian_coordinates_same_level_bond_raises(self, tmp_path):
+        mol = QMMMMolecule(
+            symbols=["O", "H", "H", "Cl"],
+            positions=np.array(
+                [
+                    [-4.84098481, -0.56828899, 0.0],
+                    [-3.88098484, -0.56804789, 0.0],
+                    [-5.16121212, 0.33672729, 0.0],
+                    [-1.93181817, -0.59090908, 0.0],
+                ]
+            ),
+            high_level_atoms=[4],
+            medium_level_atoms=[3],
+            low_level_atoms=[1, 2],
+            bonded_atoms=[(1, 2)],  # both low-level -> same level
+        )
+        outfile = tmp_path / "tmp.xyz"
+        with pytest.raises(ValueError, match="cannot be at the same level"):
+            with open(outfile, "w", encoding="utf-8") as f:
+                mol._write_gaussian_coordinates(f)
+
+    def test_write_gaussian_coordinates_remaining_bonded_atom_level_combos(
+        self, tmp_path
+    ):
+        """Cover the H-(M/L), M-L, and (M/L)-H link-atom branches of
+        _write_gaussian_coordinates not exercised by test_qmmm_atoms_handling
+        (which only covers the L-M combo)."""
+        mol = QMMMMolecule(
+            symbols=["O", "H", "H", "Cl"],
+            positions=np.array(
+                [
+                    [-4.84098481, -0.56828899, 0.0],
+                    [-3.88098484, -0.56804789, 0.0],
+                    [-5.16121212, 0.33672729, 0.0],
+                    [-1.93181817, -0.59090908, 0.0],
+                ]
+            ),
+            high_level_atoms=[1],
+            medium_level_atoms=[2],
+            low_level_atoms=[3, 4],
+            # each bond's lower-level host atom (2, 4, 3) is distinct, so no
+            # atom is asked to carry two Gaussian link-atom specifications
+            bonded_atoms=[(1, 2), (2, 4), (3, 1)],
+        )
+        outfile = tmp_path / "tmp.xyz"
+        with open(outfile, "w", encoding="utf-8") as f:
+            mol._write_gaussian_coordinates(f)
+        with open(outfile, encoding="utf-8") as f:
+            content = f.read()
+        assert "H 1" in content or "H 2" in content or "H 3" in content
+
+    def test_write_gaussian_coordinates_scale_factors_not_list_raises(
+        self, tmp_path
+    ):
+        mol = QMMMMolecule(
+            symbols=["O", "H", "H", "Cl"],
+            positions=np.array(
+                [
+                    [-4.84098481, -0.56828899, 0.0],
+                    [-3.88098484, -0.56804789, 0.0],
+                    [-5.16121212, 0.33672729, 0.0],
+                    [-1.93181817, -0.59090908, 0.0],
+                ]
+            ),
+            high_level_atoms=[4],
+            medium_level_atoms=[3],
+            low_level_atoms=[1, 2],
+            bonded_atoms=[(1, 3)],
+            scale_factors={(1, 3): 0.9},  # not a list
+        )
+        outfile = tmp_path / "tmp.xyz"
+        with pytest.raises(ValueError, match="should be a list"):
+            with open(outfile, "w", encoding="utf-8") as f:
+                mol._write_gaussian_coordinates(f)
+
+    def test_write_gaussian_coordinates_scale_factors_same_level_raises(
+        self, tmp_path
+    ):
+        mol = QMMMMolecule(
+            symbols=["O", "H", "H", "Cl"],
+            positions=np.array(
+                [
+                    [-4.84098481, -0.56828899, 0.0],
+                    [-3.88098484, -0.56804789, 0.0],
+                    [-5.16121212, 0.33672729, 0.0],
+                    [-1.93181817, -0.59090908, 0.0],
+                ]
+            ),
+            high_level_atoms=[4],
+            medium_level_atoms=[3],
+            low_level_atoms=[1, 2],
+            bonded_atoms=[(1, 2)],
+            scale_factors={(1, 2): [0.9, 0.8, 0.7]},  # both low -> same level
+        )
+        outfile = tmp_path / "tmp.xyz"
+        with pytest.raises(ValueError, match="cannot be at the same level"):
+            with open(outfile, "w", encoding="utf-8") as f:
+                mol._write_gaussian_coordinates(f)
+
+    def test_write_gaussian_coordinates_scale_factors_remaining_combos(
+        self, tmp_path
+    ):
+        mol = QMMMMolecule(
+            symbols=["O", "H", "H", "Cl"],
+            positions=np.array(
+                [
+                    [-4.84098481, -0.56828899, 0.0],
+                    [-3.88098484, -0.56804789, 0.0],
+                    [-5.16121212, 0.33672729, 0.0],
+                    [-1.93181817, -0.59090908, 0.0],
+                ]
+            ),
+            high_level_atoms=[1],
+            medium_level_atoms=[2],
+            low_level_atoms=[3, 4],
+            # each bond's lower-level host atom (2, 4, 3) is distinct, so no
+            # atom is asked to carry two Gaussian link-atom specifications
+            bonded_atoms=[(1, 2), (2, 4), (3, 1)],
+            scale_factors={
+                (1, 2): [0.1, 0.2, 0.3],
+                (2, 4): [0.4, 0.5, 0.6],
+                (3, 1): [0.7, 0.8, 0.9],
+            },
+        )
+        outfile = tmp_path / "tmp.xyz"
+        with open(outfile, "w", encoding="utf-8") as f:
+            mol._write_gaussian_coordinates(f)
+        with open(outfile, encoding="utf-8") as f:
+            content = f.read()
+        assert "0.1" in content or "0.4" in content or "0.7" in content
+
+
 class TestStructureCoverageBoost:
     def test_init_rejects_empty_symbols(self):
         with pytest.raises(ValueError, match="empty"):
@@ -3863,7 +6984,7 @@ class TestStructureCoverageBoost:
         )
         path = os.path.join(str(tmpdir), "h2.extxyz")
         mol.write(path, format="extxyz")
-        text = open(path).read()
+        text = open(path, encoding="utf-8").read()
         assert "forces" in text
         assert "energy=" in text
 
@@ -3894,7 +7015,7 @@ class TestStructureCoverageBoost:
         )
         path = os.path.join(str(tmpdir), "w.cosmorsxyz")
         mol.write(path, format="cosmorsxyz")
-        lines = open(path).read().strip().splitlines()
+        lines = open(path, encoding="utf-8").read().strip().splitlines()
         assert lines[0] == "3"
         assert lines[1] == "0 1"
 
@@ -3992,7 +7113,7 @@ class TestStructureCoverageBoost:
 
     def test_empty_filepath_returns_none(self, tmpdir):
         path = os.path.join(str(tmpdir), "empty.xyz")
-        open(path, "w").close()
+        open(path, "w", encoding="utf-8").close()
         assert Molecule.from_filepath(path) is None
 
     def test_from_ase_and_copy(self, single_molecule_xyz_file):
@@ -4052,7 +7173,7 @@ class TestStructureCoverageBoost:
         with pytest.raises(ValueError, match="shape"):
             mol.vibrationally_displaced(1)
 
-    def test_qmmm_partition_levels(self, single_molecule_xyz_file, tmpdir):
+    def test_qmmm_partition_levels(self, single_molecule_xyz_file):
         base = Molecule.from_filepath(single_molecule_xyz_file)
         n = base.num_atoms
         assert n >= 2
@@ -4215,7 +7336,7 @@ H       1.0 0.0 0.0
         )
         path = os.path.join(str(tmpdir), "frz.com")
         mol.write_com(path)
-        text = open(path).read()
+        text = open(path, encoding="utf-8").read()
         assert "C" in text
 
     def test_repr_str_and_chemical_symbols_none(self):
@@ -4271,7 +7392,7 @@ H       1.0 0.0 0.0
 
     def test_read_unsupported_out_and_gaussian_inp_error(self, tmpdir):
         out = os.path.join(str(tmpdir), "x.out")
-        open(out, "w").write("junk")
+        open(out, "w", encoding="utf-8").write("junk")
         with patch(
             "chemsmart.utils.io.get_program_type_from_file",
             return_value="unknown",
@@ -4280,7 +7401,7 @@ H       1.0 0.0 0.0
                 Molecule.from_filepath(out)
 
         bad = os.path.join(str(tmpdir), "bad.com")
-        open(bad, "w").write("not gaussian")
+        open(bad, "w", encoding="utf-8").write("not gaussian")
         with pytest.raises((ValueError, IndexError)):
             Molecule.from_filepath(bad)
 
@@ -4291,9 +7412,18 @@ H       1.0 0.0 0.0
         mols = Molecule.from_filepath(db, return_list=True)
         assert isinstance(mols, list) and len(mols) > 0
         first = mols[0]
-        if getattr(first, "structure_id", None):
-            one = Molecule.from_filepath(db, structure_id=first.structure_id)
-            assert one is not None
+        # Look up an ID stored in the database: Molecule.structure_id is
+        # recomputed from the geometry, and #742 changed that hash
+        # (4 -> 3 decimal places) after this fixture database was built.
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(db)) as conn:
+            (stored_id,) = conn.execute(
+                "SELECT structure_id FROM structures LIMIT 1"
+            ).fetchone()
+        one = Molecule.from_filepath(db, structure_id=stored_id)
+        assert one is not None
         if getattr(first, "molecule_id", None):
             by_mol = Molecule.from_filepath(
                 db, molecule_id=first.molecule_id, return_list=True
@@ -4348,8 +7478,6 @@ H       1.0 0.0 0.0
         with patch.object(
             water, "get_bond_orders_from_graph", side_effect=RuntimeError("x")
         ):
-            # clear cached_property if present
-            water.__dict__.pop("bond_orders", None)
             assert len(water.bond_orders) > 0
 
     def test_rdkit_vectorized_bond_types(self, gaussian_benzene_opt_outfile):
@@ -4425,7 +7553,7 @@ H 1.0 0.0 0.0 L
         ncb = CoordinateBlock(num_block)
         assert ncb.molecule.num_atoms == 2
 
-    def test_qmmm_link_atoms_and_scale(self, tmpdir):
+    def test_qmmm_link_atoms_and_scale(self):
         q = QMMMMolecule(
             symbols=["C", "C", "C"],
             positions=np.array([[0, 0, 0], [1.5, 0, 0], [3.0, 0, 0]]),
@@ -4580,7 +7708,7 @@ H 1.0 0.0 0.0 L
         )
         path = os.path.join(str(tmpdir), "badf.extxyz")
         mol.write_extxyz(path)
-        assert "energy=" in open(path).read()
+        assert "energy=" in open(path, encoding="utf-8").read()
 
     def test_return_list_from_filepath(self, single_molecule_xyz_file):
         result = Molecule.from_filepath(
@@ -4662,3 +7790,1416 @@ H 1.0 0.0 0.0 L
         )
         assert q0.charge == 0
         assert q0.multiplicity == 1
+
+
+class TestStructureEdgeCases:
+    def test_monoatomic_moments_of_inertia_shapes(self):
+        he = Molecule(symbols=["He"], positions=[[1.0, 2.0, 3.0]])
+        assert he.moments_of_inertia_tensor.shape == (3, 3)
+        assert np.allclose(he.moments_of_inertia_tensor, 0.0)
+        assert np.shape(he.moments_of_inertia_principal_axes) == (3, 3)
+        assert np.allclose(he.moments_of_inertia, 0.0)
+        assert np.allclose(he.moments_of_inertia_weighted_mass, 0.0)
+        assert np.allclose(he.moments_of_inertia_most_abundant_mass, 0.0)
+
+    def test_dihedral_rejects_coincident_central_points(self, water_molecule):
+        mol = water_molecule
+        with pytest.raises(
+            ValueError, match="Points 2 and 3 must be distinct"
+        ):
+            mol.get_dihedral_from_positions(
+                [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0, 1, 0]
+            )
+
+    def test_from_directorypath_errors(self, tmp_path, write_tmp_file):
+        with pytest.raises(FileNotFoundError):
+            Molecule.from_directorypath(str(tmp_path / "missing"))
+        a_file = write_tmp_file("a.xyz", "1\n\nH 0 0 0\n")
+        with pytest.raises(NotADirectoryError):
+            Molecule.from_directorypath(a_file)
+        with pytest.raises(ValueError, match="Unsupported program 'orca'"):
+            Molecule.from_directorypath(str(tmp_path), program="orca")
+
+    def test_extxyz_falls_back_to_xyz_parser(self, write_tmp_file):
+        path = write_tmp_file(
+            "plain.extxyz", "2\nnot an extxyz header =\nH 0 0 0\nH 0 0 0.74\n"
+        )
+        with patch.object(
+            Molecule, "_read_other", side_effect=RuntimeError("ase failed")
+        ):
+            mol = Molecule.from_filepath(path)
+        assert list(mol.symbols) == ["H", "H"]
+
+    def test_from_filepath_trj_not_xyz_uses_generic_reader(self, tmp_path):
+        """A .trj file that is not XYZ text goes to the generic reader."""
+        trj = tmp_path / "binary.trj"
+        trj.write_bytes(b"not an xyz trajectory")
+        with patch.object(
+            Molecule, "_read_other", return_value="generic"
+        ) as read_other:
+            assert Molecule.from_filepath(str(trj)) == "generic"
+        read_other.assert_called_once()
+
+    def test_trj_with_xyz_content(self, write_tmp_file):
+        path = write_tmp_file(
+            "traj.trj", "1\nframe 1\nHe 0 0 0\n1\nframe 2\nHe 0 0 1\n"
+        )
+        mol = Molecule.from_filepath(path, index="-1")
+        assert mol.symbols == ["He"]
+        assert np.allclose(mol.positions[0], [0.0, 0.0, 1.0])
+
+    def test_read_gromacs_gro(self, write_tmp_file):
+        path = write_tmp_file(
+            "water.gro",
+            "water\n"
+            "    3\n"
+            "    1SOL     OW    1   0.000   0.000   0.000\n"
+            "    1SOL    HW1    2   0.096   0.000   0.000\n"
+            "    1SOL    HW2    3  -0.024   0.093   0.000\n"
+            "   1.0 1.0 1.0\n",
+        )
+        mol = Molecule.from_filepath(path)
+        assert mol.symbols == ["O", "H", "H"]
+        # .gro coordinates are in nm
+        assert np.allclose(mol.positions[1], [0.96, 0.0, 0.0])
+
+    @pytest.mark.parametrize("index", ["-1", ":"])
+    def test_empty_ase_database_raises(self, tmp_path, index):
+        from ase.db import connect
+
+        path = tmp_path / "empty_ase.db"
+        db = connect(str(path))
+        row_id = db.write(Atoms("H2", positions=[[0, 0, 0], [0, 0, 0.74]]))
+        db.delete([row_id])
+        with pytest.raises(ValueError, match="neither a valid chemsmart"):
+            Molecule.from_filepath(str(path), index=index)
+
+    def test_invalid_gaussian_input_raises(self, write_tmp_file):
+        path = write_tmp_file(
+            "bad.com", "# opt b3lyp/6-31g(d)\n\ntitle\n\n0 1\n\n"
+        )
+        with pytest.raises(ValueError, match="Failed to read Gaussian input"):
+            Molecule.from_filepath(path)
+
+    @pytest.mark.parametrize(
+        "xyz, match",
+        [
+            ("1\n", "empty or incomplete"),
+            ("x\ncomment\nH 0 0 0\n", "Unable to parse atom count"),
+            ("1\ncomment\nH 0 0\n", "coordinate line"),
+            ("2\ncomment\nH 0 0 0\n", "atom count mismatch"),
+        ],
+    )
+    def test_molecule_from_pybel_rejects_bad_xyz(self, xyz, match):
+        class FakePybelMol:
+            def write(self, fmt):
+                return xyz
+
+        with pytest.raises(ValueError, match=match):
+            Molecule._molecule_from_pybel(FakePybelMol())
+
+    def test_read_via_openbabel_errors(self, write_tmp_file):
+        pytest.importorskip("openbabel")
+        no_ext = write_tmp_file("structure", "")
+        with pytest.raises(ValueError, match="Cannot infer Open Babel format"):
+            Molecule._read_via_openbabel(no_ext)
+        empty = write_tmp_file("empty.xyz", "")
+        with pytest.raises(ValueError, match="found no molecules"):
+            Molecule._read_via_openbabel(empty)
+
+    def test_from_rdkit_mol_rejects_invalid_input(self):
+        with pytest.raises(ValueError, match="Invalid RDKit molecule"):
+            Molecule.from_rdkit_mol(None)
+        with pytest.raises(ValueError, match="no conformers"):
+            Molecule.from_rdkit_mol(Chem.MolFromSmiles("O"))
+        from rdkit.Chem import AllChem
+
+        mol = Chem.AddHs(Chem.MolFromSmiles("O"))
+        AllChem.EmbedMultipleConfs(mol, numConfs=2, randomSeed=42)
+        with pytest.raises(ValueError, match="single conformer"):
+            Molecule.from_rdkit_mol(mol)
+
+    def test_write_coordinates_defaults_to_gaussian(self, water_molecule):
+        mol = water_molecule
+        default, gaussian = StringIO(), StringIO()
+        mol.write_coordinates(default)
+        mol.write_coordinates(gaussian, program="gaussian")
+        assert default.getvalue() == gaussian.getvalue()
+        assert default.getvalue().splitlines()[0].split()[0] == "O"
+
+    def test_write_extxyz_ignores_non_numeric_forces(
+        self, tmp_path, water_molecule
+    ):
+        mol = water_molecule
+        mol.forces = [["a", "b", "c"]] * 3
+        path = tmp_path / "w.extxyz"
+        mol.write_extxyz(str(path))
+        assert "forces" not in path.read_text(encoding="utf-8")
+
+    def test_to_pdb_reraises_kekulize_error_without_bonds(
+        self, water_molecule
+    ):
+        mol = water_molecule
+        with patch(
+            "chemsmart.io.molecules.structure.Chem.MolToPDBBlock",
+            side_effect=Chem.KekulizeException("cannot kekulize"),
+        ):
+            with pytest.raises(Chem.KekulizeException):
+                mol.to_pdb(add_bonds=False)
+
+    def test_delete_atoms_keeps_mismatched_per_atom_data(self, water_molecule):
+        mol = water_molecule
+        mol.velocities = [[0.0, 0.0, 0.0]]  # not one entry per atom
+        new = mol.delete_atoms_by_indices([3])
+        assert new.symbols == ["O", "H"]
+        assert new.velocities == [[0.0, 0.0, 0.0]]
+
+    def test_to_rdkit_without_hydrogen_adjustment(self, water_molecule):
+        mol = water_molecule
+        rdkit_mol = mol.to_rdkit(adjust_H=False)
+        assert rdkit_mol.GetNumBonds() == 2
+
+    def test_soap_descriptors_match_default_calculation(self, water_molecule):
+        mol = water_molecule
+        assert np.allclose(mol.soap_descriptors, mol.calculate_soap())
+
+    def test_vibrationally_displaced_rejects_zero_mode(self, water_molecule):
+        mol = water_molecule
+        mol.vibrational_modes = [np.zeros((3, 3))]
+        with pytest.raises(ValueError, match="zero norm"):
+            mol.vibrationally_displaced(mode_idx=1, normalize=True)
+
+    def test_inchi_requires_openbabel(self, water_molecule):
+        mol = water_molecule
+        import builtins
+
+        real = builtins.__import__
+
+        def fake(name, *a, **k):
+            if name == "openbabel" or name.startswith("openbabel."):
+                raise ImportError("no ob")
+            return real(name, *a, **k)
+
+        with patch("builtins.__import__", side_effect=fake):
+            with pytest.raises(ImportError, match="InChI requires Open Babel"):
+                _ = mol.inchi
+
+
+class TestCoordinateBlockEdgeCases:
+    def test_non_integer_numeric_atom_token(self):
+        cb = CoordinateBlock(coordinate_block=["6.5 0.0 0.0 0.0", "H 0 0 1"])
+        # The unparsable atom is skipped (and logged) when reading symbols,
+        # but parsing atomic numbers/positions fails loudly.
+        assert list(cb.symbols) == ["H"]
+        with pytest.raises(ValueError, match="Unable to parse element"):
+            _ = cb.positions
+
+    def test_block_without_atoms_raises(self):
+        cb = CoordinateBlock(coordinate_block=["TV 1.0 0.0 0.0"])
+        with pytest.raises(ValueError, match="No atomic numbers or positions"):
+            _ = cb.positions
+
+    def test_translation_vector_with_freeze_flag(self):
+        cb = CoordinateBlock(
+            coordinate_block=["C 0.0 0.0 0.0", "TV -1 5.0 0.0 0.0"]
+        )
+        assert cb.translation_vectors == [[5.0, 0.0, 0.0]]
+        assert cb.pbc_conditions == [1, 0, 0]
+
+
+class TestPKaAndQMMMEdgeCases:
+
+    def test_pka_proton_index_out_of_range(self, water_molecule):
+        with pytest.raises(ValueError, match="out of range"):
+            PKaMolecule(molecule=water_molecule, proton_index=4)
+
+    def test_qmmm_forwards_missing_attributes_to_molecule(
+        self, water_molecule
+    ):
+        base = water_molecule
+        qmmm = QMMMMolecule(molecule=base, high_level_atoms=[1])
+        base.added_later = "forwarded"
+        assert qmmm.added_later == "forwarded"
+        with pytest.raises(AttributeError, match="no attribute 'missing'"):
+            _ = qmmm.missing
+
+    def test_qmmm_without_any_layer_has_no_partition_strings(
+        self, water_molecule
+    ):
+        qmmm = QMMMMolecule(molecule=water_molecule, high_level_atoms=[])
+        assert qmmm.partition_level_strings is None
+
+    def test_qmmm_rejects_non_integer_index(self, water_molecule):
+        qmmm = QMMMMolecule(molecule=water_molecule, high_level_atoms=["a"])
+        with pytest.raises(ValueError, match="Invalid atom index 'a'"):
+            _ = qmmm.partition_level_strings
+
+    def test_qmmm_rejects_high_low_overlap(self, water_molecule):
+        qmmm = QMMMMolecule(
+            molecule=water_molecule,
+            high_level_atoms=[1],
+            low_level_atoms=[1, 2, 3],
+        )
+        with pytest.raises(ValueError, match="Overlap between high and low"):
+            _ = qmmm.partition_level_strings
+
+    def test_qmmm_scale_factors_for_lower_layer_atoms(self, water_molecule):
+        qmmm = QMMMMolecule(
+            molecule=water_molecule,
+            high_level_atoms=[1],
+            medium_level_atoms=[2],
+            low_level_atoms=[3],
+            bonded_atoms=[],
+            scale_factors={(2, 3): [0.7], (3, 1): [0.8]},
+        )
+        f = StringIO()
+        qmmm._write_gaussian_coordinates(f)
+        lines = f.getvalue().splitlines()
+        # M-L pair scales the L atom; L-H pair scales the L atom
+        assert lines[2].split()[-3:] == ["L", "0.7", "0.8"]
+        assert lines[0].split()[-1] == "H"
+        assert lines[1].split()[-1] == "M"
+
+    def test_qmmm_scale_factors_same_level_raises(self, water_molecule):
+        qmmm = QMMMMolecule(
+            molecule=water_molecule,
+            high_level_atoms=[1],
+            low_level_atoms=[2, 3],
+            bonded_atoms=[],
+            scale_factors={(2, 3): [0.7]},
+        )
+        with pytest.raises(ValueError, match="cannot be at the same level"):
+            qmmm._write_gaussian_coordinates(StringIO())
+
+
+class TestCIFFileReading:
+    """Tests for reading CIF files.
+
+    Note: benzene.cif (CCDC 725244) is a crystal structure CIF; CIFFile
+    reads the crystallographic asymmetric unit without applying
+    symmetry. Benzene crystallizes in Pbca (Z = 4) with the molecule on
+    an inversion centre, so the asymmetric unit contains half a benzene
+    molecule (C3H3, 6 atoms), not a discrete molecule.
+    """
+
+    @pytest.mark.parametrize("separator", ["\n", "# atom comment\n"])
+    def test_atom_loop_ignores_blank_lines_and_comments(
+        self, benzene_cif_file, tmp_path, separator
+    ):
+        source = Path(benzene_cif_file).read_text(encoding="utf-8")
+        from chemsmart.io.file import CIFFile
+
+        lines = source.splitlines(keepends=True)
+        headers_end = next(
+            i
+            for i, line in enumerate(lines)
+            if line.strip().lower().startswith("_atom_site_")
+        )
+        while lines[headers_end].strip().startswith("_"):
+            headers_end += 1
+        lines.insert(headers_end + 1, separator)
+        path = tmp_path / "separated.cif"
+        path.write_text("".join(lines), encoding="utf-8")
+        original = CIFFile(benzene_cif_file).molecule
+        result = CIFFile(path).molecule
+        assert result.chemical_symbols == original.chemical_symbols
+        np.testing.assert_allclose(result.positions, original.positions)
+
+    def test_cartesian_atom_site_headers(self, tmp_path):
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "cartesian.cif"
+        path.write_text(
+            "data_cartesian\nloop_\n_atom_site_type_symbol\n"
+            "_atom_site_Cartn_x\n_atom_site_Cartn_y\n_atom_site_Cartn_z\n"
+            "C 1.0 2.0 3.0\nO 4.0 5.0 6.0\n",
+            encoding="utf-8",
+        )
+        molecule = CIFFile(path).molecule
+        assert molecule.chemical_symbols == ["C", "O"]
+        np.testing.assert_allclose(molecule.positions, [[1, 2, 3], [4, 5, 6]])
+
+    def test_from_cif_file_exists(self, benzene_cif_file):
+        """Test that from_cif_file method exists and is callable."""
+        assert hasattr(Molecule, "from_cif_file")
+        assert callable(Molecule.from_cif_file)
+
+    def test_read_cif_file_basic(self, benzene_cif_file):
+        """Test basic CIF file reading."""
+        mol = Molecule.from_cif_file(benzene_cif_file)
+
+        assert mol is not None
+        assert isinstance(mol, Molecule)
+        assert mol.num_atoms == 6  # asymmetric unit: half a C6H6
+        assert mol.chemical_formula == "C3H3"
+
+    def test_read_cif_file_return_list(self, benzene_cif_file):
+        """Test CIF file reading with return_list=True."""
+        mols = Molecule.from_cif_file(benzene_cif_file, return_list=True)
+
+        assert isinstance(mols, list)
+        assert len(mols) == 1
+        assert mols[0].chemical_formula == "C3H3"
+
+    def test_read_cif_file_int_index(self, benzene_cif_file):
+        """Test CIF file reading with an integer 1-based index."""
+        mol = Molecule.from_cif_file(benzene_cif_file, index=1)
+
+        assert mol is not None
+        assert isinstance(mol, Molecule)
+        assert mol.chemical_formula == "C3H3"
+
+    def test_from_filepath_recognizes_cif(self, benzene_cif_file):
+        """Test that from_filepath recognizes .cif extension."""
+        mol = Molecule.from_filepath(benzene_cif_file)
+
+        assert mol is not None
+        assert isinstance(mol, Molecule)
+        assert mol.chemical_formula == "C3H3"
+
+    def test_read_nonexistent_cif_file(self):
+        """Test reading non-existent CIF file raises FileNotFoundError."""
+        with pytest.raises(FileNotFoundError):
+            Molecule.from_cif_file("/nonexistent/path/file.cif")
+
+    def test_read_empty_cif_file(self):
+        """Test reading empty CIF file raises ValueError."""
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".cif", delete=False, encoding="utf-8"
+        ) as f:
+            temp_path = f.name
+
+        try:
+            with pytest.raises(ValueError, match="empty"):
+                Molecule.from_cif_file(temp_path)
+        finally:
+            os.unlink(temp_path)
+
+    def test_cif_molecule_has_positions(self, benzene_cif_file):
+        """Test that molecule from CIF has positions."""
+        mol = Molecule.from_cif_file(benzene_cif_file)
+
+        assert mol.positions is not None
+        assert mol.positions.shape == (6, 3)
+
+    def test_cif_molecule_has_symbols(self, benzene_cif_file):
+        """Test that molecule from CIF has correct symbols."""
+        mol = Molecule.from_cif_file(benzene_cif_file)
+
+        assert mol.symbols is not None
+        assert len(mol.chemical_symbols) == 6
+        # Asymmetric unit contains half a benzene molecule
+        assert mol.chemical_symbols.count("C") == 3
+        assert mol.chemical_symbols.count("H") == 3
+
+
+class TestCIFFileEdgeCases:
+    """Edge cases for CIFFile block splitting, row parsing and symbols."""
+
+    MULTI_BLOCK_CIF = (
+        "data_first\n"
+        "loop_\n"
+        "_atom_site_type_symbol\n"
+        "_atom_site_Cartn_x\n"
+        "_atom_site_Cartn_y\n"
+        "_atom_site_Cartn_z\n"
+        "C 0.0 0.0 0.0\n"
+        "data_second\n"
+        "loop_\n"
+        "_atom_site_type_symbol\n"
+        "_atom_site_Cartn_x\n"
+        "_atom_site_Cartn_y\n"
+        "_atom_site_Cartn_z\n"
+        "O 1.0 1.0 1.0\n"
+    )
+
+    def test_multiple_data_blocks_all_and_first(self, tmp_path):
+        """index ':' gives one molecule per block; False gives the first."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "multi.cif"
+        path.write_text(self.MULTI_BLOCK_CIF, encoding="utf-8")
+        cif = CIFFile(path)
+
+        molecules = cif.get_molecules(index=":", return_list=True)
+        assert len(molecules) == 2
+        assert molecules[0].chemical_symbols == ["C"]
+        assert molecules[1].chemical_symbols == ["O"]
+
+        # return_list=False returns the first molecule
+        first = cif.get_molecules(index=":", return_list=False)
+        assert first.chemical_symbols == ["C"]
+        # integer indices are 1-based
+        second = cif.get_molecules(index=2)
+        assert second.chemical_symbols == ["O"]
+
+    def test_fractional_coordinates_without_cell_raise(self, tmp_path):
+        """Fractional coordinates without cell parameters raise ValueError."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "nocell.cif"
+        path.write_text(
+            "data_nocell\n"
+            "loop_\n"
+            "_atom_site_type_symbol\n"
+            "_atom_site_fract_x\n"
+            "_atom_site_fract_y\n"
+            "_atom_site_fract_z\n"
+            "C 0.0 0.0 0.0\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="no unit cell parameters"):
+            CIFFile(path).molecule
+
+    def test_loop_without_coordinates_raises(self, tmp_path):
+        """An atom loop without coordinate columns raises ValueError."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "nocoords.cif"
+        path.write_text(
+            "data_nocoords\n"
+            "loop_\n"
+            "_atom_site_label\n"
+            "_atom_site_type_symbol\n"
+            "C1 C\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="No atomic coordinates"):
+            CIFFile(path).molecule
+
+    def test_non_loop_atom_site_key_still_requires_loop(self, tmp_path):
+        """A block with _atom_site keys outside a loop has no coordinates."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "noloop.cif"
+        path.write_text(
+            "data_noloop\n"
+            "_atom_site_type_symbol C\n"
+            "_cell_length_a 5.0\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="No atomic coordinates"):
+            CIFFile(path).molecule
+
+    def test_unparseable_symbol_rows_are_skipped(self, tmp_path):
+        """Rows whose symbol cannot be parsed are skipped silently."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "unknown.cif"
+        path.write_text(
+            "data_unknown\n"
+            "loop_\n"
+            "_atom_site_type_symbol\n"
+            "_atom_site_Cartn_x\n"
+            "_atom_site_Cartn_y\n"
+            "_atom_site_Cartn_z\n"
+            "? 0.0 0.0 0.0\n"
+            "Cl 1.0 1.0 1.0\n",
+            encoding="utf-8",
+        )
+        molecule = CIFFile(path).molecule
+        assert molecule.chemical_symbols == ["Cl"]
+
+    def test_invalid_numeric_token_raises(self, tmp_path):
+        """A non-numeric coordinate raises ValueError."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "badnum.cif"
+        path.write_text(
+            "data_badnum\n"
+            "loop_\n"
+            "_atom_site_type_symbol\n"
+            "_atom_site_Cartn_x\n"
+            "_atom_site_Cartn_y\n"
+            "_atom_site_Cartn_z\n"
+            "C abc 0.0 0.0\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="Invalid numeric value"):
+            CIFFile(path).molecule
+
+    def test_invalid_cell_parameter_makes_cell_unavailable(self, tmp_path):
+        """An unparseable cell parameter discards the cell; Cartesian
+        coordinates are unaffected."""
+        from chemsmart.io.file import CIFFile
+
+        path = tmp_path / "badcell.cif"
+        path.write_text(
+            "data_badcell\n"
+            "_cell_length_a abc\n"
+            "loop_\n"
+            "_atom_site_type_symbol\n"
+            "_atom_site_Cartn_x\n"
+            "_atom_site_Cartn_y\n"
+            "_atom_site_Cartn_z\n"
+            "C 0.0 0.0 0.0\n",
+            encoding="utf-8",
+        )
+        molecule = CIFFile(path).molecule
+        assert molecule.chemical_symbols == ["C"]
+
+    def test_clean_element_symbol_edge_cases(self):
+        """None/non-letter symbols give None; two-letter symbols are kept."""
+        from chemsmart.io.file import CIFFile
+
+        assert CIFFile._clean_element_symbol(None) is None
+        assert CIFFile._clean_element_symbol("123") is None
+        assert CIFFile._clean_element_symbol("Fe3+") == "Fe"
+        assert CIFFile._clean_element_symbol("Cl1") == "Cl"
+        assert CIFFile._clean_element_symbol("C") == "C"
+
+
+class TestCCDCIntegration:
+    """Tests for CCDC database integration."""
+
+    def test_from_ccdc_exists(self):
+        """Test that from_ccdc method exists and is callable."""
+        assert hasattr(Molecule, "from_ccdc")
+        assert callable(Molecule.from_ccdc)
+
+    # Force the HTTP/CIF route so the mocked fetch is exercised even on
+    # machines with a licensed local CSD Python API installation.
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.CCDCReader._fetch_http_cif")
+    def test_from_ccdc_basic_mock(
+        self, mock_fetch, mock_csd_unavailable, minimal_cif_file
+    ):
+        """Test from_ccdc with mocked download."""
+        mock_fetch.return_value = minimal_cif_file
+
+        mol = Molecule.from_ccdc(1428476, allow_asymmetric_unit=True)
+
+        assert mol is not None
+        assert isinstance(mol, Molecule)
+        mock_fetch.assert_called_once_with()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.CCDCReader._fetch_http_cif")
+    def test_from_ccdc_return_list(
+        self, mock_fetch, mock_csd_unavailable, minimal_cif_file
+    ):
+        """Test from_ccdc with return_list=True."""
+        mock_fetch.return_value = minimal_cif_file
+
+        mols = Molecule.from_ccdc(
+            1428476, return_list=True, allow_asymmetric_unit=True
+        )
+
+        assert isinstance(mols, list)
+        assert len(mols) == 1
+        assert isinstance(mols[0], Molecule)
+
+    @pytest.mark.parametrize("return_list", [False, True])
+    def test_from_ccdc_returns_none_when_reader_finds_nothing(
+        self, return_list
+    ):
+        """from_ccdc returns None, not [None], when no molecule is found."""
+        with patch(
+            "chemsmart.io.molecules.ccdc.CCDCReader.get_molecule",
+            return_value=None,
+        ) as mock_get_molecule:
+            result = Molecule.from_ccdc(1428476, return_list=return_list)
+
+        assert result is None
+        mock_get_molecule.assert_called_once_with(allow_asymmetric_unit=False)
+
+    def test_configure_csd_environment_from_usersettings(
+        self, tmp_path, monkeypatch
+    ):
+        """Test loading CSD environment variables from usersettings.yaml."""
+        from chemsmart.io.molecules.ccdc import configure_csd_environment
+
+        monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(tmp_path))
+        monkeypatch.setenv("CHEMSMART_CSD_TEST_BASE", "/some/base")
+        for var in (
+            "CHEMSMART_CSD_TEST_HOME",
+            "CHEMSMART_CSD_TEST_EXPAND",
+            "CHEMSMART_CSD_TEST_QUOTED",
+            "CHEMSMART_CSD_TEST_PLAIN",
+        ):
+            monkeypatch.delenv(var, raising=False)
+
+        (tmp_path / "usersettings.yaml").write_text(
+            "EMAIL: user@example.com\n"
+            "CCDC:\n"
+            "  CHEMSMART_CSD_TEST_HOME: ~/csd_data\n"
+            "  CHEMSMART_CSD_TEST_EXPAND: $CHEMSMART_CSD_TEST_BASE/mogul\n"
+            '  CHEMSMART_CSD_TEST_QUOTED: "/some/path with space"\n'
+            "  CHEMSMART_CSD_TEST_PLAIN: plain_value\n",
+            encoding="utf-8",
+        )
+
+        env = configure_csd_environment()
+
+        home = os.path.expanduser("~")
+        assert os.path.normpath(
+            env["CHEMSMART_CSD_TEST_HOME"]
+        ) == os.path.normpath(os.path.join(home, "csd_data"))
+        assert os.path.normpath(
+            env["CHEMSMART_CSD_TEST_EXPAND"]
+        ) == os.path.normpath("/some/base/mogul")
+        assert env["CHEMSMART_CSD_TEST_QUOTED"] == "/some/path with space"
+        assert env["CHEMSMART_CSD_TEST_PLAIN"] == "plain_value"
+
+        # variables are exported into the process environment
+        for key, value in env.items():
+            assert os.environ[key] == value
+
+    def test_configure_csd_environment_missing_section(
+        self, tmp_path, monkeypatch
+    ):
+        """Missing usersettings.yaml/CCDC section returns an empty dict."""
+        from chemsmart.io.molecules.ccdc import configure_csd_environment
+
+        monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(tmp_path))
+        env = configure_csd_environment()
+        assert env == {}
+
+    def test_configure_csd_environment_invalid_mapping(self):
+        """Non-mapping CCDC content raises ValueError."""
+        from chemsmart.io.molecules.ccdc import configure_csd_environment
+
+        with pytest.raises(
+            ValueError, match="Invalid CSD environment configuration"
+        ):
+            configure_csd_environment(envars=["just", "a", "list"])
+
+    def test_configure_csd_environment_does_not_overwrite(self, monkeypatch):
+        """Existing shell environment variables take precedence."""
+        from chemsmart.io.molecules.ccdc import configure_csd_environment
+
+        monkeypatch.setenv("CHEMSMART_CSD_TEST_KEEP", "shell_value")
+
+        env = configure_csd_environment(
+            envars={"CHEMSMART_CSD_TEST_KEEP": "settings_value"}
+        )
+
+        # the settings value is reported, but the environment is untouched
+        assert env["CHEMSMART_CSD_TEST_KEEP"] == "settings_value"
+        assert os.environ["CHEMSMART_CSD_TEST_KEEP"] == "shell_value"
+
+    def test_csd_environment_keeps_licensing_values_out_of_logs(
+        self, monkeypatch, caplog
+    ):
+        """Variable values, which may hold an activation key, are never
+        logged; only the variable name is."""
+        from chemsmart.io.molecules.ccdc import configure_csd_environment
+
+        key = "CCDC_LICENSING_CONFIGURATION"
+        monkeypatch.setenv(key, "la-code;SHELL-EXAMPLE")
+        with caplog.at_level("DEBUG"):
+            configure_csd_environment({key: "la-code;FILE-EXAMPLE"})
+        assert key in caplog.text
+        assert "SHELL-EXAMPLE" not in caplog.text
+        assert "FILE-EXAMPLE" not in caplog.text
+        assert os.environ[key] == "la-code;SHELL-EXAMPLE"
+
+    def test_user_settings_ccdc_envars(self, tmp_path, monkeypatch):
+        """User settings expose the CCDC environment mapping."""
+        from chemsmart.settings.user import CHEMSMARTUserSettings
+
+        monkeypatch.setenv("CHEMSMART_CONFIG_DIR", str(tmp_path))
+        (tmp_path / "usersettings.yaml").write_text(
+            "CCDC:\n"
+            "  CSDHOME: /path/to/CCDC/ccdc-software\n"
+            "  CCDC_MOGUL_DATA: /path/to/mogul\n",
+            encoding="utf-8",
+        )
+
+        settings = CHEMSMARTUserSettings()
+        assert settings.ccdc_envars == {
+            "CSDHOME": "/path/to/CCDC/ccdc-software",
+            "CCDC_MOGUL_DATA": "/path/to/mogul",
+        }
+
+    @pytest.mark.parametrize(
+        "number", ["invalid", "", "abc123", "0", "１２３"]
+    )
+    def test_invalid_deposition_number(self, number):
+        with pytest.raises(ValueError, match="Invalid CCDC deposition number"):
+            CCDCReader(number)
+
+    def test_cache_path_is_normalized_and_lazy(self, tmp_path):
+        reader = CCDCReader("000725244", cache_dir=tmp_path / "cache")
+        assert reader.cached_file.name == "725244.cif"
+        assert not reader.cache_dir.exists()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    def test_asymmetric_unit_requires_opt_in(self, mock_available):
+        with patch("chemsmart.io.molecules.ccdc.requests.get") as get:
+            with pytest.raises(ValueError, match="asymmetric unit"):
+                Molecule.from_ccdc(725244)
+            get.assert_not_called()
+        assert CCDCReader(725244).get_molecule(fail_silently=True) is None
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_fetch_cif_handles_404(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        from requests.exceptions import HTTPError
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        response = MagicMock()
+        response.status_code = 404
+        response.raise_for_status.side_effect = HTTPError(response=response)
+        mock_get.return_value = response
+        with pytest.raises(ValueError, match="not found"):
+            CCDCReader(9999999, cache_dir=tmp_path).fetch_cif()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_fetch_cif_caching(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        mock_get.return_value.text = MINIMAL_TEST_CIF_CONTENT
+        reader = CCDCReader(123456, cache_dir=tmp_path / "cache")
+        assert reader.fetch_cif() == reader.fetch_cif()
+        assert reader.cached_file.is_file()
+        assert mock_get.call_count == 1
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_local_backend_precedes_http_cache(self, mock_available, tmp_path):
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        reader.cached_file.write_text("http cache", encoding="utf-8")
+        with patch.object(
+            reader, "_export_cif_via_csd_api", return_value="local.cif"
+        ) as export:
+            assert reader.fetch_cif() == "local.cif"
+            export.assert_called_once_with()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    def test_uncached_molecule_cleans_temporary_cif(
+        self, mock_available, tmp_path
+    ):
+        path = tmp_path / "temporary.cif"
+        path.write_text(MINIMAL_TEST_CIF_CONTENT, encoding="utf-8")
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path)
+        with patch.object(reader, "_fetch_http_cif", return_value=str(path)):
+            assert reader.get_molecule(allow_asymmetric_unit=True) is not None
+        assert not path.exists()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    def test_uncached_molecule_cleans_cif_on_parse_failure(
+        self, mock_available, tmp_path
+    ):
+        path = tmp_path / "invalid.cif"
+        path.write_text("invalid", encoding="utf-8")
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path)
+        with patch.object(reader, "_fetch_http_cif", return_value=str(path)):
+            with pytest.raises(ValueError):
+                reader.get_molecule(allow_asymmetric_unit=True)
+        assert not path.exists()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    def test_unconfigured_endpoint_fails_clearly(
+        self, mock_available, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE", None
+        )
+        with pytest.raises(
+            ValueError, match="No direct CIF download endpoint"
+        ):
+            CCDCReader(725244, cache_dir=tmp_path).fetch_cif()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_uncached_local_export_does_not_write_cache(
+        self, mock_available, monkeypatch, tmp_path
+    ):
+        import types
+
+        entry = MagicMock()
+        writer = MagicMock()
+        writer.__enter__.return_value = writer
+        csd_io = types.ModuleType("ccdc.io")
+        csd_io.CrystalWriter = MagicMock(return_value=writer)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.io", csd_io)
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path / "cache")
+        with patch.object(reader, "_search_csd_entries", return_value=[entry]):
+            path = Path(reader.fetch_cif())
+        try:
+            assert path.is_file()
+            assert not reader.cache_dir.exists()
+            writer.write.assert_called_once_with(entry.crystal)
+        finally:
+            path.unlink()
+
+    def test_download_timeout_is_reraised(self, monkeypatch, tmp_path):
+        from requests.exceptions import Timeout
+        from tenacity import wait_none
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        with patch(
+            "chemsmart.io.molecules.ccdc.requests.get", side_effect=Timeout
+        ) as get:
+            with pytest.raises(Timeout):
+                reader._download_cif_via_http.retry_with(wait=wait_none())(
+                    reader
+                )
+        assert get.call_count == 3
+
+    def test_configure_csd_environment_skips_none_values(self, monkeypatch):
+        """None values in the CCDC mapping are skipped, not exported."""
+        from chemsmart.io.molecules.ccdc import configure_csd_environment
+
+        monkeypatch.delenv("CHEMSMART_CSD_TEST_NONE", raising=False)
+        env = configure_csd_environment(
+            envars={"CHEMSMART_CSD_TEST_NONE": None}
+        )
+        assert env == {}
+        assert "CHEMSMART_CSD_TEST_NONE" not in os.environ
+
+    def test_configure_csd_environment_skips_placeholders(self, monkeypatch):
+        """Values still under a template placeholder folder are not
+        exported, so they cannot override a working CSD installation."""
+        from chemsmart.io.molecules.ccdc import (
+            CCDC_FOLDER_PLACEHOLDER,
+            SITE_PACKAGES_PLACEHOLDER,
+            configure_csd_environment,
+        )
+
+        names = [
+            "CSDHOME",
+            "GOLD_DIR",
+            "CCDC_MOGUL_DATA",
+            "CCDC_MOGUL_INITIALISATION_FILE",
+            "CCDC_LICENSING_CONFIGURATION",
+        ]
+        for name in names + ["CHEMSMART_CSD_TEST_OTHER"]:
+            monkeypatch.delenv(name, raising=False)
+        root = CCDC_FOLDER_PLACEHOLDER
+        env = configure_csd_environment(
+            envars={
+                "CSDHOME": f"{root}/ccdc-software",
+                "GOLD_DIR": f"{root}/ccdc-software/gold/GOLD",
+                "CCDC_MOGUL_DATA": f"{root}/ccdc-data/mogul",
+                "CCDC_MOGUL_INITIALISATION_FILE": (
+                    f"{SITE_PACKAGES_PLACEHOLDER}/ccdc/parameter_files/mogul.ini"
+                ),
+                "CCDC_LICENSING_CONFIGURATION": (
+                    "lf-server;http://SERVER-NAME:PORT"
+                ),
+                # a real path that merely starts with the same characters
+                "CHEMSMART_CSD_TEST_OTHER": f"{root}-real/ccdc-software",
+            }
+        )
+        assert env == {
+            "CHEMSMART_CSD_TEST_OTHER": f"{root}-real/ccdc-software"
+        }
+        assert not any(name in os.environ for name in names)
+
+    def test_csd_api_available_licence_failure(self, monkeypatch):
+        """An installed but unlicensed ccdc package returns False."""
+        import builtins
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.configure_csd_environment",
+            lambda *args, **kwargs: {},
+        )
+        monkeypatch.delitem(sys.modules, "ccdc", raising=False)
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "ccdc":
+                raise RuntimeError("CSD licence not activated")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        assert CCDCReader.csd_api_available() is False
+
+    def test_csd_api_available_success(self, monkeypatch):
+        """An installed and licensed ccdc package returns True."""
+        import types
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.configure_csd_environment",
+            lambda *args, **kwargs: {},
+        )
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        assert CCDCReader.csd_api_available() is True
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_get_molecule_via_csd_api(self, mock_available):
+        """The CSD route returns the discrete molecule of the entry."""
+        molecule = MagicMock(name="csd_molecule")
+        entry = MagicMock(name="csd_entry")
+        reader = CCDCReader(725244)
+        with (
+            patch.object(
+                reader, "_search_csd_entries", return_value=[entry]
+            ) as search,
+            patch.object(
+                reader, "_molecule_from_csd_entry", return_value=molecule
+            ) as build,
+        ):
+            assert reader.get_molecule() is molecule
+        search.assert_called_once_with()
+        build.assert_called_once_with(entry)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_fetch_cif_uses_cached_csd_file(self, mock_available, tmp_path):
+        """A cached CSD-exported CIF is reused without re-exporting."""
+        cache_dir = tmp_path / "cache"
+        cache_dir.mkdir()
+        reader = CCDCReader(725244, cache_dir=cache_dir)
+        reader._csd_cached_file.write_text("cached", encoding="utf-8")
+        with patch.object(reader, "_export_cif_via_csd_api") as export:
+            assert reader.fetch_cif() == str(reader._csd_cached_file)
+            export.assert_not_called()
+
+    def test_search_csd_entries_returns_entries(self, monkeypatch):
+        """CSD hits are returned as entry objects."""
+        import types
+
+        hit = MagicMock()
+        searcher = MagicMock()
+        searcher.search.return_value = [hit]
+        csd_search = types.ModuleType("ccdc.search")
+        csd_search.TextNumericSearch = MagicMock(return_value=searcher)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.search", csd_search)
+
+        reader = CCDCReader(725244)
+        assert reader._search_csd_entries() == [hit.entry]
+        searcher.add_ccdc_number.assert_called_once_with(725244)
+
+    def test_search_csd_entries_no_hits(self, monkeypatch):
+        """No CSD hits raise a clear ValueError."""
+        import types
+
+        searcher = MagicMock()
+        searcher.search.return_value = []
+        csd_search = types.ModuleType("ccdc.search")
+        csd_search.TextNumericSearch = MagicMock(return_value=searcher)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.search", csd_search)
+
+        with pytest.raises(ValueError, match="No structure found"):
+            CCDCReader(725244)._search_csd_entries()
+
+    def test_search_csd_entries_multiple_hits_uses_first(self, monkeypatch):
+        """Multiple CSD hits are logged and the first entry is used."""
+        import types
+
+        hits = [MagicMock(), MagicMock()]
+        searcher = MagicMock()
+        searcher.search.return_value = hits
+        csd_search = types.ModuleType("ccdc.search")
+        csd_search.TextNumericSearch = MagicMock(return_value=searcher)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.search", csd_search)
+
+        entries = CCDCReader(725244)._search_csd_entries()
+        assert entries == [hit.entry for hit in hits]
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_cached_local_export_writes_cache_file(
+        self, mock_available, monkeypatch, tmp_path
+    ):
+        """Cached export writes the CIF to the CSD cache path."""
+        import types
+
+        entry = MagicMock()
+        writer = MagicMock()
+        writer.__enter__.return_value = writer
+        csd_io = types.ModuleType("ccdc.io")
+        csd_io.CrystalWriter = MagicMock(return_value=writer)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.io", csd_io)
+        reader = CCDCReader(725244, cache=True, cache_dir=tmp_path / "cache")
+        with patch.object(reader, "_search_csd_entries", return_value=[entry]):
+            path = Path(reader.fetch_cif())
+        assert path == reader._csd_cached_file
+        writer.write.assert_called_once_with(entry.crystal)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_uncached_local_export_cleans_up_on_write_failure(
+        self, mock_available, monkeypatch, tmp_path
+    ):
+        """A failed uncached export removes the temporary CIF file."""
+        import types
+
+        entry = MagicMock()
+        writer = MagicMock()
+        writer.__enter__.return_value = writer
+        writer.write.side_effect = RuntimeError("write failed")
+        csd_io = types.ModuleType("ccdc.io")
+        csd_io.CrystalWriter = MagicMock(return_value=writer)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.io", csd_io)
+
+        created = []
+        real_named_temporary_file = tempfile.NamedTemporaryFile
+
+        def recording_named_temporary_file(*args, **kwargs):
+            handle = real_named_temporary_file(*args, **kwargs)
+            created.append(handle.name)
+            return handle
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.tempfile.NamedTemporaryFile",
+            recording_named_temporary_file,
+        )
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path)
+        with patch.object(reader, "_search_csd_entries", return_value=[entry]):
+            with pytest.raises(RuntimeError, match="write failed"):
+                reader.fetch_cif()
+        assert created and not Path(created[0]).exists()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=True,
+    )
+    def test_cached_local_export_failure_keeps_cache_path(
+        self, mock_available, monkeypatch, tmp_path
+    ):
+        """A failed cached export propagates; the cache path is untouched."""
+        import types
+
+        entry = MagicMock()
+        writer = MagicMock()
+        writer.__enter__.return_value = writer
+        writer.write.side_effect = RuntimeError("write failed")
+        csd_io = types.ModuleType("ccdc.io")
+        csd_io.CrystalWriter = MagicMock(return_value=writer)
+        monkeypatch.setitem(sys.modules, "ccdc", types.ModuleType("ccdc"))
+        monkeypatch.setitem(sys.modules, "ccdc.io", csd_io)
+        reader = CCDCReader(725244, cache=True, cache_dir=tmp_path / "cache")
+        with patch.object(reader, "_search_csd_entries", return_value=[entry]):
+            with pytest.raises(RuntimeError, match="write failed"):
+                reader.fetch_cif()
+        assert not reader._csd_cached_file.exists()
+
+    def test_molecule_from_csd_entry_builds_molecule(self):
+        """A discrete molecule is built from the CSD entry atoms."""
+        atom_c = MagicMock(atomic_symbol="C", coordinates=(0.0, 0.0, 0.0))
+        atom_o = MagicMock(atomic_symbol="O", coordinates=(0.0, 0.0, 1.2))
+        entry = MagicMock()
+        entry.molecule.atoms = [atom_c, atom_o]
+
+        molecule = CCDCReader._molecule_from_csd_entry(entry)
+
+        assert molecule.chemical_symbols == ["C", "O"]
+        np.testing.assert_allclose(
+            molecule.positions, [[0.0, 0.0, 0.0], [0.0, 0.0, 1.2]]
+        )
+
+    def test_molecule_from_csd_entry_without_coordinates(self):
+        """Atoms without 3D coordinates raise a clear ValueError."""
+        atom = MagicMock(atomic_symbol="C", coordinates=None)
+        entry = MagicMock()
+        entry.molecule.atoms = [atom]
+
+        with pytest.raises(ValueError, match="no 3D coordinates"):
+            CCDCReader._molecule_from_csd_entry(entry)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_download_empty_response(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """An empty HTTP response raises a clear ValueError."""
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        mock_get.return_value.text = ""
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        # only timeouts are retried; a ValueError propagates immediately
+        with pytest.raises(ValueError, match="Empty response"):
+            reader._download_cif_via_http()
+        assert mock_get.call_count == 1
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_fetch_cif_handles_403(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """HTTP 403 raises an access-denied ValueError."""
+        from requests.exceptions import HTTPError
+        from tenacity import wait_none
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        response = MagicMock()
+        response.status_code = 403
+        response.raise_for_status.side_effect = HTTPError(response=response)
+        mock_get.return_value = response
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        with pytest.raises(ValueError, match="Access denied"):
+            reader._download_cif_via_http.retry_with(wait=wait_none())(reader)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_fetch_cif_other_http_error_reraised(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """Other HTTP errors are logged and re-raised."""
+        from requests.exceptions import HTTPError
+        from tenacity import wait_none
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        response = MagicMock()
+        response.status_code = 500
+        response.raise_for_status.side_effect = HTTPError(response=response)
+        mock_get.return_value = response
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        with pytest.raises(HTTPError):
+            reader._download_cif_via_http.retry_with(wait=wait_none())(reader)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_download_network_error_reraised(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """Network errors are logged and re-raised."""
+        from requests.exceptions import ConnectionError as ReqConnectionError
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        mock_get.side_effect = ReqConnectionError("no network")
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        # only timeouts are retried; network errors propagate immediately
+        with pytest.raises(ReqConnectionError):
+            reader._download_cif_via_http()
+        assert mock_get.call_count == 1
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_download_invalid_cif_content(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """Unparseable CIF content raises a clear ValueError."""
+        from tenacity import wait_none
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        mock_get.return_value.text = "this is not a cif"
+        reader = CCDCReader(725244, cache_dir=tmp_path)
+        with pytest.raises(ValueError, match="Invalid CIF data"):
+            reader._download_cif_via_http.retry_with(wait=wait_none())(reader)
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_download_uncached_cleans_up_on_write_failure(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """A failed temporary-file write removes the partial file."""
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        mock_get.return_value.text = MINIMAL_TEST_CIF_CONTENT
+
+        created = []
+        call_count = {"n": 0}
+        real_named_temporary_file = tempfile.NamedTemporaryFile
+
+        class FailingWrite:
+            """Fail on the second temp file: the first is the download
+            validator's own scratch file, the second is the download's."""
+
+            def __init__(self, *args, **kwargs):
+                self._handle = real_named_temporary_file(*args, **kwargs)
+                self.name = self._handle.name
+                call_count["n"] += 1
+                self._fail = call_count["n"] > 1
+                if self._fail:
+                    created.append(self.name)
+
+            def write(self, content):
+                if self._fail:
+                    raise OSError("disk full")
+                return self._handle.write(content)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                self._handle.close()
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.tempfile.NamedTemporaryFile",
+            FailingWrite,
+        )
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path)
+        with pytest.raises(OSError, match="disk full"):
+            reader._download_cif_via_http()
+        assert created and not Path(created[0]).exists()
+
+    @patch(
+        "chemsmart.io.molecules.ccdc.CCDCReader.csd_api_available",
+        return_value=False,
+    )
+    @patch("chemsmart.io.molecules.ccdc.requests.get")
+    def test_download_uncached_returns_temporary_file(
+        self, mock_get, mock_available, monkeypatch, tmp_path
+    ):
+        """With cache=False the downloaded CIF goes to a temporary file."""
+        from tenacity import wait_none
+
+        monkeypatch.setattr(
+            "chemsmart.io.molecules.ccdc.CCDC_CIF_URL_TEMPLATE",
+            "https://example.test/{deposition_number}.cif",
+        )
+        mock_get.return_value.text = MINIMAL_TEST_CIF_CONTENT
+        reader = CCDCReader(725244, cache=False, cache_dir=tmp_path / "cache")
+        path = Path(
+            reader._download_cif_via_http.retry_with(wait=wait_none())(reader)
+        )
+        try:
+            assert path.is_file()
+            assert path.suffix == ".cif"
+            assert path.read_text(encoding="utf-8") == MINIMAL_TEST_CIF_CONTENT
+            assert not reader.cache_dir.exists()
+        finally:
+            path.unlink()
+
+
+@pytest.mark.skipif(
+    not CCDCReader.csd_api_available(),
+    reason="requires an installed and activated local CSD Python API",
+)
+class TestCCDCRealCSDAPI:
+    """Real (non-mocked) tests using the local licensed CSD Python API.
+
+    These tests are skipped automatically on machines without a CSD
+    licence (e.g., CI runners).
+    """
+
+    def test_from_ccdc_real_benzene(self):
+        """CCDC 725244 is a benzene deposition; the discrete molecule
+        should be C6H6 with 12 atoms."""
+        mol = Molecule.from_ccdc(725244)
+
+        assert mol is not None
+        assert isinstance(mol, Molecule)
+        assert mol.chemical_formula == "C6H6"
+        assert mol.num_atoms == 12
+
+    def test_fetch_cif_from_ccdc_real(self):
+        """The CSD API route should export a cached CIF file."""
+        reader = CCDCReader(725244)
+        cif_path = reader.fetch_cif()
+        assert os.path.exists(cif_path)
+        assert cif_path.endswith(".cif")
+
+        # Cached file is reused on the second call
+        assert reader.fetch_cif() == cif_path
+
+    def test_from_ccdc_real_invalid_number(self):
+        """A deposition number with no CSD entry raises ValueError."""
+        with pytest.raises(ValueError):
+            Molecule.from_ccdc(99999999)
+
+
+class TestCIFIntegrationWithExistingCode:
+    """Tests to ensure CIF reading integrates well with existing code."""
+
+    def test_cif_molecule_to_rdkit(self, benzene_cif_file):
+        """Test converting CIF molecule to RDKit."""
+        mol = Molecule.from_cif_file(benzene_cif_file)
+
+        # Should be able to convert to RDKit
+        rdkit_mol = mol.to_rdkit()
+        assert rdkit_mol is not None
+
+    def test_cif_molecule_properties(self, benzene_cif_file):
+        """Test that CIF molecule has expected properties."""
+        mol = Molecule.from_cif_file(benzene_cif_file)
+
+        # Check basic properties (asymmetric unit: half a benzene)
+        assert mol.num_atoms == 6
+        assert mol.mass > 0
+        # Empirical formula reduces to simplest ratio, so C3H3 becomes CH
+        assert mol.empirical_formula == "CH"
+        # Chemical formula of the asymmetric unit is C3H3
+        assert mol.chemical_formula == "C3H3"
+
+        # Check positions exist and have correct shape
+        assert mol.positions.shape == (6, 3)
+
+        # Check distance matrix can be computed
+        assert mol.distance_matrix.shape == (6, 6)

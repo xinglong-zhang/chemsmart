@@ -5,11 +5,13 @@ import click
 
 from chemsmart.cli.job import click_folder_options
 from chemsmart.database.assemble import (
+    NPZAssembler,
     SingleFileAssembler,
     SingleFolderAssembler,
 )
 from chemsmart.database.database import Database
 from chemsmart.io.folder import BaseFolder
+from chemsmart.io.npz import NPZ_DATASETS
 from chemsmart.io.xtb.folder import XTBFolder
 from chemsmart.utils.cli import MyCommand
 
@@ -21,12 +23,27 @@ logger = logging.getLogger(__name__)
 @database.command(cls=MyCommand)
 @click_folder_options
 @click.option(
+    "-f",
+    "--file",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Import molecular structures from an NPZ dataset.",
+)
+@click.option(
     "-i",
     "--index",
     default=":",
     show_default=True,
     help="Index (1-based) of the structures to extract from multi-structure files.",
 )
+@click.option(
+    "--dataset",
+    type=click.Choice(list(NPZ_DATASETS), case_sensitive=False),
+    help="Identify the NPZ dataset and its units.",
+)
+@click.option(
+    "--method", help="Calculation method to record for the NPZ dataset."
+)
+@click.option("--basis", help="Basis set to record for the NPZ dataset.")
 @click.option(
     "-o",
     "--output",
@@ -51,6 +68,10 @@ def assemble(
     index,
     output,
     include_failed,
+    file,
+    dataset,
+    method,
+    basis,
 ):
     """Assemble calculation output files into a chemsmart database.
 
@@ -61,19 +82,53 @@ def assemble(
     Examples:
         chemsmart run database assemble -d results/ -o my.db
         chemsmart run database assemble -d ./ -p gaussian -o database.db
+        chemsmart run database assemble -f revQM9.npz --dataset revqm9
     """
 
     # Ensure the output filename ends with .db
     if not output.lower().endswith(".db"):
         output = output + ".db"
 
+    if file is not None:
+        if not file.lower().endswith(".npz"):
+            raise click.BadParameter(
+                "Expected an NPZ file.", param_hint="--file"
+            )
+        if directory or filetype or program or include_failed:
+            raise click.UsageError(
+                "--file cannot be combined with --directory, --filetype, "
+                "--program, or --include-failed."
+            )
+        db = Database(db_file=output)
+        db.create()
+        assembler = NPZAssembler(
+            os.path.abspath(file),
+            index=index,
+            dataset=dataset,
+            method=method,
+            basis=basis,
+        )
+        count = db.insert_records(assembler.assemble())
+        click.echo(f"Imported {count} NPZ record(s) into database: {output}")
+        if assembler.failed_structures:
+            logger.warning(
+                f"Skipped {len(assembler.failed_structures)} structure(s) "
+                f"that could not be assembled: "
+                f"{sorted(assembler.failed_structures)}"
+            )
+        return None
+
+    if dataset or method or basis:
+        raise click.UsageError(
+            "--dataset, --method and --basis require --file."
+        )
     if directory is None:
         directory = "./"
     directory = os.path.abspath(directory)
     if not os.path.isdir(directory):
         raise FileNotFoundError(f"Directory does not exist: {directory}")
 
-    supported_programs = {"gaussian", "orca", "xtb"}
+    supported_programs = {"gaussian", "orca", "pyscf", "xtb"}
     if program is None:
         programs = supported_programs
     elif program.lower() in supported_programs:
@@ -81,11 +136,11 @@ def assemble(
     else:
         raise ValueError(
             f"Unsupported program '{program}'. "
-            "Use 'gaussian', 'orca', or 'xtb'."
+            "Use 'gaussian', 'orca', 'pyscf', or 'xtb'."
         )
 
     files = []
-    file_programs = programs & {"gaussian", "orca"}
+    file_programs = programs & {"gaussian", "orca", "pyscf"}
     if file_programs:
         base_folder = BaseFolder(folder=directory)
         for prog in sorted(file_programs):
@@ -125,7 +180,7 @@ def assemble(
         folders = sorted(set(folders))
 
     if not files and not folders:
-        program_label = program or "gaussian, orca, or xtb"
+        program_label = program or "gaussian, orca, pyscf, or xtb"
         logger.error(
             f"No {program_label} output found in directory: {directory}"
         )
@@ -182,5 +237,5 @@ def assemble(
             f"record(s) were stored ({attempted - actual} duplicates were "
             f"replaced)."
         )
-    logger.info(f"Assembled {actual} record(s) into database: {output}")
+    click.echo(f"Assembled {actual} record(s) into database: {output}")
     return None

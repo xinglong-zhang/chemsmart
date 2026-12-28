@@ -70,7 +70,7 @@ Gaussian/ORCA calculations.
    chemsmart run mol -f chemsmart.db --rid a1b2c3d4e5f6 -i 5 visualize
 
    # Visualize all structures within a selected record.
-   chemsmart run mol -f chemsmart.db --ri 3 -i ':' visualize
+   chemsmart run mol -f chemsmart.db --ri 3 -i ":" visualize
 
    # Visualize all conformers of a molecule by molecule ID.
    chemsmart run mol -f chemsmart.db --mid ABCDEFGHIJKLMN-U visualize

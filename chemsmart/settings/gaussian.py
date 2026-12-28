@@ -7,10 +7,10 @@ from chemsmart.jobs.gaussian.settings import (
     GaussianQMMMJobSettings,
     GaussianTDDFTJobSettings,
 )
-from chemsmart.settings.user import CHEMSMARTUserSettings
-from chemsmart.utils.mixins import RegistryMixin
-
-user_settings = CHEMSMARTUserSettings()
+from chemsmart.settings.settings import (
+    ProjectSettings,
+    ProjectSettingsManager,
+)
 
 logger = logging.getLogger(__name__)
 project_settings_registry: list[str] = []
@@ -22,7 +22,7 @@ project_settings_registry: list[str] = []
 # like mypy or stricter typing practices.
 
 
-class GaussianProjectSettings(RegistryMixin):
+class GaussianProjectSettings(ProjectSettings):
     """
     Base class for Gaussian project settings with default configurations.
 
@@ -37,6 +37,9 @@ class GaussianProjectSettings(RegistryMixin):
         small_basis (str, optional): Basis set for initial/fast calculations.
         large_basis (str, optional): Basis set for high-accuracy calculations.
     """
+
+    PROGRAM = "gaussian"
+    PROGRAM_NAME = "Gaussian"
 
     PROJECT_NAME = "general"
     functional = None
@@ -167,115 +170,6 @@ class GaussianProjectSettings(RegistryMixin):
         settings.jobtype = "qmmm"
         settings.freq = False
         return settings
-
-    @classmethod
-    def from_project(cls, project):
-        """
-        Create project settings instance based on project name.
-
-        Searches for project configuration in the following order:
-        1. User-defined project settings directory
-        2. CHEMSMART test project configurations
-
-        Args:
-            project (str): Name of the project configuration to load.
-
-        Returns:
-            GaussianProjectSettings: Configured settings instance.
-
-        Raises:
-            FileNotFoundError: If no configuration
-            is found for the specified project.
-        """
-        # First try user-defined project settings
-        user_project_settings = cls._from_user_project_name(project)
-        if user_project_settings is not None:
-            return user_project_settings
-        else:
-            # Fall back to chemsmart test project settings
-            chemsmart_test_project_settings = (
-                cls._from_chemsmart_test_projects(project)
-            )
-            if chemsmart_test_project_settings is not None:
-                return chemsmart_test_project_settings
-
-        # Generate helpful error message with available options
-        templates_path = os.path.join(os.path.dirname(__file__), "templates")
-        raise FileNotFoundError(
-            f"No project settings implemented for {project}.\n\n"
-            f"Place new gaussian project settings .yaml file in {user_settings.user_gaussian_settings_dir}.\n\n"
-            f"Templates for such settings.yaml files are available at {templates_path}\n\n "
-            f"Currently available projects: {user_settings.all_available_gaussian_projects}"
-        )
-
-    @classmethod
-    def _from_projects_manager(cls, manager):
-        """
-        Create settings from a project manager instance.
-
-        Args:
-            manager: Project settings manager instance.
-
-        Returns:
-            YamlGaussianProjectSettings or None: YAML-based
-            settings instance if successful, None if failed.
-        """
-        try:
-            return manager.create()
-        except FileNotFoundError:
-            return None
-
-    @classmethod
-    def _from_user_project_name(cls, project_name):
-        """
-        Load project settings from user directory based on project name.
-
-        Args:
-            project_name (str): Name of the project configuration file.
-
-        Returns:
-            YamlGaussianProjectSettings or None: YAML-based
-            settings instance if found, None otherwise.
-        """
-        project_name_yaml_path = os.path.join(
-            CHEMSMARTUserSettings().user_gaussian_settings_dir,
-            f"{project_name}.yaml",
-        )
-        user_settings_manager = GaussianProjectSettingsManager(
-            filename=project_name_yaml_path
-        )
-        settings = cls._from_projects_manager(user_settings_manager)
-
-        if settings is not None:
-            return settings
-
-    @classmethod
-    def _from_chemsmart_test_projects(cls, project_name):
-        """
-        Load project settings from chemsmart test projects directory.
-
-        Args:
-            project_name (str): Name of the test project configuration.
-
-        Returns:
-            YamlGaussianProjectSettings or None: YAML-based
-            settings instance if found, None otherwise.
-        """
-        current_file_dir = os.path.dirname(os.path.abspath(__file__))
-        test_projects_dir = os.path.join(
-            current_file_dir, "../../tests/data/GaussianTests/project_yaml"
-        )
-
-        project_name_yaml_path = os.path.join(
-            test_projects_dir, f"{project_name}.yaml"
-        )
-        project_settings_manager = GaussianProjectSettingsManager(
-            filename=project_name_yaml_path
-        )
-        settings = cls._from_projects_manager(project_settings_manager)
-
-        if settings is not None:
-            return settings
 
 
 class YamlGaussianProjectSettings(GaussianProjectSettings):
@@ -437,7 +331,9 @@ class YamlGaussianProjectSettingsBuilder:
         """
         from chemsmart.jobs.settings import read_molecular_job_yaml
 
-        return read_molecular_job_yaml(self.filename, program="gaussian")
+        return read_molecular_job_yaml(
+            self.filename, job_settings_class=GaussianJobSettings
+        )
 
     def _project_settings_for_job(self, jobtype):
         """
@@ -487,46 +383,10 @@ class YamlGaussianProjectSettingsBuilder:
         return os.path.basename(self.filename).split(".")[0]
 
 
-class GaussianProjectSettingsManager:
-    """
-    Manager for Gaussian project settings from YAML configuration files.
+class GaussianProjectSettingsManager(ProjectSettingsManager):
+    """Loads Gaussian project settings from a YAML file."""
 
-    Provides management interface for loading Gaussian computational chemistry
-    project settings from YAML files in a specified folder structure. Handles
-    file validation and project settings creation.
+    YAML_SETTINGS_CLASS = YamlGaussianProjectSettings
 
-    Attributes:
-        filename (str): Absolute path to the YAML configuration file.
-    """
 
-    def __init__(self, filename):
-        """
-        Initialize the Gaussian project settings manager.
-
-        Args:
-            filename (str): Path to YAML configuration file containing
-                Gaussian project settings.
-
-        Raises:
-            ValueError: If filename is None or not specified.
-        """
-        if filename is None:
-            raise ValueError("filename is not specified")
-        self.filename = os.path.abspath(filename)
-
-    def create(self):
-        """
-        Create project settings from the specified YAML file.
-
-        Loads and parses the YAML configuration file to create a complete
-        Gaussian project settings instance with all job configurations.
-
-        Returns:
-            YamlGaussianProjectSettings: Configured project settings loaded
-                from the YAML file.
-
-        Raises:
-            FileNotFoundError: If the specified YAML file does not exist.
-            ValueError: If the YAML file is malformed or invalid.
-        """
-        return YamlGaussianProjectSettings.from_yaml(self.filename)
+GaussianProjectSettings.MANAGER_CLASS = GaussianProjectSettingsManager

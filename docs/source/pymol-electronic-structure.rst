@@ -54,11 +54,11 @@ MO Options
 
    -  -  ``-cp, --color-positive``
       -  str
-      -  Color for the positive orbital phase isosurface, e.g. ``-cp '[0,1,0]'`` or ``-cp blue`` (default: blue)
+      -  Color for the positive orbital phase isosurface, e.g. ``-cp "[0,1,0]"`` or ``-cp blue`` (default: blue)
 
    -  -  ``-cn, --color-negative``
       -  str
-      -  Color for the negative orbital phase isosurface, e.g. ``-cn '[1,0,0]'`` or ``-cn red`` (default: red)
+      -  Color for the negative orbital phase isosurface, e.g. ``-cn "[1,0,0]"`` or ``-cn red`` (default: red)
 
    -  -  ``-i, --isosurface-value``
       -  float
@@ -128,7 +128,7 @@ Custom phase colors:
 
 .. code:: bash
 
-   chemsmart run mol -f molecule.log mo -h -cp '[0,1,0]' -cn '[1,0,0]'
+   chemsmart run mol -f molecule.log mo -h -cp "[0,1,0]" -cn "[1,0,0]"
 
 *******************
  Spin Density Jobs

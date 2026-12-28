@@ -26,7 +26,7 @@ from chemsmart.jobs.mol.templates.zhang_group_scientific_styles import (
 )
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import GaussianExecutable
-from chemsmart.utils.io import convert_string_indices_to_pymol_id_indices
+from chemsmart.utils.io import convert_chemsmart_indices_to_pymol_id_indices
 from chemsmart.utils.periodictable import PeriodicTable
 from chemsmart.utils.repattern import (
     pymol_color_range_pattern,
@@ -294,7 +294,7 @@ class PyMOLJobRunner(JobRunner):
                 f"Style file {style_file_path} does not exist!"
             )
 
-        with open(style_file_path, "r") as file:
+        with open(style_file_path, "r", encoding="utf-8") as file:
             style_script = file.read()
 
         new_script = style_script
@@ -318,7 +318,7 @@ class PyMOLJobRunner(JobRunner):
                 f"Modifying style file {style_file_path} "
                 f"for job {job.label}."
             )
-            with open(style_file_path, "w") as file:
+            with open(style_file_path, "w", encoding="utf-8") as file:
                 file.write(new_script)
 
         return style_file_path
@@ -735,8 +735,8 @@ class PyMOLJobRunner(JobRunner):
         job_logfile = os.path.abspath(job.logfile)
         file_mode = "a" if append_mode else "w"
         with (
-            open(job_errfile, file_mode) as err,
-            open(job_logfile, file_mode) as out,
+            open(job_errfile, file_mode, encoding="utf-8") as err,
+            open(job_logfile, file_mode, encoding="utf-8") as out,
         ):
             logger.info(
                 f"Command executed: {command}\n"
@@ -804,8 +804,15 @@ class PyMOLJobRunner(JobRunner):
         command = self._add_vdw(job, command)
         command = self._add_zoom_command(job, command)
         command = self._job_specific_commands(job, command)
+        command = self._hide_hydrogens(job, command)
         command = self._save_pse_command(job, command)
         command = self._quit_command(job, command)
+        return command
+
+    def _hide_hydrogens(self, job, command):
+        """Hide hydrogen representations after molecular views are shown."""
+        if job.hide_hydrogens:
+            command += "; hide everything, elem H"
         return command
 
     def _hide_labels(self, job, command):
@@ -840,6 +847,19 @@ class PyMOLVisualizationJobRunner(PyMOLJobRunner):
     """
 
     JOBTYPES = ["pymol_visualization"]
+    HYBRID_BACKGROUND_SIZE_OFFSET = 0.05
+    HYBRID_CBA_COLOR_SCHEMES = (
+        "cbap",
+        "cbac",
+        "cbay",
+        "cbag",
+        "cbam",
+        "cbas",
+        "cbaw",
+        "cbab",
+        "cbao",
+        "cbak",
+    )
 
     def _job_specific_commands(self, job, command):
         """
@@ -898,12 +918,13 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         Returns:
             str: Command string with visualization-specific commands.
         """
-        # get the base class behavior
-        command = super()._job_specific_commands(job, command)
-        # append hybrid-specific customizations
         hybrid_pml = self._write_hybrid_pml(job)
-        command += f"; @{hybrid_pml}"
-        return command
+        if job.hybrid_mode == "transparent":
+            return super()._job_specific_commands(
+                job, f"{command}; @{hybrid_pml}"
+            )
+        command = super()._job_specific_commands(job, command)
+        return f"{command}; @{hybrid_pml}"
 
     def _write_hybrid_pml(self, job):
         """Write the default hybrid style pml if no custom pml is provided.
@@ -923,17 +944,80 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         )
         if os.path.exists(pml_file):
             logger.warning(f"PML file {pml_file} already exists! Overwriting.")
-        with open(pml_file, "w") as f:
+        with open(pml_file, "w", encoding="utf-8") as f:
             logger.info(f"Writing pml file to {pml_file}")
-            logger.debug("Writing default pymol style..")
-            self._write_default_pymol_style(job, f)
-            logger.debug("Writing faded colors..")
-            self._write_faded_colors(job, f)
-            logger.debug("Writing highlighted colors..")
-            self._write_highlighted_colors(job, f)
-            logger.debug("Writing surface settings..")
-            self._write_surface_settings(job, f)
+            if job.hybrid_mode == "transparent":
+                self._write_transparent_settings(job, f)
+                self._write_transparent_new_colors(job, f)
+                if job.colors:
+                    self._write_group_cba_colors(job, f)
+                else:
+                    self._write_palette_colors(job, f)
+            else:
+                logger.debug("Writing default pymol style..")
+                self._write_default_pymol_style(job, f)
+                logger.debug("Writing faded colors..")
+                self._write_faded_colors(job, f)
+                logger.debug("Writing highlighted colors..")
+                self._write_highlighted_colors(job, f)
+                logger.debug("Writing surface settings..")
+                self._write_surface_settings(job, f)
+            if job.hide_hydrogens:
+                f.write("hide everything, elem H\n")
         return pml_file
+
+    def _write_transparent_settings(self, job, f):
+        """Fade background spheres and bonds between background atoms."""
+        if job.stick_radius is not None and job.sphere_scale is not None:
+            f.write("unset stick_color, all\n")
+        self._write_group_selections(job, f)
+        f.write(
+            f"select ts_core, {self._get_group_selection_str(job)}\n"
+            "select ts_bg, not ts_core\n"
+            "show sticks, all\n"
+            "show spheres, all\n"
+            "set sphere_scale, 0.15, all\n"
+            "set stick_radius, 0.07, all\n"
+            "set stick_transparency, 0, all\n"
+            "set sphere_transparency, 0, all\n"
+            f"set sphere_transparency, {job.atom_transparency}, ts_bg\n"
+            f"set_bond stick_transparency, {job.bond_transparency}, "
+            "ts_bg, ts_bg\n"
+        )
+        if job.stick_radius is not None:
+            f.write(
+                "set stick_radius, "
+                f"{round(job.stick_radius - self.HYBRID_BACKGROUND_SIZE_OFFSET, 10)}"
+                ", all\n"
+            )
+            f.write(f"set stick_radius, {job.stick_radius}, ts_core\n")
+        if job.sphere_scale is not None:
+            f.write(
+                "set sphere_scale, "
+                f"{round(job.sphere_scale - self.HYBRID_BACKGROUND_SIZE_OFFSET, 10)}"
+                ", all\n"
+            )
+            f.write(f"set sphere_scale, {job.sphere_scale}, ts_core\n")
+        f.write("deselect\n")
+
+    def _write_transparent_new_colors(self, job, f):
+        """Recolor specified elements on the transparent background."""
+        for element, color in (
+            ("C", job.new_color_carbon),
+            ("N", job.new_color_nitrogen),
+            ("O", job.new_color_oxygen),
+            ("P", job.new_color_phosphorus),
+            ("S", job.new_color_sulfur),
+        ):
+            if color is not None:
+                f.write(f"set_color light_{element}, {color}\n")
+                f.write(f"color light_{element}, ts_bg and elem {element}\n")
+
+    def _write_group_selections(self, job, f):
+        """Select the atom IDs for each hybrid group."""
+        for i, group in enumerate(job.groups, start=1):
+            selection = convert_chemsmart_indices_to_pymol_id_indices(group)
+            f.write(f"select group{i}, {selection}\n")
 
     def _get_group_selection_str(self, job):
         """Get the selection string for all groups in the job.
@@ -1012,33 +1096,52 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
         Notes:
             - The order of colors follows the order of defined groups.
         """
-        # Define a list of default color schemes to be used for groups
-        color_schemes = [
-            "cbap",
-            "cbac",
-            "cbay",
-            "cbag",
-            "cbam",
-            "cbas",
-            "cbaw",
-            "cbab",
-            "cbao",
-            "cbak",
-        ]
+        self._write_group_selections(job, f)
+
+        if job.group_palettes:
+            self._write_palette_colors(job, f)
+        else:
+            self._write_group_cba_colors(job, f)
+
+        # Set transparency for all sticks to 0 (fully opaque)
+        f.write("set stick_transparency, 0, all\n")
+
+        # Retrieve the stick radius from the
+        # job or use the default value (0.25)
+        if job.stick_radius is None:
+            stick_radius = 0.25
+        else:
+            stick_radius = job.stick_radius
+
+        if job.stick_radius is not None:
+            f.write(
+                "set stick_radius, "
+                f"{round(job.stick_radius - self.HYBRID_BACKGROUND_SIZE_OFFSET, 10)}"
+                ", all\n"
+            )
+        f.write(
+            f"set stick_radius, {stick_radius}, ({self._get_group_selection_str(job)})\n"
+        )
+        if job.sphere_scale is not None:
+            selection = f"({self._get_group_selection_str(job)})"
+            f.write("show spheres, all\n")
+            f.write(
+                "set sphere_scale, "
+                f"{round(job.sphere_scale - self.HYBRID_BACKGROUND_SIZE_OFFSET, 10)}"
+                ", all\n"
+            )
+            f.write(f"show spheres, {selection}\n")
+            f.write(f"set sphere_scale, {job.sphere_scale}, {selection}\n")
+
+    def _write_group_cba_colors(self, job, f, color_schemes=None):
+        """Apply CBA color schemes to hybrid groups."""
+        if color_schemes is None:
+            color_schemes = self.HYBRID_CBA_COLOR_SCHEMES
 
         groups = job.groups
-
-        # Write PyMOL selection commands for each group
-        for i, group in enumerate(job.groups):
-            f.write(
-                f"select group{i+1}, {convert_string_indices_to_pymol_id_indices(group)}\n"
-            )
-
         if len(job.colors) == 0:
-            # no user-specified colors, use defaults
             colors = color_schemes
         else:
-            # use user-specified colors first
             colors = list(job.colors) + [
                 c for c in color_schemes if c not in job.colors
             ]
@@ -1053,25 +1156,18 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             colors = colors * multiplier
 
         for i, group in enumerate(job.groups):
-            # Write the PyMOL command to apply the color scheme to the group
             f.write(f"util.{colors[i]} group{i+1}\n")
 
-        # Set transparency for all sticks to 0 (fully opaque)
-        f.write("set stick_transparency, 0, all\n")
-
-        # Retrieve the stick radius from the
-        # job or use the default value (0.25)
-        if job.stick_radius is None:
-            stick_radius = 0.25
-        else:
-            stick_radius = job.stick_radius
-
-        # Write the PyMOL command to set the
-        # stick radius for the selected indices
-
-        f.write(
-            f"set stick_radius, {stick_radius}, ({self._get_group_selection_str(job)})\n"
-        )
+    def _write_palette_colors(self, job, f):
+        """Apply palette colors to matching elements in each group."""
+        if not job.group_palettes:
+            return
+        for i, palette in enumerate(job.group_palettes, start=1):
+            for element in sorted(palette):
+                color_name = f"palette_g{i}_{element}"
+                rgb = palette[element]
+                f.write(f"set_color {color_name}, {rgb}\n")
+                f.write(f"color {color_name}, group{i} and elem {element}\n")
 
     def _write_surface_settings(self, job, f):
         """Write PyMOL commands to display and style the molecular surface."""
@@ -1083,6 +1179,18 @@ class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
             surface_transparency = job.surface_transparency
         else:
             surface_transparency = "0.7"
+        if job.surface_atoms:
+            selection = convert_chemsmart_indices_to_pymol_id_indices(
+                job.surface_atoms
+            )
+            f.write(
+                f"create surface_atoms, {job.label} and ({selection})\n"
+                "hide everything, surface_atoms\n"
+                "show surface, surface_atoms\n"
+                f"set surface_color, {surface_color}, surface_atoms\n"
+                f"set transparency, {surface_transparency}, surface_atoms\n"
+            )
+            return
         f.write(
             "show surface, all\n"
             f"set surface_color, {surface_color}, all\n"
@@ -1152,6 +1260,7 @@ class PyMOLScientificStyleVisualizationJobRunner(PyMOLVisualizationJobRunner):
         command = self._add_vdw(job, command)
         command = self._add_zoom_command(job, command)
         command = self._job_specific_commands(job, command)
+        command = self._hide_hydrogens(job, command)
         command = self._save_pse_command(job, command)
         command = self._quit_command(job, command)
         return command
@@ -1594,7 +1703,7 @@ class PyMOLMOJobRunner(PyMOLVisualizationJobRunner):
         if os.path.exists(pml_file):
             logger.warning(f"PML file {pml_file} already exists! Overwriting.")
         positive_color, negative_color = _resolve_mo_phase_colors(job)
-        with open(pml_file, "w") as f:
+        with open(pml_file, "w", encoding="utf-8") as f:
             f.write(f"load {job.mo_basename}.cube\n")
             f.write(
                 f"isosurface pos_iso, {job.mo_basename}, {job.isosurface_value}\n"
@@ -1680,26 +1789,6 @@ class PyMOLSpinJobRunner(PyMOLVisualizationJobRunner):
 
     JOBTYPES = ["pymol_spin"]
 
-    def _get_gaussian_executable(self, job):
-        """
-        Get the Gaussian executable for the job.
-
-        Retrieves the Gaussian executable path from the server
-        configuration for generating spin density cube files.
-
-        Args:
-            job: PyMOL spin job instance.
-
-        Returns:
-            str: Path to Gaussian executable folder.
-        """
-        logger.info(
-            f"Obtaining Gaussian executable from server: {self.server.name}"
-        )
-        gaussian_exe = GaussianExecutable.from_servername(self.server.name)
-        gaussian_exe_path = gaussian_exe.executable_folder
-        return gaussian_exe_path
-
     def _prerun(self, job):
         """
         Execute pre-run setup for spin density visualization.
@@ -1746,7 +1835,7 @@ class PyMOLSpinJobRunner(PyMOLVisualizationJobRunner):
         pml_file = os.path.join(job.folder, f"{job.spin_basename}.pml")
         if os.path.exists(pml_file):
             logger.warning(f"PML file {pml_file} already exists. Overwriting.")
-        with open(pml_file, "w") as f:
+        with open(pml_file, "w", encoding="utf-8") as f:
             f.write(f"load {job.spin_basename}.cube\n")
             f.write(
                 f"isosurface pos_iso_spin, {job.spin_basename}, {job.isosurface_value}\n"

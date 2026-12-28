@@ -20,7 +20,6 @@ from typing import Type
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.jobs.gaussian.settings import GaussianJobSettings
 from chemsmart.jobs.job import Job
-from chemsmart.jobs.runner import JobRunner
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +45,13 @@ class GaussianJob(Job):
     PROGRAM = "Gaussian"
 
     def __init__(
-        self, molecule, settings=None, label=None, jobrunner=None, **kwargs
+        self,
+        molecule,
+        settings=None,
+        label=None,
+        jobrunner=None,
+        checkpoint_filename=None,
+        **kwargs,
     ):
         """
         Initialize a Gaussian job with molecule and calculation settings.
@@ -60,6 +65,7 @@ class GaussianJob(Job):
             settings (GaussianJobSettings): Job configuration (required).
             label (str, optional): Job identifier for file naming.
             jobrunner (JobRunner, optional): Job execution handler.
+            checkpoint_filename (str, optional): Explicit checkpoint filename.
             **kwargs: Additional keyword arguments for parent class.
 
         Raises:
@@ -81,6 +87,7 @@ class GaussianJob(Job):
 
         self.molecule = molecule.copy() if molecule is not None else None
         self.settings = settings.copy()
+        self.checkpoint_filename = checkpoint_filename
 
         if label is None:
             label = molecule.get_chemical_formula(empirical=True)
@@ -138,7 +145,7 @@ class GaussianJob(Job):
         Returns:
             str: Full path to the Gaussian checkpoint file.
         """
-        chkfile = self.label + ".chk"
+        chkfile = self.checkpoint_filename or self.label + ".chk"
         return os.path.join(self.folder, chkfile)
 
     @property
@@ -254,27 +261,13 @@ class GaussianJob(Job):
 
         molecules = return_objects_from_string_index(molecules, index)
 
-        # Create jobrunner if not provided
-        if jobrunner is None:
-            jobrunner = JobRunner.from_job(
-                cls(
-                    molecule=molecules,
-                    settings=settings,
-                    label=label,
-                    jobrunner=None,
-                    **kwargs,
-                ),
-                server=kwargs.get("server"),
-                scratch=kwargs.get("scratch"),
-                fake=kwargs.get("fake", False),
-                **kwargs,
-            )
-
-        return cls(
-            molecule=molecules,
-            settings=settings,
-            label=label,
-            jobrunner=jobrunner,
+        return cls._create_with_jobrunner(
+            jobrunner,
+            job_args=dict(
+                molecule=molecules,
+                settings=settings,
+                label=label,
+            ),
             **kwargs,
         )
 
@@ -300,27 +293,13 @@ class GaussianJob(Job):
         """
         molecules = Molecule.from_pubchem(identifier=identifier)
 
-        # Create jobrunner if not provided
-        if jobrunner is None:
-            jobrunner = JobRunner.from_job(
-                cls(
-                    molecule=molecules,
-                    settings=settings,
-                    label=label,
-                    jobrunner=None,
-                    **kwargs,
-                ),
-                server=kwargs.get("server"),
-                scratch=kwargs.get("scratch"),
-                fake=kwargs.get("fake", False),
-                **kwargs,
-            )
-
-        return cls(
-            molecule=molecules,
-            settings=settings,
-            label=label,
-            jobrunner=jobrunner,
+        return cls._create_with_jobrunner(
+            jobrunner,
+            job_args=dict(
+                molecule=molecules,
+                settings=settings,
+                label=label,
+            ),
             **kwargs,
         )
 
@@ -359,80 +338,38 @@ class GaussianJob(Job):
 
             logger.debug(f"Creating GaussianOptJob from jobtype: {jobtype}")
 
-            # Create jobrunner if not provided
-            if jobrunner is None:
-                jobrunner = JobRunner.from_job(
-                    GaussianOptJob(
-                        molecule=molecule,
-                        settings=settings,
-                        label=label,
-                        jobrunner=None,
-                        **kwargs,
-                    ),
-                    server=kwargs.get("server"),
-                    scratch=kwargs.get("scratch"),
-                    fake=kwargs.get("fake", False),
-                    **kwargs,
-                )
-
-            return GaussianOptJob(
-                molecule=molecule,
-                settings=settings,
-                label=label,
-                jobrunner=jobrunner,
+            return GaussianOptJob._create_with_jobrunner(
+                jobrunner,
+                job_args=dict(
+                    molecule=molecule,
+                    settings=settings,
+                    label=label,
+                ),
                 **kwargs,
             )
 
         elif jobtype.lower() == "com":
-            # Create jobrunner if not provided
-            if jobrunner is None:
-                jobrunner = JobRunner.from_job(
-                    GaussianComJob(
-                        molecule=molecule,
-                        settings=settings,
-                        label=label,
-                        jobrunner=None,
-                        **kwargs,
-                    ),
-                    server=kwargs.get("server"),
-                    scratch=kwargs.get("scratch"),
-                    fake=kwargs.get("fake", False),
-                    **kwargs,
-                )
-
-            return GaussianComJob(
-                molecule=molecule,
-                settings=settings,
-                label=label,
-                jobrunner=jobrunner,
-                **kwargs,
-            )
-        elif jobtype.lower() == "g16":
-            # Create jobrunner if not provided
-            if jobrunner is None:
-                jobrunner = JobRunner.from_job(
-                    GaussianGeneralJob(
-                        molecule=molecule,
-                        settings=settings,
-                        label=label,
-                        jobrunner=None,
-                        **kwargs,
-                    ),
-                    server=kwargs.get("server"),
-                    scratch=kwargs.get("scratch"),
-                    fake=kwargs.get("fake", False),
-                    **kwargs,
-                )
-
-                return GaussianGeneralJob(
+            return GaussianComJob._create_with_jobrunner(
+                jobrunner,
+                job_args=dict(
                     molecule=molecule,
                     settings=settings,
                     label=label,
-                    jobrunner=jobrunner,
-                    **kwargs,
-                )
-            else:
-                raise ValueError(f"Invalid job type: {jobtype}")
+                ),
+                **kwargs,
+            )
+        elif jobtype.lower() == "g16":
+            return GaussianGeneralJob._create_with_jobrunner(
+                jobrunner,
+                job_args=dict(
+                    molecule=molecule,
+                    settings=settings,
+                    label=label,
+                ),
+                **kwargs,
+            )
+        else:
+            raise ValueError(f"Invalid job type: {jobtype}")
 
 
 class GaussianComJob(GaussianJob):
@@ -503,27 +440,13 @@ class GaussianComJob(GaussianJob):
         )
         logger.debug(f"Writing input lines: \n{input_lines}")
 
-        # Create jobrunner if not provided
-        if jobrunner is None:
-            jobrunner = JobRunner.from_job(
-                cls(
-                    molecule=None,
-                    settings=settings,
-                    label=label,
-                    jobrunner=None,
-                    **kwargs,
-                ),
-                server=kwargs.get("server"),
-                scratch=kwargs.get("scratch"),
-                fake=kwargs.get("fake", False),
-                **kwargs,
-            )
-
-        return cls(
-            molecule=None,
-            settings=settings,
-            label=label,
-            jobrunner=jobrunner,
+        return cls._create_with_jobrunner(
+            jobrunner,
+            job_args=dict(
+                molecule=None,
+                settings=settings,
+                label=label,
+            ),
             **kwargs,
         )
 

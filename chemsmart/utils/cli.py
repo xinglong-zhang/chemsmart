@@ -17,7 +17,8 @@ Public API:
 - `MyGroup`, `MyCommand`
 - `CtxObjArguments`
 - `get_setting_from_jobtype_for_gaussian`, `check_scan_coordinates_gaussian`
-- `get_setting_from_jobtype_for_orca`, `check_scan_coordinates_orca`
+- `get_setting_from_jobtype_for_orca`, `check_scan_coordinates_orca`,
+  `parse_scan_coordinates_orca`
 """
 
 import ast
@@ -28,6 +29,8 @@ import typing as t
 
 import click
 from click import Context
+
+from chemsmart.utils.labels import JobLabel
 
 logger = logging.getLogger(__name__)
 
@@ -61,9 +64,19 @@ def _add_subcommand_info_to_ctx(ctx):
 
     # Order of ctx.params may not be the same as order of ctx.command.params!
     nargs = {param.name: param.nargs for param in ctx.command.params}
-    is_multiple = {param.name: param.multiple for param in ctx.command.params}
+    is_multiple = {
+        param.name: getattr(param, "multiple", False)
+        for param in ctx.command.params
+    }
     types = {param.name: param.type for param in ctx.command.params}
-    is_flag = {param.name: param.is_flag for param in ctx.command.params}
+    is_flag = {
+        param.name: getattr(param, "is_flag", False)
+        for param in ctx.command.params
+    }
+    is_argument = {
+        param.name: isinstance(param, click.Argument)
+        for param in ctx.command.params
+    }
     secondary_opts = {
         param.name: param.secondary_opts for param in ctx.command.params
     }
@@ -76,6 +89,7 @@ def _add_subcommand_info_to_ctx(ctx):
         subcommand["kwargs"][param]["is_multiple"] = is_multiple[param]
         subcommand["kwargs"][param]["type"] = types[param]
         subcommand["kwargs"][param]["is_flag"] = is_flag[param]
+        subcommand["kwargs"][param]["is_argument"] = is_argument[param]
         subcommand["kwargs"][param]["secondary_opts"] = secondary_opts[param]
 
     parent = ctx.parent.info_name if ctx.parent is not None else None
@@ -83,6 +97,12 @@ def _add_subcommand_info_to_ctx(ctx):
     subcommand["parent"] = parent
 
     ctx.obj["subcommand"] += [subcommand]
+
+
+def get_selected_server(ctx):
+    """Return the server chosen by ``run``/``sub``, or None to detect one."""
+    jobrunner = (ctx.obj or {}).get("jobrunner")
+    return jobrunner.server if jobrunner is not None else None
 
 
 class MyGroup(click.Group):
@@ -284,6 +304,11 @@ class CtxObjArguments:
             arg_secondary_opts = subdict["secondary_opts"]
 
             if v is None or (isinstance(v, tuple) and len(v) == 0):
+                continue
+
+            if subdict.get("is_argument", False):
+                values = v if isinstance(v, (list, tuple)) else [v]
+                command_line_string += [self._value(value) for value in values]
                 continue
 
             keyword = self.argument_keyword(
@@ -597,42 +622,9 @@ def get_setting_from_jobtype_for_orca(
         if jobtype == "modred":
             settings.modred = modred_info
         elif jobtype == "scan":
-            dist_start_info = ast.literal_eval(dist_start)
-            dist_end_info = ast.literal_eval(dist_end)
-            num_steps_info = ast.literal_eval(num_steps)
-            if not isinstance(dist_start_info, list):
-                dist_start_info = [dist_start_info]
-            if not isinstance(dist_end_info, list):
-                dist_end_info = [dist_end_info]
-            if not isinstance(num_steps_info, list):
-                num_steps_info = [num_steps_info]
-
-            # explicit type conversion
-            dist_start_info = [float(dist) for dist in dist_start_info]
-            dist_end_info = [float(dist) for dist in dist_end_info]
-            num_steps_info = [int(num) for num in num_steps_info]
-
-            # broadcast single dist_start/dist_end/num_steps to all coordinates
-            coords_num = (
-                len(modred_info) if isinstance(modred_info[0], list) else 1
+            settings.modred = parse_scan_coordinates_orca(
+                coordinates, dist_start, dist_end, num_steps
             )
-            if len(dist_start_info) == 1 and coords_num > 1:
-                dist_start_info = dist_start_info * coords_num
-            if len(dist_end_info) == 1 and coords_num > 1:
-                dist_end_info = dist_end_info * coords_num
-            if len(num_steps_info) == 1 and coords_num > 1:
-                num_steps_info = num_steps_info * coords_num
-
-            check_scan_parameters_consistency_orca(
-                modred_info, dist_start_info, dist_end_info, num_steps_info
-            )
-            scan_info = {
-                "coords": modred_info,
-                "dist_start": dist_start_info,
-                "dist_end": dist_end_info,
-                "num_steps": num_steps_info,
-            }
-            settings.modred = scan_info
 
     return settings
 
@@ -665,6 +657,47 @@ def check_scan_coordinates_orca(coordinates, dist_start, dist_end, num_steps):
         "Note: all indices should be 1-indexed. CHEMSMART has already taken care of converting 0-indexed "
         "(used in ORCA) to 1-indexed (used in visualization software such as PyMOL, Gaussview, etc)."
     )
+
+
+def parse_scan_coordinates_orca(coordinates, dist_start, dist_end, num_steps):
+    """
+    Parse command-line scan options into the form the ORCA writer expects.
+
+    Args:
+        coordinates (str): One coordinate, e.g. ``"[1,2]"``, or a list of
+            them, e.g. ``"[[1,2],[3,4]]"`` (1-indexed).
+        dist_start (str): Starting value(s) of the scan.
+        dist_end (str): Ending value(s) of the scan.
+        num_steps (str): Number(s) of scan steps.
+
+    A single starting value, ending value or number of steps applies to
+    every coordinate.
+
+    Returns:
+        dict: ``coords``, ``dist_start``, ``dist_end`` and ``num_steps``,
+            the last three as lists with one item per coordinate.
+
+    Raises:
+        ValueError: If the numbers of coordinates and values do not match.
+    """
+    coords = ast.literal_eval(coordinates)
+    coords_num = len(coords) if isinstance(coords[0], list) else 1
+
+    def parse_values(text, value_type):
+        values = ast.literal_eval(text)
+        if not isinstance(values, list):
+            values = [values]
+        values = [value_type(value) for value in values]
+        return values * coords_num if len(values) == 1 else values
+
+    scan_info = {
+        "coords": coords,
+        "dist_start": parse_values(dist_start, float),
+        "dist_end": parse_values(dist_end, float),
+        "num_steps": parse_values(num_steps, int),
+    }
+    check_scan_parameters_consistency_orca(**scan_info)
+    return scan_info
 
 
 def check_scan_parameters_consistency_orca(
@@ -736,7 +769,8 @@ def update_irc_label(label, direction, flat_irc):
 
     Args:
         label (str): Original job label.
-        direction (str | None): IRC direction ('forward' or 'reverse').
+        direction (str | None): IRC direction ('forward', or 'reverse' /
+            its PySCF name 'backward').
         flat_irc (bool): Whether the IRC is flat.
 
     Returns:
@@ -745,36 +779,49 @@ def update_irc_label(label, direction, flat_irc):
     if direction is not None:
         if direction.lower() == "forward":
             label += "f"
-        elif direction.lower() == "reverse":
+        elif direction.lower() in ("reverse", "backward"):
             label += "r"
         else:
             raise ValueError(
-                "Invalid direction for IRC job. Must be 'forward' or 'reverse'."
+                "Invalid direction for IRC job. Must be 'forward' or "
+                "'reverse' ('backward')."
             )
     if flat_irc and not label.endswith("_flat"):
         label += "_flat"
     return label
 
 
-def create_sp_label(label, sp_settings):
-    """Helper to create label with solvent info."""
-    # either supplied or not from cli, would still want label to have model
-    # and id, if both given;
-    # will not be activated when both are not given, e.g., in the gaussian
-    # calculator calling the sp job
+def sp_label_qualifier(sp_settings):
+    """The solvent part of a single-point label, or None.
+
+    ``smd_water`` for a solvent model and id (``,`` and ``-`` in the id
+    become ``_``, as ``,`` in a file name breaks Gaussian), ``gas_phase``
+    or ``custom_solvent`` for neither, and None when only one of the two
+    is given.
+    """
     if (
         sp_settings.solvent_model is not None
         and sp_settings.solvent_id is not None
     ):
-        # replace , by _ if it occurs in the solvent name, as , in file will
-        # cause gaussian run error
         solvent_label = sp_settings.solvent_id.replace(",", "_")
         solvent_label = solvent_label.replace("-", "_")
-        label = f"{label}_{sp_settings.solvent_model}_{solvent_label}"
-    elif sp_settings.solvent_model is None and sp_settings.solvent_id is None:
-        label = (
-            f"{label}_gas_phase"
+        return f"{sp_settings.solvent_model}_{solvent_label}"
+    if sp_settings.solvent_model is None and sp_settings.solvent_id is None:
+        return (
+            "gas_phase"
             if sp_settings.custom_solvent is None
-            else f"{label}_custom_solvent"
+            else "custom_solvent"
         )
-    return label
+    return None
+
+
+def create_sp_label(label, sp_settings):
+    """Add the solvent qualifier to a single-point label text.
+
+    A label that already contains the qualifier is returned unchanged, so
+    applying this twice, e.g. when an array task replays
+    ``mols_idx1_sp_gas_phase``, gives the same label. The text is taken
+    whole as the base; to keep a label's parts, use
+    ``job_label.qualified(sp_label_qualifier(sp_settings))``.
+    """
+    return str(JobLabel(base=label).qualified(sp_label_qualifier(sp_settings)))

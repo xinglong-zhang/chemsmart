@@ -5,6 +5,7 @@ import click
 from chemsmart.cli.gaussian.gaussian import gaussian
 from chemsmart.cli.gaussian.qmmm import create_qmmm_subcommand
 from chemsmart.cli.job import click_job_options
+from chemsmart.cli.utils import build_jobs, freeze_atoms_on_copy
 from chemsmart.utils.cli import MyGroup
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -23,8 +24,6 @@ logger = logging.getLogger(__name__)
 def ts(ctx, freeze_atoms, skip_completed, **kwargs):
     """CLI subcommand for running Gaussian transition state calculation."""
 
-    # get jobrunner for transition state calculation
-    jobrunner = ctx.obj["jobrunner"]
     # get settings from project
     project_settings = ctx.obj["project_settings"]
     ts_settings = project_settings.ts_settings()
@@ -39,26 +38,7 @@ def ts(ctx, freeze_atoms, skip_completed, **kwargs):
     # cli.gaussian.py subcommands
     ts_settings = ts_settings.merge(job_settings, keywords=keywords)
 
-    # get molecules
-    molecules = ctx.obj["molecules"]
-
-    # get label for the job
-    label = ctx.obj["label"]
-    logger.debug(f"Label for job: {label}")
-
-    # Set atoms to freeze
-
-    from chemsmart.utils.utils import (
-        convert_list_to_gaussian_frozen_list,
-        get_list_from_string_range,
-    )
-
     logger.info(f"TS job settings from project: {ts_settings.__dict__}")
-
-    from chemsmart.jobs.gaussian.ts import GaussianTSJob
-
-    # Get the original molecule indices from context
-    molecule_indices = ctx.obj["molecule_indices"]
 
     # Store parent context for potential qmmm subcommand
     ctx.obj["parent_skip_completed"] = skip_completed
@@ -67,67 +47,23 @@ def ts(ctx, freeze_atoms, skip_completed, **kwargs):
     ctx.obj["parent_settings"] = ts_settings
     ctx.obj["parent_jobtype"] = "ts"
 
-    if ctx.invoked_subcommand is None:
-        check_charge_and_multiplicity(ts_settings)
+    if ctx.invoked_subcommand is not None:
+        return
 
-        # Handle multiple molecules: create one job per molecule
-        if len(molecules) > 1 and molecule_indices is not None:
-            logger.info(f"Creating {len(molecules)} TS jobs")
-            jobs = []
-            for molecule, idx in zip(molecules, molecule_indices):
-                # Create a copy to avoid side effects from mutation
-                molecule = molecule.copy()
-                molecule_label = f"{label}_idx{idx}"
-                logger.info(
-                    f"Running TS search for molecule {idx}: {molecule} with label {molecule_label}"
-                )
+    check_charge_and_multiplicity(ts_settings)
 
-                # Apply frozen atoms if specified
-                if freeze_atoms is not None:
-                    frozen_atoms_list = get_list_from_string_range(
-                        freeze_atoms
-                    )
-                    logger.debug(f"Freezing atoms: {frozen_atoms_list}")
-                    molecule.frozen_atoms = (
-                        convert_list_to_gaussian_frozen_list(
-                            frozen_atoms_list, molecule
-                        )
-                    )
-                else:
-                    logger.debug("No atoms will be frozen during TS search")
+    from chemsmart.jobs.gaussian.batch import GaussianBatchJob
+    from chemsmart.jobs.gaussian.ts import GaussianTSJob
 
-                job = GaussianTSJob(
-                    molecule=molecule,
-                    settings=ts_settings,
-                    label=molecule_label,
-                    jobrunner=jobrunner,
-                    skip_completed=skip_completed,
-                    **kwargs,
-                )
-                jobs.append(job)
-            return jobs
-        else:
-            # Single molecule case
-            molecule = molecules[-1]
-            molecule = molecule.copy()
-
-            if freeze_atoms is not None:
-                frozen_atoms_list = get_list_from_string_range(freeze_atoms)
-                logger.debug(f"Freezing atoms: {frozen_atoms_list}")
-                molecule.frozen_atoms = convert_list_to_gaussian_frozen_list(
-                    frozen_atoms_list, molecule
-                )
-            else:
-                logger.debug("No atoms will be frozen during TS search")
-
-            return GaussianTSJob(
-                molecule=molecule,
-                settings=ts_settings,
-                label=label,
-                jobrunner=jobrunner,
-                skip_completed=skip_completed,
-                **kwargs,
-            )
+    return build_jobs(
+        ctx,
+        GaussianTSJob,
+        ts_settings,
+        skip_completed,
+        kwargs,
+        batch_cls=GaussianBatchJob,
+        prepare_molecule=freeze_atoms_on_copy(freeze_atoms),
+    )
 
 
 create_qmmm_subcommand(ts)

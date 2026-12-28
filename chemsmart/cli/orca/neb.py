@@ -5,6 +5,7 @@ import click
 from chemsmart.cli.job import click_job_options
 from chemsmart.cli.orca.orca import click_orca_jobtype_options, orca
 from chemsmart.cli.orca.qmmm import create_orca_qmmm_subcommand
+from chemsmart.cli.utils import build_jobs
 from chemsmart.utils.cli import MyGroup
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -141,9 +142,6 @@ def neb(
     # merge project NEB settings with job settings from cli keywords from cli.orca.py subcommands
     neb_settings = neb_project_settings.merge(job_settings, keywords=keywords)
 
-    # get label for the job
-    label = ctx.obj["label"]
-
     # update neb_settings if any attribute is specified in cli options
     # suppose project has a non None value, and user does not specify a value (None),
     # then the project value should be used and unmodified, ie, should not be merged.
@@ -177,47 +175,19 @@ def neb(
 
         check_charge_and_multiplicity(neb_settings)
 
-        logger.debug(f"Label for job: {label}")
-
-        # get molecule
-        molecules = ctx.obj[
-            "molecules"
-        ]  # use all molecules as a list for crest jobs
-
         logger.info(f"NEB job settings from project: {neb_settings.__dict__}")
 
+        from chemsmart.jobs.orca.batch import ORCABatchJob
         from chemsmart.jobs.orca.neb import ORCANEBJob
 
-        # Get the original molecule indices from context
-        molecule_indices = ctx.obj["molecule_indices"]
-
-        # Handle multiple molecules: create one job per molecule
-        if len(molecules) > 1 and molecule_indices is not None:
-            logger.info(f"Creating {len(molecules)} NEB jobs")
-            jobs = []
-            for molecule, idx in zip(molecules, molecule_indices):
-                molecule_label = f"{label}_idx{idx}"
-                logger.info(
-                    f"Running NEB for molecule {idx}: {molecule} with label {molecule_label}"
-                )
-
-                job = ORCANEBJob(
-                    molecule=molecule,
-                    settings=neb_settings,
-                    label=label,
-                    **kwargs,
-                )
-                jobs.append(job)
-            return jobs
-        else:
-            # Single molecule case
-            molecule = molecules[-1]
-            return ORCANEBJob(
-                molecule=molecule,
-                settings=neb_settings,
-                label=label,
-                **kwargs,
-            )
+        return build_jobs(
+            ctx,
+            ORCANEBJob,
+            neb_settings,
+            skip_completed,
+            kwargs,
+            batch_cls=ORCABatchJob,
+        )
 
 
 create_orca_qmmm_subcommand(neb)

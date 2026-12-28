@@ -678,7 +678,7 @@ class IterateJobRunner(JobRunner):
                     # Construct filename: directory + label + .xyz
                     filename = os.path.join(output_dir, f"{label}.xyz")
                     try:
-                        with open(filename, "w") as f:
+                        with open(filename, "w", encoding="utf-8") as f:
                             f.write(f"{mol.num_atoms}\n")
                             f.write(f"       {label}\n")
                             for symbol, pos in zip(
@@ -704,7 +704,7 @@ class IterateJobRunner(JobRunner):
             if output_dir:
                 os.makedirs(output_dir, exist_ok=True)
 
-            with open(outputfile, "w") as f:
+            with open(outputfile, "w", encoding="utf-8") as f:
                 for label, mol in results:
                     if mol is not None:
                         # Build xyz string manually

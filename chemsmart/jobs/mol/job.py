@@ -11,7 +11,6 @@ import os
 
 from chemsmart.io.molecules.structure import Molecule
 from chemsmart.jobs.job import Job
-from chemsmart.jobs.runner import JobRunner
 from chemsmart.utils.utils import string2index_1based
 
 logger = logging.getLogger(__name__)
@@ -55,6 +54,7 @@ class PyMOLJob(Job):
         quiet_mode=True,
         command_line_only=True,
         coordinates=None,
+        hide_hydrogens=False,
         isosurface_value=None,
         transparency_value=None,
         surface_quality=None,
@@ -86,6 +86,8 @@ class PyMOLJob(Job):
             quiet_mode: Run PyMOL in quiet mode (default: True).
             command_line_only: Use command line interface only (default: True).
             coordinates: Coordinates for atom labeling (default: None).
+            hide_hydrogens: Hide hydrogen atom representations
+                (default: False).
             isosurface_value: Isosurface value
             for NCI visualization (optional).
             transparency_value: Transparency value for surfaces (optional).
@@ -108,6 +110,7 @@ class PyMOLJob(Job):
         self.quiet_mode = quiet_mode
         self.command_line_only = command_line_only
         self.coordinates = coordinates  # coordinates for labelling
+        self.hide_hydrogens = hide_hydrogens
 
         # Set defaults for pml files
         if isosurface_value is None:
@@ -297,37 +300,18 @@ class PyMOLJob(Job):
         molecules = molecules[string2index_1based(index)]
         logger.info(f"Num of molecules to use: {len(molecules)}.")
 
-        # Create jobrunner if not provided
-        if jobrunner is None:
-            jobrunner = JobRunner.from_job(
-                cls(
-                    molecule=molecules,
-                    label=label,
-                    source_basename=source_basename,
-                    pymol_script=pymol_script,
-                    style=style,
-                    vdw=vdw,
-                    quiet_mode=quiet_mode,
-                    command_line_only=command_line_only,
-                    jobrunner=None,
-                    **kwargs,
-                ),
-                server=kwargs.get("server"),
-                scratch=kwargs.get("scratch"),
-                fake=kwargs.get("fake", False),
-                **kwargs,
-            )
-
-        return cls(
-            molecule=molecules,
-            label=label,
-            source_basename=source_basename,
-            jobrunner=jobrunner,
-            pymol_script=pymol_script,
-            style=style,
-            vdw=vdw,
-            quiet_mode=quiet_mode,
-            command_line_only=command_line_only,
+        return cls._create_with_jobrunner(
+            jobrunner,
+            job_args=dict(
+                molecule=molecules,
+                label=label,
+                source_basename=source_basename,
+                pymol_script=pymol_script,
+                style=style,
+                vdw=vdw,
+                quiet_mode=quiet_mode,
+                command_line_only=command_line_only,
+            ),
             **kwargs,
         )
 
@@ -350,24 +334,11 @@ class PyMOLJob(Job):
         """
         molecules = Molecule.from_pubchem(identifier=identifier)
 
-        # Create jobrunner if not provided
-        if jobrunner is None:
-            jobrunner = JobRunner.from_job(
-                cls(
-                    molecule=molecules,
-                    label=label,
-                    jobrunner=None,
-                    **kwargs,
-                ),
-                server=kwargs.get("server"),
-                scratch=kwargs.get("scratch"),
-                fake=kwargs.get("fake", False),
-                **kwargs,
-            )
-
-        return cls(
-            molecule=molecules,
-            label=label,
-            jobrunner=jobrunner,
+        return cls._create_with_jobrunner(
+            jobrunner,
+            job_args=dict(
+                molecule=molecules,
+                label=label,
+            ),
             **kwargs,
         )

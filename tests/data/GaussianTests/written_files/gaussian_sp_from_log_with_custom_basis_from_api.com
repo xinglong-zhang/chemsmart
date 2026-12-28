@@ -1,7 +1,7 @@
 %chk=gaussian_sp_from_log_with_custom_basis_from_api.chk
 %nprocshared=64
 %mem=375GB
-# opt=(ts,calcfc,noeigentest) freq b3lyp empiricaldispersion=gd3bj def2svp
+#p opt=(ts,calcfc,noeigentest) freq b3lyp empiricaldispersion=gd3bj def2svp
 
 Job prepared from Gaussian file pd_genecp_ts.log
 

@@ -211,7 +211,7 @@ def export(
         exporter.export()
     except ValueError as e:
         raise click.ClickException(str(e))
-    logger.info(f"Exported to {os.path.basename(output)}.")
+    click.echo(f"Exported to {os.path.basename(output)}.")
 
     return None
 

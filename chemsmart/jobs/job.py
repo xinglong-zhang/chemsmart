@@ -13,6 +13,10 @@ from chemsmart.utils.mixins import RegistryMixin
 logger = logging.getLogger(__name__)
 
 
+class JobFailedError(RuntimeError):
+    """A job ran but did not produce a usable result."""
+
+
 class Job(RegistryMixin):
     """Class that encapsulates and runs a task.
     Args:
@@ -20,6 +24,7 @@ class Job(RegistryMixin):
         label (str): A label for the job.
         jobrunner (JobRunner): The JobRunner instance to execute the job.
         local (bool): If True, run the job locally. Defaults to False.
+        scratch_parent_folder (str, optional): Scratch grouping folder.
         skip_completed (bool): If True, completed
         jobs will not be rerun. Defaults to True.
         **kwargs: Additional keyword arguments.
@@ -34,6 +39,7 @@ class Job(RegistryMixin):
         label,
         jobrunner,
         local=False,
+        scratch_parent_folder=None,
         skip_completed=True,
         **kwargs,
     ):
@@ -42,6 +48,7 @@ class Job(RegistryMixin):
         self.label = label
         self.jobrunner = jobrunner
         self.local = local
+        self.scratch_parent_folder = scratch_parent_folder
         self.skip_completed = skip_completed
         self.kwargs = kwargs
 
@@ -144,7 +151,7 @@ class Job(RegistryMixin):
         """Run a phase of child jobs using shared orchestration semantics.
 
         This centralizes the repeated pattern of optional pre-phase refresh,
-        per-job runner propagation, and fail-fast behavior.
+        per-job runner propagation, and optional stop-on-incomplete behavior.
         """
         if before_run is not None:
             before_run()
@@ -159,7 +166,16 @@ class Job(RegistryMixin):
             if logger_obj is not None:
                 logger_obj.info(f"Running {phase_label} job: {child_job}")
             Job._propagate_runner(parent_runner, child_job)
-            child_job.run()
+            try:
+                child_job.run()
+            except JobFailedError as exc:
+                if logger_obj is not None:
+                    logger_obj.error(
+                        f"Job {child_job} failed in {phase_label}: {exc}"
+                    )
+                if stop_on_incomplete:
+                    break
+                continue
             if stop_on_incomplete and not child_job.is_complete():
                 if logger_obj is not None:
                     logger_obj.info(
@@ -180,7 +196,7 @@ class Job(RegistryMixin):
         self.folder = folder
 
     def _previous_backup_folders(self):
-        return sorted(glob.glob(f"{self.folder}/bk*"))
+        return sorted(glob.glob(os.path.join(self.folder, "bk*")))
 
     def _create_backup_folder_name(self, prefix="bk"):
         ts = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -251,6 +267,41 @@ class Job(RegistryMixin):
 
     def is_complete(self):
         return self._job_is_complete()
+
+    @classmethod
+    def _create_with_jobrunner(cls, jobrunner, job_args, **kwargs):
+        """Create a job, selecting a job runner for it if none was given.
+
+        ``server``, ``scratch`` and ``fake`` configure the runner rather than
+        the job, so they are taken out of ``kwargs`` and passed to
+        ``JobRunner.from_job`` once. Other keyword arguments are given to both
+        the job and the runner, which ignore what they do not use.
+
+        Args:
+            jobrunner: The JobRunner to use, or None to select one from the
+                job's TYPE.
+            job_args (dict): Arguments identifying this job, such as its
+                molecule, settings and label.
+            **kwargs: Runner options and additional job arguments.
+
+        Returns:
+            Job: The new job, with its job runner attached.
+        """
+        # Imported here because chemsmart.jobs.runner imports this module.
+        from chemsmart.jobs.runner import JobRunner
+
+        server = kwargs.pop("server", None)
+        scratch = kwargs.pop("scratch", None)
+        fake = kwargs.pop("fake", False)
+        if jobrunner is None:
+            jobrunner = JobRunner.from_job(
+                cls(jobrunner=None, **job_args, **kwargs),
+                server=server,
+                scratch=scratch,
+                fake=fake,
+                **kwargs,
+            )
+        return cls(jobrunner=jobrunner, **job_args, **kwargs)
 
     @classmethod
     def from_molecule(cls, molecule, label, jobrunner=None, **kwargs):

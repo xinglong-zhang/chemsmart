@@ -40,19 +40,19 @@ Standard geometry optimization:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f input.xyz opt
+   chemsmart sub orca -p project -f input.xyz -c 0 -m 1 opt
 
 Optimization with frozen atoms:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f molecule.xyz opt -f 1,2,3
+   chemsmart sub orca -p project -f molecule.xyz -c 0 -m 1 opt -f 1,2,3
 
 Optimization with inverted constraints:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f molecule.xyz opt -f 1,2,3 -i
+   chemsmart sub orca -p project -f molecule.xyz -c 0 -m 1 opt -f 1,2,3 -i
 
 ***************************
  Single Point Calculations
@@ -71,4 +71,4 @@ Standard single point calculation:
 
 .. code:: bash
 
-   chemsmart sub orca -p project -f input.xyz sp
+   chemsmart sub orca -p project -f input.xyz -c 0 -m 1 sp

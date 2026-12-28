@@ -47,6 +47,14 @@ def opt(
     check_charge_and_multiplicity(opt_settings)
     logger.info(f"Final xTB opt settings: {opt_settings.__dict__}")
 
+    from chemsmart.jobs.xtb.batch import XTBBatchJob
     from chemsmart.jobs.xtb.opt import XTBOptJob
 
-    return build_jobs(ctx, XTBOptJob, opt_settings, skip_completed, kwargs)
+    return build_jobs(
+        ctx,
+        XTBOptJob,
+        opt_settings,
+        skip_completed,
+        kwargs,
+        batch_cls=XTBBatchJob,
+    )

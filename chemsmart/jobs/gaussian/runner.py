@@ -19,14 +19,13 @@ from datetime import datetime
 from functools import lru_cache
 from glob import glob
 from random import random
-from shutil import copy
+from shutil import copy, which
+from tempfile import TemporaryDirectory
 
 from chemsmart.io.gaussian.input import Gaussian16Input
 from chemsmart.jobs.runner import JobRunner
 from chemsmart.settings.executable import GaussianExecutable
-from chemsmart.utils.periodictable import PeriodicTable
-
-pt = PeriodicTable()
+from chemsmart.utils.utils import quote_path
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +85,7 @@ class GaussianJobRunner(JobRunner):
         "g16",
         "g16com",
         "g16link",
+        "g16mecp",
         "g16qmmm",
         "g16pka",
         "g16pka_analyze",
@@ -99,6 +99,21 @@ class GaussianJobRunner(JobRunner):
     # Default to use scratch for Gaussian jobs - class attribute instead
     # of instance attribute so it needs not be set at
     # instance level - set during initialization (__init__).
+
+    def _scratch_job_directory(self, job):
+        """Return the scratch directory, optionally grouped by a job folder."""
+        if self.scratch_dir is None:
+            raise ValueError(
+                "A scratch directory is required for scratch jobs."
+            )
+        scratch_parent = job.scratch_parent_folder
+        if scratch_parent:
+            return os.path.join(
+                self.scratch_dir,
+                os.path.basename(scratch_parent),
+                job.execution_name,
+            )
+        return os.path.join(self.scratch_dir, job.execution_name)
 
     def __init__(
         self, server, scratch=None, fake=False, scratch_dir=None, **kwargs
@@ -213,7 +228,7 @@ class GaussianJobRunner(JobRunner):
         Args:
             job: Job object to configure scratch paths for.
         """
-        scratch_job_dir = os.path.join(self.scratch_dir, job.execution_name)
+        scratch_job_dir = self._scratch_job_directory(job)
         if not os.path.exists(scratch_job_dir):
             with suppress(FileExistsError):
                 os.makedirs(scratch_job_dir)
@@ -225,7 +240,7 @@ class GaussianJobRunner(JobRunner):
         scratch_job_inputfile = os.path.join(scratch_job_dir, job_inputfile)
         self.job_inputfile = os.path.abspath(scratch_job_inputfile)
 
-        job_chkfile = job.label + ".chk"
+        job_chkfile = os.path.basename(job.chkfile)
         scratch_job_chkfile = os.path.join(scratch_job_dir, job_chkfile)
         self.job_chkfile = os.path.abspath(scratch_job_chkfile)
 
@@ -269,6 +284,14 @@ class GaussianJobRunner(JobRunner):
         input_writer = GaussianInputWriter(job=job)
         input_writer.write(target_directory=self.running_directory)
 
+        oldchkfile = getattr(job, "oldchkfile", None)
+        if oldchkfile and self.scratch and self.running_directory:
+            oldchk_target = os.path.join(
+                self.running_directory, os.path.basename(oldchkfile)
+            )
+            if os.path.abspath(oldchkfile) != os.path.abspath(oldchk_target):
+                copy(oldchkfile, oldchk_target)
+
     def _get_command(self, job):
         """
         Generate the command string for executing the Gaussian job.
@@ -283,7 +306,9 @@ class GaussianJobRunner(JobRunner):
             str: Complete command string for job execution.
         """
         exe = self._get_executable()
-        command = f"{exe} {self.job_inputfile}"
+        # Quoted, so paths with spaces or Windows backslashes survive
+        # shlex.split in _create_process.
+        command = f"{quote_path(exe)} {quote_path(self.job_inputfile)}"
         return command
 
     def _create_process(self, job, command, env):
@@ -302,8 +327,8 @@ class GaussianJobRunner(JobRunner):
             subprocess.Popen: The created process object.
         """
         with (
-            open(self.job_outputfile, "w") as out,
-            open(self.job_errfile, "w") as err,
+            open(self.job_outputfile, "w", encoding="utf-8") as out,
+            open(self.job_errfile, "w", encoding="utf-8") as err,
         ):
             logger.info(
                 f"Command executed: {command}\n"
@@ -333,6 +358,54 @@ class GaussianJobRunner(JobRunner):
         logger.info(f"Gaussian executable: {exe}")
         return exe
 
+    def format_hessian_checkpoint(self, job):
+        """Convert and validate a fresh Hessian checkpoint beside its log."""
+        from chemsmart.io.gaussian.hessian import GaussianHessianFile
+
+        if not os.path.isfile(job.chkfile):
+            raise RuntimeError(f"Missing analytic checkpoint: {job.chkfile}")
+        env = self._update_os_environ(job)
+        executable = self._get_executable()
+        resolved = which(executable, path=env.get("PATH")) or executable
+        formchk = os.path.join(
+            os.path.dirname(os.path.abspath(resolved)), "formchk"
+        )
+        if not os.access(formchk, os.X_OK):
+            formchk = which("formchk", path=env.get("PATH"))
+        if not formchk:
+            raise RuntimeError(
+                "Gaussian formchk was not found; cannot read analytic Hessian."
+            )
+        destination = os.path.join(job.folder, f"{job.label}.fchk")
+        # A failed conversion must never reuse an older formatted checkpoint.
+        with TemporaryDirectory(
+            prefix="formchk-", dir=job.folder
+        ) as temporary:
+            output = os.path.join(temporary, "hessian.fchk")
+            try:
+                subprocess.run(
+                    [
+                        formchk,
+                        os.path.abspath(job.chkfile),
+                        os.path.abspath(output),
+                    ],
+                    cwd=job.folder,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+            except (OSError, subprocess.CalledProcessError) as error:
+                raise RuntimeError(
+                    f"formchk failed for {job.label}: {error}"
+                ) from error
+            checkpoint = GaussianHessianFile(output)
+            if checkpoint.num_atoms != len(job.molecule.symbols):
+                raise RuntimeError(f"Hessian atom count mismatch in {output}.")
+            hessian = checkpoint.read_hessian()
+            os.replace(output, destination)
+        return hessian
+
     def _postrun(self, job):
         """
         Perform post-execution cleanup and file management.
@@ -346,7 +419,9 @@ class GaussianJobRunner(JobRunner):
         if self.scratch:
             # if job was run in scratch, copy files to job folder except
             # files starting with Gau-
-            for file in glob(f"{self.running_directory}/{job.label}*"):
+            for file in glob(
+                os.path.join(self.running_directory, f"{job.label}*")
+            ):
                 if not file.startswith("Gau-"):
                     logger.info(
                         f"Copying file {file} from {self.running_directory} "
@@ -359,6 +434,14 @@ class GaussianJobRunner(JobRunner):
                             f"File {file} cannot be copied to job folder "
                             f"{job.folder}: {e}"
                         )
+            if os.path.isfile(self.job_chkfile):
+                checkpoint_target = os.path.join(
+                    job.folder, os.path.basename(self.job_chkfile)
+                )
+                if os.path.abspath(self.job_chkfile) != os.path.abspath(
+                    checkpoint_target
+                ):
+                    copy(self.job_chkfile, checkpoint_target)
 
 
 class FakeGaussianJobRunner(GaussianJobRunner):
@@ -447,7 +530,7 @@ class FakeGaussianJobRunner(GaussianJobRunner):
         Args:
             job: Job object to configure fake scratch paths for.
         """
-        scratch_job_dir = os.path.join(self.scratch_dir, job.execution_name)
+        scratch_job_dir = self._scratch_job_directory(job)
         if not os.path.exists(scratch_job_dir):
             with suppress(FileExistsError):
                 os.makedirs(scratch_job_dir)
@@ -460,7 +543,7 @@ class FakeGaussianJobRunner(GaussianJobRunner):
         scratch_job_inputfile = os.path.join(scratch_job_dir, job_inputfile)
         self.job_inputfile = os.path.abspath(scratch_job_inputfile)
 
-        job_chkfile = job.label + ".chk"
+        job_chkfile = os.path.basename(job.chkfile)
         scratch_job_chkfile = os.path.join(scratch_job_dir, job_chkfile)
         self.job_chkfile = os.path.abspath(scratch_job_chkfile)
 
@@ -673,7 +756,7 @@ class FakeGaussian:
         Returns:
             list: List of atomic numbers corresponding to the atoms.
         """
-        return [pt.to_atomic_number(s) for s in self.atomic_symbols]
+        return self.molecule.atomic_numbers
 
     @property
     def atomic_coordinates(self):
@@ -706,7 +789,7 @@ class FakeGaussian:
         Returns:
             None
         """
-        with open(self.output_filepath, "w") as g:
+        with open(self.output_filepath, "w", encoding="utf-8") as g:
             g.write(" Entering Gaussian System, FakeGaussianRunner\n")
             g.write(f" Input={self.input_filepath}\n")
             g.write(f" Output={self.output_filepath}\n")

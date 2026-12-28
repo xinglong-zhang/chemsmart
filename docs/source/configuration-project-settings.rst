@@ -4,31 +4,36 @@
 
 Configure project-specific settings for Gaussian, ORCA, xTB, and CREST calculations.
 
-****************************
- Updating Project Templates
-****************************
+***************************
+ Updating Project Settings
+***************************
 
-To add program directories and project files introduced in a newer CHEMSMART
-version, run:
-
-.. code:: bash
-
-   chemsmart update programs
-
-The command only adds missing template directories and files. Existing files
-and user-created files are preserved. Initial ``make configure`` copies bundled
-templates when creating ``~/.chemsmart``.
-
-To add new settings from the bundled templates to existing project YAML files, run:
+Newer versions of CHEMSMART may support more programs and more settings. Two commands add them to ``~/.chemsmart``:
 
 .. code:: bash
 
-   chemsmart update projects
+   chemsmart update programs   # add missing program folders and template files
+   chemsmart update projects   # add missing settings to your project files
 
-This command adds missing keys recursively (including keys nested under job
-types such as ``gas``) without replacing existing values. It only updates
-project files with a matching bundled template; it does not create missing
-project files.
+``chemsmart update programs`` copies the program folders and project templates that are missing. Existing files are left
+as they are. Running ``chemsmart config`` (or ``make configure``) does this automatically, and also copies the
+``server`` folder and ``usersettings.yaml`` from the templates when they are missing from ``~/.chemsmart``.
+
+``chemsmart update projects`` compares every project file, ``~/.chemsmart/<program>/*.yaml``, with the bundled template
+of the same name, or else with the ``test.yaml`` of that program. Settings and whole sections (``gas``, ``solv``, ``td``
+...) that a file lacks are added **as comments**, so your calculations do not change:
+
+.. code:: yaml
+
+   gas:
+     functional: pbe1pbe
+     basis: def2svp
+     # Optional settings from the template; uncomment and edit if needed:
+     # solvent_model: smd
+     # solvent_id: dichloroethane
+
+Uncomment and edit those you need; the values shown are only examples from the template. Settings that you have
+commented out, and sections set to ``Null``, are left alone. Running the command again adds nothing twice.
 
 ***************************
  Gaussian Project Settings
@@ -49,6 +54,74 @@ of your calculations:
 -  ``td``: Used for TD-DFT (time-dependent DFT) calculations for excited states and UV-Vis spectra.
 
 If ``gas: Null`` is set, then all job types will be run in solvent phase specified by ``solv``.
+
+Default Settings
+================
+
+CHEMSMART has built-in default values for the job settings keys, such as ``chk``, ``freq``, ``title``, ``dieze_tag``,
+``solvent_model``, ``solvent_id`` and ``additional_route_parameters``. Every key can be customised in your own project
+file (e.g. ``~/.chemsmart/gaussian/project.yaml``) under ``gas``, ``solv`` or ``td``; a value set there overrides the
+default for that project only:
+
+.. code:: yaml
+
+   gas:
+     functional: m062x
+     basis: def2svp
+     freq: False          # overrides the default "freq: True"
+     title: My project    # overrides the default title
+   solv:
+     functional: m062x
+     basis: def2tzvp
+     solvent_model: smd
+     solvent_id: toluene
+
+An unknown key (for example a misspelt one) is rejected with an error naming it.
+
+Changing the Defaults of Every Project (defaults.yaml)
+------------------------------------------------------
+
+To change the defaults of every project of a program at once, add an optional ``defaults.yaml`` to its project folder,
+``~/.chemsmart/<program>/``, where ``<program>`` is ``gaussian``, ``orca`` or ``pyscf``. ``chemsmart config`` does not
+create this file; without it, the built-in defaults are used.
+
+Example files that list the job settings keys with their default values are in the CHEMSMART repository:
+
+-  Gaussian: `tests/data/GaussianTests/project_yaml/defaults.yaml
+   <https://github.com/xinglong-zhang/chemsmart/blob/main/tests/data/GaussianTests/project_yaml/defaults.yaml>`__
+-  ORCA: `tests/data/ORCATests/project_yaml/defaults.yaml
+   <https://github.com/xinglong-zhang/chemsmart/blob/main/tests/data/ORCATests/project_yaml/defaults.yaml>`__
+
+To use them, run the following from the root of your CHEMSMART clone (``-n`` keeps a ``defaults.yaml`` you already
+have):
+
+.. code:: bash
+
+   cp -n tests/data/GaussianTests/project_yaml/defaults.yaml ~/.chemsmart/gaussian/
+   cp -n tests/data/ORCATests/project_yaml/defaults.yaml ~/.chemsmart/orca/
+
+Then edit the copy. You may also write the file yourself and list only the keys to change; the keys left out keep their
+built-in defaults. The keys are written directly, without ``gas``, ``solv`` or ``td`` sections, and each key only once:
+
+.. code:: yaml
+
+   # ~/.chemsmart/gaussian/defaults.yaml
+   dieze_tag: p              # write "#p" in the route
+   title: My calculations
+
+A value is taken from the first of these places that sets it:
+
+#. the command-line option, if there is one;
+#. the ``gas``, ``solv`` or ``td`` section of the project file;
+#. ``defaults.yaml`` in the same folder as the project file;
+#. the built-in defaults.
+
+.. note::
+
+   -  The example Gaussian file sets ``dieze_tag: p``, so copying it changes the route from ``#`` to ``#p`` for projects
+      that set no ``dieze_tag`` themselves. Remove that line if you do not want this.
+   -  ``defaults.yaml`` is not a project itself, so ``-p defaults`` is rejected.
+   -  xTB and CREST do not read ``defaults.yaml``.
 
 Example 1: Basic Multi-Phase Settings
 =====================================
@@ -210,6 +283,11 @@ Similar to Gaussian, ORCA project settings support multiple job types:
 
 -  ``gas``: Used for geometry optimization and transition state searches in gas phase.
 -  ``solv``: Used for single point energy calculations, often with higher-level methods.
+
+As for Gaussian, the built-in defaults of the ORCA job settings keys (e.g. ``freq``, ``numfreq``, ``defgrid``,
+``scf_maxiter``, ``aux_basis``) can be customised in your own ORCA project file under ``gas`` or ``solv``, or for every
+ORCA project in an optional ``~/.chemsmart/orca/defaults.yaml`` (see `Changing the Defaults of Every Project
+(defaults.yaml)`_ above).
 
 Example: DFT Optimization with High-Level Single Points
 =======================================================
@@ -521,8 +599,9 @@ Solvent example:
      solvent_id: water
      grad: false
 
-A packaged template is available as ``template_xtb_simple.yaml`` under the CHEMSMART settings templates directory. Copy
-it into ``~/.chemsmart/xtb/`` and rename it for your project.
+The packaged ``test`` project (``chemsmart/settings/templates/.chemsmart/xtb/test.yaml``), which ``chemsmart config``
+copies to ``~/.chemsmart/xtb/test.yaml``, can be used as a starting point: copy it within ``~/.chemsmart/xtb/`` and
+rename it for your project.
 
 ************************
  CREST Project Settings
@@ -563,8 +642,9 @@ Common keys:
 -  ``quick_mode``, ``rmsd_threshold``, ``energy_threshold``, and related MD/ensemble keys: optional CREST fine-tuning
    (see :doc:`crest-cli-options`)
 
-A packaged template is available as ``template_crest_simple.yaml`` under the CHEMSMART settings templates directory.
-Copy it into ``~/.chemsmart/crest/`` and rename it for your project.
+The packaged ``test3`` project (``chemsmart/settings/templates/.chemsmart/crest/test3.yaml``), which ``chemsmart
+config`` copies to ``~/.chemsmart/crest/test3.yaml``, can be used as a starting point: copy it within
+``~/.chemsmart/crest/`` and rename it for your project.
 
 *******************
  Scratch Directory

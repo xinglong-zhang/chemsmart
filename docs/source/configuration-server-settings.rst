@@ -39,6 +39,70 @@ Each server configuration file contains:
 #. **SERVER** section - Defines scheduler and resource allocation settings
 #. **Program-specific sections** - Configure individual programs (GAUSSIAN, ORCA, XTB, CREST, NCIPLOT, etc.)
 
+Program sections are for programs that CHEMSMART runs as jobs. Libraries imported by the ``chemsmart`` process itself,
+such as the CSD Python API, are configured in ``usersettings.yaml`` instead; see :ref:`where-program-settings-live`.
+
+.. _config-paths:
+
+Paths in Configuration Files
+============================
+
+Folder settings such as ``EXEFOLDER`` and ``SCRATCH_DIR`` accept any absolute path, ``~`` for your home folder, and
+paths that contain spaces.
+
+.. note::
+
+   Spaces in paths are accepted but **strongly discouraged**; see :ref:`file-and-folder-names` for the general rules,
+   which apply to every path CHEMSMART handles. This section adds what is specific to YAML configuration files.
+
+.. code:: yaml
+
+   GAUSSIAN:
+     EXEFOLDER: ~/bin/g16
+   ORCA:
+     EXEFOLDER: /opt/My Programs/orca_6_0_0
+
+-  **Spaces**, if unavoidable, need no quoting or escaping in folder settings such as ``EXEFOLDER``. CHEMSMART quotes
+   every path it puts into a command line or a submission script, so ``/opt/My Programs/orca_6_0_0`` is passed to ORCA
+   as one path.
+
+-  **Shell blocks are not expanded or quoted.** The commands in ``ENVARS``, ``MODULES``, ``CONDA_ENV`` and ``SCRIPTS``
+   are copied into the submission script and run by the shell there. Only comments, blank lines and indentation are
+   removed; a ``#`` starts a comment even within quotes, so do not use one in a value. Quote any path with spaces
+   yourself:
+
+   .. code:: yaml
+
+      ENVARS: |
+        export SCRATCH="/scratch/my user"   # quoted: one path
+        export SCRATCH=/scratch/my user     # wrong: the shell sees two words
+
+   The SCRATCH folder prompt in ``make configure`` writes into such a line, so choose a scratch path without spaces
+   there, or add the quotes afterwards.
+
+   CHEMSMART also reads the ``export NAME=value`` and ``NAME=value`` lines in ``ENVARS`` itself, to pass the variables
+   to the program it runs. It replaces ``~`` and variables such as ``$HOME`` and ``$PATH``, but does not run commands: a
+   line such as ``export ORCA_DIR=$(which orca)`` is skipped with a warning, so write the value out instead. Do not put
+   ``export`` lines inside ``if`` blocks: CHEMSMART does not check the condition and always uses them.
+
+-  **~** is expanded to your home folder when the job runs, so a configuration copied to another account still points at
+   that account's home folder.
+
+-  **Windows paths** can be written with forward slashes (``C:/Program Files/g16``), or with backslashes either unquoted
+   or in single quotes:
+
+   .. code:: yaml
+
+      EXEFOLDER: C:/Program Files/g16      # recommended
+      EXEFOLDER: C:\Program Files\g16      # also works
+      EXEFOLDER: 'C:\Program Files\g16'    # also works
+
+   Do **not** put a backslash path in double quotes. In YAML, ``\`` inside double quotes starts an escape sequence, so
+   ``"C:\Program Files\g16"`` stops the file from loading. Use single quotes, or double every backslash (``"C:\\Program
+   Files\\g16"``).
+
+-  **Relative paths** are read relative to the folder you run ``chemsmart`` from, so absolute paths are safer.
+
 SERVER Section
 ==============
 
@@ -49,9 +113,16 @@ SCHEDULER
 
 **Type:** String
 
-**Options:** ``SLURM``, ``PBS``, ``Null``
+**Options:** ``SLURM``, ``PBS``, ``LSF``, ``Null``
 
 **Description:** The job scheduler system used by your cluster. Set to ``Null`` for local execution without a scheduler.
+
+Batch array submission (``chemsmart sub`` on a ``BatchJob``, for example multi-molecule pKa batches) requires **SLURM**,
+**PBS/Torque**, or **LSF**. Other schedulers must submit child jobs individually. For CLI flags (``--run-in-parallel``,
+``-M`` / ``--max-tasks``, ``--test``), see :ref:`cli-batch-array-submission`.
+
+Array email: SLURM notifies once when the whole array ends or fails. PBS array scripts disable mail (``#PBS -m n``) to
+avoid per-task spam.
 
 **Examples:**
 
@@ -194,8 +265,7 @@ required.
 
 .. code:: yaml
 
-   PROJECT: 13003611
-   ##PROJECT: 13002374   # Commented out alternative project
+   PROJECT: 13002374
    PROJECT: Null         # No project specification
 
 SCRATCH_DIR
@@ -271,6 +341,23 @@ set environment variables, or activate conda environments. Use the pipe (``|``) 
        export PYTHONPATH=$HOME/bin/chemsmart:$PYTHONPATH
        source ~/miniconda3/etc/profile.d/conda.sh
        conda activate chemsmart
+
+NODE_LAUNCHER
+-------------
+
+**Type:** String (optional)
+
+**Description:** Command that starts one job on a named host inside a ``chemsmart sub -N`` node batch on PBS/Torque or
+LSF; ``{host}`` is replaced by the host name. Without it, CHEMSMART uses the first available of ``pbs_tmrsh``, ``pbsdsh
+-h`` and ``ssh`` (PBS) or ``blaunch`` and ``ssh`` (LSF). SLURM always uses ``srun --exact`` and ignores this setting.
+The setting changes only how a job is started; the hosts still come from the allocation (``PBS_NODEFILE`` or
+``LSB_DJOB_HOSTFILE``). See :ref:`cli-node-batch-submission` for the limits of node batches outside SLURM.
+
+**Examples:**
+
+.. code:: yaml
+
+   NODE_LAUNCHER: ssh -o BatchMode=yes {host}
 
 Program-Specific Sections
 =========================
@@ -873,7 +960,7 @@ Complete example for a PBS/Torque-based HPC cluster:
        NUM_GPUS: 0
        NUM_THREADS: 64
        SUBMIT_COMMAND: qsub
-       PROJECT: 13003611
+       ##PROJECT: 13003611
        SCRATCH_DIR: null
        USE_HOSTS: true
        EXTRA_COMMANDS: |
@@ -1156,7 +1243,7 @@ After creating a custom server configuration file:
 
 #. Save it in ``~/.chemsmart/server/`` with a descriptive name (e.g., ``myserver.yaml``)
 
-#. Use it with chemsmart commands via the ``-s`` flag:
+#. Use it with ``chemsmart`` commands via the ``-s`` flag:
 
    .. code:: bash
 
@@ -1166,27 +1253,72 @@ After creating a custom server configuration file:
 
 #. Test with a small job first to validate the configuration works correctly on your system
 
-Updating Existing Server YAML Files
-===================================
-
-When CHEMSMART adds support for a new program section in its bundled server template, existing user YAML files can be
-updated with either of the following:
+Setting Up the Server Folder
+============================
 
 .. code:: bash
 
-   chemsmart update configs
-   chemsmart update configs -s SLURM
-   chemsmart update configs -s SLURM -s PBS
+   chemsmart config server
 
-`chemsmart update configs` updates the server configuration files interactively; `chemsmart update configs -s SLURM`
-updates the server configuration file located at `~/.chemsmart/server/SLURM.yaml`; whereas `chemsmart update configs -s
-SLURM -s PBS` updates multiple server configuration files located at `~/.chemsmart/server/SLURM.yaml` and
-`~/.chemsmart/server/PBS.yaml`.
+``chemsmart config server`` sets up ``~/.chemsmart/server`` when it is missing: it copies the bundled scheduler
+templates (``PBS.yaml``, ``SLURM.yaml``, ``local.yaml``, ...) and configures the copies for this machine, writing the
+CHEMSMART ``export`` lines into ``SERVER.EXTRA_COMMANDS`` and pointing conda paths at the detected conda installation.
+``chemsmart config`` does the same for a fresh or incomplete ``~/.chemsmart``. An existing server folder is left as it
+is; update its files with ``chemsmart update server``.
 
-The command compares each selected YAML file with the bundled ``server.yaml`` template and only adds missing top-level
-program configuration sections. It does not update fields under``SERVER``, does not recursively fill missing fields
-inside an existing program section, and does not overwrite existing program sections or existing ``EXEFOLDER`` values.
-Custom top-level fields are preserved.
+Updating Existing Server YAML Files
+===================================
+
+When CHEMSMART adds support for a new program section in its bundled server template, or you move to another machine,
+update the existing server YAML files with:
+
+.. code:: bash
+
+   chemsmart update server
+   chemsmart update server -s SLURM
+   chemsmart update server -s SLURM -s PBS
+
+``chemsmart update server`` updates every server configuration file; ``chemsmart update server -s SLURM`` updates
+``~/.chemsmart/server/SLURM.yaml``; whereas ``chemsmart update server -s SLURM -s PBS`` updates
+``~/.chemsmart/server/SLURM.yaml`` and ``~/.chemsmart/server/PBS.yaml``. The older ``chemsmart update configs`` still
+works as a deprecated alias.
+
+The command compares each selected YAML file with the bundled template for its scheduler,
+``chemsmart/settings/templates/.chemsmart/server/<SCHEDULER>.yaml``: ``SCHEDULER: PBS`` uses ``PBS.yaml``, ``SCHEDULER:
+SLURM`` uses ``SLURM.yaml``, and a file without a scheduler (or with one that has no template) uses ``local.yaml``.
+Missing program sections are copied from that template. A program you have commented out, header included (``#PYSCF:``),
+is left that way. Values already in the file are kept, and custom top-level fields are preserved.
+
+Template keys missing from a section you already have, ``SERVER`` included, are added as comments, so that they cannot
+change a setup that works. Uncomment and edit the ones you need; keep the others commented, as deleted lines are added
+again by the next update. The template's program folder is replaced by your own ``EXEFOLDER``, and its CHEMSMART folder
+by the one you are running:
+
+.. code:: yaml
+
+   GAUSSIAN:
+       EXEFOLDER: /apps/gaussian/g16
+       MODULES: |
+           module load gaussian/16
+       # Optional settings from the template; uncomment and edit if needed:
+       # SCRIPTS: |
+       #     tcsh -c "source /apps/gaussian/g16/bsd/g16.login"
+
+The exception is an ``EXEFOLDER`` that is ``null`` in the template (xTB and CREST). It means "use the program on
+``PATH``", so it is added without a comment.
+
+The CHEMSMART ``export`` lines are written once into ``SERVER.EXTRA_COMMANDS``, replacing earlier copies, including ones
+for an older install folder; your other commands there are kept. A block without any CHEMSMART ``export`` lines or the
+template's ``#extra commands to activate chemsmart environment ...`` comment is left as it is. The conda installation in
+the files (``source <conda>/etc/profile.d/conda.sh`` and ``conda activate <conda>/envs/<env>``) is then replaced by the
+detected one, whether it was ``~/miniconda3``, ``~/anaconda3`` or another folder. Environments kept outside that
+installation, such as ``~/.conda/envs/<env>``, are left alone. Conda is taken from the environment running CHEMSMART,
+then ``$CONDA_EXE``, then ``conda`` on ``PATH``. Links are followed, and only a folder with ``etc/profile.d/conda.sh``,
+which the job scripts source, is accepted; if there is none, conda paths are left unchanged. Re-running the command
+changes nothing further.
+
+Without ``-s``, settings missing from ``~/.chemsmart/usersettings.yaml``, such as ``PROJECT``, ``EMAIL`` or ``CCDC``,
+are also added to that file as comments; see :doc:`configuration-user-settings`.
 
 Use ``-s`` / ``--server`` to select an existing YAML file from ``~/.chemsmart/server/``; the value may be given with or
 without ``.yaml``. Repeat the option to select multiple files. Without ``-s``, all existing ``*.yaml`` files in the

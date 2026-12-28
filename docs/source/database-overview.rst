@@ -107,7 +107,7 @@ A typical CHEMSMART database workflow is:
 #. **Inspect** selected entries in detail using ``chemsmart run database inspect`` (see :doc:`database-inspect`).
 #. **Export** selected content as JSON, CSV, XYZ, or extended XYZ (with per-atom forces) for downstream analysis using
    ``chemsmart run database export`` (see :doc:`database-export`).
-#. **Reuse** database entries in downstream chemsmart workflows (see :doc:`database-workflow`).
+#. **Reuse** database entries in downstream CHEMSMART workflows (see :doc:`database-workflow`).
 
 *****************
  Command Summary
@@ -138,6 +138,22 @@ A typical CHEMSMART database workflow is:
 
 -  **Idempotent assembly.** Re-running ``assemble`` on the same directory will not duplicate records. Entries with the
    same ``record_id`` are replaced, and the number of replaced duplicates is reported.
+
+-  **Custom basis metadata.** For Gaussian Gen/GenECP output, ``custom_basis`` stores the printed orbital functions in
+   ``heavy_elements_basis_functions`` and any effective core potentials in ``heavy_elements_ecp_functions``.
+   ``heavy_elements_basis`` is the basis set name, read together with ``heavy_elements``: one name when all heavy
+   elements use the same basis set (e.g. ``def2-tzvp``), or one name per element in the order of ``heavy_elements`` when
+   they differ (e.g. ``6-311g, 6-31g`` for ``Cl, Br``). It is null when any element is unidentified.
+   ``heavy_elements_basis_by_element`` gives each element's name (null when unidentified). The names do not affect
+   ``record_id``, so re-assembling an output keeps the record ID it had before these fields were added.
+
+-  **Basis set names from printed functions.** Gaussian prints a heavy element's basis functions (with ``#p``), not the
+   name of the basis set. CHEMSMART works the name out by comparing the functions with the Basis Set Exchange library,
+   and only uses a name when the ECP (or the lack of one) also matches. Matches on the orbital functions alone are in
+   ``heavy_elements_basis_candidates``. When several basis sets have identical functions, the shortest name is used,
+   e.g. ``def2-tzvp`` rather than ``def2-tzvpd``. The first lookup for an element takes a few seconds and is then
+   cached. Gaussian input is built from one heavy-element basis set name, so preparing input from an output whose heavy
+   elements use different basis sets needs a ``gen_genecp_file`` with the per-element basis sets and ECPs.
 
 -  **Database validation.** Every database operation first verifies that the input is a valid CHEMSMART database with
    the expected schema. Foreign ``.db`` files are rejected with a clear error.

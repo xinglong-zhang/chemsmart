@@ -17,7 +17,7 @@ ISOTOPES_TXT = Path(chemsmart.__file__).parent / "utils" / "isotopes.txt"
 def _write_isotope_entry(
     path, atomic_number, mass_number, mass, composition=""
 ):
-    with open(path, "a") as f:
+    with open(path, "a", encoding="utf-8") as f:
         f.write(
             f"Atomic Number = {atomic_number}\n"
             f"Mass Number = {mass_number}\n"
@@ -91,7 +91,7 @@ class TestGenerateIsotopeDataFile:
         generate_isotope_data_file(ISOTOPES_TXT, output_file)
 
         assert output_file.exists()
-        content = output_file.read_text()
+        content = output_file.read_text(encoding="utf-8")
         assert "isotopes = {" in content
         assert "weighted_atomic_mass" in content
 
@@ -130,7 +130,7 @@ class TestGenerateIsotopeDataFile:
         ):
             generate_isotope_data_file("unused", output_file)
 
-        content = output_file.read_text()
+        content = output_file.read_text(encoding="utf-8")
         assert "1: {" in content
         assert "most_abundant" not in content
         assert "weighted_atomic_mass" not in content

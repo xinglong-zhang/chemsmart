@@ -4,6 +4,11 @@
 
 This page covers CREST conformational searches and trajectory analysis using Gaussian.
 
+.. note::
+
+   Quote option values that contain brackets, parentheses or ``*``, as in the examples below. See
+   :ref:`quoting-special-characters`.
+
 ************
  CREST Jobs
 ************
@@ -57,11 +62,18 @@ Run modred optimization with constraints:
 
 .. code:: bash
 
-   chemsmart sub gaussian -p project -f crest_conformers.xyz -c 0 -m 2 crest -j modred -c [1,4]
+   chemsmart sub gaussian -p project -f crest_conformers.xyz -c 0 -m 2 crest -j modred -c "[1,4]"
 
 .. note::
 
    The ``<input_file>`` is typically the CREST output file named ``crest_conformers.xyz``.
+
+.. note::
+
+   Nested conformer jobs inside one CREST parent run **serially**, each with the parent job's full ``-n`` / memory
+   allocation. With ``chemsmart sub --run-in-parallel``, conformers are submitted as separate scheduler array tasks (cap
+   concurrency with ``-M`` / ``--max-tasks``). Independent CREST parents may still run concurrently as separate
+   scheduler jobs.
 
 Examples
 ========

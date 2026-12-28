@@ -5,6 +5,11 @@ contact our team if you have questions or feedback.
  Gaussian QM/MM ONIOM Calculations Guide
 #########################################
 
+.. note::
+
+   Quote option values that contain brackets, parentheses or ``*``, as in the examples below. See
+   :ref:`quoting-special-characters`.
+
 CHEMSMART provides comprehensive tools for multiscale QM/MM calculations using Gaussian's ONIOM (Our own N-layered
 Integrated molecular Orbital and molecular Mechanics) methodology. This section covers various QM/MM schemes for
 accurate treatment of large molecular systems including enzymes, organometallic complexes, and materials.
@@ -114,12 +119,12 @@ Atom Partitioning
 
    -  -  ``-ba, --bonded-atoms``
       -  string
-      -  Bonds crossing layer boundaries, e.g. ``'[[1, 2], [5, 6]]'``. Optional; cut covalent bonds are assigned from
+      -  Bonds crossing layer boundaries, e.g. ``"[[1, 2], [5, 6]]"``. Optional; cut covalent bonds are assigned from
          molecular connectivity if omitted.
 
    -  -  ``-sf, --scale-factors``
       -  dict
-      -  Custom link atom scale factors, e.g. ``'{[3, 4]: [0.709, 0.709, 0.709]}'``.
+      -  Custom link atom scale factors, e.g. ``"{[3, 4]: [0.709, 0.709, 0.709]}"``.
 
 MM Atom Types and Parameters
 ============================
@@ -190,7 +195,7 @@ Basic enzyme QM/MM calculation with DFT for active site and AMBER for protein:
 
 .. code:: console
 
-   chemsmart sub gaussian -p enzyme_qmmm -f protein.pdb opt qmmm -hx B3LYP -hb 6-31G* -lff AMBER=HardFirst -ha 1-25 -ct 0 -mt 1 -ch 0 -mh 1 -ba '[[25, 26]]' -mai mm_atoms.dat
+   chemsmart sub gaussian -p enzyme_qmmm -f protein.pdb opt qmmm -hx B3LYP -hb "6-31G*" -lff AMBER=HardFirst -ha 1-25 -ct 0 -mt 1 -ch 0 -mh 1 -ba "[[25, 26]]" -mai mm_atoms.dat
 
 3-Layer Organometallic Catalyst
 ===============================
@@ -199,7 +204,7 @@ Multi-layer calculation with high-accuracy DFT for metal center:
 
 .. code:: console
 
-   chemsmart sub gaussian -p catalyst_oniom -f complex.xyz opt qmmm -hx M06-2X -hb def2-TZVP -mx B3LYP -mb 6-31G* -lff UFF -ha 1-10 -ma 11-50 -ct -1 -mt 2 -ci 0 -mi 1 -ch 0 -mh 1 -ba '[[10, 11], [50, 51]]'
+   chemsmart sub gaussian -p catalyst_oniom -f complex.xyz opt qmmm -hx M06-2X -hb def2-TZVP -mx B3LYP -mb "6-31G*" -lff UFF -ha 1-10 -ma 11-50 -ct -1 -mt 2 -ci 0 -mi 1 -ch 0 -mh 1 -ba "[[10, 11], [50, 51]]"
 
 Transition State Search
 =======================
@@ -208,7 +213,7 @@ ONIOM transition state optimization for enzyme catalysis:
 
 .. code:: console
 
-   chemsmart sub gaussian -p ts_qmmm -f reactant.com ts qmmm -hx wB97X-D -hb 6-311++G(d,p) -lff AMBER=HardFirst -ha 1-30 -ct 0 -mt 1 -ch 0 -mh 1 -ba '[[30, 31]]' -sf '{[30, 31]: [0.709, 0.709, 0.709]}'
+   chemsmart sub gaussian -p ts_qmmm -f reactant.com ts qmmm -hx wB97X-D -hb "6-311++G(d,p)" -lff AMBER=HardFirst -ha 1-30 -ct 0 -mt 1 -ch 0 -mh 1 -ba "[[30, 31]]" -sf "{[30, 31]: [0.709, 0.709, 0.709]}"
 
 Frequency Analysis
 ==================
@@ -219,7 +224,7 @@ standalone ``freq`` parent command:
 
 .. code:: console
 
-   chemsmart sub gaussian -p freq_qmmm -f optimized.com opt qmmm -hx B3LYP -hb 6-31G* -lff AMBER=HardFirst -ha 1-20 -ct 0 -mt 1 -ch 0 -mh 1
+   chemsmart sub gaussian -p freq_qmmm -f optimized.com opt qmmm -hx B3LYP -hb "6-31G*" -lff AMBER=HardFirst -ha 1-20 -ct 0 -mt 1 -ch 0 -mh 1
 
 Single Point Energy
 ===================
@@ -228,7 +233,7 @@ High-accuracy single point calculation on QM/MM geometry:
 
 .. code:: console
 
-   chemsmart sub gaussian -p sp_qmmm -f geometry.xyz sp qmmm -hx CCSD(T) -hb aug-cc-pVDZ -lff AMBER=HardFirst -ha 1-15 -ct 0 -mt 1 -ch 0 -mh 1
+   chemsmart sub gaussian -p sp_qmmm -f geometry.xyz sp qmmm -hx "CCSD(T)" -hb aug-cc-pVDZ -lff AMBER=HardFirst -ha 1-15 -ct 0 -mt 1 -ch 0 -mh 1 -mai mm_atoms.dat
 
 ***********************************
  GaussianQMMMJobSettings Reference
