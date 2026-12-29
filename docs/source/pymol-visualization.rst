@@ -20,6 +20,50 @@ Create static PyMOL visualizations and interactive PSE session files.
 
    chemsmart run [OPTIONS] mol [MOL_OPTIONS] visualize [SUBCMD_OPTIONS]
 
+Atomic Mulliken maps
+====================
+
+By default, ``charge`` shows colored spheres without labels or a table.
+Add ``--labels`` to ``charge`` or ``spin`` to print two decimals on each heavy
+atom in the ball-and-stick model. Hydrogen and deuterium remain visible.
+Use ``--population`` for colored spheres. The optional PNG includes atom IDs
+and a separate all-atom table in this mode.
+
+After ``charge`` or ``spin``, use ``-L`` for ``--labels`` or ``-P`` for
+``--population``. After ``visualize``, ``-P`` still selects a palette.
+
+.. code:: bash
+
+   chemsmart run mol -f single-point.log charge
+   chemsmart run mol -f single-point.log charge -L
+   chemsmart run mol -f single-point.log charge --population --png --csv
+   chemsmart run mol -f single-point.log spin --labels --csv
+   chemsmart run mol -f single-point.log spin -P --png
+
+The original ``spin`` command and ``spin --isosurface`` both render spatial
+spin density using a matching checkpoint and Gaussian utilities.
+The atomic modes above only require the Gaussian log as input.
+
+Use one final Gaussian geometry with a matching full Mulliken table.
+The default export is an editable PyMOL session. Labels and atom values
+are stored in the session independently of CSV. Add ``--png`` for a 300 dpi
+render or ``--csv`` for the per-atom data, or combine both. These flags
+also work with ``visualize --population mulliken-charge`` and
+``visualize --population mulliken-spin``. By default, rerunning fills in
+missing exports from the input geometry and preserves existing files.
+Use ``-R`` to regenerate the requested outputs, including the session.
+Label views add ``_labels``
+and unlabeled charge views add ``_spheres``.
+The table PNG requires Arial and
+Arial Bold. Blue indicates positive values, red negative values and gray
+zero. Sphere radii increase with the square root of the absolute value.
+The table shows four decimals in electron units and the CSV retains
+the parsed values. Hydrogen isotopes are labeled from Gaussian atomic weights.
+
+In a table-mode session, show labels to inspect the values. Charge uses the
+PyMOL partial charge field and spin population uses the B-factor field.
+Use ``mol spin`` for a continuous spin-density isosurface.
+
 Visualization Options
 =====================
 

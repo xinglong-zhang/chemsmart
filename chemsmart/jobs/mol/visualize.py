@@ -78,6 +78,51 @@ class PyMOLVisualizationJob(PyMOLJob):
             self.label += f"_{self.style}_visualization"
 
 
+class PyMOLPopulationVisualizationJob(PyMOLVisualizationJob):
+    """One editable Mulliken session with optional PNG and CSV outputs."""
+
+    TYPE = "pymol_population"
+
+    def __init__(
+        self,
+        molecule,
+        label,
+        population,
+        display="table",
+        png=False,
+        csv=False,
+        **kwargs,
+    ):
+        from chemsmart.jobs.mol.population import population_rows
+
+        if isinstance(molecule, list):
+            if len(molecule) != 1:
+                raise ValueError("Select one final Gaussian geometry.")
+            molecule = molecule[0]
+        self.population = population
+        if display not in ("table", "labels", "spheres"):
+            raise ValueError(f"Unknown atomic display mode: {display}")
+        self.display = display
+        self.png = png
+        self.csv = csv
+        self.rows = population_rows(molecule, population)
+        suffix = "" if display == "table" else f"_{display}"
+        super().__init__(molecule, f"{label}_{population}{suffix}", **kwargs)
+
+    @property
+    def requested_outputs(self):
+        session = Path(self.outputfile)
+        outputs = [session]
+        if self.png:
+            outputs.append(session.with_suffix(".png"))
+        if self.csv:
+            outputs.append(session.with_suffix(".csv"))
+        return outputs
+
+    def _job_is_complete(self):
+        return all(path.is_file() for path in self.requested_outputs)
+
+
 class PyMOLHybridVisualizationJob(PyMOLVisualizationJob):
     """
     PyMOL job for hybrid molecular visualization.

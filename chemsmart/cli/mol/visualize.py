@@ -5,6 +5,7 @@ import click
 
 from chemsmart.cli.job import click_job_options
 from chemsmart.cli.mol.mol import (
+    click_population_exports,
     click_pymol_hybrid_visualization_options,
     click_pymol_visualization_options,
     mol,
@@ -28,6 +29,12 @@ logger = logging.getLogger(__name__)
 @click_job_options
 @click_pymol_visualization_options(include_visualize_styles=True)
 @click_pymol_hybrid_visualization_options
+@click_population_exports
+@click.option(
+    "--population",
+    type=click.Choice(["mulliken-charge", "mulliken-spin"]),
+    help="Save an atomic population PSE. Add --png or --csv for exports.",
+)
 @click.option(
     "--hide-hydrogens",
     is_flag=True,
@@ -48,6 +55,9 @@ def visualize(
     skip_completed,
     hybrid,
     hide_hydrogens,
+    population,
+    png,
+    csv,
     **kwargs,
 ):
     """CLI subcommand for running automatic
@@ -106,11 +116,23 @@ def visualize(
 
     from chemsmart.jobs.mol.visualize import (
         PyMOLHybridVisualizationJob,
+        PyMOLPopulationVisualizationJob,
         PyMOLScientificStyleVisualizationJob,
         PyMOLVisualizationJob,
     )
 
-    if hybrid:
+    if (png or csv) and not population:
+        raise click.UsageError("--png and --csv require --population.")
+    if population:
+        if any((hybrid, style, file, vdw, coordinates, hide_hydrogens)):
+            raise click.UsageError(
+                "--population requires all atoms and its own style. Remove "
+                "--hybrid, --style, --file (style script), --vdw, "
+                "--coordinates and --hide-hydrogens."
+            )
+        visualization_job = PyMOLPopulationVisualizationJob
+        kwargs.update(population=population, png=png, csv=csv)
+    elif hybrid:
         visualization_job = PyMOLHybridVisualizationJob
     elif is_derived_style:
         visualization_job = PyMOLScientificStyleVisualizationJob
@@ -272,6 +294,11 @@ def visualize(
     elif style is not None:
         job_kwargs["style"] = style
 
-    job = visualization_job(**job_kwargs)
+    try:
+        job = visualization_job(**job_kwargs)
+    except ValueError as exc:
+        if population:
+            raise click.UsageError(str(exc)) from exc
+        raise
 
     return job

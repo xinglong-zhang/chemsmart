@@ -23,6 +23,16 @@ from chemsmart.utils.labels import JobLabel
 logger = logging.getLogger(__name__)
 
 
+def click_population_exports(func):
+    """Optional sidecars for atom-centered Mulliken sessions."""
+    func = click.option(
+        "--png", is_flag=True, help="Also render a 300 dpi atomic map."
+    )(func)
+    return click.option(
+        "--csv", is_flag=True, help="Also export the per-atom Mulliken data."
+    )(func)
+
+
 def click_pymol_visualization_options(
     func=None, *, include_visualize_styles=False
 ):

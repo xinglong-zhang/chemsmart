@@ -18,6 +18,8 @@ from chemsmart.jobs.mol.job import PyMOLJob
 from chemsmart.jobs.mol.mo import PyMOLMOJob
 from chemsmart.jobs.mol.movie import PyMOLMovieJob
 from chemsmart.jobs.mol.nci import PyMOLNCIJob
+from chemsmart.jobs.mol.population import population_rows
+from chemsmart.jobs.mol.templates.render_population import match_atoms
 from chemsmart.jobs.mol.runner import (
     PYMOL_SCIENTIFIC_STYLE_COMMANDS,
     PYMOL_VISUALIZE_STYLE_CLI_CHOICES,
@@ -4463,3 +4465,52 @@ class TestPyMOLIRCMovieJobConstruction:
     def test_type_identifier(self):
         job = PyMOLIRCMovieJob(molecules=[MagicMock()], label="irc_run")
         assert job.TYPE == "pymol_ircmovie"
+
+
+def test_population_optional_exports(tmp_path, monkeypatch):
+    from chemsmart.jobs.mol.population import export_population
+    from chemsmart.jobs.mol.visualize import PyMOLPopulationVisualizationJob
+
+    monkeypatch.chdir(tmp_path)
+    path = (
+        Path(__file__).resolve().parent
+        / "data/GaussianTests/volume/pida_ra.log"
+    )
+    mol = Molecule.from_filepath(str(path))
+    job = PyMOLPopulationVisualizationJob(mol, "radical", "mulliken-spin")
+    session = Path(job.outputfile)
+    session.write_bytes(b"edited session")
+    assert job.is_complete()
+    job.csv = True
+    assert not job.is_complete()
+    csv_path = session.with_suffix(".csv")
+    export_population(job, tmp_path, {".csv": csv_path})
+    assert job.is_complete()
+    assert len(csv_path.read_text().splitlines()) == 27
+    assert session.read_bytes() == b"edited session"
+    job.png = True
+    assert not job.is_complete()
+
+
+def test_population_gaussian_mapping():
+    path = Path(__file__).parent / "data/GaussianTests/volume/pida_ra.log"
+    mol = Molecule.from_filepath(str(path))
+    charge = population_rows(mol, "mulliken-charge")
+    spin = population_rows(mol, "mulliken-spin")
+    assert charge[0][:3] == (1, "I1", 0.700157)
+    assert spin[-1][:3] == (26, "H26", -0.000928)
+    assert sum(row[2] for row in spin) == pytest.approx(1, abs=2e-5)
+    mol.positions[0, 0] += 1
+    with pytest.raises(ValueError, match="mapping"):
+        population_rows(mol, "mulliken-charge")
+
+
+def test_population_reordered_deuterium():
+    atoms = [
+        SimpleNamespace(index=5, symbol="H", coord=(1, 0, 0)),
+        SimpleNamespace(index=4, symbol="H", coord=(0, 0, 0)),
+    ]
+    rows = [(1, "D1", 0.01, 0, 0, 0), (2, "H2", -0.01, 1, 0, 0)]
+    assert match_atoms(rows, atoms) == [4, 5]
+    with pytest.raises(ValueError, match="H2"):
+        match_atoms(rows, atoms[1:])

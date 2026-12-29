@@ -879,6 +879,69 @@ class PyMOLVisualizationJobRunner(PyMOLJobRunner):
         return command
 
 
+class PyMOLPopulationJobRunner(PyMOLVisualizationJobRunner):
+    """Run PyMOL in its own interpreter and compose the table in CHEMSMART."""
+
+    JOBTYPES = ["pymol_population"]
+
+    def _write_input(self, job):
+        """Write the XYZ inside the temporary PyMOL directory at launch."""
+
+    def _get_command(self, job):
+        script = self.pymol_templates_path / "render_population.py"
+        return f"{quote_path(self.executable)} -cq {quote_path(str(script))}"
+
+    def _create_process(self, job, command, env, append_mode=False):
+        import json
+        from tempfile import TemporaryDirectory
+
+        from chemsmart.jobs.mol.population import export_population
+
+        with TemporaryDirectory(dir=job.folder) as directory:
+            folder = Path(directory).resolve()
+            outputs = {
+                path.suffix: path
+                for path in job.requested_outputs
+                if not job.skip_completed or not path.is_file()
+            }
+            source = folder / "population.xyz"
+            job.molecule.write(str(source), format="xyz", mode="w")
+            (folder / "atoms.json").write_text(
+                json.dumps(
+                    {
+                        "source": str(source),
+                        "png": ".png" in outputs,
+                        "mode": job.population,
+                        "rows": job.rows,
+                        "display": job.display,
+                        "style": (
+                            str(
+                                self.pymol_templates_path
+                                / "zhang_group_pymol_style.py"
+                            )
+                            if job.display == "labels"
+                            else None
+                        ),
+                    }
+                )
+            )
+            process = super()._create_process(
+                job,
+                command,
+                dict(env or os.environ, CHEMSMART_MAP=str(folder)),
+            )
+            image = "view.json" if job.display == "table" else "map.png"
+            if (".png" in outputs and not (folder / image).exists()) or not (
+                folder / "map.pse"
+            ).exists():
+                raise ValueError(
+                    f"PyMOL population rendering failed. Check atom mapping "
+                    f"and {job.errfile}."
+                )
+            export_population(job, folder, outputs)
+            return process
+
+
 class PyMOLHybridVisualizationJobRunner(PyMOLVisualizationJobRunner):
     """Specialized PyMOL job runner for hybrid molecular visualization.
 

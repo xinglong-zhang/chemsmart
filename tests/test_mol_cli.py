@@ -426,13 +426,87 @@ class TestMolCLIIrcCommand:
                 )
 
 
+@pytest.mark.parametrize(
+    "args,mode,display",
+    [
+        (["charge"], "mulliken-charge", "spheres"),
+        (["charge", "-L"], "mulliken-charge", "labels"),
+        (["charge", "-P"], "mulliken-charge", "table"),
+        (["spin", "-L"], "mulliken-spin", "labels"),
+        (["spin", "-P"], "mulliken-spin", "table"),
+        (["charge", "--labels"], "mulliken-charge", "labels"),
+        (["charge", "--population"], "mulliken-charge", "table"),
+        (["spin", "--labels"], "mulliken-spin", "labels"),
+        (["spin", "--population"], "mulliken-spin", "table"),
+    ],
+)
+def test_atomic_mol_commands(single_molecule_xyz_file, args, mode, display):
+    cli = ["-f", single_molecule_xyz_file, *args, "-R"]
+    result, kwargs = run_mol_and_capture_kwargs(
+        "chemsmart.jobs.mol.visualize.PyMOLPopulationVisualizationJob", cli
+    )
+    assert result.exit_code == 0, result.output
+    assert kwargs["population"] == mode
+    assert kwargs["display"] == display
+    assert not kwargs["png"] and not kwargs["csv"]
+    assert not kwargs["skip_completed"]
+    result = invoke_mol_cli(cli)
+    assert result.exit_code == 2
+    assert f"Missing {mode}" in result.output
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["charge", "--labels"],
+        ["spin", "--population"],
+        ["visualize", "--population", "mulliken-charge"],
+    ],
+)
+@pytest.mark.parametrize(
+    "flags", [[], ["--png"], ["--csv"], ["--png", "--csv"]]
+)
+def test_population_exports(single_molecule_xyz_file, command, flags):
+    result, kwargs = run_mol_and_capture_kwargs(
+        "chemsmart.jobs.mol.visualize.PyMOLPopulationVisualizationJob",
+        ["-f", single_molecule_xyz_file, *command, *flags],
+    )
+    assert result.exit_code == 0, result.output
+    assert kwargs["png"] == ("--png" in flags)
+    assert kwargs["csv"] == ("--csv" in flags)
+
+
+@pytest.mark.parametrize("command", ["spin", "visualize"])
+def test_atomic_exports_require_atomic_mode(single_molecule_xyz_file, command):
+    result = invoke_mol_cli(["-f", single_molecule_xyz_file, command, "--csv"])
+    assert result.exit_code == 2
+    assert "--population" in result.output
+
+
+@pytest.mark.parametrize(
+    "command,flag",
+    [
+        ("spin", "--isosurface"),
+        ("spin", "--labels"),
+        ("charge", "--labels"),
+    ],
+)
+def test_atomic_conflicting_flags(single_molecule_xyz_file, command, flag):
+    result = invoke_mol_cli(
+        ["-f", single_molecule_xyz_file, command, flag, "--population"]
+    )
+    assert result.exit_code == 2
+    assert "Choose" in result.output
+
+
 class TestMolCLISpinCommand:
     """CLI tests for the ``spin`` subcommand."""
 
-    def test_spin_job_creation(self, single_molecule_xyz_file):
+    @pytest.mark.parametrize("flags", [[], ["--isosurface"]])
+    def test_spin_job_creation(self, single_molecule_xyz_file, flags):
         result, kwargs = run_mol_and_capture_kwargs(
             "chemsmart.jobs.mol.spin.PyMOLSpinJob",
-            ["-f", single_molecule_xyz_file, "spin"],
+            ["-f", single_molecule_xyz_file, "spin", *flags],
         )
         assert result.exit_code == 0, result.output
         assert kwargs is not None, "PyMOLSpinJob was never instantiated"
@@ -749,6 +823,25 @@ class TestMolCLIAlignDirectInvocation:
 
 class TestMolCLIVisualizeCommand:
     """CLI tests for the ``visualize`` subcommand."""
+
+    @pytest.mark.parametrize("mode", ["mulliken-charge", "mulliken-spin"])
+    def test_population_routing(self, single_molecule_xyz_file, mode):
+        args = [
+            "-f",
+            single_molecule_xyz_file,
+            "visualize",
+            "--population",
+            mode,
+        ]
+        result, kwargs = run_mol_and_capture_kwargs(
+            "chemsmart.jobs.mol.visualize.PyMOLPopulationVisualizationJob",
+            args,
+        )
+        assert result.exit_code == 0, result.output
+        assert kwargs["population"] == mode
+        result = invoke_mol_cli(args)
+        assert result.exit_code == 2
+        assert f"Missing {mode}" in result.output
 
     def test_visualize_basic_job_creation(self, single_molecule_xyz_file):
         result, kwargs = run_mol_and_capture_kwargs(
