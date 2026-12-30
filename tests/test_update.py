@@ -835,8 +835,11 @@ class TestUpdateProjectsOptions:
             assert file.read_text().startswith(self.OWN)
             assert "  # functional: " in file.read_text()
             assert yaml.safe_load(file.read_text()) == yaml.safe_load(self.OWN)
-        skipped = "gaussian/test.yaml:\n  not updated: the file is read-only"
-        assert (skipped in result.output) is not force
+        for text in (
+            "gaussian/test.yaml:\n  not updated: ",
+            "The file is read-only",
+        ):
+            assert (text in result.output) is not force
         assert (locked.read_text() == self.OWN) is not force
         assert not os.access(locked, os.W_OK)
         assert os.access(own, os.W_OK)
@@ -1971,9 +1974,9 @@ class TestServerFileWriting:
 
         skipped, updated = ServerUpdater(server_dir=tmp_path).update()
 
-        assert "not updated: the file is read-only" in "\n".join(
-            skipped.summary_lines()
-        )
+        summary = "\n".join(skipped.summary_lines())
+        assert "not updated: " in summary
+        assert "The file is read-only" in summary
         assert updated.changed and plain.read_text(encoding="utf-8") != text
         with pytest.raises(ServerUpdateError, match="read-only"):
             ServerUpdater("a", server_dir=tmp_path).update()
