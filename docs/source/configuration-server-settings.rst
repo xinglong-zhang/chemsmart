@@ -1324,6 +1324,10 @@ Use ``-s`` / ``--server`` to select an existing YAML file from ``~/.chemsmart/se
 without ``.yaml``. Repeat the option to select multiple files. Without ``-s``, all existing ``*.yaml`` files in the
 server directory are checked. The command does not create missing server YAML files.
 
+Read-only files, ``usersettings.yaml`` included, are skipped and reported as not updated; one selected with ``-s`` is an
+error. Add ``--force`` to update them too; they stay read-only. Symbolic links, and read-only files that belong to
+another user, are never updated.
+
 In an interactive terminal, the command prompts at most once for the ``EXEFOLDER`` of each missing program discovered
 across the selected files. Press Enter to keep the value from the bundled template. A supplied path is applied only to
 newly copied program sections in files that were missing that program; existing program sections and paths are never

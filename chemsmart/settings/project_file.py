@@ -54,7 +54,9 @@ class ProjectUpdateReport:
             as comments to sections the file has; ``gas.opt`` stands for
             ``opt`` within ``gas``.
         commented_sections: Template sections added as comments.
-        problem: Why the file was not updated, if it could not be.
+        skipped: Why a needed update was not made, e.g. since the file is
+            read-only.
+        problem: Why the file could not be updated, e.g. invalid YAML.
     """
 
     name: str
@@ -62,6 +64,7 @@ class ProjectUpdateReport:
     unrenamed_sections: tuple[tuple[str, str], ...] = ()
     commented_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
     commented_sections: tuple[str, ...] = ()
+    skipped: str | None = None
     problem: str | None = None
 
     @property
@@ -75,8 +78,8 @@ class ProjectUpdateReport:
 
     def summary_lines(self) -> list[str]:
         """Lines describing the update; empty for an up-to-date file."""
-        if self.problem:
-            return [f"{self.name}:", f"  not updated: {self.problem}"]
+        if reason := self.problem or self.skipped:
+            return [f"{self.name}:", f"  not updated: {reason}"]
         if not self.changed and not self.unrenamed_sections:
             return []
         lines = [f"{self.name}:"]

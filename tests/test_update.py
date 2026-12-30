@@ -476,7 +476,7 @@ class TestProgramUpdater:
         )
         assert not (config_root / "fake_a" / "missing.yaml").exists()
 
-        result = invoke_update(config_root, "projects", "--force")
+        result = invoke_update(config_root, "projects")
 
         assert result.exit_code == 0, result.output
         assert existing.read_text(encoding="utf-8") == "user existing\n"
@@ -710,14 +710,12 @@ class TestProjectUpdater:
         target = write_text_file(tmp_path / "shared.yaml", "gas:\n  x: 1\n")
         (folder / "link.yaml").symlink_to(target)
 
-        result = invoke_update(
-            tmp_path, "projects", "--with-existing", "--force"
-        )
+        result = invoke_update(tmp_path, "projects", "--with-existing")
 
         assert result.exit_code == 1
         assert "gaussian/bad.yaml:\n  not updated: " in result.output
         assert "gaussian/link.yaml:\n  not updated: " in result.output
-        assert "2 project file(s) could not be updated" in result.output
+        assert "1 project file(s) could not be updated" in result.output
         assert "gaussian/good.yaml:\n  added to gas as" in result.output
         assert "added sections as comments: solv, td" in result.output
         assert bad.read_text() == "gas: [\n"
@@ -800,44 +798,56 @@ class TestUpdateProjectsOptions:
             for name in ("test.yaml", "own.yaml")
         ]
 
-    @pytest.mark.parametrize("options", [(), ("--with-existing",)])
-    def test_nothing_runs_without_force(self, tmp_path, files, options):
-        result = invoke_update(tmp_path, "projects", *options)
-        assert result.exit_code == 2
-        assert "Nothing was updated. Use --force" in result.output
-        assert sorted((tmp_path / "gaussian").iterdir()) == sorted(files)
-        assert all(file.read_text() == self.OWN for file in files)
-
-    def test_force_adds_missing_files_only(self, tmp_path, files):
+    @pytest.mark.parametrize("options", [(), ("--force",)])
+    def test_only_missing_files_are_added_by_default(
+        self, tmp_path, files, options
+    ):
         """Queued calculations may use the existing files."""
-        before = [file.stat().st_mtime_ns for file in files]
-        result = invoke_update(tmp_path, "projects", "--force")
+        files[0].chmod(0o444)
+        before = [file.stat() for file in files]
+        result = invoke_update(tmp_path, "projects", *options)
         assert result.exit_code == 0, result.output
         assert "Added missing project files to:\n  gaussian\n" in result.output
+        assert ("--force has no effect" in result.output) is bool(options)
         assert (tmp_path / "gaussian" / "test2.yaml").is_file()
         assert not (tmp_path / "orca").exists()
         assert all(file.read_text() == self.OWN for file in files)
-        assert [file.stat().st_mtime_ns for file in files] == before
+        for file, old in zip(files, before):
+            assert file.stat().st_mtime_ns == old.st_mtime_ns
+            assert file.stat().st_mode == old.st_mode
 
-        result = invoke_update(tmp_path, "projects", "--force")
+        result = invoke_update(tmp_path, "projects", *options)
         assert "No project files needed updating." in result.output
+        assert "chemsmart update programs" in result.output
 
-    def test_with_existing_updates_both(self, tmp_path, files):
-        options = ("projects", "--force", "--with-existing")
+    @pytest.mark.parametrize("force", [False, True])
+    def test_with_existing_updates_read_only_files_if_forced(
+        self, tmp_path, files, force
+    ):
+        """A user may protect a file because calculations use it."""
+        locked, own = files
+        locked.chmod(0o444)
+        options = ["projects", "--with-existing"] + ["--force"] * force
         result = invoke_update(tmp_path, *options)
         assert result.exit_code == 0, result.output
         assert (tmp_path / "gaussian" / "test2.yaml").is_file()
-        for file in files:
+        for file in [own] + [locked] * force:
             assert file.read_text().startswith(self.OWN)
             assert "  # functional: " in file.read_text()
             assert yaml.safe_load(file.read_text()) == yaml.safe_load(self.OWN)
+        skipped = "gaussian/test.yaml:\n  not updated: the file is read-only"
+        assert (skipped in result.output) is not force
+        assert (locked.read_text() == self.OWN) is not force
+        assert not os.access(locked, os.W_OK)
+        assert os.access(own, os.W_OK)
 
-        result = invoke_update(tmp_path, *options)
-        assert "No project files needed updating." in result.output
+        if force:
+            result = invoke_update(tmp_path, *options)
+            assert "No project files needed updating." in result.output
 
     def test_error_while_adding_files(self, tmp_path, files):
         (tmp_path / "gaussian" / "test2.yaml").mkdir()
-        result = invoke_update(tmp_path, "projects", "--force")
+        result = invoke_update(tmp_path, "projects")
         assert result.exit_code == 1
         assert "Expected a file" in result.output
 
@@ -1648,6 +1658,14 @@ class TestProgramUpdaterSymlinkAndTypeErrors:
         with pytest.raises(ProgramUpdateError, match="Refusing to update"):
             ProgramUpdater().copy_missing(source, destination)
 
+    def test_copy_of_a_read_only_template_is_writable(self, tmp_path):
+        """Otherwise `chemsmart config` could not configure the copies."""
+        source = write_text_file(tmp_path / "source.yaml", "content\n")
+        source.chmod(0o444)
+        destination = tmp_path / "copy.yaml"
+        assert ProgramUpdater().copy_missing(source, destination)
+        assert os.access(destination, os.W_OK)
+
     def test_copy_missing_rejects_unsupported_source_entry(
         self, tmp_path, monkeypatch
     ):
@@ -1925,7 +1943,7 @@ class TestServerFileWriting:
         link = tmp_path / "link.yaml"
         link.symlink_to(real_file)
 
-        with pytest.raises(ServerUpdateError, match="symlinked"):
+        with pytest.raises(ServerUpdateError, match="symbolic link"):
             ServerUpdater("link", server_dir=tmp_path).update()
         assert real_file.read_text(encoding="utf-8") == "SERVER: {}\n"
 
@@ -1939,10 +1957,51 @@ class TestServerFileWriting:
         updated, skipped = ServerUpdater(server_dir=plain.parent).update()
 
         assert updated.changed and plain.read_text(encoding="utf-8") != text
-        assert skipped.skipped_symlink and not skipped.is_up_to_date
+        assert skipped.skipped and not skipped.is_up_to_date
         assert "symbolic link" in "\n".join(skipped.summary_lines())
         assert link.is_symlink()
         assert real_file.read_text(encoding="utf-8") == text
+
+    def test_read_only_file_is_left_alone(self, tmp_path):
+        """Skipped with the other files updated, or refused by name."""
+        text = "SERVER:\n    NUM_CORES: 1\n"
+        locked = write_text_file(tmp_path / "a.yaml", text)
+        plain = write_text_file(tmp_path / "b.yaml", text)
+        locked.chmod(0o444)
+
+        skipped, updated = ServerUpdater(server_dir=tmp_path).update()
+
+        assert "not updated: the file is read-only" in "\n".join(
+            skipped.summary_lines()
+        )
+        assert updated.changed and plain.read_text(encoding="utf-8") != text
+        with pytest.raises(ServerUpdateError, match="read-only"):
+            ServerUpdater("a", server_dir=tmp_path).update()
+        assert locked.read_text(encoding="utf-8") == text
+
+        (forced,) = ServerUpdater("a", tmp_path, force=True).update()
+        assert forced.changed and locked.read_text(encoding="utf-8") != text
+        assert not os.access(locked, os.W_OK)
+
+    def test_command_forces_read_only_files(self, tmp_path):
+        """``usersettings.yaml`` included."""
+        files = [
+            write_text_file(tmp_path / "server" / "a.yaml", "SERVER: {}\n"),
+            write_text_file(tmp_path / "usersettings.yaml", "PROJECT: 1\n"),
+        ]
+        before = [file.read_text() for file in files]
+        for file in files:
+            file.chmod(0o444)
+
+        result = invoke_update_server(tmp_path)
+        assert result.exit_code == 0, result.output
+        assert [file.read_text() for file in files] == before
+
+        result = invoke_update_server(tmp_path, ["--force"])
+        assert result.exit_code == 0, result.output
+        for file, old in zip(files, before):
+            assert file.read_text() != old
+            assert not os.access(file, os.W_OK)
 
     def test_dump_failure_wrapped_in_config_update_error(self):
         from ruamel.yaml.error import YAMLError
@@ -1985,8 +2044,30 @@ class TestAtomicWrite:
         link.symlink_to(real_file)
 
         updater = ServerUpdater()
-        with pytest.raises(ServerUpdateError, match="symlinked"):
+        with pytest.raises(ServerUpdateError, match="symbolic link"):
             updater._atomic_write_text(link, "new content\n")
+
+    def test_atomic_write_text_rejects_read_only_file(self, tmp_path):
+        """Replacing it would succeed, as the folder is writable."""
+        target = write_text_file(tmp_path / "A.yaml", "old content\n")
+        target.chmod(0o444)
+        with pytest.raises(ServerUpdateError, match="read-only"):
+            ServerUpdater()._atomic_write_text(target, "new content\n")
+        assert target.read_text(encoding="utf-8") == "old content\n"
+
+    def test_failed_forced_write_keeps_the_file_read_only(
+        self, tmp_path, monkeypatch
+    ):
+        target = write_text_file(tmp_path / "A.yaml", "old content\n")
+        target.chmod(0o444)
+        monkeypatch.setattr(
+            update_module.os, "replace", MagicMock(side_effect=OSError("no"))
+        )
+        with pytest.raises(ServerUpdateError, match="Could not update"):
+            ServerUpdater(force=True)._atomic_write_text(target, "new\n")
+        assert list(tmp_path.iterdir()) == [target]
+        assert target.read_text(encoding="utf-8") == "old content\n"
+        assert not os.access(target, os.W_OK)
 
     def test_atomic_write_text_cleans_up_tmp_file_on_oserror(
         self, tmp_path, monkeypatch

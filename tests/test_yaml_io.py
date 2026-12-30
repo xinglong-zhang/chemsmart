@@ -2,7 +2,8 @@ import os
 
 import pytest
 
-from chemsmart.io.yaml import YAMLFile, YAMLSection
+from chemsmart.io.yaml import YAMLFile, YAMLSection, update_obstacle
+from tests.helpers import write_text_file
 
 
 class TestYAMLFile:
@@ -131,3 +132,12 @@ class TestYAMLSection:
         section = YAMLSection.find("'A':  # note: x\n  B: 1\n", "A")
         section.rename("C")
         assert section.text == "C:  # note: x\n  B: 1\n"
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="Needs POSIX owners")
+def test_force_does_not_cover_files_of_other_users(tmp_path, monkeypatch):
+    path = write_text_file(tmp_path / "a.yaml", "a: 1\n")
+    path.chmod(0o444)
+    assert update_obstacle(path, force=True) is None
+    monkeypatch.setattr(os, "getuid", lambda: path.stat().st_uid + 1)
+    assert "another user" in update_obstacle(path, force=True)
