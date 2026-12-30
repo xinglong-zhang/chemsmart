@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from chemsmart.io.yaml import (
+    COMMENTED_KEYS_NOTE,
     YAMLSection,
     commented_yaml_sections,
     round_trip_yaml,
@@ -34,11 +35,6 @@ DEFAULT_SERVER_TEMPLATE = "local"
 # PATH/PYTHONPATH exports are written.
 EXTRA_COMMANDS_MARKER = (
     "#extra commands to activate chemsmart environment in submission script"
-)
-
-# Line above the template keys added as comments to an existing section.
-COMMENTED_KEYS_NOTE = (
-    "# Optional settings from the template; uncomment and edit if needed:"
 )
 
 
