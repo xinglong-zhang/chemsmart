@@ -38,17 +38,17 @@ def update_obstacle(path: Path, force: bool = False) -> str | None:
     """
     if path.is_symlink():
         return (
-            "the file is a symbolic link; replace it with a copy to have it "
+            "\nThe file is a symbolic link; replace it with a copy to have it "
             "updated"
         )
     if not os.path.exists(path) or os.access(path, os.W_OK):
         return None
     # Windows has no getuid
     if hasattr(os, "getuid") and path.stat().st_uid != os.getuid():
-        return "the file is read-only and belongs to another user"
+        return "\nThe file is read-only and belongs to another user"
     if force:
         return None
-    return "the file is read-only; use --force to update it"
+    return "\nThe file is read-only; use --force to update it"
 
 
 def round_trip_yaml(explicit_null=False):
