@@ -59,8 +59,8 @@ class ServerUpdateReport:
         conda_updated: Whether conda paths were pointed at the detected
             conda installation.
         changed: Whether the file content changed.
-        skipped_symlink: Whether an update was needed but not made, since
-            the file is a symbolic link.
+        skipped: Why a needed update was not made, e.g. since the file is
+            read-only; None otherwise.
     """
 
     path: Path
@@ -71,12 +71,12 @@ class ServerUpdateReport:
     extra_commands_updated: bool = False
     conda_updated: bool = False
     changed: bool = False
-    skipped_symlink: bool = False
+    skipped: str | None = None
 
     @property
     def is_up_to_date(self) -> bool:
         """Return True when the file needed no update."""
-        return not (self.changed or self.skipped_symlink)
+        return not (self.changed or self.skipped)
 
     def summary_lines(self, conda_folder: str | None = None) -> list[str]:
         """Lines describing what the update did to this file.
@@ -100,11 +100,8 @@ class ServerUpdateReport:
             lines.append("  updated CHEMSMART exports in EXTRA_COMMANDS")
         if self.conda_updated:
             lines.append(f"  updated conda paths to {conda_folder}")
-        if self.skipped_symlink:
-            lines.append(
-                "  not updated: the file is a symbolic link; replace it with "
-                "a copy to have it updated"
-            )
+        if self.skipped:
+            lines.append(f"  not updated: {self.skipped}")
         if self.is_up_to_date:
             lines.append("  already up to date")
         return lines
@@ -149,11 +146,6 @@ class ServerFile:
         self.missing_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
         self.commented_keys: tuple[tuple[str, tuple[str, ...]], ...] = ()
         self._find_missing()
-
-    @property
-    def is_symlink(self) -> bool:
-        """Whether the file is a symbolic link, which is never updated."""
-        return self.path.is_symlink()
 
     @property
     def missing_programs_with_exefolder(self) -> tuple[str, ...]:

@@ -13,8 +13,9 @@ Newer versions of CHEMSMART may support more programs and more settings. These c
 .. code:: bash
 
    chemsmart update programs                           # add missing program folders
-   chemsmart update projects --force                   # add missing project files
-   chemsmart update projects --force --with-existing   # also update existing project files
+   chemsmart update projects                           # add missing project files
+   chemsmart update projects --with-existing           # also update existing project files
+   chemsmart update projects --with-existing --force   # also update read-only project files
 
 ``chemsmart update programs`` copies the folders of programs that you do not have yet, such as ``~/.chemsmart/pyscf/``.
 Folders that you have are left as they are.
@@ -28,7 +29,7 @@ Add Missing Project Files
 
 .. code:: bash
 
-   chemsmart update projects --force
+   chemsmart update projects
 
 This copies the project templates that are missing from the program folders you have. Existing project files are not
 changed, so it is safe to run while calculations are queued.
@@ -38,7 +39,7 @@ Also Update Existing Project Files
 
 .. code:: bash
 
-   chemsmart update projects --force --with-existing
+   chemsmart update projects --with-existing
 
 This adds missing project files as above, and also updates the existing ones. Every project file,
 ``~/.chemsmart/<program>/*.yaml``, is compared with the bundled template of the same name, or else with the
@@ -61,18 +62,59 @@ commented out, and sections set to ``Null``, are left alone. Running the command
 
 .. warning::
 
-   Calculations read their project file when they start, not when they are submitted. Use ``--with-existing`` when no
-   queued calculation uses your project files.
+   Calculations read their project file when they start, not when they are submitted. Protect the project files that
+   queued calculations use, as described below, or update when none are queued.
 
-Without ``--force``
-===================
+Protect Project Files
+=====================
+
+``--with-existing`` skips read-only files and reports them as not updated. To protect a project file, or to make it
+editable again, run:
 
 .. code:: bash
 
-   chemsmart update projects --with-existing
+   chmod a-w ~/.chemsmart/gaussian/project.yaml   # protect
+   chmod u+w ~/.chemsmart/gaussian/project.yaml   # make editable again
 
-This changes nothing: it stops with a message that explains the options. ``--with-existing`` only selects the existing
-files as well, and ``--force`` confirms the update. ``chemsmart update projects`` without any option does the same.
+To update read-only files too, add ``--force``:
+
+.. code:: bash
+
+   chemsmart update projects --with-existing --force
+
+They stay read-only afterwards. Symbolic links, and read-only files that belong to another user, are skipped even with
+``--force``.
+
+The two options can be combined freely:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 20 20 20
+
+   -  -  Options
+      -  Missing files
+      -  Existing, editable
+      -  Existing, read-only
+
+   -  -  none
+      -  added
+      -  not changed
+      -  not changed
+
+   -  -  ``--with-existing``
+      -  added
+      -  updated
+      -  skipped
+
+   -  -  ``--with-existing --force``
+      -  added
+      -  updated
+      -  updated
+
+   -  -  ``--force``
+      -  added
+      -  not changed
+      -  not changed
 
 ***************************
  Gaussian Project Settings

@@ -494,7 +494,7 @@ def invoke_update(config_root, *args):
     """Invoke ``chemsmart update`` against ``config_root`` via Click's
     CliRunner::
 
-        result = invoke_update(tmp_path, "projects", "--force")
+        result = invoke_update(tmp_path, "projects", "--with-existing")
         assert result.exit_code == 0
     """
     from chemsmart.cli.update import update

@@ -2,6 +2,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from abc import ABC, abstractmethod
@@ -16,6 +17,7 @@ import yaml
 from chemsmart.io.yaml import (
     commented_yaml_keys,
     round_trip_yaml,
+    update_obstacle,
 )
 from chemsmart.settings.ccdc import CCDCSection
 from chemsmart.settings.project_file import (
@@ -506,6 +508,9 @@ class TemplateUpdater(Updater):
                 created = True
                 shutil.copyfileobj(source_file, destination_file)
             shutil.copystat(source, destination)
+            # The copy is the user's to edit, also if CHEMSMART is installed
+            # read-only.
+            destination.chmod(destination.stat().st_mode | stat.S_IWUSR)
         except BaseException:
             if created:
                 try:
@@ -561,6 +566,12 @@ class YAMLUpdater(Updater):
     ERROR: type[Exception]
     # Whether a file without any YAML, such as only comments, is accepted.
     EMPTY_FILE_OK = False
+    # Whether the user's read-only files are updated too; they stay read-only.
+    force = False
+
+    def _obstacle(self, path: Path) -> str | None:
+        """Return why the file must not be updated, or None."""
+        return update_obstacle(path, self.force)
 
     @staticmethod
     def _yaml():
@@ -590,23 +601,36 @@ class YAMLUpdater(Updater):
         return original_text, data
 
     def _atomic_write_text(self, path: Path, text: str) -> None:
-        """Replace one file with same-directory temporary output."""
-        if path.is_symlink():
-            raise self.ERROR(f"Refusing to update symlinked YAML: {path}")
+        """Replace one file with same-directory temporary output.
+
+        Raises:
+            Exception: (``self.ERROR``) on a symlink, a read-only file
+                without :attr:`force`, or a failed write.
+        """
+        if obstacle := self._obstacle(path):
+            raise self.ERROR(f"Refusing to update {path}: {obstacle}")
 
         tmp_name: str | None = None
+        mode: int | None = None
         try:
-            stat_result = path.stat()
+            mode = path.stat().st_mode
             fd, tmp_name = tempfile.mkstemp(
                 prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
             )
             with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
                 tmp_file.write(text)
-            os.chmod(tmp_name, stat_result.st_mode)
+            os.chmod(tmp_name, mode)
+            if not mode & stat.S_IWUSR:
+                # Windows does not replace a read-only file
+                os.chmod(path, mode | stat.S_IWUSR)
             os.replace(tmp_name, path)
         except OSError as exc:
             if tmp_name is not None:
                 try:
+                    if not mode & stat.S_IWUSR:
+                        os.chmod(path, mode)
+                        # nor does Windows delete one
+                        os.chmod(tmp_name, mode | stat.S_IWUSR)
                     os.unlink(tmp_name)
                 except FileNotFoundError:
                     pass
@@ -635,12 +659,18 @@ class UserSettingsUpdater(YAMLUpdater):
     EMPTY_FILE_OK = True
     FILE = "usersettings.yaml"
 
-    def __init__(self, config_dir: str | os.PathLike | None = None):
+    def __init__(
+        self,
+        config_dir: str | os.PathLike | None = None,
+        force: bool = False,
+    ):
         """
         Args:
             config_dir: Configuration folder; defaults to the resolved
                 CHEMSMART configuration folder.
+            force: Update a read-only file too.
         """
+        self.force = force
         self.config_dir = None if config_dir is None else Path(config_dir)
 
     def update(self) -> tuple[str, ...]:
@@ -739,20 +769,27 @@ class ProjectUpdater(YAMLUpdater):
     ERROR = ProjectUpdateError
     EMPTY_FILE_OK = True
 
-    def __init__(self, config_dir: str | os.PathLike | None = None):
+    def __init__(
+        self,
+        config_dir: str | os.PathLike | None = None,
+        force: bool = False,
+    ):
         """
         Args:
             config_dir: Configuration folder; defaults to the resolved
                 CHEMSMART configuration folder.
+            force: Update a read-only file too.
         """
+        self.force = force
         self.config_dir = None if config_dir is None else Path(config_dir)
 
     def update(self) -> list[ProjectUpdateReport]:
         """Update every project file.
 
         Missing files and folders are not created; see
-        :class:`ProjectTemplateUpdater` and :class:`ProgramUpdater`. A file that cannot be updated, such as one with invalid
-        YAML, does not stop the others; its report gives the ``problem``.
+        :class:`ProjectTemplateUpdater` and :class:`ProgramUpdater`. A file
+        that cannot be updated, such as one with invalid YAML, does not stop
+        the others; its report gives the ``problem``.
         """
         config_dir = self.config_dir or self._config_dir()
         reports = []
@@ -787,12 +824,15 @@ class ProjectUpdater(YAMLUpdater):
     def _update_file(
         self, path: Path, templates: Sequence[ProjectTemplate]
     ) -> ProjectUpdateReport:
-        """Update one project file and write it if it changed."""
+        """Update one project file and write it if it changed; a symbolic
+        link or read-only file is skipped."""
         name = f"{path.parent.name}/{path.name}"
         try:
             project = ProjectFile(name, *self._load_user_yaml(path), templates)
             report = project.update()
             if report.changed:
+                if obstacle := self._obstacle(path):
+                    return ProjectUpdateReport(name=name, skipped=obstacle)
                 self._atomic_write_text(path, project.text)
         except ProjectUpdateError as exc:
             return ProjectUpdateReport(name=name, problem=str(exc))
@@ -818,6 +858,7 @@ class ServerUpdater(YAMLUpdater):
         server_dir: str | os.PathLike | None = None,
         conda_folder: str | None = None,
         extra_commands: Sequence[str] = (),
+        force: bool = False,
     ):
         """
         Args:
@@ -831,7 +872,9 @@ class ServerUpdater(YAMLUpdater):
                 :func:`chemsmart.utils.shell.write_commands_after_marker`),
                 e.g. the CHEMSMART
                 PATH/PYTHONPATH exports.
+            force: Update read-only files too.
         """
+        self.force = force
         if server is None:
             self.servers = ()
         elif isinstance(server, str):
@@ -847,6 +890,7 @@ class ServerUpdater(YAMLUpdater):
         cls,
         server: str | Sequence[str] | None = None,
         server_dir: str | os.PathLike | None = None,
+        force: bool = False,
     ) -> "ServerUpdater":
         """An updater pointing the files at this machine: the detected conda
         folder (conda paths unchanged when none is found) and the export
@@ -856,12 +900,14 @@ class ServerUpdater(YAMLUpdater):
             server: Server YAML name(s) to update; all files when omitted.
             server_dir: Server config directory; defaults to ``server`` in
                 the resolved CHEMSMART config directory.
+            force: Update read-only files too.
         """
         return cls(
             server,
             server_dir=server_dir,
             conda_folder=environment.find_conda_folder(),
             extra_commands=environment.chemsmart_export_lines(),
+            force=force,
         )
 
     def update(self) -> list[ServerUpdateReport]:
@@ -1029,19 +1075,20 @@ class ServerUpdater(YAMLUpdater):
     def _update_file(
         self, file: ServerFile, exefolders: Mapping[str, str | None]
     ) -> ServerUpdateReport:
-        """Update the text of one file; a symbolic link is refused when it
-        was selected by name, and skipped otherwise."""
+        """Update the text of one file; a symbolic link or read-only file is
+        refused when it was selected by name, and skipped otherwise."""
         report = file.update(
             exefolders, self.extra_commands, self.conda_folder
         )
-        if not (report.changed and file.is_symlink):
+        obstacle = self._obstacle(file.path)
+        if not (report.changed and obstacle):
             return report
         if self.servers:
             raise ServerUpdateError(
-                f"Refusing to update symlinked server YAML: {file.path}"
+                f"Refusing to update {file.path}: {obstacle}"
             )
         return ServerUpdateReport(
-            path=file.path, template=file.template, skipped_symlink=True
+            path=file.path, template=file.template, skipped=obstacle
         )
 
     def _prompt_program_exefolders(
@@ -1055,11 +1102,11 @@ class ServerUpdater(YAMLUpdater):
         if not self._is_interactive():
             return {}
 
-        # each program once, in order; a symlink is never updated
+        # each program once, in order; files that are skipped need none
         programs = dict.fromkeys(
             program
             for file in files
-            if not file.is_symlink
+            if not self._obstacle(file.path)
             for program in file.missing_programs_with_exefolder
         )
         overrides: dict[str, str | None] = {}
@@ -1156,39 +1203,45 @@ def ruamel_install_hint(command: str):
         raise
 
 
+def click_force_option(f):
+    """Click option ``--force``: also update read-only files."""
+    return click.option(
+        "--force",
+        is_flag=True,
+        help="Also update your read-only files, which are skipped otherwise. "
+        "They stay read-only.",
+    )(f)
+
+
 @update.command(name="projects")
-@click.option(
-    "--force",
-    is_flag=True,
-    help="Required to run. Alone, it only adds missing project files.",
-)
 @click.option(
     "--with-existing",
     is_flag=True,
-    help="Also update existing project files. Needs --force.",
+    help="Also update existing project files.",
 )
-def projects(force: bool, with_existing: bool):
+@click_force_option
+def projects(with_existing: bool, force: bool):
     """Update the project files in ~/.chemsmart/<program>.
 
     \b
-    --force                  add missing project files; existing files are
+    (no options)             add missing project files; existing files are
                              not changed
-    --force --with-existing  also update existing project files
+    --with-existing          also update existing files, except read-only ones
+    --with-existing --force  also update existing files, read-only ones too
 
     Existing files are compared with the bundled template of the same name,
     or else with the program's test.yaml. Sections with a new name are
     renamed and keep your settings. Missing settings and sections are added
     as comments.
 
-    Calculations read their project file when they start, so update existing
-    files when no queued job uses them. Missing program folders are added by
-    `chemsmart update programs`.
+    Calculations read their project file when they start, so make the files
+    that queued jobs use read-only, or update when none are queued. Missing
+    program folders are added by `chemsmart update programs`.
     """
-    if not force:
-        raise click.UsageError(
-            "Nothing was updated. Use --force to add missing project files, "
-            "or --force --with-existing to also update the existing ones, "
-            "which queued calculations may still use."
+    if force and not with_existing:
+        click.echo(
+            "Note: --force has no effect without --with-existing; existing "
+            "project files are not changed."
         )
     try:
         added = ProjectTemplateUpdater().update()
@@ -1198,13 +1251,19 @@ def projects(force: bool, with_existing: bool):
         click.echo("Added missing project files to:")
         for program in added:
             click.echo(f"  {program}")
-    updated = with_existing and update_existing_projects()
+    updated = with_existing and update_existing_projects(force)
     if not added and not updated:
-        click.echo("No project files needed updating.")
+        click.echo(
+            "No project files needed updating. Missing program folders are "
+            "added by `chemsmart update programs`."
+        )
 
 
-def update_existing_projects() -> bool:
+def update_existing_projects(force: bool = False) -> bool:
     """Update the existing project files and echo one report per file.
+
+    Args:
+        force: Update read-only files too.
 
     Returns:
         Whether there was anything to report.
@@ -1214,7 +1273,7 @@ def update_existing_projects() -> bool:
             be updated; the other files are updated all the same.
     """
     with ruamel_install_hint("chemsmart update projects"):
-        reports = ProjectUpdater().update()
+        reports = ProjectUpdater(force=force).update()
     lines = [line for report in reports for line in report.summary_lines()]
     for line in lines:
         click.echo(line)
@@ -1263,24 +1322,26 @@ def click_server_files_option(f):
     )(f)
 
 
-def update_server_files(server: Sequence[str] = (), command: str = ""):
+def update_server_files(
+    server: Sequence[str] = (), command: str = "", force: bool = False
+):
     """Update existing server YAML files for this machine, and
     ``usersettings.yaml`` unless files are selected; see :func:`server`.
     Returns the per-file reports."""
     reports = run_server_update(
-        ServerUpdater.for_this_machine(server),
+        ServerUpdater.for_this_machine(server, force=force),
         command or "chemsmart update server",
     )
     if not server:
-        update_user_settings()
+        update_user_settings(force)
     return reports
 
 
-def update_user_settings():
+def update_user_settings(force: bool = False):
     """Add missing settings to ``usersettings.yaml`` as comments and echo
     them; warn when that is not possible, as the settings are optional."""
     try:
-        added = UserSettingsUpdater().update()
+        added = UserSettingsUpdater(force=force).update()
     except UserSettingsUpdateError as exc:
         logger.warning(f"Could not update {UserSettingsUpdater.FILE}: {exc}")
         return
@@ -1294,7 +1355,8 @@ def update_user_settings():
 
 @update.command(name="server")
 @click_server_files_option
-def server(server: tuple[str, ...]):
+@click_force_option
+def server(server: tuple[str, ...], force: bool):
     """Update the server YAML files in ~/.chemsmart/server.
 
     \b
@@ -1309,14 +1371,15 @@ def server(server: tuple[str, ...]):
     - conda paths are pointed at the active conda installation (left
       unchanged, with a message, when conda is not found).
     Without -s, settings missing from ~/.chemsmart/usersettings.yaml are
-    also added to it as comments.
+    also added to it as comments. Read-only files are skipped unless --force
+    is given.
 
     \b
     Examples:
         chemsmart update server
         chemsmart update server -s SLURM -s PBS
     """
-    update_server_files(server, "chemsmart update server")
+    update_server_files(server, "chemsmart update server", force)
 
 
 @update.command(name="configs", hidden=True)

@@ -1,7 +1,9 @@
 import itertools
 import logging
+import os
 import re
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 
 import yaml
 
@@ -20,6 +22,33 @@ logger = logging.getLogger(__name__)
 COMMENTED_KEYS_NOTE = (
     "# Optional settings from the template; uncomment and edit if needed:"
 )
+
+
+def update_obstacle(path: Path, force: bool = False) -> str | None:
+    """Return why the YAML file of a user must not be updated, or None.
+
+    A read-only file has to be checked for, since replacing it with a new
+    file needs write access to the folder only. The user may have protected
+    it because calculations use it.
+
+    Args:
+        path: The YAML file.
+        force: Accept a read-only file of the user. Symbolic links and
+            read-only files of other users are still refused.
+    """
+    if path.is_symlink():
+        return (
+            "the file is a symbolic link; replace it with a copy to have it "
+            "updated"
+        )
+    if not os.path.exists(path) or os.access(path, os.W_OK):
+        return None
+    # Windows has no getuid
+    if hasattr(os, "getuid") and path.stat().st_uid != os.getuid():
+        return "the file is read-only and belongs to another user"
+    if force:
+        return None
+    return "the file is read-only; use --force to update it"
 
 
 def round_trip_yaml(explicit_null=False):
