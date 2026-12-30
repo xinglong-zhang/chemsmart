@@ -4,21 +4,75 @@
 
 Configure project-specific settings for Gaussian, ORCA, xTB, and CREST calculations.
 
-****************************
- Updating Program Templates
-****************************
+***************************
+ Updating Project Settings
+***************************
 
-To add the program folders and project templates introduced in newer CHEMSMART versions, run:
+Newer versions of CHEMSMART may support more programs and more settings. These commands add them to ``~/.chemsmart``:
 
 .. code:: bash
 
-   chemsmart update programs
+   chemsmart update programs                           # add missing program folders
+   chemsmart update projects --force                   # add missing project files
+   chemsmart update projects --force --with-existing   # also update existing project files
 
-The command only adds missing folders and files. Existing project files in ``~/.chemsmart/<program>/`` are never
-changed, since calculations that use them may still be running. To use a setting introduced in a newer version, add it
-to your project file yourself; the settings are described below. Running ``chemsmart config`` (or ``make configure``)
-performs this update automatically, and also copies the ``server`` folder and ``usersettings.yaml`` from the templates
-when they are missing from ``~/.chemsmart``. The older ``chemsmart update projects`` still works, but is deprecated.
+``chemsmart update programs`` copies the folders of programs that you do not have yet, such as ``~/.chemsmart/pyscf/``.
+Folders that you have are left as they are.
+
+Running ``chemsmart config`` (or ``make configure``) adds missing program folders and project files automatically, and
+also copies the ``server`` folder and ``usersettings.yaml`` from the templates when they are missing from
+``~/.chemsmart``.
+
+Add Missing Project Files
+=========================
+
+.. code:: bash
+
+   chemsmart update projects --force
+
+This copies the project templates that are missing from the program folders you have. Existing project files are not
+changed, so it is safe to run while calculations are queued.
+
+Also Update Existing Project Files
+==================================
+
+.. code:: bash
+
+   chemsmart update projects --force --with-existing
+
+This adds missing project files as above, and also updates the existing ones. Every project file,
+``~/.chemsmart/<program>/*.yaml``, is compared with the bundled template of the same name, or else with the
+``test.yaml`` of that program:
+
+-  Sections that have a new name in the template are renamed. Your settings in them stay the same.
+-  Settings and whole sections that the file lacks are added **as comments**:
+
+.. code:: yaml
+
+   gas:
+     functional: pbe1pbe
+     basis: def2svp
+     # Optional settings from the template; uncomment and edit if needed:
+     # solvent_model: smd
+     # solvent_id: dichloroethane
+
+Uncomment and edit those you need; the values shown are only examples from the template. Settings that you have
+commented out, and sections set to ``Null``, are left alone. Running the command again adds nothing twice.
+
+.. warning::
+
+   Calculations read their project file when they start, not when they are submitted. Use ``--with-existing`` when no
+   queued calculation uses your project files.
+
+Without ``--force``
+===================
+
+.. code:: bash
+
+   chemsmart update projects --with-existing
+
+This changes nothing: it stops with a message that explains the options. ``--with-existing`` only selects the existing
+files as well, and ``--force`` confirms the update. ``chemsmart update projects`` without any option does the same.
 
 ***************************
  Gaussian Project Settings

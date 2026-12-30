@@ -16,6 +16,11 @@ from chemsmart.utils.shell import leading_whitespace
 
 logger = logging.getLogger(__name__)
 
+# Line above the template keys added as comments to a YAML file.
+COMMENTED_KEYS_NOTE = (
+    "# Optional settings from the template; uncomment and edit if needed:"
+)
+
 
 def round_trip_yaml(explicit_null=False):
     """Create a comment-preserving YAML parser and emitter for configuration.
@@ -186,19 +191,60 @@ class YAMLSection:
                 return start, start + len(tuple(block))
         return 0, 0
 
+    @property
+    def own_lines(self) -> tuple[str, ...]:
+        """:attr:`lines` without blank lines and unindented comments at the
+        end, as those introduce the next section."""
+        return self.lines[: self._own_stop]
+
+    @property
+    def _own_stop(self) -> int:
+        """Index in :attr:`lines` after the last line that is neither blank
+        nor an unindented comment."""
+        return 1 + max(
+            i
+            for i, line in enumerate(self.lines)
+            if line.strip() and not line.startswith("#")
+        )
+
+    def entry(self, key: str) -> "YAMLSection | None":
+        """Return the lines of ``key`` in this section, with those indented
+        below it, or None when it has no line of its own.
+
+        Both share the text, but only the one edited stays valid.
+        """
+        header = re.compile(
+            re.escape(self.indent)
+            + yaml_top_level_key_pattern.format(re.escape(key)).lstrip("^")
+        )
+        for start, line in enumerate(self.lines[1:], 1):
+            if header.match(line):
+                stop = start + 1
+                for i, below in enumerate(self.lines[stop:], stop + 1):
+                    if not below.strip():
+                        continue
+                    if len(leading_whitespace(below)) <= len(self.indent):
+                        break
+                    stop = i
+                return YAMLSection(
+                    self._lines, self._start + start, self._start + stop
+                )
+        return None
+
+    def rename(self, name: str) -> None:
+        """Change the name of the section, keeping the rest of its line."""
+        line = self._lines[self._start]
+        self._lines[self._start] = name + line[line.index(":") :]
+
     def append(self, new_lines: Iterable[str], comment: str = "") -> None:
         """Add lines, given without indentation, at the end of the section.
 
         They go above any unindented comment, as that introduces the next
         section. ``comment`` is put before the indentation of each line.
         """
-        last = max(
-            i
-            for i, line in enumerate(self.lines)
-            if line.strip() and not line.startswith("#")
-        )
         self._insert(
-            last + 1, [comment + self.indent + line for line in new_lines]
+            self._own_stop,
+            [comment + self.indent + line for line in new_lines],
         )
 
     def _insert(self, position: int, new_lines: Sequence[str]) -> None:

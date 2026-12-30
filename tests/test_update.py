@@ -1,5 +1,6 @@
 import builtins
 import os
+import re
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -14,6 +15,7 @@ from chemsmart.cli.update import (
     DependencyUpdater,
     ProgramUpdateError,
     ProgramUpdater,
+    ProjectUpdater,
     ServerUpdateError,
     ServerUpdater,
     ServerUpdateReport,
@@ -33,7 +35,7 @@ from chemsmart.settings.server_file import (
 from chemsmart.settings.settings import PACKAGED_CONFIG_DIR
 from tests.helpers import (
     FakeYamlParser,
-    invoke_update_programs,
+    invoke_update,
     invoke_update_server,
     read_yaml_file,
     write_server_yaml,
@@ -461,17 +463,22 @@ class TestProgramUpdater:
         )
 
         monkeypatch.setattr(
-            ProgramUpdater,
+            TemplateUpdater,
             "_template_config_dir",
             staticmethod(lambda: template_root),
         )
 
-        result = invoke_update_programs(config_root)
+        result = invoke_update(config_root, "programs")
 
         assert result.exit_code == 0, result.output
-        assert "added missing content: fake_a" in result.output
-        assert "added missing content: fake_b" in result.output
-        assert "added missing content: fake_empty" in result.output
+        assert (
+            "Added program folders:\n  fake_b\n  fake_empty" in result.output
+        )
+        assert not (config_root / "fake_a" / "missing.yaml").exists()
+
+        result = invoke_update(config_root, "projects", "--force")
+
+        assert result.exit_code == 0, result.output
         assert existing.read_text(encoding="utf-8") == "user existing\n"
         assert custom.read_text(encoding="utf-8") == "user custom\n"
         assert personal.read_text(encoding="utf-8") == "user personal\n"
@@ -493,7 +500,7 @@ class TestProgramUpdater:
             for path in config_root.rglob("*")
             if path.is_file()
         }
-        repeated = invoke_update_programs(config_root)
+        repeated = invoke_update(config_root, "programs")
         files_after = {
             path.relative_to(config_root): path.read_bytes()
             for path in config_root.rglob("*")
@@ -517,12 +524,12 @@ class TestProgramUpdater:
         )
 
         monkeypatch.setattr(
-            ProgramUpdater,
+            TemplateUpdater,
             "_template_config_dir",
             staticmethod(lambda: template_root),
         )
 
-        result = invoke_update_programs(config_root)
+        result = invoke_update(config_root, "programs")
 
         assert result.exit_code != 0
         assert "Expected a directory" in result.output
@@ -542,36 +549,297 @@ class TestProgramUpdater:
             update_module.shutil, "copyfileobj", fail_during_copy
         )
 
-        copy_result = invoke_update_programs(copy_config_root)
+        copy_result = invoke_update(copy_config_root, "programs")
 
         assert copy_result.exit_code != 0
         assert "copy failed" in copy_result.output
         assert not (copy_config_root / "fake_a" / "settings.yaml").exists()
         assert custom.read_text(encoding="utf-8") == "user custom\n"
 
-    @pytest.mark.parametrize("command", ["programs", "projects"])
-    def test_existing_projects_are_never_changed(
-        self, tmp_path, caplog, command
+
+class TestProjectUpdater:
+    """Existing project files are updated from the templates."""
+
+    @staticmethod
+    def _update(config_dir, text, name="gaussian/mine.yaml"):
+        """Update one project file; return its report and new text."""
+        path = write_text_file(config_dir / name, text)
+        (report,) = ProjectUpdater(config_dir).update()
+        return report, path.read_text(encoding="utf-8")
+
+    @pytest.fixture()
+    def templates(self, tmp_path, monkeypatch):
+        """Write templates that replace the bundled ones."""
+        root = tmp_path / "templates"
+        monkeypatch.setattr(update_module, "PACKAGED_CONFIG_DIR", str(root))
+
+        def write(**texts):
+            for name, text in texts.items():
+                write_text_file(root / "gaussian" / f"{name}.yaml", text)
+
+        return write
+
+    def test_own_project_keeps_its_level_of_theory(self, tmp_path):
+        """A DFT project must not become the template's DLPNO-CCSD(T)."""
+        text = (
+            "gas:\n    functional: pbe0\n    basis: def2-svp\n"
+            "solv:\n    functional: pbe0\n    basis: def2-tzvp\n"
+        )
+        report, new = self._update(tmp_path, text, "orca/mine.yaml")
+        assert yaml.safe_load(new) == yaml.safe_load(text)
+        assert new.startswith(f"{text}    {COMMENTED_KEYS_NOTE}\n")
+        assert "    # ab_initio: DLPNO-CCSD(T)\n" in new
+        assert "ab_initio" in dict(report.commented_keys)["solv"]
+        assert "gas" not in dict(report.commented_keys)
+
+    @pytest.mark.parametrize("program", ["gaussian", "orca", "xtb", "pyscf"])
+    def test_uncommented_lines_give_the_template(self, tmp_path, program):
+        template = yaml.safe_load(
+            (Path(PACKAGED_CONFIG_DIR) / program / "test.yaml").read_text()
+        )
+        first = next(iter(template))
+        _, new = self._update(
+            tmp_path, f"{first}:\n    mine: 1\n", f"{program}/mine.yaml"
+        )
+        uncommented = "\n".join(
+            re.sub("^    # ", "    ", line).removeprefix("#")
+            for line in new.splitlines()
+            if line.strip() != COMMENTED_KEYS_NOTE
+        )
+        template[first]["mine"] = 1
+        assert yaml.safe_load(uncommented) == template
+
+    def test_second_update_changes_nothing(self, tmp_path):
+        self._update(tmp_path, "gas:\n  basis: def2svp\n")
+        (report,) = ProjectUpdater(tmp_path).update()
+        assert not report.changed
+        assert report.summary_lines() == []
+
+    def test_settings_added_to_the_template_later(self, tmp_path, templates):
+        """They join the earlier comments, below the same note."""
+        templates(test="gas:\n  a: 1\ntd:\n  b: 1\n")
+        _, text = self._update(tmp_path, "gas:\n  x: 1\nmine:\n  y: 1\n")
+        templates(test="gas:\n  a: 1\n  c: 1\ntd:\n  b: 1\nsolv:\n  d: 1\n")
+        report, new = self._update(tmp_path, text)
+        assert report.commented_keys == (("gas", ("c",)),)
+        assert report.commented_sections == ("solv",)
+        assert new.count(COMMENTED_KEYS_NOTE) == 2
+
+    def test_copied_templates_are_up_to_date(self, tmp_path):
+        assert "gaussian" in ProgramUpdater(tmp_path).update()
+        reports = ProjectUpdater(tmp_path).update()
+        assert len(reports) > 10
+        assert not any(r.changed or r.problem for r in reports)
+
+    def test_template_of_the_same_name_comes_first(self, tmp_path, templates):
+        templates(
+            test="gas:\n  a: 1\ntd:\n  b: 1\n",
+            special="gas:\n  c: 1\n",
+        )
+        report, _ = self._update(
+            tmp_path, "gas:\n  x: 1\n", "gaussian/special.yaml"
+        )
+        assert report.commented_keys == (("gas", ("c",)),)
+        assert report.commented_sections == ()
+
+    def test_section_of_another_template_is_updated(self, tmp_path):
+        """``qmmm`` is only in test_qmmm.yaml, not in test.yaml."""
+        report, new = self._update(
+            tmp_path, "qmmm:\n  high_level_basis: def2svp\n"
+        )
+        assert "high_level_functional" in dict(report.commented_keys)["qmmm"]
+        assert report.commented_sections == ("gas", "solv", "td")
+        assert yaml.safe_load(new) == {"qmmm": {"high_level_basis": "def2svp"}}
+
+    def test_nested_settings_are_updated(self, tmp_path, templates):
+        templates(
+            test=(
+                "gas:\n  basis: a\n  opt:\n    basis: b\n    steps: 5\n"
+                "  ts:\n    basis: c\n"
+            )
+        )
+        text = "gas:\n  opt:\n    basis: mine\n  basis: mine\n"
+        report, new = self._update(tmp_path, text)
+        assert report.commented_keys == (
+            ("gas", ("ts",)),
+            ("gas.opt", ("steps",)),
+        )
+        assert "    basis: mine\n    " + COMMENTED_KEYS_NOTE in new
+        assert "    # steps: 5\n  basis: mine\n" in new
+        assert "  # ts:\n  #   basis: c\n" in new
+        assert yaml.safe_load(new) == yaml.safe_load(text)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "gas: Null\n#td:\n",
+            "gas:\n  # a: 2\n  x: 1\n#td:\n#  b: 1\n",
+        ],
+        ids=["null", "commented-out"],
+    )
+    def test_choices_of_the_user_are_left_alone(
+        self, tmp_path, templates, text
     ):
-        """Calculations may be running with them, so neither command adds
-        the settings they lack; ``projects`` is a deprecated alias."""
+        templates(test="gas:\n  a: 1\ntd:\n  b: 1\n")
+        report, new = self._update(tmp_path, text)
+        assert not report.changed
+        assert new == text
+
+    def test_commented_section_does_not_hide_keys_above_it(
+        self, tmp_path, templates
+    ):
+        """``a`` is commented out in ``td``, but missing from ``gas``."""
+        templates(test="gas:\n  a: 1\ntd:\n  a: 1\n")
+        report, new = self._update(tmp_path, "gas:\n  x: 1\n#td:\n#  a: 1\n")
+        assert report.commented_keys == (("gas", ("a",)),)
+        assert new.endswith("  # a: 1\n#td:\n#  a: 1\n")
+
+    def test_empty_file_gains_only_comments(self, tmp_path, templates):
+        templates(test="gas:\n  a: 1\n")
+        _, new = self._update(tmp_path, "")
+        assert new == f"{COMMENTED_KEYS_NOTE}\n#gas:\n#  a: 1\n"
+
+    def test_program_defaults_are_not_a_project(self, tmp_path):
+        write_text_file(tmp_path / "gaussian" / "defaults.yaml", "freq: 1\n")
+        assert ProjectUpdater(tmp_path).update() == []
+
+    def test_command_reports_problems_and_updates_the_rest(self, tmp_path):
         folder = tmp_path / "gaussian"
-        files = [
-            write_text_file(folder / name, "gas:\n  basis: mine\n")
+        bad = write_text_file(folder / "bad.yaml", "gas: [\n")
+        good = write_text_file(folder / "good.yaml", "gas:\n  basis: b\n")
+        target = write_text_file(tmp_path / "shared.yaml", "gas:\n  x: 1\n")
+        (folder / "link.yaml").symlink_to(target)
+
+        result = invoke_update(
+            tmp_path, "projects", "--with-existing", "--force"
+        )
+
+        assert result.exit_code == 1
+        assert "gaussian/bad.yaml:\n  not updated: " in result.output
+        assert "gaussian/link.yaml:\n  not updated: " in result.output
+        assert "2 project file(s) could not be updated" in result.output
+        assert "gaussian/good.yaml:\n  added to gas as" in result.output
+        assert "added sections as comments: solv, td" in result.output
+        assert bad.read_text() == "gas: [\n"
+        assert target.read_text() == "gas:\n  x: 1\n"
+        assert "# functional" in good.read_text()
+
+    OLD_NAMES = (
+        "# My settings\n"
+        "gas:  # structures\n"
+        "  functional: m062x  # quotes required for string with spaces\n"
+        "  basis: def2svp\n"
+        "solv:\n"
+        "  functional: m062x\n"
+        "  basis: def2tzvp\n"
+        "  ##solvent_id: water\n"
+        "td:\n"
+        "  functional: cam-b3lyp\n"
+    )
+    NEW_TEMPLATE = (
+        "opt:\n  functional: b3lyp\n  basis: sto-3g\n"
+        "sp:\n  functional: b3lyp\n  basis: sto-3g\n  solvent_id: toluene\n"
+        "  freq: False\n"
+        "td:\n  functional: b3lyp\n"
+    )
+
+    def test_renamed_sections_keep_the_settings(self, tmp_path, templates):
+        templates(test=self.NEW_TEMPLATE)
+        report, new = self._update(tmp_path, self.OLD_NAMES)
+        assert report.renamed_sections == (("gas", "opt"), ("solv", "sp"))
+        assert report.commented_keys == (("sp", ("freq",)),)
+        assert report.commented_sections == ()
+        assert new == self.OLD_NAMES.replace("gas:", "opt:").replace(
+            "solv:", "sp:"
+        ).replace("td:", f"  {COMMENTED_KEYS_NOTE}\n  # freq: False\ntd:")
+        assert "  renamed section: gas -> opt" in report.summary_lines()
+
+        (report,) = ProjectUpdater(tmp_path).update()
+        assert not report.changed
+
+    def test_sections_keep_names_that_the_template_uses(self, tmp_path):
+        """The bundled templates, and so the code, still use ``gas``."""
+        report, new = self._update(tmp_path, self.OLD_NAMES)
+        assert report.renamed_sections == ()
+        assert set(yaml.safe_load(new)) == {"gas", "solv", "td"}
+
+    @pytest.mark.parametrize(
+        "text",
+        ["gas:\n  basis: a\nopt:\n  basis: b\n", "{gas: {basis: a}}\n"],
+        ids=["both-names", "in-braces"],
+    )
+    def test_section_that_cannot_be_renamed_is_reported(
+        self, tmp_path, templates, text
+    ):
+        templates(test="opt:\n  basis: c\n")
+        report, new = self._update(tmp_path, text)
+        assert report.unrenamed_sections == (("gas", "opt"),)
+        assert "not renamed, please edit by hand: gas -> opt" in "".join(
+            report.summary_lines()
+        )
+        assert yaml.safe_load(new) == yaml.safe_load(text)
+
+    def test_commented_out_section_with_an_old_name(self, tmp_path, templates):
+        """It is not added a second time under its new name."""
+        templates(test="opt:\n  a: 1\nsp:\n  a: 1\n")
+        text = "sp:\n  a: 2\n#gas:\n#  a: 1\n"
+        report, new = self._update(tmp_path, text)
+        assert not report.changed
+        assert new == text
+
+
+class TestUpdateProjectsOptions:
+    OWN = "gas:\n  basis: mine\n"
+
+    @pytest.fixture()
+    def files(self, tmp_path):
+        """Project files that lack settings: one named as a template and one
+        of the user's own."""
+        return [
+            write_text_file(tmp_path / "gaussian" / name, self.OWN)
             for name in ("test.yaml", "own.yaml")
         ]
+
+    @pytest.mark.parametrize("options", [(), ("--with-existing",)])
+    def test_nothing_runs_without_force(self, tmp_path, files, options):
+        result = invoke_update(tmp_path, "projects", *options)
+        assert result.exit_code == 2
+        assert "Nothing was updated. Use --force" in result.output
+        assert sorted((tmp_path / "gaussian").iterdir()) == sorted(files)
+        assert all(file.read_text() == self.OWN for file in files)
+
+    def test_force_adds_missing_files_only(self, tmp_path, files):
+        """Queued calculations may use the existing files."""
         before = [file.stat().st_mtime_ns for file in files]
-
-        result = invoke_update_programs(tmp_path, command)
-
+        result = invoke_update(tmp_path, "projects", "--force")
         assert result.exit_code == 0, result.output
-        assert (folder / "test2.yaml").is_file()
-        assert (tmp_path / "orca" / "test.yaml").is_file()
-        for file in files:
-            assert file.read_text() == "gas:\n  basis: mine\n"
+        assert "Added missing project files to:\n  gaussian\n" in result.output
+        assert (tmp_path / "gaussian" / "test2.yaml").is_file()
+        assert not (tmp_path / "orca").exists()
+        assert all(file.read_text() == self.OWN for file in files)
         assert [file.stat().st_mtime_ns for file in files] == before
-        deprecated = "`chemsmart update projects` is deprecated" in caplog.text
-        assert deprecated is (command == "projects")
+
+        result = invoke_update(tmp_path, "projects", "--force")
+        assert "No project files needed updating." in result.output
+
+    def test_with_existing_updates_both(self, tmp_path, files):
+        options = ("projects", "--force", "--with-existing")
+        result = invoke_update(tmp_path, *options)
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / "gaussian" / "test2.yaml").is_file()
+        for file in files:
+            assert file.read_text().startswith(self.OWN)
+            assert "  # functional: " in file.read_text()
+            assert yaml.safe_load(file.read_text()) == yaml.safe_load(self.OWN)
+
+        result = invoke_update(tmp_path, *options)
+        assert "No project files needed updating." in result.output
+
+    def test_error_while_adding_files(self, tmp_path, files):
+        (tmp_path / "gaussian" / "test2.yaml").mkdir()
+        result = invoke_update(tmp_path, "projects", "--force")
+        assert result.exit_code == 1
+        assert "Expected a file" in result.output
 
 
 class TestUpdaterAbstractBase:
