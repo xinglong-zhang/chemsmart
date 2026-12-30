@@ -19,7 +19,6 @@ from chemsmart.jobs.mol.mo import PyMOLMOJob
 from chemsmart.jobs.mol.movie import PyMOLMovieJob
 from chemsmart.jobs.mol.nci import PyMOLNCIJob
 from chemsmart.jobs.mol.population import population_rows
-from chemsmart.jobs.mol.templates.render_population import match_atoms
 from chemsmart.jobs.mol.runner import (
     PYMOL_SCIENTIFIC_STYLE_COMMANDS,
     PYMOL_VISUALIZE_STYLE_CLI_CHOICES,
@@ -36,6 +35,7 @@ from chemsmart.jobs.mol.runner import (
 )
 from chemsmart.jobs.mol.spin import PyMOLSpinJob
 from chemsmart.jobs.mol.templates import zhang_group_scientific_styles
+from chemsmart.jobs.mol.templates.render_population import match_atoms
 from chemsmart.jobs.mol.templates.zhang_group_scientific_styles import (
     SCIENTIFIC_STYLE_CLASSES,
     ComicMetallicStyle,
