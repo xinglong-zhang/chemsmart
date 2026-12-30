@@ -499,6 +499,21 @@ def test_atomic_conflicting_flags(single_molecule_xyz_file, command, flag):
     assert "Choose" in result.output
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["spin", "-P", "--vdw"],
+        ["visualize", "--population", "mulliken-spin", "--hide-hydrogens"],
+    ],
+)
+def test_atomic_map_rejects_incompatible_styles(
+    single_molecule_xyz_file, args
+):
+    result = invoke_mol_cli(["-f", single_molecule_xyz_file, *args])
+    assert result.exit_code == 2
+    assert "Remove" in result.output
+
+
 class TestMolCLISpinCommand:
     """CLI tests for the ``spin`` subcommand."""
 
@@ -842,6 +857,16 @@ class TestMolCLIVisualizeCommand:
         result = invoke_mol_cli(args)
         assert result.exit_code == 2
         assert f"Missing {mode}" in result.output
+
+    def test_plain_visualize_preserves_job_error(
+        self, single_molecule_xyz_file
+    ):
+        with patch(
+            "chemsmart.jobs.mol.visualize.PyMOLVisualizationJob",
+            side_effect=ValueError("invalid geometry"),
+        ):
+            with pytest.raises(ValueError, match="invalid geometry"):
+                invoke_mol_cli(["-f", single_molecule_xyz_file, "visualize"])
 
     def test_visualize_basic_job_creation(self, single_molecule_xyz_file):
         result, kwargs = run_mol_and_capture_kwargs(
