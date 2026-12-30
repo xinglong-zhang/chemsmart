@@ -1,19 +1,31 @@
 """Reusable Click options for Iterate input commands."""
 
 import functools
-import os
 
 import click
+
+from chemsmart.jobs.iterate.settings import (
+    DEFAULT_OUTPUT_MODE,
+    ITERATE_OUTPUT_MODES,
+    normalize_output_mode,
+    resolve_iterate_outputfile,
+)
 
 
 def click_iterate_execution_options(f):
     """Common execution options for Iterate input commands."""
 
     @click.option(
-        "--separate-outputs/--no-separate-outputs",
-        default=False,
+        "--output-mode",
+        default=DEFAULT_OUTPUT_MODE,
+        type=click.Choice(
+            list(ITERATE_OUTPUT_MODES),
+            case_sensitive=False,
+        ),
         show_default=True,
-        help="Save each structure as a separate XYZ file.",
+        help="Output delivery mode: 'merged' writes a single multi-structure "
+        ".xyz file; 'zip' writes a compressed .zip archive containing one "
+        "<label>.xyz entry per combination.",
     )
     @click.option(
         "-t",
@@ -40,20 +52,13 @@ def click_iterate_execution_options(f):
         "'global': all slots combined via single Cartesian product.",
     )
     @click.option(
-        "-d",
-        "--directory",
-        default=None,
-        type=click.Path(file_okay=False, dir_okay=True),
-        help="Directory to save output files. Use only with --separate-outputs.",
-    )
-    @click.option(
         "-o",
         "--outputfile",
         default=None,
         type=str,
-        help="Output filename (without .xyz extension) for generated structures. "
-        "Defaults to <configuration_stem>_iterate.xyz for YAML input and "
-        "iterate_iterate.xyz for direct input. Use only with --no-separate-outputs.",
+        help="Output path or stem (.xyz in merged mode, .zip in zip mode). "
+        "Defaults to <configuration_stem>_iterate for YAML input and "
+        "iterate_iterate for direct input.",
     )
     @functools.wraps(f)
     def wrapper_iterate_execution_options(*args, **kwargs):
@@ -141,30 +146,16 @@ def validate_iterate_combination_options(
         )
 
 
-def validate_iterate_output_options(
-    ctx,
+def validate_iterate_output_path(
     *,
     outputfile: str | None,
-    directory: str | None,
-    separate_outputs: bool,
-) -> str | None:
-    """Validate mutually exclusive Iterate output options."""
-    source_output = ctx.get_parameter_source("outputfile")
-    source_directory = ctx.get_parameter_source("directory")
-
-    if separate_outputs:
-        if source_output == click.core.ParameterSource.COMMANDLINE:
-            raise click.UsageError(
-                "Option '-o' / '--outputfile' is not allowed when '--separate-outputs' "
-                "is enabled. Please use '-d' / '--directory' to specify the output location."
-            )
-        if directory is None:
-            return os.getcwd()
-        return directory
-
-    if source_directory == click.core.ParameterSource.COMMANDLINE:
-        raise click.UsageError(
-            "Option '-d' / '--directory' is not allowed when '--no-separate-outputs' "
-            "(default) is active. Please use '-o' / '--outputfile' to specify the output file."
-        )
-    return directory
+    output_mode: str,
+) -> str:
+    """Validate ``--output-mode`` and optional ``-o/--outputfile`` path."""
+    try:
+        normalized_mode = normalize_output_mode(output_mode)
+        if outputfile is not None:
+            resolve_iterate_outputfile(outputfile, normalized_mode)
+    except ValueError as exc:
+        raise click.UsageError(str(exc)) from exc
+    return normalized_mode

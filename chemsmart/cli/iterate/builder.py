@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 def _option_key(param: click.Parameter) -> str:
     """Return the canonical option key for CtxObjArguments."""
-    for opt in getattr(param, "opts", ()):
+    for opt in param.opts:
         if opt.startswith("--"):
             return opt[2:].replace("-", "_")
     return param.name
@@ -42,7 +42,8 @@ def _reconstruct_command_line(ctx) -> str:
     parent = ctx
     while parent is not None:
         if (
-            getattr(parent.command, "name", None) == "run"
+            parent.command is not None
+            and parent.command.name == "run"
             and "run" not in names
         ):
             run_info_name = parent.info_name
@@ -61,9 +62,11 @@ def _reconstruct_command_line(ctx) -> str:
                     _option_key(param): {
                         "value": parent.params.get(param.name),
                         "nargs": param.nargs,
-                        "is_multiple": getattr(param, "multiple", False),
+                        "is_multiple": param.multiple,
                         "type": param.type,
-                        "is_flag": getattr(param, "is_flag", False),
+                        "is_flag": (
+                            isinstance(param, click.Option) and param.is_flag
+                        ),
                         "is_argument": isinstance(param, click.Argument),
                         "secondary_opts": param.secondary_opts,
                     }
@@ -137,18 +140,19 @@ def build_iterate_job(
     job_settings.skeleton_list = config["skeletons"]
     job_settings.substituent_list = config["substituents"]
 
-    job = IterateJob(
-        settings=job_settings,
-        jobrunner=ctx.obj.get("jobrunner"),
-        nprocs=nprocs,
-        timeout=data["timeout"],
-        outputfile=data["outputfile"],
-        separate_outputs=data["separate_outputs"],
-        output_directory=data["directory"],
-        command_line=_reconstruct_command_line(ctx),
-        show_worker_logs=logger.isEnabledFor(logging.DEBUG),
-        skip_completed=data["skip_completed"],
-    )
+    try:
+        job = IterateJob(
+            settings=job_settings,
+            jobrunner=ctx.obj.get("jobrunner"),
+            nprocs=nprocs,
+            timeout=data["timeout"],
+            outputfile=data["outputfile"],
+            output_mode=data["output_mode"],
+            command_line=_reconstruct_command_line(ctx),
+            skip_completed=data["skip_completed"],
+        )
+    except ValueError as exc:
+        raise click.UsageError(str(exc)) from exc
 
     logger.debug(f"Created IterateJob with {nprocs} process(es)")
     return job

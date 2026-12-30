@@ -22,9 +22,9 @@ Generate an annotated YAML template, edit its molecule paths and attachment site
    # Generate structures with the default ETKDG algorithm
    chemsmart run iterate yaml -f iterate_template.yaml -o results
 
-   # Write one XYZ file per structure, using four worker processes
+   # Write per-structure XYZ entries into a ZIP archive using four worker processes
    chemsmart run --num-cores 4 iterate yaml -f iterate_template.yaml \
-       --separate-outputs -d ./library
+       --output-mode zip -o ./library
 
 The command has an input-format layer (currently ``yaml`` or ``direct``) and an optional algorithm subcommand (``etkdg``
 or ``jlgo``):
@@ -132,8 +132,8 @@ Each entry under ``skeletons`` accepts:
    Path to the skeleton molecule. This field is required.
 
 ``label``
-   Identifier used in combination labels and separate-output filenames. Labels are optional, but explicit, unique labels
-   are recommended. A label must contain only characters accepted for safe filenames.
+   Identifier used in combination labels and ZIP archive entry filenames. Labels are optional, but explicit, unique
+   labels are recommended. A label must contain only characters accepted for safe filenames.
 
 ``link_index`` or ``slots``
    The skeleton attachment sites. Every skeleton must define exactly one of these forms. Atom indices are 1-based.
@@ -152,8 +152,8 @@ Each entry under ``substituents`` accepts:
    Path to the substituent molecule. This field is required.
 
 ``label``
-   Identifier used in combination labels and separate-output filenames. The same filename-safety and uniqueness rules as
-   skeleton labels apply.
+   Identifier used in combination labels and ZIP archive entry filenames. The same filename-safety and uniqueness rules
+   as skeleton labels apply.
 
 ``link_index``
    The single 1-based atom that bonds to the skeleton. A substituent needs one attachment atom to participate in
@@ -365,29 +365,36 @@ normal mode.
 Structure output
 ================
 
-By default, successful structures are written to one multi-structure XYZ file named
-``<configuration_stem>_iterate.xyz``. The name can be overridden with ``-o/--outputfile``. Each structure's XYZ comment
-line contains its combination label, for example ``benzene_1Me_3OH``.
+By default (``--output-mode merged``), successful structures are written to one multi-structure XYZ file named
+``<configuration_stem>_iterate.xyz``. Each structure's XYZ comment line contains its combination label, for example
+``benzene_1Me_3OH``.
 
-With ``--separate-outputs``, each successful combination is written as ``<combination_label>.xyz`` in the directory
-selected by ``-d/--directory``. Existing files with the same names may be overwritten.
+With ``--output-mode zip``, successful structures are written into one deflated ZIP archive named
+``<configuration_stem>_iterate.zip`` containing ``<combination_label>.xyz`` entries in combination order.
+
+In either mode, the output path or stem can be overridden with ``-o/--outputfile``. Extensionless paths automatically
+receive ``.xyz`` in ``merged`` mode or ``.zip`` in ``zip`` mode; passing an extension that conflicts with the selected
+output mode is rejected as a CLI usage error.
 
 The generated atom ordering consists of the processed skeleton followed by the attached substituent blocks. XYZ stores
 elements, coordinates and the combination label; it does not encode molecular charge or multiplicity.
 
-If all combinations fail, ``iterate`` does not create an empty merged XYZ file. In a partially successful completed run,
-successful structures are kept and the report records an error termination.
+If zero structures are generated (for example when all combinations fail or site bounds prune every combination),
+``iterate`` does not create an empty ``.xyz`` or ``.zip`` file. When rerunning over an existing output or report file
+(including a clean 0-combination rerun that replaces a previous structure output), pre-existing files are automatically
+moved into a timestamped backup folder ``bk.<timestamp>/`` next to the run report before new outputs are committed. In a
+partially successful completed run, successful structures are kept and the report records an error termination.
 
 Run report
 ==========
 
 After YAML parsing and validation succeeds and the runner starts, ``iterate`` attempts to write a Gaussian-log-style
 plain-text report named ``<config_stem>_iterate.out``. For example, ``123.yaml`` produces ``123_iterate.out``. The
-report is placed beside the merged XYZ, in the separate-output directory, or in the current directory when no output
-directory is specified.
+report is placed beside the ``.xyz`` or ``.zip`` output file, or in the current directory when no output directory
+component is specified.
 
-The report records the input entries, resolved algorithm options, combination counts, per-combination results,
-input/execution/timeout/write failures, output paths and final statistics. It ends with one of:
+The report records the configuration fingerprint, input entries, resolved algorithm options, combination counts,
+per-combination results, input/execution/timeout/write failures, output path and final statistics. It ends with one of:
 
 .. code:: text
 
@@ -405,9 +412,9 @@ A run terminates normally only when every requested combination and output write
 an error termination, but its successfully delivered structures are retained.
 
 The report records an internal status of ``0`` for normal termination, ``1`` for runtime error termination, or ``130``
-for an interrupted run. The generic CHEMSMART CLI launcher does not reinterpret this internal status as its own process
-exit code. CLI usage or YAML configuration errors still fail before molecule generation with Click exit code ``2`` and
-do not create an Iterate run report.
+for an interrupted run. When a run finishes with a non-zero status, ``IterateJob`` raises ``IterateExecutionError`` so
+``chemsmart run iterate`` exits non-zero after writing the report. CLI usage or YAML configuration errors still fail
+before molecule generation with Click exit code ``2`` and do not create an Iterate run report.
 
 The report can list several error codes when several failure types occur:
 
@@ -439,9 +446,9 @@ The report can list several error codes when several failure types occur:
    # Merged output with the default ETKDG algorithm
    chemsmart run iterate yaml -f config.yaml -o results
 
-   # Cross-combine explicit slots and write one file per structure
+   # Cross-combine explicit slots and write per-structure XYZ entries into a ZIP archive
    chemsmart run --num-cores 4 iterate yaml -f config.yaml -cm global \
-       --separate-outputs -d ./library
+       --output-mode zip -o ./library
 
    # ETKDG local embedding with a fixed random seed
    chemsmart run iterate yaml -f config.yaml etkdg --random-seed 42

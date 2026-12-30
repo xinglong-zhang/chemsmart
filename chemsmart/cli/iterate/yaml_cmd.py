@@ -35,7 +35,7 @@ from .options import (
     click_iterate_combination_options,
     click_iterate_execution_options,
     validate_iterate_combination_options,
-    validate_iterate_output_options,
+    validate_iterate_output_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -152,14 +152,12 @@ def yaml_cmd(
     timeout,
     outputfile,
     generate_template,
-    directory,
-    separate_outputs,
+    output_mode,
     combination_mode,
     min_substituted_sites,
     max_substituted_sites,
     exact_substituted_sites,
     skip_completed,
-    **kwargs,
 ):
     """
     Run iterate jobs from a YAML configuration file.
@@ -202,11 +200,9 @@ def yaml_cmd(
         click.echo(f"Generated template: {template_path}")
         ctx.exit(0)
 
-    directory = validate_iterate_output_options(
-        ctx,
+    normalized_output_mode = validate_iterate_output_path(
         outputfile=outputfile,
-        directory=directory,
-        separate_outputs=separate_outputs,
+        output_mode=output_mode,
     )
     validate_iterate_combination_options(
         ctx,
@@ -224,8 +220,7 @@ def yaml_cmd(
         "config_file": filename,
         "timeout": timeout,
         "outputfile": outputfile,
-        "directory": directory,
-        "separate_outputs": separate_outputs,
+        "output_mode": normalized_output_mode,
         "combination_mode": combination_mode,
         "min_substituted_sites": min_substituted_sites,
         "max_substituted_sites": max_substituted_sites,

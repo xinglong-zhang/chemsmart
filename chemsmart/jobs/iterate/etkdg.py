@@ -9,11 +9,13 @@ from rdkit.Chem import AllChem
 from rdkit.Geometry import Point3D
 
 from chemsmart.io.molecules.structure import Molecule
+from chemsmart.jobs.iterate.analyzer import IterateAnalyzer
+from chemsmart.jobs.iterate.settings import ETKDG_FORCE_FIELDS
 
 logger = logging.getLogger(__name__)
 
 
-class IterateETKDGAnalyzer:
+class IterateETKDGAnalyzer(IterateAnalyzer):
     """Attach one or more substituents to a skeleton using RDKit ETKDGv3.
 
     This analyzer attaches every substituent of a combination in a single
@@ -36,47 +38,84 @@ class IterateETKDGAnalyzer:
     ``enforce_chirality`` and ``force_field``.
     """
 
-    #: Supported force fields for the optional post-embedding minimization.
-    _SUPPORTED_FORCE_FIELDS = ("none", "uff", "mmff94", "mmff94s")
     #: Fixed settings for the optional force-field minimization.
     _FORCE_FIELD_MAX_ITERATIONS = 200
     _FORCE_FIELD_FORCE_TOL = 1e-4
     _FORCE_FIELD_ENERGY_TOL = 1e-6
     _NONBONDED_THRESHOLD = 100.0
 
-    def __init__(
-        self,
-        skeleton: Molecule,
-        substituents: list,
-        options: Optional[dict] = None,
-    ):
+    def run(self) -> Optional[Molecule]:
+        """Embed the combined molecule with ETKDGv3 and keep the best geometry.
+
+        Returns
+        -------
+        Molecule or None
+            Combined skeleton + substituent molecule for the lowest-energy
+            conformer, or ``None`` if embedding fails.
         """
-        Parameters
-        ----------
-        skeleton : Molecule
-            Preprocessed skeleton molecule. All old groups are removed in a
-            single batch beforehand, so every substituent attaches to this
-            same skeleton.
-        substituents : list of tuple
-            One ``(substituent, skeleton_link_index, substituent_link_index)``
-            tuple per attachment, where ``substituent`` is a preprocessed
-            :class:`Molecule` and both link indices are 1-based. A single
-            attachment is simply a list holding one tuple.
-        options : dict, optional
-            ETKDG algorithm options (see the ``etkdg`` entry in the
-            algorithm registry).
-        """
-        self.skeleton = skeleton
-        # Store each attachment with 0-based link indices for RDKit.
-        self.substituents = [
-            (substituent, skeleton_link_index - 1, substituent_link_index - 1)
-            for (
-                substituent,
-                skeleton_link_index,
-                substituent_link_index,
-            ) in substituents
-        ]
-        self.options = dict(options or {})
+        self.quality_details = {}
+        use_global = bool(self.options.get("use_global_optimization", False))
+        force_field = str(self.options.get("force_field", "none")).lower()
+        if force_field not in ETKDG_FORCE_FIELDS:
+            raise ValueError(
+                f"Unsupported force_field '{force_field}'; expected one of "
+                f"{ETKDG_FORCE_FIELDS}."
+            )
+        num_conformers = max(1, int(self.options.get("num_conformers", 1)))
+
+        combined, n_skeleton = self._build_combined_rdmol()
+        molecule = self._prepare_molecule(combined)
+
+        # In local mode the skeleton atoms are constrained to the coordinates
+        # taken from the combined starting geometry; global mode frees them.
+        reference_positions = (
+            {}
+            if use_global
+            else self._fixed_reference_positions(combined, n_skeleton)
+        )
+        parameters = self._embedding_parameters(reference_positions)
+
+        try:
+            conformer_ids = list(
+                AllChem.EmbedMultipleConfs(
+                    molecule, numConfs=num_conformers, params=parameters
+                )
+            )
+        except Exception as error:
+            logger.warning(f"ETKDG embedding failed: {error}")
+            conformer_ids = []
+
+        if not conformer_ids:
+            logger.error("ETKDG produced no conformers.")
+            return None
+
+        fixed_indices = () if use_global else tuple(range(n_skeleton))
+
+        best_conformer_id = None
+        best_score = None
+        for conformer_id in conformer_ids:
+            # Local mode: restore the skeleton to its exact coordinates.
+            self._set_fixed_coordinates(
+                molecule, conformer_id, reference_positions
+            )
+            if force_field != "none":
+                try:
+                    self._force_field_optimize(
+                        molecule, conformer_id, fixed_indices, force_field
+                    )
+                    self._set_fixed_coordinates(
+                        molecule, conformer_id, reference_positions
+                    )
+                except Exception as error:
+                    logger.warning(
+                        f"Force field '{force_field}' skipped: {error}"
+                    )
+            score = self._score(molecule, conformer_id)
+            if best_score is None or score < best_score:
+                best_score = score
+                best_conformer_id = conformer_id
+
+        return self._rdmol_to_molecule(molecule, best_conformer_id)
 
     @staticmethod
     def _prepare_molecule(molecule: Chem.Mol) -> Chem.Mol:
@@ -316,29 +355,6 @@ class IterateETKDGAnalyzer:
         except Exception:
             return float("inf")
 
-    def _merge_frozen(self) -> Optional[list]:
-        """Merge skeleton and substituent frozen-atom flags (skeleton first)."""
-        skeleton_frozen = self.skeleton.frozen_atoms
-        substituent_frozens = [
-            substituent.frozen_atoms for substituent, _, _ in self.substituents
-        ]
-        if skeleton_frozen is None and all(
-            frozen is None for frozen in substituent_frozens
-        ):
-            return None
-        merged = list(
-            skeleton_frozen
-            if skeleton_frozen is not None
-            else [0] * len(self.skeleton)
-        )
-        for (substituent, _, _), frozen in zip(
-            self.substituents, substituent_frozens
-        ):
-            merged.extend(
-                frozen if frozen is not None else [0] * len(substituent)
-            )
-        return merged
-
     def _rdmol_to_molecule(
         self, molecule: Chem.Mol, conformer_id: int
     ) -> Molecule:
@@ -356,85 +372,4 @@ class IterateETKDGAnalyzer:
             ],
             dtype=float,
         )
-        symbols = list(self.skeleton.chemical_symbols)
-        for substituent, _, _ in self.substituents:
-            symbols.extend(substituent.chemical_symbols)
-        return Molecule(
-            symbols=symbols,
-            positions=positions,
-            charge=self.skeleton.charge,
-            multiplicity=self.skeleton.multiplicity,
-            frozen_atoms=self._merge_frozen(),
-        )
-
-    def run(self) -> Optional[Molecule]:
-        """Embed the combined molecule with ETKDGv3 and keep the best conformer.
-
-        Returns
-        -------
-        Molecule or None
-            Combined skeleton + substituent molecule for the lowest-energy
-            conformer, or ``None`` if embedding fails.
-        """
-        use_global = bool(self.options.get("use_global_optimization", False))
-        force_field = str(self.options.get("force_field", "none")).lower()
-        if force_field not in self._SUPPORTED_FORCE_FIELDS:
-            raise ValueError(
-                f"Unsupported force_field '{force_field}'; expected one of "
-                f"{self._SUPPORTED_FORCE_FIELDS}."
-            )
-        num_conformers = max(1, int(self.options.get("num_conformers", 1)))
-
-        combined, n_skeleton = self._build_combined_rdmol()
-        molecule = self._prepare_molecule(combined)
-
-        # In local mode the skeleton atoms are constrained to the coordinates
-        # taken from the combined starting geometry; global mode frees them.
-        reference_positions = (
-            {}
-            if use_global
-            else self._fixed_reference_positions(combined, n_skeleton)
-        )
-        parameters = self._embedding_parameters(reference_positions)
-
-        try:
-            conformer_ids = list(
-                AllChem.EmbedMultipleConfs(
-                    molecule, numConfs=num_conformers, params=parameters
-                )
-            )
-        except Exception as error:
-            logger.warning(f"ETKDG embedding failed: {error}")
-            conformer_ids = []
-
-        if not conformer_ids:
-            logger.error("ETKDG produced no conformers.")
-            return None
-
-        fixed_indices = () if use_global else tuple(range(n_skeleton))
-
-        best_conformer_id = None
-        best_score = None
-        for conformer_id in conformer_ids:
-            # Local mode: restore the skeleton to its exact coordinates.
-            self._set_fixed_coordinates(
-                molecule, conformer_id, reference_positions
-            )
-            if force_field != "none":
-                try:
-                    self._force_field_optimize(
-                        molecule, conformer_id, fixed_indices, force_field
-                    )
-                    self._set_fixed_coordinates(
-                        molecule, conformer_id, reference_positions
-                    )
-                except Exception as error:
-                    logger.warning(
-                        f"Force field '{force_field}' skipped: {error}"
-                    )
-            score = self._score(molecule, conformer_id)
-            if best_score is None or score < best_score:
-                best_score = score
-                best_conformer_id = conformer_id
-
-        return self._rdmol_to_molecule(molecule, best_conformer_id)
+        return self._build_product_molecule(positions)

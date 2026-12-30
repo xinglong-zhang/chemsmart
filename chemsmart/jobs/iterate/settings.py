@@ -2,31 +2,25 @@ from __future__ import annotations
 
 import copy
 import logging
+import os
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Callable, List, Optional, Protocol, Tuple
+from typing import TYPE_CHECKING, Callable, List, Optional
+
+from chemsmart.utils.iterate import normalize_atom_index, normalize_index_list
+from chemsmart.utils.utils import is_int
 
 if TYPE_CHECKING:
     from chemsmart.io.molecules.structure import Molecule
-
-    # One substituent attachment as passed to an analyzer builder:
-    # (substituent, skeleton_link_index, substituent_link_index), with
-    # 1-based link indices.
-    SubstituentAssignment = Tuple[Molecule, int, int]
-
-    class AnalyzerProtocol(Protocol):
-        """Structural type implemented by every iterate analyzer.
-
-        An analyzer joins a skeleton and its substituents into one molecule
-        and returns the combined structure (or ``None`` on failure).
-        """
-
-        def run(self) -> Optional[Molecule]: ...
+    from chemsmart.jobs.iterate.analyzer import (
+        IterateAnalyzer,
+        SubstituentAssignment,
+    )
 
     # An analyzer builder turns a resolved options dict plus the skeleton and
     # its substituent assignments into a ready-to-run analyzer.
     AnalyzerBuilder = Callable[
-        [dict, Molecule, List[SubstituentAssignment]], AnalyzerProtocol
+        [dict, Molecule, List[SubstituentAssignment]], IterateAnalyzer
     ]
 
 logger = logging.getLogger(__name__)
@@ -34,8 +28,118 @@ logger = logging.getLogger(__name__)
 # Default algorithm used when neither YAML nor CLI specify one.
 DEFAULT_ALGORITHM_NAME = "etkdg"
 
+# Supported option choices shared across settings, analyzers, and CLI.
+JLGO_QUALITY_MODES = ("strict", "warn", "off")
+ETKDG_FORCE_FIELDS = ("none", "uff", "mmff94", "mmff94s")
+ITERATE_OUTPUT_MODES = ("merged", "zip")
+DEFAULT_OUTPUT_MODE = "merged"
+
 # Valid slot-combination strategies for IterateJobSettings.
 _VALID_COMBINATION_MODES = ("independent", "global")
+
+
+def normalize_output_mode(value) -> str:
+    """Validate and normalize an Iterate output mode ('merged' or 'zip')."""
+    if not isinstance(value, str):
+        raise ValueError(
+            f"Invalid output_mode {value!r}; expected one of "
+            f"{list(ITERATE_OUTPUT_MODES)}."
+        )
+    normalized = value.strip().lower()
+    if normalized not in ITERATE_OUTPUT_MODES:
+        raise ValueError(
+            f"Invalid output_mode {value!r}; expected one of "
+            f"{list(ITERATE_OUTPUT_MODES)}."
+        )
+    return normalized
+
+
+def resolve_iterate_outputfile(
+    outputfile: Optional[str | os.PathLike],
+    output_mode: str,
+    default_stem: Optional[str] = None,
+) -> str:
+    """Validate ``outputfile`` against ``output_mode`` and return path."""
+    mode = normalize_output_mode(output_mode)
+    expected_ext = ".zip" if mode == "zip" else ".xyz"
+    conflicting_ext = ".xyz" if mode == "zip" else ".zip"
+
+    if outputfile is None:
+        if not default_stem:
+            raise ValueError("default_stem is required when outputfile=None.")
+        return f"{default_stem}{expected_ext}"
+
+    if not isinstance(outputfile, (str, os.PathLike)):
+        raise ValueError("outputfile must be a path string.")
+
+    raw = os.fspath(outputfile)
+    if not raw or not raw.strip():
+        raise ValueError("outputfile cannot be empty.")
+
+    separators = ("/", "\\", os.sep) + ((os.altsep,) if os.altsep else ())
+    if raw.endswith(separators):
+        raise ValueError(
+            f"Invalid outputfile '{raw}': expected a file path, not a "
+            "directory."
+        )
+
+    basename = os.path.basename(raw)
+    if basename in ("", ".", "..") or os.path.isdir(raw):
+        raise ValueError(
+            f"Invalid outputfile '{raw}': expected a file path, not a "
+            "directory."
+        )
+
+    lower_base = basename.lower()
+    if lower_base in (".xyz", ".zip") or (
+        basename.startswith(".") and "." not in basename[1:]
+    ):
+        raise ValueError(
+            f"Invalid outputfile '{raw}': missing filename stem before suffix."
+        )
+
+    if lower_base.endswith(conflicting_ext):
+        raise ValueError(
+            f"Output file '{raw}' has '{conflicting_ext}' extension, which "
+            f"conflicts with output_mode='{mode}' (expected "
+            f"'{expected_ext}')."
+        )
+
+    if lower_base.endswith(expected_ext):
+        stem_part = basename[: -len(expected_ext)]
+        if not stem_part.strip() or stem_part in (".", ".."):
+            raise ValueError(
+                f"Invalid outputfile '{raw}': missing filename stem before "
+                f"'{expected_ext}'."
+            )
+        resolved = raw[: -len(expected_ext)] + expected_ext
+    else:
+        resolved = f"{raw}{expected_ext}"
+
+    if os.path.isdir(resolved):
+        raise ValueError(
+            f"Invalid outputfile '{resolved}': target path is an existing "
+            "directory."
+        )
+    return resolved
+
+
+def compute_implicit_group_map(
+    skeleton_list,
+) -> tuple[dict[int, int], int]:
+    """Compute implicit group assignments and total skeleton groups."""
+    implicit_group_map: dict[int, int] = {}
+    next_group = 1
+    for index, skel_config in enumerate(skeleton_list or ()):
+        if not isinstance(skel_config, dict):
+            continue
+        slots = skel_config.get("slots")
+        if isinstance(slots, (list, tuple)) and slots:
+            next_group += len(slots)
+        else:
+            implicit_group_map[index] = next_group
+            next_group += 1
+    return implicit_group_map, next_group - 1
 
 
 @dataclass
@@ -135,12 +239,12 @@ class AlgorithmSpec:
 
 
 def _validate_positive_int(value) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+    if not is_int(value) or value < 1:
         raise ValueError("expected an integer >= 1")
 
 
 def _validate_non_negative_int(value) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    if not is_int(value) or value < 0:
         raise ValueError("expected an integer >= 0")
 
 
@@ -152,7 +256,7 @@ def normalize_min_substituted_sites(value) -> int:
     """
     if value is None:
         return 1
-    if isinstance(value, bool) or not isinstance(value, int):
+    if not is_int(value):
         raise ValueError(
             "min_substituted_sites must be None or a positive integer "
             "(>= 1); bool is not accepted."
@@ -172,7 +276,7 @@ def normalize_max_substituted_sites(value) -> int | None:
     """
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int):
+    if not is_int(value):
         raise ValueError(
             "max_substituted_sites must be None or a non-negative integer; "
             "bool is not accepted."
@@ -201,9 +305,7 @@ def normalize_substituted_site_bounds(
     finite) is rejected.
     """
     if exact_substituted_sites is not None:
-        if isinstance(exact_substituted_sites, bool) or not isinstance(
-            exact_substituted_sites, int
-        ):
+        if not is_int(exact_substituted_sites):
             raise ValueError(
                 "exact_substituted_sites must be None or a positive integer "
                 "(>= 1); bool is not accepted."
@@ -240,7 +342,7 @@ _RANDOM_SEED_MAX = 2**31 - 1
 
 
 def _validate_random_seed(value) -> None:
-    if isinstance(value, bool) or not isinstance(value, int):
+    if not is_int(value):
         raise ValueError("expected an integer")
     if not (_RANDOM_SEED_MIN <= value <= _RANDOM_SEED_MAX):
         raise ValueError(
@@ -255,14 +357,13 @@ def _validate_bool(value) -> None:
 
 
 def _validate_quality_mode(value) -> None:
-    if not isinstance(value, str) or value not in ("strict", "warn", "off"):
+    if not isinstance(value, str) or value not in JLGO_QUALITY_MODES:
         raise ValueError('expected strict, warn or off (quote "off" in YAML)')
 
 
 def _validate_force_field(value) -> None:
-    choices = ("none", "uff", "mmff94", "mmff94s")
-    if not isinstance(value, str) or value.lower() not in choices:
-        raise ValueError(f"expected one of {list(choices)}")
+    if not isinstance(value, str) or value.lower() not in ETKDG_FORCE_FIELDS:
+        raise ValueError(f"expected one of {list(ETKDG_FORCE_FIELDS)}")
 
 
 # --- Analyzer builders (lazy import to keep this module lightweight) ------
@@ -332,7 +433,7 @@ def _build_alias_map(specs):
 # Registry of supported algorithms. Adding a new algorithm requires
 # registering a new AlgorithmSpec here (with its option validators and
 # analyzer builder) and, for CLI exposure, a subcommand in
-# chemsmart/cli/iterate/yaml_cmd.py.
+# chemsmart/cli/iterate/algorithms.py.
 _ALGORITHM_SPECS = (
     AlgorithmSpec(
         canonical_name="jlgo",
@@ -488,7 +589,8 @@ def validate_algorithm_options(name: str, options: dict) -> dict:
             f"{sorted(unknown)}. "
             f"Allowed options: {sorted(spec.default_options)}."
         )
-    for key, value in options.items():
+    normalized = dict(options)
+    for key, value in normalized.items():
         validator = spec.option_validators.get(key)
         if validator is None:
             continue
@@ -499,7 +601,9 @@ def validate_algorithm_options(name: str, options: dict) -> dict:
                 f"Invalid value for option '{key}' of algorithm "
                 f"'{spec.canonical_name}': {exc} (got {value!r})."
             )
-    return dict(options)
+    if spec.canonical_name == "etkdg" and "force_field" in normalized:
+        normalized["force_field"] = normalized["force_field"].lower()
+    return normalized
 
 
 def resolve_algorithm_config(
@@ -648,6 +752,155 @@ class IterateJobSettings:
                 cli_algorithm_name=algorithm_config.name,
                 cli_options=(algorithm_config.options or None),
             )
+
+    @property
+    def configuration_fingerprint(self) -> Optional[str]:
+        """Compute a dynamic SHA-256 fingerprint of generation inputs."""
+        from chemsmart.utils.io import canonical_json_hash, sha256_file
+
+        try:
+            combination_mode = str(self.combination_mode).lower()
+            if combination_mode not in _VALID_COMBINATION_MODES:
+                return None
+
+            min_sites = normalize_min_substituted_sites(
+                self.min_substituted_sites
+            )
+            max_sites = normalize_max_substituted_sites(
+                self.max_substituted_sites
+            )
+            if max_sites is not None and min_sites > max_sites:
+                return None
+
+            resolved_alg = resolve_algorithm_config(
+                cli_algorithm_name=self.algorithm_config.name,
+                cli_options=dict(self.algorithm_config.options),
+            )
+
+            if not isinstance(self.skeleton_list, (list, tuple)):
+                return None
+            if not isinstance(self.substituent_list, (list, tuple)):
+                return None
+
+            implicit_group_map, total_groups = compute_implicit_group_map(
+                self.skeleton_list
+            )
+
+            skeleton_payloads = []
+            for skel_idx, skel in enumerate(self.skeleton_list):
+                if not isinstance(skel, dict):
+                    return None
+                file_path = skel.get("file_path")
+                if not file_path or not isinstance(
+                    file_path, (str, os.PathLike)
+                ):
+                    return None
+                file_hash = sha256_file(file_path)
+                label = skel.get("label") or f"skeleton{skel_idx + 1}"
+                skel_indices = normalize_index_list(
+                    skel.get("skeleton_indices"), sort_unique=True
+                )
+                raw_slots = skel.get("slots")
+                if raw_slots is not None:
+                    if (
+                        not isinstance(raw_slots, (list, tuple))
+                        or not raw_slots
+                    ):
+                        return None
+                    slots_payload = []
+                    for slot in raw_slots:
+                        if not isinstance(slot, dict):
+                            return None
+                        group_val = normalize_atom_index(slot["group"])
+                        slot_links = normalize_index_list(
+                            slot["link_indices"], sort_unique=True
+                        )
+                        if not slot_links:
+                            return None
+                        slots_payload.append(
+                            {
+                                "group": group_val,
+                                "link_indices": slot_links,
+                            }
+                        )
+                else:
+                    link_indices = normalize_index_list(
+                        skel.get("link_index"), sort_unique=True
+                    )
+                    if not link_indices:
+                        return None
+                    slots_payload = [
+                        {
+                            "group": implicit_group_map[skel_idx],
+                            "link_indices": link_indices,
+                        }
+                    ]
+
+                skeleton_payloads.append(
+                    {
+                        "file_sha256": file_hash,
+                        "label": str(label),
+                        "skeleton_indices": skel_indices,
+                        "slots": slots_payload,
+                    }
+                )
+
+            substituent_payloads = []
+            for sub_idx, sub in enumerate(self.substituent_list):
+                if not isinstance(sub, dict):
+                    return None
+                file_path = sub.get("file_path")
+                if not file_path or not isinstance(
+                    file_path, (str, os.PathLike)
+                ):
+                    return None
+                file_hash = sha256_file(file_path)
+                label = sub.get("label") or f"substituent{sub_idx + 1}"
+                link_indices = normalize_index_list(sub.get("link_index"))
+                if not link_indices or len(link_indices) != 1:
+                    return None
+                raw_groups = sub.get("groups")
+                if raw_groups is not None:
+                    groups = normalize_index_list(raw_groups, sort_unique=True)
+                    if not groups:
+                        return None
+                else:
+                    groups = list(range(1, total_groups + 1))
+
+                branch_start = sub.get("remove_branch_start")
+                if branch_start is not None:
+                    branch_start = normalize_atom_index(branch_start)
+
+                skip_cleanup = sub.get("skip_cleanup", False)
+                if not isinstance(skip_cleanup, bool):
+                    return None
+
+                substituent_payloads.append(
+                    {
+                        "file_sha256": file_hash,
+                        "label": str(label),
+                        "link_index": link_indices[0],
+                        "groups": groups,
+                        "remove_branch_start": branch_start,
+                        "skip_cleanup": skip_cleanup,
+                    }
+                )
+
+            payload = {
+                "version": 1,
+                "combination_mode": combination_mode,
+                "min_substituted_sites": min_sites,
+                "max_substituted_sites": max_sites,
+                "algorithm": {
+                    "name": resolved_alg.name,
+                    "options": dict(resolved_alg.options),
+                },
+                "skeletons": skeleton_payloads,
+                "substituents": substituent_payloads,
+            }
+            return canonical_json_hash(payload)
+        except (OSError, TypeError, ValueError, KeyError, AttributeError):
+            return None
 
     def copy(self):
         """

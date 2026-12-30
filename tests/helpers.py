@@ -17,7 +17,10 @@ import shutil
 import subprocess
 import sys
 import threading
+import zipfile
 from contextlib import contextmanager
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from textwrap import dedent
 from types import SimpleNamespace
@@ -2765,3 +2768,468 @@ def make_conda_installation(root):
     """Create a conda root; return its ``conda`` executable."""
     write_text_file(root / "etc" / "profile.d" / "conda.sh", "")
     return write_text_file(root / "bin" / "conda", "")
+
+
+# ── Iterate & JLGO helpers ──
+
+
+class RecordingIterateRunner:
+    """Minimal runner double counting ``run()`` invocations."""
+
+    def __init__(self, exit_code=0):
+        self.calls = 0
+        self.exit_code = exit_code
+
+    def run(self, iterate_job, progress_callback=None, **kwargs):
+        self.calls += 1
+        return SimpleNamespace(exit_code=self.exit_code)
+
+
+class CountingChoices(list):
+    """List wrapper counting how many times it is iterated."""
+
+    def __init__(self, items):
+        super().__init__(items)
+        self.visits = 0
+
+    def __iter__(self):
+        self.visits += 1
+        return super().__iter__()
+
+
+def _parse_iterate_xyz_text(text, source):
+    """Parse merged or single-structure Iterate XYZ text by comment label."""
+    lines = text.splitlines()
+    structures = {}
+    cursor = 0
+
+    while cursor < len(lines):
+        if not lines[cursor].strip():
+            cursor += 1
+            continue
+
+        atom_count = int(lines[cursor].strip())
+        cursor += 1
+        label = lines[cursor].strip()
+        cursor += 1
+
+        symbols = []
+        coordinates = []
+        for line in lines[cursor : cursor + atom_count]:
+            fields = line.split()
+            assert (
+                len(fields) >= 4
+            ), f"Malformed XYZ atom line in {source}: {line}"
+            symbols.append(fields[0])
+            coordinates.append([float(value) for value in fields[1:4]])
+        cursor += atom_count
+
+        assert label, f"Missing XYZ comment label in {source}"
+        assert label not in structures, f"Duplicate XYZ label: {label}"
+        structures[label] = (symbols, np.asarray(coordinates, dtype=float))
+
+    return structures
+
+
+def read_iterate_xyz(path):
+    """Parse a merged or single-structure XYZ file by comment label."""
+    xyz_path = Path(path)
+    return _parse_iterate_xyz_text(
+        xyz_path.read_text(encoding="utf-8"), xyz_path
+    )
+
+
+def read_iterate_zip(path):
+    """Read an Iterate ZIP archive, asserting deflate and unique .xyz order."""
+    zip_path = Path(path)
+    structures = {}
+    with zipfile.ZipFile(zip_path, mode="r") as archive:
+        infos = archive.infolist()
+        filenames = [info.filename for info in infos]
+        assert len(filenames) == len(
+            set(filenames)
+        ), f"Duplicate ZIP entries in {zip_path}: {filenames}"
+        for info in infos:
+            assert info.compress_type == zipfile.ZIP_DEFLATED, (
+                f"Expected ZIP_DEFLATED for {info.filename}, "
+                f"got {info.compress_type}"
+            )
+            assert (
+                info.filename.endswith(".xyz")
+                and "/" not in info.filename
+                and "\\" not in info.filename
+            ), f"Unexpected ZIP entry name: {info.filename}"
+            entry_label = info.filename[:-4]
+            assert entry_label, f"Empty stem in {info.filename}"
+            entry_text = archive.read(info.filename).decode("utf-8")
+            parsed = _parse_iterate_xyz_text(
+                entry_text, f"{zip_path}:{info.filename}"
+            )
+            assert list(parsed) == [
+                entry_label
+            ], f"ZIP entry {info.filename} contained labels {list(parsed)}"
+            assert entry_label not in structures
+            structures[entry_label] = parsed[entry_label]
+    return structures
+
+
+def assert_iterate_structures_match(
+    actual,
+    expected,
+    *,
+    atol=5e-5,
+    core_atom_count=None,
+    core_atol=5e-5,
+):
+    """Compare labels, atom order, and coordinates for two structure maps."""
+    assert set(actual) == set(expected)
+    for label in sorted(expected):
+        actual_symbols, actual_positions = actual[label]
+        expected_symbols, expected_positions = expected[label]
+        assert actual_symbols == expected_symbols, label
+        if core_atom_count is not None:
+            np.testing.assert_allclose(
+                actual_positions[:core_atom_count],
+                expected_positions[:core_atom_count],
+                rtol=0,
+                atol=core_atol,
+                err_msg=f"{label} (core[:{core_atom_count}])",
+            )
+        np.testing.assert_allclose(
+            actual_positions,
+            expected_positions,
+            rtol=0,
+            atol=atol,
+            err_msg=label,
+        )
+
+
+def build_iterate_job_from_config_path(
+    config_path,
+    jobrunner,
+    tmp_path,
+    *,
+    combination_mode="independent",
+    timeout=120,
+    min_substituted_sites=None,
+    max_substituted_sites=None,
+    exact_substituted_sites=None,
+    outputfile=None,
+    **job_kwargs,
+):
+    """Build an IterateJob from a validated YAML configuration path."""
+    from chemsmart.jobs.iterate.job import IterateJob
+    from chemsmart.jobs.iterate.settings import (
+        IterateJobSettings,
+        resolve_algorithm_config,
+    )
+    from chemsmart.utils.iterate import validate_yaml_config
+
+    config_path = Path(config_path)
+    tmp_path = Path(tmp_path)
+    raw_config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config = validate_yaml_config(raw_config, str(config_path))
+    algorithm_config = resolve_algorithm_config(
+        yaml_algorithm=config.get("algorithm")
+    )
+    settings = IterateJobSettings(
+        config_file=str(config_path),
+        algorithm_config=algorithm_config,
+        combination_mode=combination_mode,
+        min_substituted_sites=min_substituted_sites,
+        max_substituted_sites=max_substituted_sites,
+        exact_substituted_sites=exact_substituted_sites,
+    )
+    settings.skeleton_list = config["skeletons"]
+    settings.substituent_list = config["substituents"]
+    resolved_outputfile = (
+        str(tmp_path / config_path.stem)
+        if outputfile is None
+        else str(outputfile)
+    )
+    return IterateJob(
+        settings=settings,
+        jobrunner=jobrunner,
+        nprocs=1,
+        timeout=timeout,
+        outputfile=resolved_outputfile,
+        **job_kwargs,
+    )
+
+
+def build_iterate_job_from_standard_config(
+    config,
+    jobrunner,
+    tmp_path,
+    *,
+    combination_mode="independent",
+    algorithm_config=None,
+    outputfile=None,
+    **job_kwargs,
+):
+    """Build an IterateJob directly from a normalized standard config dict."""
+    from chemsmart.jobs.iterate.job import IterateJob
+    from chemsmart.jobs.iterate.settings import (
+        IterateJobSettings,
+        resolve_algorithm_config,
+    )
+
+    tmp_path = Path(tmp_path)
+    settings = IterateJobSettings(
+        algorithm_config=algorithm_config or resolve_algorithm_config(),
+        combination_mode=combination_mode,
+    )
+    settings.skeleton_list = config["skeletons"]
+    settings.substituent_list = config["substituents"]
+    resolved_outputfile = (
+        str(tmp_path / "standard_iterate")
+        if outputfile is None
+        else str(outputfile)
+    )
+    return IterateJob(
+        settings=settings,
+        jobrunner=jobrunner,
+        nprocs=1,
+        outputfile=resolved_outputfile,
+        **job_kwargs,
+    )
+
+
+def build_iterate_job(
+    configs_dir,
+    config_name,
+    jobrunner,
+    tmp_path,
+    *,
+    combination_mode="independent",
+    timeout=120,
+    min_substituted_sites=None,
+    max_substituted_sites=None,
+    exact_substituted_sites=None,
+    outputfile=None,
+    **job_kwargs,
+):
+    """Build a real IterateJob from one of the IterateTests YAML fixtures."""
+    return build_iterate_job_from_config_path(
+        Path(configs_dir) / config_name,
+        jobrunner,
+        tmp_path,
+        combination_mode=combination_mode,
+        timeout=timeout,
+        min_substituted_sites=min_substituted_sites,
+        max_substituted_sites=max_substituted_sites,
+        exact_substituted_sites=exact_substituted_sites,
+        outputfile=outputfile,
+        **job_kwargs,
+    )
+
+
+def make_iterate_direct_config(tmp_path, **overrides):
+    """Build a normalized direct Iterate config rooted at ``tmp_path``."""
+    from chemsmart.cli.iterate.direct_cmd import build_iterate_direct_config
+
+    kwargs = {
+        "skeleton_files": ("a.gjf",),
+        "skeleton_groups": ("[1]",),
+        "skeleton_indices": (),
+        "skeleton_labels": (),
+        "substituent_files": ("Me.gjf",),
+        "substituent_indices": (1,),
+        "substituent_groups": ("[1]",),
+        "substituent_labels": (),
+        "path_base_dir": str(tmp_path),
+    }
+    kwargs.update(overrides)
+    return build_iterate_direct_config(**kwargs)
+
+
+def write_overlapping_slot_config(
+    tmp_path,
+    input_dir,
+    name="overlapping_slots.yaml",
+    *,
+    shared_substituent=False,
+):
+    """Write an overlapping-slot Iterate YAML config using ``input_dir``."""
+    input_dir = Path(input_dir)
+    benzene = input_dir / "benzene.xyz"
+    methane = input_dir / "methane.xyz"
+    water = input_dir / "water.xyz"
+    if shared_substituent:
+        substituents = f"""\
+  - file_path: "{methane}"
+    label: Me
+    link_index: 1
+    groups: [1, 2]
+"""
+    else:
+        substituents = f"""\
+  - file_path: "{water}"
+    label: OH
+    link_index: 1
+    groups: [1]
+  - file_path: "{methane}"
+    label: Me
+    link_index: 1
+    groups: [2]
+"""
+
+    return write_text_file(
+        Path(tmp_path) / name,
+        f"""\
+skeletons:
+  - file_path: "{benzene}"
+    label: overlap
+    skeleton_indices: "1-6"
+    slots:
+      - group: 1
+        link_indices: [1, 2]
+      - group: 2
+        link_indices: [2, 3]
+substituents:
+{substituents}""",
+    )
+
+
+def iterate_assignment_signature(combo):
+    """Return a sorted tuple signature for an IterateCombination."""
+    return tuple(
+        sorted(
+            (
+                assignment.skeleton_link_index,
+                assignment.substituent_idx,
+                assignment.substituent_link_index,
+            )
+            for assignment in combo.assignments
+        )
+    )
+
+
+def capture_iterate_jobs(monkeypatch):
+    """Monkeypatch ``IterateJob.run`` to capture constructed jobs."""
+    from chemsmart.jobs.iterate.job import IterateJob
+
+    captured_jobs = []
+
+    def fake_run(self, *args, **kwargs):
+        captured_jobs.append(self)
+
+    monkeypatch.setattr(IterateJob, "run", fake_run)
+    return captured_jobs
+
+
+def make_minimal_iterate_report(
+    max_substituted_sites,
+    *,
+    min_substituted_sites=1,
+    error=False,
+    **overrides,
+):
+    """Construct a minimal IterateReport for rendering unit tests."""
+    from chemsmart.jobs.iterate.report import (
+        ERROR_CODE_INTERNAL,
+        IterateReport,
+    )
+
+    kwargs = {
+        "run_id": "test",
+        "chemsmart_version": "test",
+        "rdkit_version": "test",
+        "started_at": datetime(2026, 1, 1, 0, 0, 0),
+        "finished_at": datetime(2026, 1, 1, 0, 0, 1),
+        "duration_seconds": 1.0,
+        "working_directory": ".",
+        "command_line": "chemsmart run iterate yaml -f config.yaml",
+        "config_file": "config.yaml",
+        "algorithm_name": "etkdg",
+        "algorithm_options": {},
+        "combination_mode": "independent",
+        "min_substituted_sites": min_substituted_sites,
+        "max_substituted_sites": max_substituted_sites,
+        "extra_error_codes": [ERROR_CODE_INTERNAL] if error else [],
+        "exit_code_override": 1 if error else None,
+    }
+    kwargs.update(overrides)
+    return IterateReport(**kwargs)
+
+
+def candidate(index, **overrides):
+    """Build a test JLGO ``_CandidateSolution``."""
+    from chemsmart.jobs.iterate.jlgo import _CandidateSolution
+
+    return replace(
+        _CandidateSolution(
+            x=np.array([float(index)]),
+            objective=-float(index),
+            raw_ok=True,
+            equality_error=0.0,
+            inequality_slack=1.0,
+            message="test candidate",
+            iterations=1,
+            function_evaluations=1,
+            detected_early=False,
+        ),
+        **overrides,
+    )
+
+
+def controlled_search(
+    monkeypatch, mode, stages, passing=(), repairs=(), **kwargs
+):
+    """Supply solved candidates to exercise search/repair/acceptance flow."""
+    from chemsmart.jobs.iterate.jlgo import (
+        JointLagrangeConfig,
+        JointLagrangeOptimizer,
+        Mol,
+        StartBuildStats,
+        _StartRecord,
+    )
+
+    optimizer = JointLagrangeOptimizer(
+        Mol([[0, 0, 0], [0, 0, 4]], ["C", "H"]),
+        [Mol([[0, 0, 0]], ["C"])],
+        [0],
+        [0],
+        config=JointLagrangeConfig(
+            quality_mode=mode, use_convergence_detection=False, **kwargs
+        ),
+    )
+    repair_queue = iter(repairs)
+    calls = []
+    solutions = {id(s): s for stage in stages for s in stage}
+
+    def build(level):
+        return [
+            _StartRecord(np.array([id(s)]), 0, 1, np.empty(0))
+            for s in stages[level]
+        ], StartBuildStats()
+
+    def solve(record, use_detection, enforce_quality=False):
+        calls.append(enforce_quality)
+        if enforce_quality:
+            return next(repair_queue, candidate(0, raw_ok=False))
+        return solutions[int(record.x0[0])]
+
+    monkeypatch.setattr(
+        optimizer, "_sampling_levels", lambda: range(len(stages))
+    )
+    monkeypatch.setattr(optimizer, "_build_starts", build)
+    monkeypatch.setattr(optimizer, "_solve_one", solve)
+    monkeypatch.setattr(
+        optimizer,
+        "_make_result_molecule",
+        lambda x: (Mol([[x[0], 0, 0]], ["C"]), {0: (0, 1)}),
+    )
+    monkeypatch.setattr(
+        optimizer,
+        "_quality_metrics",
+        lambda mol, ranges: {
+            "min_nonbond": 2.1 if mol.positions[0, 0] in passing else 1.8,
+            "n_close_20": 0 if mol.positions[0, 0] in passing else 1,
+            "vdw075_overlap_sum": 0.1,
+        },
+    )
+    monkeypatch.setattr(
+        optimizer, "_quality_violation", lambda s: 100 - s.x[0]
+    )
+    return optimizer, calls

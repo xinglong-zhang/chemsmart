@@ -1,15 +1,4 @@
-"""Plain-text run report for CHEMSMART Iterate jobs.
-
-This module renders a Gaussian-log-style ``.out`` report describing an
-iterate run: the input structures, the resolved algorithm configuration,
-combination generation, per-combination execution results, and the final
-delivery statistics. The report is intentionally plain text (never JSON) and
-is written atomically so a partial file is never left behind.
-
-The structured :class:`CombinationResult` replaces the old
-``(label, Molecule | None)`` tuple so the report can distinguish generation
-failures, timeouts, and output-write failures.
-"""
+"""Plain-text run report and FileMixin reader for CHEMSMART Iterate jobs."""
 
 from __future__ import annotations
 
@@ -18,8 +7,28 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
+from chemsmart.jobs.iterate.settings import (
+    DEFAULT_OUTPUT_MODE,
+    normalize_output_mode,
+)
+from chemsmart.utils.mixins import FileMixin
+
 if TYPE_CHECKING:
     from chemsmart.io.molecules.structure import Molecule
+    from chemsmart.jobs.iterate.job import IterateJob
+
+# --- Shared report headers, field labels, and termination markers --------
+REPORT_TITLE = "CHEMSMART ITERATE JOB REPORT"
+NORMAL_TERMINATION_PREFIX = "Normal termination of CHEMSMART Iterate"
+ERROR_TERMINATION_PREFIX = "Error termination of CHEMSMART Iterate"
+
+FIELD_CONFIG_FILE = "Configuration file"
+FIELD_CONFIGURATION_FINGERPRINT = "Configuration fingerprint"
+FIELD_MIN_SUBSTITUTED_SITES = "Minimum substituted sites"
+FIELD_MAX_SUBSTITUTED_SITES = "Maximum substituted sites"
+FIELD_OUTPUT_MODE = "Output mode"
+FIELD_OUTPUT_PATH = "Output path"
+FIELD_STRUCTURES_WRITTEN = "Structures written"
 
 # --- Execution status values ---------------------------------------------
 STATUS_SUCCESS = "SUCCESS"
@@ -33,10 +42,6 @@ STAGE_ALGORITHM = "ALGORITHM"
 STAGE_WRITE = "WRITE"
 
 # --- Run-level error codes (Gaussian-style; several may apply at once) ---
-# The run no longer carries a single top-level status string. Each distinct
-# problem contributes an error code, and a run terminates normally only when
-# no code applies. Combination-level statuses (SUCCESS / FAILED / TIMED OUT /
-# WRITE FAILED) above are unaffected.
 ERROR_CODE_INPUT = "ITR-INPUT-001"
 ERROR_CODE_EXEC = "ITR-EXEC-001"
 ERROR_CODE_TIMEOUT = "ITR-TIMEOUT-001"
@@ -58,32 +63,7 @@ _WIDTH = 80
 
 @dataclass
 class CombinationResult:
-    """Structured outcome for a single combination.
-
-    Attributes
-    ----------
-    combination_number : int
-        Stable 1-based index in the original combination order.
-    label : str
-        Unique combination label.
-    execution_status : str
-        One of ``SUCCESS``, ``FAILED``, ``TIMED OUT`` or ``WRITE FAILED``.
-    molecule : Molecule or None
-        The generated structure (``None`` on failure/timeout).
-    duration_seconds : float or None
-        Wall-clock time spent on the combination.
-    failure_stage : str or None
-        ``PREPROCESSING`` / ``ALGORITHM`` / ``WRITE`` (input-file load
-        failures are tracked as input errors, not per-combination stages).
-    error_type : str or None
-        Exception class name (concise; no traceback in the report).
-    error_message : str or None
-        Short human-readable failure reason.
-    output_path : str or None
-        Path the structure was written to (merged file or per-structure file).
-    structure_index : int or None
-        1-based index of the structure within its output file/set.
-    """
+    """Structured outcome for a single combination."""
 
     combination_number: int
     label: str
@@ -95,32 +75,13 @@ class CombinationResult:
     error_message: Optional[str] = None
     output_path: Optional[str] = None
     structure_index: Optional[int] = None
-    # Optional analyzer diagnostics, transported from worker to parent.
     quality_mode: Optional[str] = None
     quality_ok: Optional[bool] = None
     quality_metrics: dict[str, float] = field(default_factory=dict)
 
 
 def summarize_results(results: list, input_error_count: int = 0) -> dict:
-    """Compute the combination/output statistics and the run status.
-
-    A combination that generated a structure but could not be written counts
-    as *generated* for execution stats yet as *not delivered* for output
-    stats, so the two views stay internally consistent:
-
-        total     == generated + failed + timed_out
-        generated == write_succeeded + write_failed
-
-    ``input_error_count`` is the number of declared skeleton/substituent
-    files that failed to load; any such failure makes the run an
-    ``INPUT ERROR`` regardless of how many structures were produced.
-
-    The returned ``error_codes`` list holds one Gaussian-style code per
-    distinct problem (input / execution / timeout / write); there is no
-    single top-level status. ``exit_code`` is 0 only when the run is
-    completely clean, and 1 whenever any error code applies -- including a
-    run that produced some structures but also had failures or timeouts.
-    """
+    """Compute the combination/output statistics and the run status."""
     generated = sum(
         1
         for r in results
@@ -138,9 +99,6 @@ def summarize_results(results: list, input_error_count: int = 0) -> dict:
     )
     total = len(results)
 
-    # Gaussian-style: collect one error code per distinct problem. There is
-    # no single top-level status and no priority ordering -- any code present
-    # means an error termination.
     error_codes: list[str] = []
     if input_error_count > 0:
         error_codes.append(ERROR_CODE_INPUT)
@@ -177,6 +135,7 @@ class IterateReport:
     working_directory: str
     command_line: str
     config_file: Optional[str]
+    configuration_fingerprint: Optional[str] = None
 
     skeleton_entries: list = field(default_factory=list)
     substituent_entries: list = field(default_factory=list)
@@ -189,7 +148,7 @@ class IterateReport:
     max_substituted_sites: Optional[int] = None
     nprocs: int = 1
     timeout_seconds: float = 0.0
-    output_mode: str = "merged"
+    output_mode: str = DEFAULT_OUTPUT_MODE
 
     loaded_skeletons: int = 0
     loaded_substituents: int = 0
@@ -199,10 +158,6 @@ class IterateReport:
 
     results: list = field(default_factory=list)
     output_location: Optional[str] = None
-    # Optional overrides for abnormal terminations (e.g. INTERNAL ERROR /
-    # INTERRUPTED). ``extra_error_codes`` are merged with the codes derived
-    # from ``results``; ``exit_code_override`` forces the exit code (e.g. 130
-    # for SIGINT); ``error_message`` adds a short human-readable detail line.
     extra_error_codes: list = field(default_factory=list)
     exit_code_override: Optional[int] = None
     error_message: Optional[str] = None
@@ -244,16 +199,17 @@ class IterateReport:
         return ["", self._bar("-"), " " + title, self._bar("-"), ""]
 
     def _render_header(self) -> list:
-        title = "CHEMSMART ITERATE JOB REPORT"
         return [
             self._bar("="),
-            " " + title.center(_WIDTH - 1).rstrip(),
+            " " + REPORT_TITLE.center(_WIDTH - 1).rstrip(),
             self._bar("="),
         ]
 
     def _render_general(self) -> list:
         started = self.started_at.strftime("%Y-%m-%d %H:%M:%S")
         finished = self.finished_at.strftime("%Y-%m-%d %H:%M:%S")
+        elapsed = _format_duration(self.duration_seconds)
+        fingerprint = self.configuration_fingerprint or "N/A"
         lines = ["", " GENERAL INFORMATION", ""]
         lines += [
             f" Run ID:                  {self.run_id}",
@@ -262,11 +218,12 @@ class IterateReport:
             "",
             f" Start time:              {started}",
             f" Finish time:             {finished}",
-            f" Total elapsed time:      {_format_duration(self.duration_seconds)}",
+            f" Total elapsed time:      {elapsed}",
             f" Working directory:       {self.working_directory}",
             f" Command:                 {self.command_line}",
             "",
-            f" Configuration file:      {self.config_file or 'N/A'}",
+            f" {FIELD_CONFIG_FILE + ':':<24} {self.config_file or 'N/A'}",
+            f" {FIELD_CONFIGURATION_FINGERPRINT}: {fingerprint}",
         ]
         return lines
 
@@ -275,6 +232,16 @@ class IterateReport:
         lines.append(f" Skeletons: {len(self.skeleton_entries)}")
         lines.append("")
         for i, entry in enumerate(self.skeleton_entries, start=1):
+            if not isinstance(entry, dict):
+                lines += [
+                    f"   [{i}] Label:             skeleton{i}",
+                    "       File as written:   None",
+                    "       Resolved file:     None",
+                    f"       Attachment sites:  {_format_sites(entry)}",
+                    "       Skeleton indices:  N/A",
+                    "",
+                ]
+                continue
             label = entry.get("label") or f"skeleton{i}"
             lines += [
                 f"   [{i}] Label:             {label}",
@@ -288,9 +255,18 @@ class IterateReport:
         lines.append(f" Substituents: {len(self.substituent_entries)}")
         lines.append("")
         for i, entry in enumerate(self.substituent_entries, start=1):
+            if not isinstance(entry, dict):
+                lines += [
+                    f"   [{i}] Label:             substituent{i}",
+                    "       File as written:   None",
+                    "       Resolved file:     None",
+                    f"       Link index:        {_format_list(entry)}",
+                    "       Groups:            N/A",
+                    "",
+                ]
+                continue
             label = entry.get("label") or f"substituent{i}"
-            link = entry.get("link_index")
-            link_str = link[0] if link else "N/A"
+            link_str = _format_list(entry.get("link_index"))
             lines += [
                 f"   [{i}] Label:             {label}",
                 f"       File as written:   {entry.get('file_path_raw')}",
@@ -321,13 +297,13 @@ class IterateReport:
 
     def _render_algorithm(self) -> list:
         lines = self._section("ALGORITHM")
+        min_text = _format_min_substituted_sites(self.min_substituted_sites)
+        max_text = _format_max_substituted_sites(self.max_substituted_sites)
         lines += [
             f" Algorithm:               {self.algorithm_name}",
             f" Combination mode:        {self.combination_mode}",
-            f" Minimum substituted sites: "
-            f"{_format_min_substituted_sites(self.min_substituted_sites)}",
-            f" Maximum substituted sites: "
-            f"{_format_max_substituted_sites(self.max_substituted_sites)}",
+            f" {FIELD_MIN_SUBSTITUTED_SITES}: {min_text}",
+            f" {FIELD_MAX_SUBSTITUTED_SITES}: {max_text}",
             "",
             " Algorithm options:",
             "",
@@ -338,7 +314,7 @@ class IterateReport:
             "",
             f" Number of processes:     {self.nprocs}",
             f" Worker timeout:          {self.timeout_seconds} seconds",
-            f" Output mode:             {self.output_mode}",
+            f" {FIELD_OUTPUT_MODE + ':':<24} {self.output_mode}",
         ]
         return lines
 
@@ -390,7 +366,11 @@ class IterateReport:
                         "        Quality rejection and repair disabled; "
                         "metrics are informational."
                     )
-                for key in ("min_nonbond", "n_close_20", "vdw075_overlap_sum"):
+                for key in (
+                    "min_nonbond",
+                    "n_close_20",
+                    "vdw075_overlap_sum",
+                ):
                     if key in r.quality_metrics:
                         lines.append(
                             f"        {key}: {r.quality_metrics[key]:.9g}"
@@ -474,9 +454,10 @@ class IterateReport:
     def _render_output_structures(self, stats: dict) -> list:
         lines = self._section("OUTPUT STRUCTURES")
         lines += [
-            f" Output mode:             {self.output_mode}",
-            f" Output path/directory:   {self.output_location or 'N/A'}",
-            f" Structures written:      {stats['write_succeeded']}",
+            f" {FIELD_OUTPUT_MODE + ':':<24} {self.output_mode}",
+            f" {FIELD_OUTPUT_PATH + ':':<24} {self.output_location or 'N/A'}",
+            f" {FIELD_STRUCTURES_WRITTEN + ':':<24} "
+            f"{stats['write_succeeded']}",
             "",
         ]
         written = [
@@ -484,7 +465,23 @@ class IterateReport:
             for r in self.results
             if r.execution_status == STATUS_SUCCESS and r.output_path
         ]
-        if self.output_mode == "merged":
+        if self.output_mode == "zip":
+            lines += [
+                " ZIP archive mapping:",
+                "",
+                "   Entry  Combination                               "
+                "Archive member",
+                "   -----  ----------------------------------------  "
+                + "-" * 24,
+            ]
+            if not written:
+                lines.append(" None.")
+            for r in written:
+                lines.append(
+                    f"   {str(r.structure_index):>5}  {r.label:<40}  "
+                    f"{r.label}.xyz"
+                )
+        else:
             lines += [
                 " Merged output mapping:",
                 "",
@@ -495,17 +492,6 @@ class IterateReport:
                 lines.append(" None.")
             for r in written:
                 lines.append(f"   {str(r.structure_index):>9}  {r.label}")
-        else:
-            lines += [
-                " Separate output mapping:",
-                "",
-                "   Combination                               Output file",
-                "   ----------------------------------------  " + "-" * 32,
-            ]
-            if not written:
-                lines.append(" None.")
-            for r in written:
-                lines.append(f"   {r.label:<40}  {r.output_path}")
         return lines
 
     def _render_final_summary(
@@ -526,7 +512,8 @@ class IterateReport:
             " Output delivery:",
             "",
             f"   Structures intended:         {stats['generated']}",
-            f"   Structures written:          {stats['write_succeeded']}",
+            f"   {FIELD_STRUCTURES_WRITTEN + ':':<28} "
+            f"{stats['write_succeeded']}",
             f"   Structures not delivered:    {stats['write_failed']}",
             "",
             " Problem combination numbers:",
@@ -563,8 +550,129 @@ class IterateReport:
         """Return the fixed-format final termination line."""
         ts = self.finished_at.strftime("%Y-%m-%d %H:%M:%S")
         if exit_code == 0:
-            return f"Normal termination of CHEMSMART Iterate at {ts}."
-        return f"Error termination of CHEMSMART Iterate at {ts}."
+            return f"{NORMAL_TERMINATION_PREFIX} at {ts}."
+        return f"{ERROR_TERMINATION_PREFIX} at {ts}."
+
+
+class IterateReportFile(FileMixin):
+    """Dynamic plain-text reader for an Iterate ``.out`` report file.
+
+    All properties inspect the file on disk dynamically without caching so
+    same-session reruns never observe stale report state.
+    """
+
+    def __init__(self, filename: str | os.PathLike):
+        self.filename = os.fspath(filename)
+
+    @property
+    def exists(self) -> bool:
+        """Return whether the report file currently exists on disk."""
+        return os.path.isfile(self.filepath)
+
+    @property
+    def contents(self) -> list[str]:
+        """Read stripped report lines dynamically from disk (uncached)."""
+        if not self.exists:
+            return []
+        with open(
+            self.filepath, "r", encoding="utf-8", errors="replace"
+        ) as handle:
+            return [line.strip() for line in handle.readlines()]
+
+    @property
+    def content_lines_string(self) -> str:
+        """Read full report text dynamically from disk (uncached)."""
+        if not self.exists:
+            return ""
+        with open(
+            self.filepath, "r", encoding="utf-8", errors="replace"
+        ) as handle:
+            return handle.read()
+
+    @property
+    def normal_termination(self) -> bool:
+        """Return whether the final non-empty line marks normal completion."""
+        nonempty = [line for line in self.contents if line]
+        if not nonempty:
+            return False
+        return nonempty[-1].startswith(NORMAL_TERMINATION_PREFIX)
+
+    @property
+    def configuration_fingerprint(self) -> Optional[str]:
+        """Return the recorded configuration fingerprint, or ``None``."""
+        return self._non_na_field(FIELD_CONFIGURATION_FINGERPRINT)
+
+    @property
+    def output_mode(self) -> Optional[str]:
+        """Return the normalized recorded output mode, or ``None``."""
+        value = self._non_na_field(FIELD_OUTPUT_MODE)
+        if value is None:
+            return None
+        try:
+            return normalize_output_mode(value)
+        except ValueError:
+            return None
+
+    @property
+    def output_location(self) -> Optional[str]:
+        """Return the recorded output path, or ``None``."""
+        return self._non_na_field(FIELD_OUTPUT_PATH)
+
+    @property
+    def min_substituted_sites(self) -> Optional[int]:
+        """Return the recorded minimum substituted-site bound."""
+        if not self.exists:
+            return None
+        value = self._field_value(FIELD_MIN_SUBSTITUTED_SITES)
+        if value is None:
+            return 1
+        parsed = int(value)
+        if parsed < 1:
+            raise ValueError(
+                f"Invalid {FIELD_MIN_SUBSTITUTED_SITES} value: {value!r}"
+            )
+        return parsed
+
+    @property
+    def max_substituted_sites(self) -> Optional[int]:
+        """Return the recorded maximum substituted-site bound, or ``None``."""
+        if not self.exists:
+            return None
+        value = self._field_value(FIELD_MAX_SUBSTITUTED_SITES)
+        if value is None or value.lower() == "unlimited":
+            return None
+        parsed = int(value)
+        if parsed < 1:
+            raise ValueError(
+                f"Invalid {FIELD_MAX_SUBSTITUTED_SITES} value: {value!r}"
+            )
+        return parsed
+
+    @property
+    def structures_written(self) -> Optional[int]:
+        """Return the recorded number of delivered structures."""
+        if not self.exists:
+            return None
+        value = self._field_value(FIELD_STRUCTURES_WRITTEN)
+        if value is None:
+            return None
+        parsed = int(value)
+        if parsed < 0:
+            raise ValueError(
+                f"Invalid {FIELD_STRUCTURES_WRITTEN} value: {value!r}"
+            )
+        return parsed
+
+    def _field_value(self, key: str) -> Optional[str]:
+        prefix = f"{key}:"
+        for line in self.contents:
+            if line.startswith(prefix):
+                return line.split(":", 1)[1].strip()
+        return None
+
+    def _non_na_field(self, key: str) -> Optional[str]:
+        value = self._field_value(key)
+        return None if not value or value == "N/A" else value
 
 
 def _numbers(results: list, status: str) -> str:
@@ -575,21 +683,39 @@ def _numbers(results: list, status: str) -> str:
 
 
 def _format_list(value) -> str:
-    if not value:
+    if value is None:
         return "N/A"
     if isinstance(value, (list, tuple)):
-        return ", ".join(str(v) for v in value)
+        return ", ".join(str(v) for v in value) if value else "N/A"
+    if isinstance(value, set):
+        return ", ".join(sorted(str(v) for v in value)) if value else "N/A"
+    if isinstance(value, str):
+        return value if value else "N/A"
     return str(value)
 
 
-def _format_sites(entry: dict) -> str:
+def _format_sites(entry) -> str:
+    if not isinstance(entry, dict):
+        return _format_list(entry)
     slots = entry.get("slots")
-    if slots:
-        parts = [
-            f"group {s['group']}: [{_format_list(s['link_indices'])}]"
-            for s in slots
-        ]
-        return "; ".join(parts)
+    if slots is not None:
+        if isinstance(slots, (list, tuple, set)):
+            if not slots:
+                return _format_list(entry.get("link_index"))
+            ordered_slots = (
+                sorted(slots, key=repr) if isinstance(slots, set) else slots
+            )
+            parts = [
+                (
+                    f"group {s.get('group', 'N/A')}: "
+                    f"[{_format_list(s.get('link_indices'))}]"
+                    if isinstance(s, dict)
+                    else str(s)
+                )
+                for s in ordered_slots
+            ]
+            return "; ".join(parts)
+        return str(slots)
     return _format_list(entry.get("link_index"))
 
 
@@ -617,27 +743,41 @@ def _format_duration(seconds: Optional[float]) -> str:
     return f"{hours}h {int(minutes)}m {secs:.1f}s"
 
 
-def write_report_atomically(path: str, text: str) -> None:
-    """Write ``text`` to ``path`` atomically via a temp file + os.replace.
+def write_report_atomically(
+    path: str,
+    text: str,
+    *,
+    job: Optional["IterateJob"] = None,
+    backup_folder: Optional[str] = None,
+) -> None:
+    """Write ``text`` to ``path`` atomically, backing up existing report."""
+    from chemsmart.jobs.iterate.output import (
+        commit_output_temporary,
+        open_output_temporary,
+    )
 
-    A partial report is never left behind: the content is fully written to a
-    temporary file in the same directory and then atomically renamed over the
-    destination (overwriting any pre-existing file). Raises on failure so the
-    caller can surface a clear terminal error.
-    """
-    directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
-    tmp_path = f"{path}.tmp.{os.getpid()}"
+    descriptor, temporary_path = open_output_temporary(path)
     try:
-        with open(tmp_path, "w", encoding="utf-8") as handle:
-            handle.write(text)
+        with os.fdopen(descriptor, "wb") as handle:
+            descriptor = None
+            handle.write(text.encode("utf-8"))
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_path, path)
-    except Exception:
-        if os.path.exists(tmp_path):
+        commit_output_temporary(
+            temporary_path,
+            path,
+            job=job,
+            backup_folder=backup_folder,
+        )
+        temporary_path = None
+    finally:
+        if descriptor is not None:
             try:
-                os.remove(tmp_path)
+                os.close(descriptor)
             except OSError:
                 pass
-        raise
+        if temporary_path is not None:
+            try:
+                os.remove(temporary_path)
+            except OSError:
+                pass

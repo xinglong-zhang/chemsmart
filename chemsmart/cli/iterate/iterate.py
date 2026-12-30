@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 @click.group(cls=MyGroup)
 @click.pass_context
-def iterate(ctx, **kwargs):
+def iterate(ctx):
     """
     Generate molecular structures by attaching substituents to skeletons.
 

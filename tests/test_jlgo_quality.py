@@ -1,87 +1,10 @@
 """Quality policy controls acceptance without bypassing hard constraints."""
 
-from dataclasses import replace
-
 import numpy as np
 import pytest
 
-from chemsmart.jobs.iterate.jlgo import (
-    JointLagrangeConfig,
-    JointLagrangeOptimizer,
-    Mol,
-    StartBuildStats,
-    _CandidateSolution,
-    _StartRecord,
-)
-
-
-def candidate(index, **overrides):
-    return replace(
-        _CandidateSolution(
-            x=np.array([float(index)]),
-            objective=-float(index),
-            raw_ok=True,
-            equality_error=0.0,
-            inequality_slack=1.0,
-            message="test candidate",
-            iterations=1,
-            function_evaluations=1,
-            detected_early=False,
-        ),
-        **overrides,
-    )
-
-
-def controlled_search(monkeypatch, mode, stages, passing=(), repairs=(), **kw):
-    """Supply solved candidates; exercise real search/repair/acceptance flow."""
-    optimizer = JointLagrangeOptimizer(
-        Mol([[0, 0, 0], [0, 0, 4]], ["C", "H"]),
-        [Mol([[0, 0, 0]], ["C"])],
-        [0],
-        [0],
-        config=JointLagrangeConfig(
-            quality_mode=mode, use_convergence_detection=False, **kw
-        ),
-    )
-    repair_queue = iter(repairs)
-    calls = []
-    solutions = {id(s): s for stage in stages for s in stage}
-
-    def build(level):
-        return [
-            _StartRecord(np.array([id(s)]), 0, 1, np.empty(0))
-            for s in stages[level]
-        ], StartBuildStats()
-
-    def solve(record, use_detection, enforce_quality=False):
-        calls.append(enforce_quality)
-        if enforce_quality:
-            return next(repair_queue, candidate(0, raw_ok=False))
-        return solutions[int(record.x0[0])]
-
-    monkeypatch.setattr(
-        optimizer, "_sampling_levels", lambda: range(len(stages))
-    )
-    monkeypatch.setattr(optimizer, "_build_starts", build)
-    monkeypatch.setattr(optimizer, "_solve_one", solve)
-    monkeypatch.setattr(
-        optimizer,
-        "_make_result_molecule",
-        lambda x: (Mol([[x[0], 0, 0]], ["C"]), {0: (0, 1)}),
-    )
-    monkeypatch.setattr(
-        optimizer,
-        "_quality_metrics",
-        lambda mol, ranges: {
-            "min_nonbond": 2.1 if mol.positions[0, 0] in passing else 1.8,
-            "n_close_20": 0 if mol.positions[0, 0] in passing else 1,
-            "vdw075_overlap_sum": 0.1,
-        },
-    )
-    monkeypatch.setattr(
-        optimizer, "_quality_violation", lambda s: 100 - s.x[0]
-    )
-    return optimizer, calls
+from chemsmart.jobs.iterate.jlgo import JointLagrangeConfig
+from tests.helpers import candidate, controlled_search
 
 
 @pytest.mark.parametrize("mode,success", [("strict", False), ("warn", True)])

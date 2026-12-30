@@ -262,9 +262,13 @@ def thermochemistry_jobrunner(pbs_server):
 
 @pytest.fixture()
 def iterate_jobrunner(pbs_server):
-    return IterateJobRunner(server=pbs_server, scratch=False)
+    return IterateJobRunner(
+        server=pbs_server, scratch=False, show_worker_logs=False
+    )
 
 
 @pytest.fixture()
 def fake_iterate_jobrunner(pbs_server):
-    return IterateJobRunner(server=pbs_server, scratch=False, fake=True)
+    return IterateJobRunner(
+        server=pbs_server, scratch=False, fake=True, show_worker_logs=False
+    )

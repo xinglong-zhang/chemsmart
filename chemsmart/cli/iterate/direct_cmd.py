@@ -15,7 +15,7 @@ from .options import (
     click_iterate_combination_options,
     click_iterate_execution_options,
     validate_iterate_combination_options,
-    validate_iterate_output_options,
+    validate_iterate_output_path,
 )
 
 DIRECT_PARAM_HINT = "'iterate direct'"
@@ -73,7 +73,8 @@ def _parse_skeleton_groups(
     for slot_idx, slot in enumerate(parsed, start=1):
         if not isinstance(slot, list):
             raise click.BadParameter(
-                "-skg / --skeleton-groups cannot mix integers and nested lists.",
+                "-skg / --skeleton-groups cannot mix integers and nested "
+                "lists.",
                 param_hint="-skg / --skeleton-groups",
             )
         if len(slot) == 0:
@@ -83,7 +84,8 @@ def _parse_skeleton_groups(
             )
         if any(isinstance(item, list) for item in slot):
             raise click.BadParameter(
-                "-skg / --skeleton-groups cannot be nested more than two levels.",
+                "-skg / --skeleton-groups cannot be nested more than two "
+                "levels.",
                 param_hint="-skg / --skeleton-groups",
             )
         slots.append(slot)
@@ -285,7 +287,10 @@ def _build_iterate_direct_job(ctx, cli_algorithm_name=None, cli_options=None):
     "skeleton_groups",
     multiple=True,
     type=str,
-    help="Skeleton attachment groups as [1,2,3] shorthand or [[1,2],[3,4]] slots.",
+    help=(
+        "Skeleton attachment groups as [1,2,3] shorthand or "
+        "[[1,2],[3,4]] slots."
+    ),
 )
 @click.option(
     "-ski",
@@ -293,7 +298,10 @@ def _build_iterate_direct_job(ctx, cli_algorithm_name=None, cli_options=None):
     "skeleton_indices",
     multiple=True,
     type=str,
-    help="Optional skeleton core indices as a flat list; use none for a placeholder.",
+    help=(
+        "Optional skeleton core indices as a flat list; use none for a "
+        "placeholder."
+    ),
 )
 @click.option(
     "-skl",
@@ -309,7 +317,10 @@ def _build_iterate_direct_job(ctx, cli_algorithm_name=None, cli_options=None):
     "substituent_file",
     multiple=True,
     type=str,
-    help="Substituent molecule file. Repeat with matching -subi and -subg entries.",
+    help=(
+        "Substituent molecule file. Repeat with matching -subi and -subg "
+        "entries."
+    ),
 )
 @click.option(
     "-subi",
@@ -333,19 +344,28 @@ def _build_iterate_direct_job(ctx, cli_algorithm_name=None, cli_options=None):
     "substituent_label",
     multiple=True,
     type=str,
-    help="Optional substituent label; use none for the default substituentN label.",
+    help=(
+        "Optional substituent label; use none for the default substituentN "
+        "label."
+    ),
 )
 @click.option(
     "--substituent-remove-branch-start",
     multiple=True,
     type=str,
-    help="Original 1-based branch start to remove. Repeat per substituent; none uses automatic cleanup.",
+    help=(
+        "Original 1-based branch start to remove. Repeat per substituent; "
+        "none uses automatic cleanup."
+    ),
 )
 @click.option(
     "--substituent-skip-cleanup",
     multiple=True,
     type=str,
-    help="Skip substituent cleanup: true/false. Repeat per substituent; none defaults to false.",
+    help=(
+        "Skip substituent cleanup: true/false. Repeat per substituent; none "
+        "defaults to false."
+    ),
 )
 @click_iterate_execution_options
 @click_iterate_combination_options
@@ -365,8 +385,7 @@ def direct_cmd(
     substituent_skip_cleanup,
     timeout,
     outputfile,
-    directory,
-    separate_outputs,
+    output_mode,
     combination_mode,
     min_substituted_sites,
     max_substituted_sites,
@@ -381,11 +400,9 @@ def direct_cmd(
     list arguments or prefixing the command with ``noglob``.
     """
     ctx.ensure_object(dict)
-    directory = validate_iterate_output_options(
-        ctx,
+    normalized_output_mode = validate_iterate_output_path(
         outputfile=outputfile,
-        directory=directory,
-        separate_outputs=separate_outputs,
+        output_mode=output_mode,
     )
     validate_iterate_combination_options(
         ctx,
@@ -409,8 +426,7 @@ def direct_cmd(
         "path_base_dir": os.getcwd(),
         "timeout": timeout,
         "outputfile": outputfile,
-        "directory": directory,
-        "separate_outputs": separate_outputs,
+        "output_mode": normalized_output_mode,
         "combination_mode": combination_mode,
         "min_substituted_sites": min_substituted_sites,
         "max_substituted_sites": max_substituted_sites,

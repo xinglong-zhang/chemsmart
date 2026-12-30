@@ -80,8 +80,8 @@ These options belong to the ``yaml`` command and are **algorithm-agnostic**.
 
    -  -  ``-S, --skip-completed`` / ``-R, --no-skip-completed``
       -  flag
-      -  Skip an Iterate job when its report has a normal termination marker and all declared XYZ outputs exist
-         (default: ``--skip-completed``). Use ``-R`` to force a rerun.
+      -  Skip an Iterate job when its report has a normal termination marker, a matching configuration fingerprint and
+         output mode, and the declared output file exists (default: ``--skip-completed``). Use ``-R`` to force a rerun.
 
    -  -  ``-cm, --combination-mode``
       -  choice
@@ -125,8 +125,8 @@ Direct input accepts ordered, repeated skeleton and substituent entries through 
 to the same standard Iterate configuration used by YAML input. It does not accept ``--generate-template`` because
 template generation belongs to the YAML tooling path. It accepts the same execution, output and algorithm options as
 YAML input, including ``-t/--timeout``, ``-cm/--combination-mode``, ``-mins/--min-substituted-sites``,
-``-maxs/--max-substituted-sites``, ``-es/--exact-substituted-sites``, ``-o/--outputfile``, ``--separate-outputs`` and
-the ``etkdg``/``jlgo`` algorithm subcommands.
+``-maxs/--max-substituted-sites``, ``-es/--exact-substituted-sites``, ``--output-mode``, ``-o/--outputfile`` and the
+``etkdg``/``jlgo`` algorithm subcommands.
 
 Each substituent optionally accepts ``remove_branch_start`` (default ``null``) and ``skip_cleanup`` (default ``false``)
 in YAML. The branch start is a 1-based atom number in the original input structure, directly bonded to its link atom.
@@ -198,7 +198,7 @@ Flat and Nested ``-skg``
 [1, 2, 3]`` and occupies one implicit global group.
 
 ``-skg [[1,2],[3,4]]`` means explicit slots. It is equivalent to a YAML skeleton entry with two ``slots`` entries. The
-The direct input adapter assigns the slot ``group`` values automatically.
+direct input adapter assigns the slot ``group`` values automatically.
 
 ``-skg [[1,2]]`` intentionally remains one explicit slot; it is not flattened to ``link_index``. Use the flat list form
 when you want the shorthand.
@@ -242,8 +242,9 @@ command with ``noglob``:
 Quoting or ``noglob`` only affects shell expansion; Click still receives the literal list strings such as
 ``[[1,2,3],[4,5,6]]``.
 
-Substituted Site Bounds
-=======================
+*************************
+ Substituted Site Bounds
+*************************
 
 ``-mins/--min-substituted-sites``, ``-maxs/--max-substituted-sites`` and ``-es/--exact-substituted-sites`` control the
 number of non-empty skeleton-site assignments in each generated combination:
@@ -261,12 +262,17 @@ Defaults and validation rules:
 
 -  ``-mins/--min-substituted-sites`` defaults to ``1`` when omitted and accepts integers ``>= 1``. ``0``, negative
    values, floats and non-numeric values are rejected as CLI usage errors.
+
 -  ``-maxs/--max-substituted-sites`` defaults to ``unlimited`` when omitted; passing ``-maxs 0`` is also treated as
    ``unlimited``. Negative values, floats and non-numeric values are rejected as CLI usage errors.
+
 -  ``-es/--exact-substituted-sites`` accepts integers ``>= 1`` and resolves canonically to ``-mins k -maxs k``.
+
 -  Combining ``-es`` with ``-mins`` or ``-maxs`` (including ``-es 3 -maxs 0``) is rejected as a CLI usage error.
--  Passing ``-mins`` greater than a finite ``-maxs`` (``-maxs > 0``) is rejected as a CLI usage error. Combining
-   ``-mins 2 -maxs 0`` is valid (minimum 2, unlimited maximum).
+
+-  Passing ``-mins`` greater than a finite ``-maxs`` (``-maxs > 0``) is rejected as a CLI usage error. Combining ``-mins
+   2 -maxs 0`` is valid (minimum 2, unlimited maximum).
+
 -  ``min_substituted_sites``, ``max_substituted_sites`` and ``exact_substituted_sites`` are CLI-only runtime options;
    adding any of them to the top-level YAML file, the ``algorithm`` block, a skeleton entry or a substituent entry is
    rejected by configuration validation.
@@ -280,8 +286,9 @@ combinations remain overall, Iterate logs a warning and writes a normal 0-combin
 For a skeleton using ``link_index`` rather than explicit ``slots``, all listed link atoms belong to one automatically
 assigned implicit group and participate in the same combination expansion.
 
-Output Options
-==============
+****************
+ Output Options
+****************
 
 .. list-table::
    :header-rows: 1
@@ -291,19 +298,18 @@ Output Options
       -  Type
       -  Description
 
-   -  -  ``--separate-outputs`` / ``--no-separate-outputs``
-      -  flag
-      -  Whether to save each structure as a separate XYZ file or merge into one file (default:
-         ``--no-separate-outputs``)
+   -  -  ``--output-mode``
+      -  choice
+      -  Output container format: ``merged`` (default; single multi-structure ``.xyz`` file) or ``zip`` (deflated
+         ``.zip`` archive containing one ``<combination_label>.xyz`` entry per generated structure).
 
    -  -  ``-o, --outputfile``
-      -  string
-      -  Output filename for merged output (default: ``<configuration_stem>_iterate.xyz``). Only valid with
-         ``--no-separate-outputs``.
 
-   -  -  ``-d, --directory``
       -  string
-      -  Directory to save separate output files. Only valid with ``--separate-outputs``.
+
+      -  Output file path or stem (default: ``<configuration_stem>_iterate.xyz`` in ``merged`` mode or
+         ``<configuration_stem>_iterate.zip`` in ``zip`` mode). Extensionless paths receive the active mode's suffix
+         automatically; conflicting ``.xyz``/``.zip`` extensions are rejected as CLI usage errors.
 
 .. note::
 
@@ -378,6 +384,10 @@ multi-substituent combinations.
    -  -  Option
       -  Type
       -  Description
+
+   -  -  ``--quality-mode``
+      -  choice
+      -  Structural quality policy: ``strict`` (default), ``warn`` or ``off``
 
    -  -  ``--adaptive-sampling`` / ``--no-adaptive-sampling``
       -  flag
@@ -491,11 +501,11 @@ YAML ``algorithm`` block (ETKDG example):
    # Generate a template YAML configuration file
    chemsmart run iterate yaml -g my_config.yaml
 
-      # Equivalent direct input without a YAML file
-      noglob chemsmart run iterate direct \
-         -skf ./a.gjf -skg [[1,2,3],[4,5,6]] \
-         -skf ./b.gjf -skg [1,2,3,4,5,6] \
-         -subf ./Me.gjf -subi 1 -subg [1,2] \
-         -subf ./OH.gjf -subi 1 -subg [3] \
-         -cm global \
-         etkdg --num-conformers 20
+   # Equivalent direct input without a YAML file
+   noglob chemsmart run iterate direct \
+       -skf ./a.gjf -skg [[1,2,3],[4,5,6]] \
+       -skf ./b.gjf -skg [1,2,3,4,5,6] \
+       -subf ./Me.gjf -subi 1 -subg [1,2] \
+       -subf ./OH.gjf -subi 1 -subg [3] \
+       -cm global \
+       etkdg --num-conformers 20

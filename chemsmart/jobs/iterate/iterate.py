@@ -1,3 +1,4 @@
+import copy
 import logging
 
 import networkx as nx
@@ -89,7 +90,7 @@ class BasePreprocessor:
                 "All atoms would be removed during preprocessing."
             )
 
-        processed = self._extract_molecule(keep_indices)
+        processed = self._extract_molecule(remove_indices)
         index_map = {
             original + 1: new + 1 for new, original in enumerate(keep_indices)
         }
@@ -99,7 +100,8 @@ class BasePreprocessor:
         self, graph: nx.Graph, link_index: int
     ) -> list[int]:
         """Select the smallest detachable branch at a saturated link atom."""
-        branch = self._detect_smallest_branch(graph, link_index)
+        branches = self._find_detachable_branches(graph, link_index)
+        branch = self._pick_smallest_branch(graph, link_index, branches)
         if not branch:
             raise ValueError(
                 f"Link atom at index {link_index + 1} is saturated, but no "
@@ -118,10 +120,22 @@ class BasePreprocessor:
         element = self.molecule.chemical_symbols[link_index]
         return bond_order_sum < (self._get_max_bonding_capacity(element) - 0.1)
 
-    def _detect_smallest_branch(
+    @staticmethod
+    def _detach_branch(
+        graph: nx.Graph, link_index: int, neighbor: int
+    ) -> list[int] | None:
+        """Cut ``(link_index, neighbor)``; return sorted branch or ``None``."""
+        graph_copy = graph.copy()
+        graph_copy.remove_edge(link_index, neighbor)
+        component = nx.node_connected_component(graph_copy, neighbor)
+        if link_index in component:
+            return None
+        return sorted(component)
+
+    def _find_detachable_branches(
         self, graph: nx.Graph, link_index: int
-    ) -> list[int]:
-        """Find the smallest branch disconnected by cutting one link bond."""
+    ) -> list[list[int]]:
+        """Return all branches disconnected by cutting one link bond."""
         neighbors = sorted(graph.neighbors(link_index))
         if not neighbors:
             logger.warning(
@@ -132,19 +146,23 @@ class BasePreprocessor:
 
         branches: list[list[int]] = []
         for neighbor in neighbors:
-            graph_copy = graph.copy()
-            graph_copy.remove_edge(link_index, neighbor)
-            component = nx.node_connected_component(graph_copy, neighbor)
-            if link_index not in component:
-                branches.append(sorted(component))
+            branch = self._detach_branch(graph, link_index, neighbor)
+            if branch is not None:
+                branches.append(branch)
+        return branches
 
+    def _pick_smallest_branch(
+        self,
+        graph: nx.Graph,
+        link_index: int,
+        branches: list[list[int]],
+    ) -> list[int]:
+        """Select the highest-priority branch via deterministic tie-breaks."""
         if not branches:
             return []
         return min(
             branches,
-            key=lambda branch: self._branch_sort_key(
-                graph, link_index, branch
-            ),
+            key=lambda b: self._branch_sort_key(graph, link_index, b),
         )
 
     def _branch_sort_key(self, graph, link_index, branch_atom_indices):
@@ -164,22 +182,14 @@ class BasePreprocessor:
             branch_start_index,
         )
 
-    def _extract_molecule(self, indices: list[int]) -> Molecule:
-        """Return a molecule containing selected 0-based atom indices."""
-        if not indices:
-            raise ValueError("Cannot create molecule with no atoms.")
-
-        indices = sorted(indices)
-        frozen_atoms = None
-        if self.molecule.frozen_atoms is not None:
-            frozen_atoms = [self.molecule.frozen_atoms[i] for i in indices]
-
-        return Molecule(
-            symbols=[self.molecule.chemical_symbols[i] for i in indices],
-            positions=self.molecule.positions[indices],
-            charge=self.molecule.charge,
-            multiplicity=self.molecule.multiplicity,
-            frozen_atoms=frozen_atoms,
+    def _extract_molecule(
+        self, remove_indices: set[int] | list[int]
+    ) -> Molecule:
+        """Return a new molecule with 0-based ``remove_indices`` removed."""
+        if not remove_indices:
+            return copy.deepcopy(self.molecule)
+        return self.molecule.delete_atoms_by_indices(
+            remove_indices, one_based=False
         )
 
     @staticmethod
@@ -260,19 +270,19 @@ class SkeletonPreprocessor(BasePreprocessor):
         if self.skeleton_indices is None:
             return super()._select_removal_branch(graph, link_index)
 
-        candidates = self._find_non_skeleton_branches(graph, link_index)
+        skeleton_set = set(self.skeleton_indices)
+        candidates = [
+            branch
+            for branch in self._find_detachable_branches(graph, link_index)
+            if not skeleton_set.intersection(branch)
+        ]
         if not candidates:
             raise ValueError(
                 f"Skeleton link atom at index {link_index + 1} is saturated, "
                 "but no removable non-skeleton branch was found."
             )
 
-        selected = min(
-            candidates,
-            key=lambda branch: self._branch_sort_key(
-                graph, link_index, branch
-            ),
-        )
+        selected = self._pick_smallest_branch(graph, link_index, candidates)
         if len(candidates) > 1:
             logger.debug(
                 "Found %s removable branches at skeleton link index %s; "
@@ -282,41 +292,6 @@ class SkeletonPreprocessor(BasePreprocessor):
                 [index + 1 for index in selected],
             )
         return selected
-
-    def _find_non_skeleton_branches(
-        self, graph: nx.Graph, link_index: int
-    ) -> list[list[int]]:
-        """Return branches containing no skeleton-core atom."""
-        skeleton_set = set(self.skeleton_indices or [])
-        branches: list[list[int]] = []
-        for neighbor in sorted(graph.neighbors(link_index)):
-            graph_copy = graph.copy()
-            graph_copy.remove_edge(link_index, neighbor)
-            branch = sorted(nx.node_connected_component(graph_copy, neighbor))
-            if link_index not in branch and not skeleton_set.intersection(
-                branch
-            ):
-                branches.append(branch)
-        return branches
-
-    @staticmethod
-    def _collect_branch(
-        graph: nx.Graph, start: int, excluded: int
-    ) -> list[int]:
-        """Collect a branch without traversing through its attachment atom."""
-        visited: set[int] = set()
-        stack = [start]
-        while stack:
-            atom_index = stack.pop()
-            if atom_index in visited or atom_index == excluded:
-                continue
-            visited.add(atom_index)
-            stack.extend(
-                neighbor
-                for neighbor in graph.neighbors(atom_index)
-                if neighbor not in visited and neighbor != excluded
-            )
-        return sorted(visited)
 
 
 class SubstituentPreprocessor(BasePreprocessor):
@@ -346,8 +321,9 @@ class SubstituentPreprocessor(BasePreprocessor):
             or remove_branch_start == link_index
         ):
             raise ValueError(
-                f"{context}: invalid remove_branch_start {remove_branch_start}; "
-                "must be an original 1-based atom index different from the link atom."
+                f"{context}: invalid remove_branch_start "
+                f"{remove_branch_start}; must be an original 1-based atom "
+                "index different from the link atom."
             )
 
     def run(self) -> tuple[Molecule, dict[int, int]]:
@@ -374,12 +350,10 @@ class SubstituentPreprocessor(BasePreprocessor):
         )
         if not graph.has_edge(link_index, start):
             raise ValueError(f"{context}: atoms are not bonded.")
-        graph_copy = graph.copy()
-        graph_copy.remove_edge(link_index, start)
-        branch = nx.node_connected_component(graph_copy, start)
-        if link_index in branch:
+        branch = self._detach_branch(graph, link_index, start)
+        if branch is None:
             raise ValueError(
                 f"{context}: cutting this bond cannot separate the branch "
                 "because an alternative path connects it to the link atom."
             )
-        return sorted(branch)
+        return branch

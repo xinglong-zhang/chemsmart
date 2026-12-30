@@ -1,27 +1,22 @@
-"""Configurable Version 2 Joint-Lagrange substituent placement.
+"""Configurable 6K-DOF Joint-Lagrange substituent placement (JLGO).
 
-The optimized variable is a 6K vector.  Each substituent contributes the
+The optimized variable is a 6K vector. Each substituent contributes the
 Cartesian coordinates of its linking atom and three intrinsic xyz Euler
-angles.  The skeleton is fixed, every linking atom is constrained to its bond
+angles. The skeleton is fixed, every linking atom is constrained to its bond
 sphere, and all substituents are optimized together by SLSQP.
 
-The default strategy is the best Test7.2 fusion, while the atomic radii,
-steric scales, WCA parameters, and quality gate use the RDKit calibration from
-Test8:
-
-region exclusion + adaptive sampling + feasible-domain pruning + greedy
-diversity selection + callback-based SLSQP convergence detection + structural
-quality early stop + quality repair + ordinary-SLSQP fallback.
+The 8-stage pipeline combines region exclusion, adaptive sampling,
+feasible-domain pruning, greedy diversity selection, callback-based SLSQP
+convergence detection, structural quality early stop, quality repair, and
+ordinary-SLSQP fallback. Atomic covalent/van der Waals radii, steric scales,
+WCA parameters, and quality-gate thresholds are calibrated against RDKit
+periodic-table radii.
 
 The numerical core is self-contained apart from NumPy, SciPy, and RDKit. All
 public numerical behavior is controlled through ``JointLagrangeConfig``.
-
-The Version 2 numerical core is ported from the standalone
-``joint_lagrange_optimizer`` (only the test-only ``write_xyz`` helper is
-dropped, and storage-only internal records are compacted without changing
-the numerical path). ``IterateJointLagrangeAnalyzer`` provides the CHEMSMART
-integration at the end of this algorithm module. The registry imports this
-module lazily, so the ETKDG path never loads the Joint-Lagrange SciPy core.
+``IterateJointLagrangeAnalyzer`` provides the CHEMSMART integration at the end
+of this module; the algorithm registry imports it lazily so the ETKDG path
+never loads the SciPy solver core.
 """
 
 from __future__ import annotations
@@ -39,6 +34,7 @@ from scipy.spatial.transform import Rotation
 from scipy.special import logsumexp
 
 from chemsmart.io.molecules.structure import Molecule
+from chemsmart.jobs.iterate.analyzer import IterateAnalyzer
 
 logger = logging.getLogger(__name__)
 
@@ -1673,8 +1669,8 @@ class JointLagrangeOptimizer:
             x = np.asarray(result.x, dtype=float)
             scipy_success = bool(result.success)
             message = str(result.message)
-            iterations = int(getattr(result, "nit", 0))
-            function_evaluations = int(getattr(result, "nfev", 0))
+            iterations = int(result.get("nit", 0))
+            function_evaluations = int(result.get("nfev", 0))
         except _DetectedConvergence:
             detected = True
             x = detector.last_x if detector is not None else record.x0.copy()
@@ -1775,7 +1771,7 @@ class JointLagrangeOptimizer:
             track_quality_rejection:
                 Whether a numerically valid quality reject should be retained
                 as a possible quality-repair starting point. Repair results set
-                this to ``False``; warn mode still retains them for final export.
+                this to ``False``; warn mode still keeps them for final export.
                 Each sampling level performs at most one repair.
 
             Returns
@@ -1960,7 +1956,7 @@ class JointLagrangeOptimizer:
             total_examined += stage_stats.joint_combinations_examined
             build_stats = stage_stats
 
-            # [step 4] Solve starts with callback convergence detection enabled.
+            # [step 4] Solve starts with callback convergence detection active.
             execute_phase(starts, self.config.use_convergence_detection)
 
             # [step 5] Repair the closest callback-phase quality reject once.
@@ -1988,7 +1984,7 @@ class JointLagrangeOptimizer:
                 fallback_successful += successful - successful_before
                 fallback_accepted += accepted - accepted_before
 
-            # [step 7] Repair fallback rejects if this level has not repaired yet.
+            # [step 7] Repair fallback rejects if not yet repaired in stage.
             if (
                 best_solution is None
                 and not repair_attempted_for_stage
@@ -1998,7 +1994,7 @@ class JointLagrangeOptimizer:
                     quality_rejected[rejected_before_stage:]
                 )
 
-            # [step 8] Stop adaptive expansion after the first accepted solution.
+            # [step 8] Stop adaptive expansion after first accepted solution.
             if best_solution is not None:
                 break
 
@@ -2024,7 +2020,7 @@ class JointLagrangeOptimizer:
             accepted += 1
             used_quality_fallback = True
 
-        # [step 9] Aggregate start-generation, solve, repair, and fallback stats.
+        # [step 9] Aggregate start, solve, repair, and fallback statistics.
         build_stats.seed_time_s = build_time
         build_stats.adaptive_levels = used_levels
         build_stats.adaptive_expanded = bool(
@@ -2123,29 +2119,27 @@ def optimize_joint_lagrange(
     return optimizer.optimize()
 
 
-class IterateJointLagrangeAnalyzer:
-    """CHEMSMART adapter for the Version 2 Joint-Lagrange optimizer.
+class IterateJointLagrangeAnalyzer(IterateAnalyzer):
+    """CHEMSMART adapter for the 6K-DOF Joint-Lagrange optimizer (JLGO).
 
-    Joins a skeleton and one *or more* substituents into a single molecule via
-    one 6K-dimensional joint optimization. The same path is used for a single
-    attachment (K=1) and for multi-substituent combinations (K>1). The
-    analyzer satisfies the iterate ``AnalyzerProtocol``: :meth:`run` returns
-    the combined :class:`~chemsmart.io.molecules.structure.Molecule`, or
-    ``None`` when the optimizer reports no acceptable structure (never a
-    partial insertion).
+    Joins a skeleton and one or more substituents into a single molecule via
+    one 6K-dimensional joint optimization. The same path serves single
+    attachments (K=1) and multi-substituent combinations (K>1). Calling
+    :meth:`run` returns the combined
+    :class:`~chemsmart.io.molecules.structure.Molecule`, or ``None`` when the
+    optimizer reports no acceptable structure (never a partial insertion).
 
-    The heavy algorithm lives in :class:`JointLagrangeOptimizer` in this
-    module, which the registry imports lazily so the ETKDG path never loads the
-    Joint-Lagrange SciPy core. This class only performs the CHEMSMART <->
-    Version 2 translation: it converts each :class:`Molecule` into the
-    lightweight :class:`Mol` container, converts the 1-based iterate link
-    indices to the 0-based indices the optimizer expects (exactly once), runs
-    the optimizer a single time on the full substituent list, and converts the
-    result back into a :class:`Molecule`.
+    The heavy solver lives in :class:`JointLagrangeOptimizer` in this module,
+    which the registry imports lazily so the ETKDG path never loads the SciPy
+    core. This adapter converts each :class:`Molecule` into the lightweight
+    :class:`Mol` container, forwards the 0-based link indices normalized by
+    :class:`IterateAnalyzer`, runs the optimizer once on the full substituent
+    list, and builds the product :class:`Molecule` with resolved charge,
+    multiplicity, and frozen atoms.
     """
 
-    #: Lagrange options mapped onto ``JointLagrangeConfig`` fields. Every other
-    #: config field keeps its Version 2 (Test7.2/Test8) default.
+    #: JLGO options mapped onto ``JointLagrangeConfig`` fields. Every other
+    #: config field keeps its calibrated default.
     _CONFIG_OPTION_KEYS = (
         "quality_mode",
         "use_adaptive_sampling",
@@ -2159,88 +2153,6 @@ class IterateJointLagrangeAnalyzer:
         "slsqp_maxiter",
     )
 
-    def __init__(
-        self,
-        skeleton: Molecule,
-        substituents: list[tuple[Molecule, int, int]],
-        options: Optional[dict[str, object]] = None,
-    ):
-        """
-        Parameters
-        ----------
-        skeleton : Molecule
-            Preprocessed skeleton molecule shared by every attachment.
-        substituents : list of (Molecule, int, int)
-            One ``(substituent, skeleton_link_index, substituent_link_index)``
-            tuple per attachment, where ``substituent`` is a preprocessed
-            :class:`Molecule` and both link indices are 1-based. A single
-            attachment is simply a list holding one tuple; the whole list is
-            optimized jointly.
-        options : dict of str to bool, int or str, optional
-            Resolved Lagrange options (see the ``lagrange_multipliers`` entry
-            in the algorithm registry). Only the keys in
-            :attr:`_CONFIG_OPTION_KEYS` are consumed; anything absent keeps the
-            Version 2 default.
-        """
-        self.skeleton = skeleton
-        # Keep the received (Molecule, 1-based skeleton link, 1-based
-        # substituent link) tuples verbatim; the 1-based -> 0-based conversion
-        # happens exactly once inside run().
-        self.substituents = list(substituents)
-        self.options = dict(options or {})
-        self.quality_details: dict[str, object] = {}
-
-    def _build_config(self) -> JointLagrangeConfig:
-        """Map the exposed Lagrange options onto a ``JointLagrangeConfig``.
-
-        Only options actually present override the Version 2 defaults, so the
-        Test7.2/Test8 calibration is preserved for every field not exposed to
-        the user.
-        """
-        config_kwargs = {
-            key: self.options[key]
-            for key in self._CONFIG_OPTION_KEYS
-            if key in self.options
-        }
-        return JointLagrangeConfig(**config_kwargs)
-
-    def _merge_frozen(self) -> Optional[list]:
-        """Merge skeleton and substituent frozen-atom flags (skeleton first).
-
-        The skeleton flags come first, each substituent's flags follow in
-        input order, missing flags are padded with zeros of the matching
-        length, and ``None`` is returned only when no molecule carries any
-        frozen flags (the same convention as the ETKDG analyzer).
-        """
-        skeleton_frozen = self.skeleton.frozen_atoms
-        substituent_frozens = [
-            substituent.frozen_atoms for substituent, _, _ in self.substituents
-        ]
-        if skeleton_frozen is None and all(
-            frozen is None for frozen in substituent_frozens
-        ):
-            return None
-        merged = list(
-            skeleton_frozen
-            if skeleton_frozen is not None
-            else [0] * len(self.skeleton)
-        )
-        for (substituent, _, _), frozen in zip(
-            self.substituents, substituent_frozens
-        ):
-            merged.extend(
-                frozen if frozen is not None else [0] * len(substituent)
-            )
-        return merged
-
-    @staticmethod
-    def _to_joint_mol(molecule: Molecule) -> Mol:
-        """Convert a CHEMSMART Molecule into the Version 2 ``Mol``."""
-        return Mol(
-            positions=molecule.positions,
-            elements=list(molecule.chemical_symbols),
-        )
-
     def run(self) -> Optional[Molecule]:
         """Run one joint optimization and return the combined molecule.
 
@@ -2248,10 +2160,11 @@ class IterateJointLagrangeAnalyzer:
         -------
         Molecule or None
             Combined skeleton + substituents molecule (skeleton atoms first,
-            then each substituent in input order), inheriting the skeleton's
-            charge/multiplicity and the merged frozen-atom flags; ``None`` if
-            the optimizer reports no acceptable structure.
+            then each substituent in input order), with derived electronic
+            state and merged frozen-atom flags; ``None`` if the optimizer
+            reports no acceptable structure.
         """
+        self.quality_details = {}
         skeleton_mol = self._to_joint_mol(self.skeleton)
         substituent_mols = []
         skeleton_link_indices = []
@@ -2262,11 +2175,9 @@ class IterateJointLagrangeAnalyzer:
             substituent_link_index,
         ) in self.substituents:
             substituent_mols.append(self._to_joint_mol(substituent))
-            # Convert 1-based iterate indices to 0-based joint indices once.
-            skeleton_link_indices.append(skeleton_link_index - 1)
-            substituent_link_indices.append(substituent_link_index - 1)
+            skeleton_link_indices.append(skeleton_link_index)
+            substituent_link_indices.append(substituent_link_index)
 
-        self.quality_details = {}
         result = optimize_joint_lagrange(
             skeleton=skeleton_mol,
             substituents=substituent_mols,
@@ -2306,12 +2217,29 @@ class IterateJointLagrangeAnalyzer:
                 result.quality_metrics["vdw075_overlap_sum"],
             )
 
-        # result.final already orders atoms as skeleton + each substituent in
-        # input order; merge frozen flags in the same order.
-        return Molecule(
+        return self._build_product_molecule(
+            result.final.positions,
             symbols=list(result.final.elements),
-            positions=result.final.positions,
-            charge=self.skeleton.charge,
-            multiplicity=self.skeleton.multiplicity,
-            frozen_atoms=self._merge_frozen(),
+        )
+
+    def _build_config(self) -> JointLagrangeConfig:
+        """Map exposed JLGO options onto a ``JointLagrangeConfig``.
+
+        Only options present in ``self.options`` override the defaults,
+        preserving the RDKit periodic-table radii calibration for every
+        internal solver field.
+        """
+        config_kwargs = {
+            key: self.options[key]
+            for key in self._CONFIG_OPTION_KEYS
+            if key in self.options
+        }
+        return JointLagrangeConfig(**config_kwargs)
+
+    @staticmethod
+    def _to_joint_mol(molecule: Molecule) -> Mol:
+        """Convert a CHEMSMART Molecule into the solver ``Mol``."""
+        return Mol(
+            positions=molecule.positions,
+            elements=list(molecule.chemical_symbols),
         )

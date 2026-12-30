@@ -1,13 +1,14 @@
 """Utility functions for iterate module."""
 
 import logging
+import numbers
 import os
 import re
 
 import click
 
 from chemsmart.utils.repattern import safe_label_pattern
-from chemsmart.utils.utils import get_list_from_string_range
+from chemsmart.utils.utils import get_list_from_string_range, is_int
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +116,8 @@ substituents:
     link_index: 1
     groups: [1]          # available for group 1 (skeleton1)
     # remove_branch_start: null  # original 1-based atom bonded to link_index
-    # skip_cleanup: false       # true keeps all atoms; conflicts with a branch start
+    # skip_cleanup: false       # true keeps all atoms; \
+conflicts with a branch start
 
   # - file_path: "/path/to/ethyl.xyz"
   #   label: "ethyl"
@@ -163,6 +165,108 @@ def generate_yaml_template(
     return output_path
 
 
+def normalize_atom_index(value, *, max_index: int | None = None) -> int:
+    """Validate a 1-based atom or group index and return a native ``int``.
+
+    Accepts any :class:`numbers.Integral` scalar except ``bool`` (for example,
+    built-in ``int`` or ``numpy.int64``) and converts it to a built-in Python
+    ``int``. Unlike :func:`chemsmart.utils.utils.is_int`, which tests strictly
+    for native ``int``, this normalizer accepts NumPy integer scalars from
+    programmatic callers while still rejecting ``bool``, strings, floats, and
+    containers.
+
+    Parameters
+    ----------
+    value : numbers.Integral
+        Candidate 1-based integer index.
+    max_index : int or None, optional
+        Inclusive upper bound (typically the molecule atom count).
+
+    Returns
+    -------
+    int
+        Validated 1-based index as a native Python ``int``.
+
+    Raises
+    ------
+    TypeError
+        If ``value`` is a ``bool`` or not a :class:`numbers.Integral`.
+    ValueError
+        If ``value < 1`` or (when ``max_index`` is given)
+        ``value > max_index``.
+    """
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+        raise TypeError(
+            f"Expected an integer index, got {type(value).__name__}."
+        )
+    index = int(value)
+    if index < 1:
+        raise ValueError(f"Index must be >= 1, got {index}.")
+    if max_index is not None and index > max_index:
+        raise ValueError(
+            f"Index {index} out of bounds (molecule has {max_index} atoms)."
+        )
+    return index
+
+
+def normalize_index_list(
+    value,
+    *,
+    max_index: int | None = None,
+    sort_unique: bool = False,
+) -> list[int] | None:
+    """Normalize a 1-based index or index container into ``list[int]``.
+
+    Returns ``None`` when ``value is None``. Accepts either a single
+    :class:`numbers.Integral` scalar (excluding ``bool``) or a non-empty
+    ``list``, ``tuple``, or ``set`` of such integers, validating each element
+    with :func:`normalize_atom_index` so every returned element is a native
+    ``int`` (unlike :func:`chemsmart.utils.utils.is_int`, which checks strictly
+    native ``int`` without converting ``numbers.Integral``).
+
+    Parameters
+    ----------
+    value : numbers.Integral, list, tuple, set, or None
+        Single 1-based index or container of 1-based indices.
+    max_index : int or None, optional
+        Inclusive upper bound forwarded to :func:`normalize_atom_index`.
+    sort_unique : bool, optional
+        If ``True``, deduplicate and sort ascending; otherwise preserve order.
+
+    Returns
+    -------
+    list[int] or None
+        Normalized native-``int`` list, or ``None`` when ``value is None``.
+
+    Raises
+    ------
+    TypeError
+        If ``value`` is ``bool``, ``str``, ``bytes``, ``dict``, or another
+        unsupported type, or contains non-integral elements.
+    ValueError
+        If ``value`` is an empty container or any element is out of range.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, bool) and isinstance(value, numbers.Integral):
+        items = [normalize_atom_index(value, max_index=max_index)]
+    elif isinstance(value, (list, tuple, set)):
+        if len(value) == 0:
+            raise ValueError("Index list cannot be empty.")
+        items = [
+            normalize_atom_index(item, max_index=max_index) for item in value
+        ]
+    else:
+        raise TypeError(
+            "Expected an integer index or list/tuple/set of indices, "
+            f"got {type(value).__name__}."
+        )
+
+    if sort_unique:
+        return sorted(set(items))
+    return items
+
+
 def _parse_index_string(
     value, context: str, field_name: str, param_hint: str
 ) -> list[int] | None:
@@ -190,7 +294,7 @@ def _parse_index_string(
         return None
 
     try:
-        if type(value) is int:
+        if is_int(value):
             parsed_indices = [value]
         elif isinstance(value, str):
             parsed_indices = get_list_from_string_range(value)
@@ -212,7 +316,7 @@ def _parse_index_string(
                 param_hint=param_hint,
             )
 
-        if any(type(index) is not int for index in parsed_indices):
+        if any(not is_int(index) for index in parsed_indices):
             raise click.BadParameter(
                 f"{context}: "
                 f"'{field_name}' must contain only positive integers "
@@ -224,7 +328,8 @@ def _parse_index_string(
             raise click.BadParameter(
                 f"{context}: "
                 f"Found invalid index <= 0 in '{field_name}'. "
-                f"All indices must be positive (1-based). Found: {parsed_indices}",
+                "All indices must be positive (1-based). "
+                f"Found: {parsed_indices}",
                 param_hint=param_hint,
             )
         return parsed_indices
@@ -363,15 +468,16 @@ def validate_iterate_config(
     for idx, skel in enumerate(validated_config["skeletons"]):
         has_link = skel.get("link_index") is not None
         has_slots = skel.get("slots") is not None
+        skel_label = skel.get("label", "unnamed")
         if has_link and has_slots:
             raise click.BadParameter(
-                f"Skeleton entry {idx + 1} ('{skel.get('label', 'unnamed')}'): "
+                f"Skeleton entry {idx + 1} ('{skel_label}'): "
                 f"Cannot have both 'link_index' and 'slots'.",
                 param_hint=param_hint,
             )
         if not has_link and not has_slots:
             raise click.BadParameter(
-                f"Skeleton entry {idx + 1} ('{skel.get('label', 'unnamed')}'): "
+                f"Skeleton entry {idx + 1} ('{skel_label}'): "
                 f"Must have either 'link_index' or 'slots'.",
                 param_hint=param_hint,
             )
@@ -574,8 +680,9 @@ def _rule_file_path_required(entry: dict, idx: int, param_hint: str):
     Rule: file_path must be provided and not empty.
     """
     if not entry.get("file_path"):
+        skel_label = entry.get("label", "unnamed")
         raise click.BadParameter(
-            f"Skeleton entry {idx + 1} (label='{entry.get('label', 'unnamed')}'): "
+            f"Skeleton entry {idx + 1} (label='{skel_label}'): "
             f"Missing required field 'file_path'.",
             param_hint=param_hint,
         )
@@ -597,8 +704,9 @@ def _rule_skeleton_indices_must_contain_link(
         if missing:
             raise click.BadParameter(
                 f"Skeleton entry {idx + 1} (label='{entry.get('label')}'): "
-                f"The link_index {missing} is not included in 'skeleton_indices'. "
-                f"When 'skeleton_indices' is specified, it must contain the link atom.",
+                f"The link_index {missing} is not included in "
+                "'skeleton_indices'. When 'skeleton_indices' is specified, "
+                "it must contain the link atom.",
                 param_hint=param_hint,
             )
 
@@ -615,10 +723,11 @@ def _validate_single_substituent_rules(entry: dict, idx: int, param_hint: str):
     """
     Collection of all business rules for a single substituent.
     """
+    sub_label = entry.get("label", "unnamed")
     # Rule 1: file_path is required
     if not entry.get("file_path"):
         raise click.BadParameter(
-            f"Substituent entry {idx + 1} (label='{entry.get('label', 'unnamed')}'): "
+            f"Substituent entry {idx + 1} (label='{sub_label}'): "
             f"Missing required field 'file_path'.",
             param_hint=param_hint,
         )
@@ -627,7 +736,7 @@ def _validate_single_substituent_rules(entry: dict, idx: int, param_hint: str):
     link_index = entry.get("link_index")
     if link_index and len(link_index) > 1:
         raise click.BadParameter(
-            f"Substituent entry {idx + 1} (label='{entry.get('label', 'unnamed')}'): "
+            f"Substituent entry {idx + 1} (label='{sub_label}'): "
             f"Multiple values found in 'link_index': {link_index}. "
             f"Substituents must have exactly one link atom.",
             param_hint=param_hint,
@@ -672,8 +781,8 @@ def _validate_skeleton_entry(
     unknown_keys = set(entry.keys()) - ALLOWED_SKELETON_KEYS
     if unknown_keys:
         raise click.BadParameter(
-            f"Unknown key(s) in skeleton entry {skel_idx + 1}: {unknown_keys}. "
-            f"Allowed keys: {ALLOWED_SKELETON_KEYS}",
+            f"Unknown key(s) in skeleton entry {skel_idx + 1}: "
+            f"{unknown_keys}. Allowed keys: {ALLOWED_SKELETON_KEYS}",
             param_hint=param_hint,
         )
 
@@ -758,8 +867,8 @@ def _validate_substituent_entry(
     unknown_keys = set(entry.keys()) - ALLOWED_SUBSTITUENT_KEYS
     if unknown_keys:
         raise click.BadParameter(
-            f"Unknown key(s) in substituent entry {sub_idx + 1}: {unknown_keys}. "
-            f"Allowed keys: {ALLOWED_SUBSTITUENT_KEYS}",
+            f"Unknown key(s) in substituent entry {sub_idx + 1}: "
+            f"{unknown_keys}. Allowed keys: {ALLOWED_SUBSTITUENT_KEYS}",
             param_hint=param_hint,
         )
 
@@ -788,13 +897,14 @@ def _validate_substituent_entry(
         f"remove_branch_start={remove_branch_start})"
     )
     if remove_branch_start is not None and (
-        type(remove_branch_start) is not int or remove_branch_start < 1
+        not is_int(remove_branch_start) or remove_branch_start < 1
     ):
         raise click.BadParameter(
-            f"{context}: 'remove_branch_start' must be a positive integer or null.",
+            f"{context}: 'remove_branch_start' must be a positive integer "
+            "or null.",
             param_hint=param_hint,
         )
-    if type(skip_cleanup) is not bool:
+    if not isinstance(skip_cleanup, bool):
         raise click.BadParameter(
             f"{context}: 'skip_cleanup' must be a boolean.",
             param_hint=param_hint,
@@ -820,7 +930,7 @@ def _validate_substituent_entry(
                 f"Substituent entry {sub_idx + 1}: 'groups' cannot be empty.",
                 param_hint=param_hint,
             )
-        if not all(type(g) is int and g > 0 for g in groups_raw):
+        if not all(is_int(g) and g > 0 for g in groups_raw):
             raise click.BadParameter(
                 f"Substituent entry {sub_idx + 1}: all 'groups' entries "
                 f"must be positive integers.",
@@ -882,7 +992,7 @@ def _validate_embedded_slot_entry(
             f"{prefix}: missing required field 'group'.",
             param_hint=param_hint,
         )
-    if type(group) is not int or group <= 0:
+    if not is_int(group) or group <= 0:
         raise click.BadParameter(
             f"{prefix}: 'group' must be a positive integer, "
             f"got {group!r}.",

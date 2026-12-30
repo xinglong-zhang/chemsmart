@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import logging
 import multiprocessing
 import os
@@ -12,11 +14,6 @@ from itertools import product
 from multiprocessing.connection import Connection, wait
 from typing import TYPE_CHECKING, Optional
 
-from chemsmart.io.molecules.structure import Molecule
-from chemsmart.jobs.iterate.iterate import (
-    SkeletonPreprocessor,
-    SubstituentPreprocessor,
-)
 from chemsmart.jobs.iterate.output import IterateOutputWriter
 from chemsmart.jobs.iterate.report import (
     ERROR_CODE_INTERNAL,
@@ -35,12 +32,19 @@ from chemsmart.jobs.iterate.report import (
 )
 from chemsmart.jobs.iterate.settings import (
     IterateAlgorithmConfig,
+    compute_implicit_group_map,
     get_algorithm_spec,
     resolve_algorithm_config,
 )
 from chemsmart.jobs.runner import JobRunner
+from chemsmart.utils.iterate import normalize_atom_index, normalize_index_list
 
 if TYPE_CHECKING:
+    from chemsmart.io.molecules.structure import Molecule
+    from chemsmart.jobs.iterate.analyzer import (
+        IterateAnalyzer,
+        SubstituentAssignment,
+    )
     from chemsmart.jobs.iterate.job import IterateJob
 
 logger = logging.getLogger(__name__)
@@ -247,8 +251,8 @@ class IterateCombination:
 def build_analyzer(
     algorithm_config: IterateAlgorithmConfig,
     skeleton: Molecule,
-    substituents: list,
-):
+    substituents: list["SubstituentAssignment"],
+) -> "IterateAnalyzer":
     """Build the analyzer for a combination's algorithm via the registry.
 
     Dispatch is driven by the algorithm registry (:mod:`settings`): the
@@ -263,13 +267,13 @@ def build_analyzer(
         Resolved algorithm configuration (canonical name + validated options).
     skeleton : Molecule
         Batch-preprocessed skeleton shared by every attachment.
-    substituents : list of tuple
+    substituents : list of SubstituentAssignment
         One ``(substituent, skeleton_link_index, substituent_link_index)``
         tuple per attachment (1-based link indices).
 
     Returns
     -------
-    object
+    IterateAnalyzer
         An analyzer exposing a ``run() -> Molecule | None`` method.
     """
     spec = get_algorithm_spec(algorithm_config.name)
@@ -285,7 +289,7 @@ def _run_combination_task(
     pool: IterateMoleculePool,
     number: int,
 ) -> CombinationResult:
-    """Execute a combination and return a structured :class:`CombinationResult`.
+    """Execute one combination and return a :class:`CombinationResult`.
 
     The skeleton and all assigned substituents are joined into one molecule
     and optimized together (e.g. ETKDG embeds the whole assembly once), so
@@ -313,6 +317,11 @@ def _run_combination_task(
     stage = STAGE_PREPROCESSING
 
     try:
+        from chemsmart.jobs.iterate.iterate import (
+            SkeletonPreprocessor,
+            SubstituentPreprocessor,
+        )
+
         # Copy skeleton from pool.
         skeleton = pool.skeletons[combination.skeleton_idx].copy()
 
@@ -380,7 +389,7 @@ def _run_combination_task(
             execution_status=STATUS_SUCCESS,
             molecule=result,
             duration_seconds=duration,
-            **getattr(analyzer, "quality_details", {}),
+            **analyzer.quality_details,
         )
 
     except Exception as e:
@@ -544,10 +553,11 @@ class IterateJobRunner(JobRunner):
         scratch=None,
         fake=False,
         scratch_dir=None,
-        show_worker_logs: bool = False,
+        show_worker_logs: Optional[bool] = None,
         max_tasks_per_worker: int = DEFAULT_TASKS_PER_WORKER,
         **kwargs,
     ):
+        self._show_worker_logs: Optional[bool] = None
         self.show_worker_logs = show_worker_logs
         self.max_tasks_per_worker = max(1, int(max_tasks_per_worker))
         if scratch is None:
@@ -563,6 +573,22 @@ class IterateJobRunner(JobRunner):
         logger.debug(f"Jobrunner server: {self.server}")
         logger.debug(f"Jobrunner scratch: {self.scratch}")
         logger.debug(f"Jobrunner fake mode: {self.fake}")
+
+    @property
+    def show_worker_logs(self) -> bool:
+        """Return whether worker and RDKit diagnostic logs stay visible."""
+        if self._show_worker_logs is not None:
+            return self._show_worker_logs
+        return logger.isEnabledFor(logging.DEBUG)
+
+    @show_worker_logs.setter
+    def show_worker_logs(self, value: Optional[bool]) -> None:
+        if value is not None and not isinstance(value, bool):
+            raise TypeError(
+                "show_worker_logs must be True, False, or None; "
+                f"got {type(value).__name__}."
+            )
+        self._show_worker_logs = value
 
     @property
     def executable(self):
@@ -672,13 +698,14 @@ class IterateJobRunner(JobRunner):
         max_workers = min(max(1, int(nprocs)), total)
         pending = deque(enumerate(combinations))
         slots: dict[int, _WorkerSlot] = {}
+        worker_logs_enabled = bool(self.show_worker_logs)
 
         def _spawn(slot_id: int, generation: int) -> None:
             slots[slot_id] = _start_worker_slot(
                 slot_id,
                 generation,
                 pool,
-                self.show_worker_logs,
+                worker_logs_enabled,
                 self.max_tasks_per_worker,
             )
 
@@ -939,6 +966,124 @@ class IterateJobRunner(JobRunner):
         )
         return ordered_results
 
+    @staticmethod
+    def _normalize_entry_indices(
+        mol_config: dict, mol_type: str, num_atoms: int
+    ) -> dict:
+        """Validate and normalize 1-based index fields on a shallow copy."""
+        normalized = dict(mol_config)
+
+        try:
+            link_indices = normalize_index_list(
+                mol_config.get("link_index"), max_index=num_atoms
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"link_index: {exc}") from exc
+
+        if (
+            mol_type == "substituent"
+            and link_indices is not None
+            and len(link_indices) != 1
+        ):
+            raise ValueError(
+                "link_index: substituent must specify exactly one link atom, "
+                f"got {link_indices}."
+            )
+        normalized["link_index"] = link_indices
+
+        if mol_type == "skeleton":
+            try:
+                normalized["skeleton_indices"] = normalize_index_list(
+                    mol_config.get("skeleton_indices"), max_index=num_atoms
+                )
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"skeleton_indices: {exc}") from exc
+
+            raw_slots = mol_config.get("slots")
+            if raw_slots is not None:
+                if not isinstance(raw_slots, (list, tuple)):
+                    raise TypeError(
+                        "slots: expected a non-empty list or tuple of dicts, "
+                        f"got {type(raw_slots).__name__}."
+                    )
+                if len(raw_slots) == 0:
+                    raise ValueError("slots: cannot be empty.")
+                normalized_slots = []
+                for slot_idx, slot in enumerate(raw_slots, start=1):
+                    if not isinstance(slot, dict):
+                        raise TypeError(
+                            f"slots[{slot_idx}]: expected a dict, "
+                            f"got {type(slot).__name__}."
+                        )
+                    if "group" not in slot or slot["group"] is None:
+                        raise ValueError(
+                            f"slots[{slot_idx}]: missing required 'group'."
+                        )
+                    try:
+                        group = normalize_atom_index(slot["group"])
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(
+                            f"slots[{slot_idx}].group: {exc}"
+                        ) from exc
+
+                    if (
+                        "link_indices" not in slot
+                        or slot["link_indices"] is None
+                    ):
+                        raise ValueError(
+                            f"slots[{slot_idx}]: missing required "
+                            "'link_indices'."
+                        )
+                    try:
+                        slot_links = normalize_index_list(
+                            slot["link_indices"], max_index=num_atoms
+                        )
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(
+                            f"slots[{slot_idx}].link_indices: {exc}"
+                        ) from exc
+                    if not slot_links:
+                        raise ValueError(
+                            f"slots[{slot_idx}].link_indices: "
+                            "cannot be empty."
+                        )
+                    normalized_slots.append(
+                        {"group": group, "link_indices": slot_links}
+                    )
+                normalized["slots"] = normalized_slots
+            else:
+                normalized["slots"] = None
+        elif mol_type == "substituent":
+            raw_groups = mol_config.get("groups")
+            if raw_groups is not None:
+                try:
+                    normalized["groups"] = normalize_index_list(raw_groups)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"groups: {exc}") from exc
+            else:
+                normalized["groups"] = None
+
+            raw_branch_start = mol_config.get("remove_branch_start")
+            if raw_branch_start is not None:
+                try:
+                    normalized["remove_branch_start"] = normalize_atom_index(
+                        raw_branch_start, max_index=num_atoms
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"remove_branch_start: {exc}") from exc
+            else:
+                normalized["remove_branch_start"] = None
+
+            raw_skip = mol_config.get("skip_cleanup", False)
+            if not isinstance(raw_skip, bool):
+                raise TypeError(
+                    "skip_cleanup: expected a boolean, "
+                    f"got {type(raw_skip).__name__}."
+                )
+            normalized["skip_cleanup"] = raw_skip
+
+        return normalized
+
     def _load_molecule(
         self, mol_config: dict, mol_type: str, idx: int, errors: list = None
     ) -> tuple[Optional[Molecule], str]:
@@ -961,6 +1106,26 @@ class IterateJobRunner(JobRunner):
         tuple[Molecule | None, str]
             (Loaded molecule or None if loading fails, label).
         """
+        if not isinstance(mol_config, dict):
+            label = f"{mol_type}{idx + 1}"
+            message = (
+                f"{mol_type} entry must be a dict, "
+                f"got {type(mol_config).__name__}."
+            )
+            logger.error(f"{mol_type.capitalize()} '{label}': {message}")
+            if errors is not None:
+                errors.append(
+                    {
+                        "type": mol_type,
+                        "label": label,
+                        "raw_path": None,
+                        "resolved_path": None,
+                        "error_type": "IndexError",
+                        "error_message": message,
+                    }
+                )
+            return None, label
+
         label = mol_config.get("label") or f"{mol_type}{idx + 1}"
         file_path = mol_config.get("file_path")
         raw_path = mol_config.get("file_path_raw", file_path)
@@ -980,6 +1145,8 @@ class IterateJobRunner(JobRunner):
 
         try:
             if file_path:
+                from chemsmart.io.molecules.structure import Molecule
+
                 molecule = Molecule.from_filepath(file_path)
                 logger.debug(
                     f"Loaded {mol_type} '{label}' from file: {file_path}"
@@ -992,53 +1159,14 @@ class IterateJobRunner(JobRunner):
                 _record("MissingFilePath", "No file_path provided.")
                 return None, label
 
-            # S2 Check: Validate indices against atom count
-            num_atoms = molecule.num_atoms
-
-            # Validate link_index
-            link_indices = mol_config.get("link_index")
-            if link_indices is not None and not isinstance(link_indices, list):
-                if isinstance(link_indices, int):
-                    link_indices = [link_indices]
-
-            if link_indices:
-                invalid_links = [i for i in link_indices if i > num_atoms]
-                if invalid_links:
-                    logger.error(
-                        f"{mol_type.capitalize()} '{label}': link_index "
-                        f"{invalid_links} out of bounds. Molecule has "
-                        f"{num_atoms} atoms."
-                    )
-                    _record(
-                        "IndexError",
-                        f"link_index {invalid_links} out of bounds "
-                        f"(molecule has {num_atoms} atoms).",
-                    )
-                    return None, label
-
-            # Validate skeleton_indices (only for skeletons)
-            if mol_type == "skeleton":
-                skel_indices = mol_config.get("skeleton_indices")
-                if skel_indices is not None and not isinstance(
-                    skel_indices, list
-                ):
-                    if isinstance(skel_indices, int):
-                        skel_indices = [skel_indices]
-
-                if skel_indices:
-                    invalid_skels = [i for i in skel_indices if i > num_atoms]
-                    if invalid_skels:
-                        logger.error(
-                            f"{mol_type.capitalize()} '{label}': "
-                            f"skeleton_indices {invalid_skels} out of bounds. "
-                            f"Molecule has {num_atoms} atoms."
-                        )
-                        _record(
-                            "IndexError",
-                            f"skeleton_indices {invalid_skels} out of bounds "
-                            f"(molecule has {num_atoms} atoms).",
-                        )
-                        return None, label
+            try:
+                self._normalize_entry_indices(
+                    mol_config, mol_type, molecule.num_atoms
+                )
+            except (TypeError, ValueError) as exc:
+                logger.error(f"{mol_type.capitalize()} '{label}': {exc}")
+                _record("IndexError", str(exc))
+                return None, label
 
             return molecule, label
         except Exception as e:
@@ -1082,8 +1210,8 @@ class IterateJobRunner(JobRunner):
         input_errors: list = []
         attachment_site_count = 0
 
-        skeleton_list = job.settings.skeleton_list or []
-        substituent_list = job.settings.substituent_list or []
+        skeleton_list = self._safe_entry_list(job.settings.skeleton_list)
+        substituent_list = self._safe_entry_list(job.settings.substituent_list)
         algorithm_config = job.settings.algorithm_config
         combination_mode = job.settings.combination_mode
         min_substituted_sites = job.settings.min_substituted_sites
@@ -1101,7 +1229,10 @@ class IterateJobRunner(JobRunner):
             if mol is None:
                 continue
 
-            sub_link_index = sub_config.get("link_index")
+            normalized_sub = self._normalize_entry_indices(
+                sub_config, "substituent", mol.num_atoms
+            )
+            sub_link_index = normalized_sub["link_index"]
             if not sub_link_index:
                 logger.warning(
                     f"Substituent '{label}' has no link_index, skipping."
@@ -1111,15 +1242,15 @@ class IterateJobRunner(JobRunner):
             pool_idx = len(pool.substituents)
             pool.substituents.append(mol)
             pool.substituent_cleanup[pool_idx] = {
-                "remove_branch_start": sub_config.get("remove_branch_start"),
-                "skip_cleanup": sub_config.get("skip_cleanup", False),
+                "remove_branch_start": normalized_sub["remove_branch_start"],
+                "skip_cleanup": normalized_sub["skip_cleanup"],
             }
-            valid_substituents.append((pool_idx, label, sub_config))
+            valid_substituents.append((pool_idx, label, normalized_sub))
 
             sub_link_idx = sub_link_index[0]
 
             # Index by group
-            groups = sub_config.get("groups")
+            groups = normalized_sub["groups"]
             if groups:
                 for g in groups:
                     if g not in sub_by_group:
@@ -1129,21 +1260,15 @@ class IterateJobRunner(JobRunner):
         # --- Compute global group map for all skeletons ---
         # Every skeleton participates: no-slots → 1 implicit group,
         # slots → N groups.
-        implicit_group_map: dict[int, int] = {}  # skel_idx -> group
-        _next_group = 1
-        for _i, _sc in enumerate(skeleton_list):
-            if _sc.get("slots"):
-                _next_group += len(_sc["slots"])
-            else:
-                implicit_group_map[_i] = _next_group
-                _next_group += 1
-        total_groups = _next_group - 1
+        implicit_group_map, total_groups = compute_implicit_group_map(
+            skeleton_list
+        )
 
         # For substituents without 'groups' (e.g. from TOML), assign to
         # all groups so they are available everywhere.
         for sp_idx, sp_label, sp_config in valid_substituents:
             if not sp_config.get("groups"):
-                sub_link_idx = sp_config.get("link_index")[0]
+                sub_link_idx = sp_config["link_index"][0]
                 for g in range(1, total_groups + 1):
                     if g not in sub_by_group:
                         sub_by_group[g] = []
@@ -1157,26 +1282,27 @@ class IterateJobRunner(JobRunner):
             if skel_mol is None:
                 continue
 
+            normalized_skel = self._normalize_entry_indices(
+                skel_config, "skeleton", skel_mol.num_atoms
+            )
             skel_pool_idx = len(pool.skeletons)
             pool.skeletons.append(skel_mol)
-            skeleton_indices = skel_config.get("skeleton_indices")
+            skeleton_indices = normalized_skel["skeleton_indices"]
 
             # Count attachment sites for this loaded skeleton.
-            _slots = skel_config.get("slots")
-            if _slots:
+            slots = normalized_skel["slots"]
+            if slots:
                 attachment_site_count += len(
                     {
                         link_idx
-                        for slot in _slots
+                        for slot in slots
                         for link_idx in slot["link_indices"]
                     }
                 )
             else:
                 attachment_site_count += len(
-                    skel_config.get("link_index") or []
+                    normalized_skel["link_index"] or []
                 )
-
-            slots = skel_config.get("slots")
 
             if slots:
                 # --- Slots mode ---
@@ -1213,8 +1339,8 @@ class IterateJobRunner(JobRunner):
                             slot_group=slot["group"],
                         )
             else:
-                # --- No explicit slots: one virtual slot with one implicit group ---
-                skel_link_indices = skel_config.get("link_index")
+                # --- No explicit slots: virtual slot with implicit group ---
+                skel_link_indices = normalized_skel["link_index"]
                 if not skel_link_indices:
                     logger.warning(
                         f"Skeleton '{skel_label}' has no link_index "
@@ -1258,7 +1384,7 @@ class IterateJobRunner(JobRunner):
         combinations = self._dedupe_combinations(combinations)
 
         # Guard: different combinations must not share a display label, so
-        # results are not silently overwritten and separate-output files never
+        # results are not silently overwritten and ZIP archive entries never
         # collide.
         seen_labels: dict[str, tuple] = {}
         for combo in combinations:
@@ -1274,6 +1400,14 @@ class IterateJobRunner(JobRunner):
             seen_labels[combo.label] = signature
 
         return pool, combinations, input_errors, attachment_site_count
+
+    @staticmethod
+    def _safe_entry_list(entries) -> list:
+        if entries is None:
+            return []
+        if isinstance(entries, (list, tuple)):
+            return list(entries)
+        return [entries]
 
     @staticmethod
     def _combination_signature(combo: IterateCombination) -> tuple:
@@ -1547,6 +1681,7 @@ class IterateJobRunner(JobRunner):
         run_id = uuid.uuid4().hex[:12]
         started_at = datetime.now()
         start_perf = time.perf_counter()
+        backup_folder = job.create_backup_folder_name()
         output_writer: Optional[IterateOutputWriter] = None
 
         try:
@@ -1554,7 +1689,9 @@ class IterateJobRunner(JobRunner):
                 self._generate_combinations(job)
             )
             logger.debug(f"Generated {len(combinations)} combination(s)")
-            output_writer = IterateOutputWriter(job)
+            output_writer = IterateOutputWriter(
+                job, backup_folder=backup_folder
+            )
 
             if combinations:
                 results = self.run_combinations(
@@ -1568,15 +1705,8 @@ class IterateJobRunner(JobRunner):
                 output_paths = output_writer.finalize(results)
             else:
                 logger.warning("No valid combinations to process.")
-                if (
-                    not input_errors
-                    and output_writer.remove_stale_merged_output()
-                ):
-                    logger.warning(
-                        "Removed stale merged output file %s after "
-                        "0-combination run.",
-                        job.outputfile,
-                    )
+                if not input_errors:
+                    output_writer.remove_stale_output()
                 results = []
                 output_paths = []
 
@@ -1596,7 +1726,9 @@ class IterateJobRunner(JobRunner):
                 attachment_site_count=attachment_site_count,
                 results=results,
             )
-            summary_path, summary_error = self._write_report(job, report)
+            summary_path, summary_error = self._write_report(
+                job, report, backup_folder=backup_folder
+            )
 
             # A summary-write failure is itself an error termination.
             exit_code = stats["exit_code"] if summary_error is None else 1
@@ -1642,7 +1774,7 @@ class IterateJobRunner(JobRunner):
                     error_codes=[ERROR_CODE_INTERRUPTED],
                     exit_code=130,
                 )
-                self._write_report(job, report)
+                self._write_report(job, report, backup_folder=backup_folder)
             except Exception as report_error:
                 logger.error(
                     f"Failed to write interrupt report: {report_error}"
@@ -1661,7 +1793,9 @@ class IterateJobRunner(JobRunner):
                 report = self._build_error_report(
                     job, run_id, started_at, finished_at, duration, str(error)
                 )
-                summary_path, summary_error = self._write_report(job, report)
+                summary_path, summary_error = self._write_report(
+                    job, report, backup_folder=backup_folder
+                )
             except Exception as report_error:
                 summary_error = str(report_error)
                 logger.error(
@@ -1698,16 +1832,9 @@ class IterateJobRunner(JobRunner):
                 per_counts.get(combo.skeleton_label, 0) + 1
             )
 
-        if job.separate_outputs:
-            output_mode = "separate"
-            output_location = os.path.abspath(
-                job.output_directory or os.getcwd()
-            )
-        else:
-            output_mode = "merged"
-            output_location = os.path.abspath(job.outputfile)
-
-        command_line = getattr(job, "command_line", None) or " ".join(sys.argv)
+        output_mode = job.output_mode
+        output_location = os.path.abspath(job.outputfile)
+        command_line = job.command_line or " ".join(sys.argv)
 
         import rdkit
 
@@ -1716,15 +1843,18 @@ class IterateJobRunner(JobRunner):
         return IterateReport(
             run_id=run_id,
             chemsmart_version=chemsmart_version,
-            rdkit_version=getattr(rdkit, "__version__", "unknown"),
+            rdkit_version=rdkit.__version__,
             started_at=started_at,
             finished_at=finished_at,
             duration_seconds=duration,
             working_directory=os.getcwd(),
             command_line=command_line,
             config_file=config_file,
-            skeleton_entries=list(settings.skeleton_list or []),
-            substituent_entries=list(settings.substituent_list or []),
+            configuration_fingerprint=settings.configuration_fingerprint,
+            skeleton_entries=self._safe_entry_list(settings.skeleton_list),
+            substituent_entries=self._safe_entry_list(
+                settings.substituent_list
+            ),
             input_errors=input_errors,
             algorithm_name=settings.algorithm_config.name,
             algorithm_options=dict(settings.algorithm_config.options),
@@ -1754,32 +1884,30 @@ class IterateJobRunner(JobRunner):
         error_codes: Optional[list] = None,
         exit_code: int = 1,
     ) -> IterateReport:
-        """Assemble a minimal report for an abnormal termination.
-
-        Used for both an unexpected runtime failure (INTERNAL ERROR) and a
-        user interrupt (INTERRUPTED). Uses whatever job/settings context is
-        available; the results section is empty because the run did not
-        complete normally.
-        """
+        """Assemble a minimal report for an abnormal termination."""
         import rdkit
 
         from chemsmart import __version__ as chemsmart_version
 
         settings = job.settings
         config_file = settings.config_file
-        command_line = getattr(job, "command_line", None) or " ".join(sys.argv)
+        command_line = job.command_line or " ".join(sys.argv)
+        output_location = os.path.abspath(job.outputfile)
         return IterateReport(
             run_id=run_id,
             chemsmart_version=chemsmart_version,
-            rdkit_version=getattr(rdkit, "__version__", "unknown"),
+            rdkit_version=rdkit.__version__,
             started_at=started_at,
             finished_at=finished_at,
             duration_seconds=duration,
             working_directory=os.getcwd(),
             command_line=command_line,
             config_file=config_file,
-            skeleton_entries=list(settings.skeleton_list or []),
-            substituent_entries=list(settings.substituent_list or []),
+            configuration_fingerprint=settings.configuration_fingerprint,
+            skeleton_entries=self._safe_entry_list(settings.skeleton_list),
+            substituent_entries=self._safe_entry_list(
+                settings.substituent_list
+            ),
             algorithm_name=settings.algorithm_config.name,
             algorithm_options=dict(settings.algorithm_config.options),
             combination_mode=settings.combination_mode,
@@ -1787,7 +1915,8 @@ class IterateJobRunner(JobRunner):
             max_substituted_sites=settings.max_substituted_sites,
             nprocs=job.nprocs,
             timeout_seconds=job.timeout,
-            output_mode="separate" if job.separate_outputs else "merged",
+            output_mode=job.output_mode,
+            output_location=output_location,
             extra_error_codes=(
                 error_codes
                 if error_codes is not None
@@ -1798,19 +1927,22 @@ class IterateJobRunner(JobRunner):
         )
 
     def _write_report(
-        self, job: "IterateJob", report: IterateReport
+        self,
+        job: "IterateJob",
+        report: IterateReport,
+        *,
+        backup_folder: Optional[str] = None,
     ) -> tuple[Optional[str], Optional[str]]:
-        """Render and atomically write the run report.
-
-        The filename is ``<job.label>.out`` and is placed next to the output
-        (merged file's directory, the separate-outputs directory, or the
-        current working directory). Returns ``(summary_path, error_message)``;
-        on failure the path is ``None`` and a clear error is logged.
-        """
+        """Render and atomically write the run report."""
         summary_path = job.reportfile
 
         try:
-            write_report_atomically(summary_path, report.render())
+            write_report_atomically(
+                summary_path,
+                report.render(),
+                job=job,
+                backup_folder=backup_folder,
+            )
             logger.debug(f"Wrote run report to {summary_path}")
             return summary_path, None
         except Exception as e:

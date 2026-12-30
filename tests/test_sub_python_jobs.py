@@ -16,6 +16,7 @@ from chemsmart.cli.run import run
 from tests.helpers import (
     assert_uses_submitting_python,
     read_grouper_structures,
+    read_iterate_zip,
     run_generated_script_command,
     run_submit_script,
     submit_for_test,
@@ -200,30 +201,31 @@ class TestIterateSubmission:
             folder / "local.xyz"
         ).read_text(encoding="utf-8")
 
-    def test_separate_outputs_survive_the_generated_command(
+    def test_zip_output_mode_survives_the_generated_command(
         self, iterate_submission_folder, server_yaml_file
     ):
-        """The default output name must not reach the node as an option."""
+        """ZIP output mode and default stem survive generated sub scripts."""
         folder = iterate_submission_folder
-        (folder / "separate").mkdir()
         result = submit_for_test(
             server_yaml_file,
             "iterate",
             "yaml",
             "-f",
             "config.yaml",
-            "--separate-outputs",
-            "-d",
-            "separate",
+            "--output-mode",
+            "zip",
             *self.ALGORITHM,
         )
         assert result.exit_code == 0, result.output
+        assert not (folder / "config_iterate.zip").exists()
 
         node_result = run_generated_script_command(
             folder / "chemsmart_run_iterate_config_iterate.py"
         )
         assert node_result.exit_code == 0, node_result.output
-        assert list((folder / "separate").glob("*.xyz"))
+        zip_path = folder / "config_iterate.zip"
+        assert zip_path.is_file()
+        assert read_iterate_zip(zip_path)
 
 
 class TestGrouperSubmission:
