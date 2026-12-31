@@ -88,7 +88,7 @@ These options belong to the ``yaml`` command and are **algorithm-agnostic**.
       -  Combination strategy for explicit skeleton slots: ``independent`` (default) or ``global``. Skeletons using
          ``link_index`` have one implicit group, so both modes produce the same combinations for that skeleton.
 
-   -  -  ``-mins, --min-substituted-sites``
+   -  -  ``-M, --min-substituted-sites``
 
       -  int
 
@@ -96,7 +96,7 @@ These options belong to the ``yaml`` command and are **algorithm-agnostic**.
          When omitted, defaults to ``1``. This is a CLI-only runtime option and is not accepted in the YAML
          configuration file.
 
-   -  -  ``-maxs, --max-substituted-sites``
+   -  -  ``-X, --max-substituted-sites``
 
       -  int
 
@@ -104,13 +104,13 @@ These options belong to the ``yaml`` command and are **algorithm-agnostic**.
          When omitted, or when set to ``0``, the limit is ``unlimited``. Only positive integers enable the limit. This
          is a CLI-only runtime option and is not accepted in the YAML configuration file.
 
-   -  -  ``-es, --exact-substituted-sites``
+   -  -  ``-E, --exact-substituted-sites``
 
       -  int
 
       -  Exact number of substituted skeleton attachment sites required in one generated combination (integer >= 1).
-         Equivalent to setting both ``-mins k`` and ``-maxs k``, and cannot be combined with ``-mins`` or ``-maxs``
-         (including ``-maxs 0``). This is a CLI-only runtime option and is not accepted in the YAML configuration file.
+         Equivalent to setting both ``-M k`` and ``-X k``, and cannot be combined with ``-M`` or ``-X`` (including ``-X
+         0``). This is a CLI-only runtime option and is not accepted in the YAML configuration file.
 
    -  -  ``-g, --generate-template``
       -  string
@@ -124,8 +124,8 @@ These options belong to the ``yaml`` command and are **algorithm-agnostic**.
 Direct input accepts ordered, repeated skeleton and substituent entries through command-line options and converts them
 to the same standard Iterate configuration used by YAML input. It does not accept ``--generate-template`` because
 template generation belongs to the YAML tooling path. It accepts the same execution, output and algorithm options as
-YAML input, including ``-t/--timeout``, ``-cm/--combination-mode``, ``-mins/--min-substituted-sites``,
-``-maxs/--max-substituted-sites``, ``-es/--exact-substituted-sites``, ``--output-mode``, ``-o/--outputfile`` and the
+YAML input, including ``-t/--timeout``, ``-cm/--combination-mode``, ``-M/--min-substituted-sites``,
+``-X/--max-substituted-sites``, ``-E/--exact-substituted-sites``, ``--output-mode``, ``-o/--outputfile`` and the
 ``etkdg``/``jlgo`` algorithm subcommands.
 
 Each substituent optionally accepts ``remove_branch_start`` (default ``null``) and ``skip_cleanup`` (default ``false``)
@@ -246,32 +246,32 @@ Quoting or ``noglob`` only affects shell expansion; Click still receives the lit
  Substituted Site Bounds
 *************************
 
-``-mins/--min-substituted-sites``, ``-maxs/--max-substituted-sites`` and ``-es/--exact-substituted-sites`` control the
-number of non-empty skeleton-site assignments in each generated combination:
+``-M/--min-substituted-sites``, ``-X/--max-substituted-sites`` and ``-E/--exact-substituted-sites`` control the number
+of non-empty skeleton-site assignments in each generated combination:
 
 .. code:: bash
 
-   chemsmart run iterate yaml -f config.yaml -mins 2
-   chemsmart run iterate yaml -f config.yaml -maxs 2
-   chemsmart run iterate yaml -f config.yaml -mins 2 -maxs 3
-   chemsmart run iterate yaml -f config.yaml -mins 2 -maxs 0
-   chemsmart run iterate yaml -f config.yaml -es 2
-   chemsmart run iterate yaml -f config.yaml -es 2 jlgo
+   chemsmart run iterate yaml -f config.yaml -M 2
+   chemsmart run iterate yaml -f config.yaml -X 2
+   chemsmart run iterate yaml -f config.yaml -M 2 -X 3
+   chemsmart run iterate yaml -f config.yaml -M 2 -X 0
+   chemsmart run iterate yaml -f config.yaml -E 2
+   chemsmart run iterate yaml -f config.yaml -E 2 jlgo
 
 Defaults and validation rules:
 
--  ``-mins/--min-substituted-sites`` defaults to ``1`` when omitted and accepts integers ``>= 1``. ``0``, negative
-   values, floats and non-numeric values are rejected as CLI usage errors.
+-  ``-M/--min-substituted-sites`` defaults to ``1`` when omitted and accepts integers ``>= 1``. ``0``, negative values,
+   floats and non-numeric values are rejected as CLI usage errors.
 
--  ``-maxs/--max-substituted-sites`` defaults to ``unlimited`` when omitted; passing ``-maxs 0`` is also treated as
+-  ``-X/--max-substituted-sites`` defaults to ``unlimited`` when omitted; passing ``-X 0`` is also treated as
    ``unlimited``. Negative values, floats and non-numeric values are rejected as CLI usage errors.
 
--  ``-es/--exact-substituted-sites`` accepts integers ``>= 1`` and resolves canonically to ``-mins k -maxs k``.
+-  ``-E/--exact-substituted-sites`` accepts integers ``>= 1`` and resolves canonically to ``-M k -X k``.
 
--  Combining ``-es`` with ``-mins`` or ``-maxs`` (including ``-es 3 -maxs 0``) is rejected as a CLI usage error.
+-  Combining ``-E`` with ``-M`` or ``-X`` (including ``-E 3 -X 0``) is rejected as a CLI usage error.
 
--  Passing ``-mins`` greater than a finite ``-maxs`` (``-maxs > 0``) is rejected as a CLI usage error. Combining ``-mins
-   2 -maxs 0`` is valid (minimum 2, unlimited maximum).
+-  Passing ``-M`` greater than a finite ``-X`` (``-X > 0``) is rejected as a CLI usage error. Combining ``-M 2 -X 0`` is
+   valid (minimum 2, unlimited maximum).
 
 -  ``min_substituted_sites``, ``max_substituted_sites`` and ``exact_substituted_sites`` are CLI-only runtime options;
    adding any of them to the top-level YAML file, the ``algorithm`` block, a skeleton entry or a substituent entry is

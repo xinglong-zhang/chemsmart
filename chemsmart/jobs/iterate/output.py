@@ -46,6 +46,13 @@ def open_output_temporary(path: str) -> tuple[int, str]:
     except FileNotFoundError:
         existing_mode = None
 
+    open_flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | (os.O_BINARY if os.name == "nt" else 0)
+    )
+
     while True:
         temporary_path = os.path.join(
             directory,
@@ -54,13 +61,24 @@ def open_output_temporary(path: str) -> tuple[int, str]:
         try:
             descriptor = os.open(
                 temporary_path,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                open_flags,
                 0o666,
             )
         except FileExistsError:
             continue
-        if existing_mode is not None:
-            os.fchmod(descriptor, existing_mode)
+        try:
+            if os.name != "nt" and existing_mode is not None:
+                os.fchmod(descriptor, existing_mode)
+        except Exception:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+            try:
+                os.remove(temporary_path)
+            except OSError:
+                pass
+            raise
         return descriptor, temporary_path
 
 
@@ -314,12 +332,24 @@ class IterateOutputWriter:
         output_path = self.job.outputfile
         directory = os.path.dirname(os.path.abspath(output_path))
         os.makedirs(directory, exist_ok=True)
-        descriptor, self._spool_path = tempfile.mkstemp(
+        descriptor, spool_path = tempfile.mkstemp(
             prefix=f".{os.path.basename(output_path)}.",
             suffix=".spool",
             dir=directory,
         )
-        self._spool = os.fdopen(descriptor, "w+b")
+        try:
+            self._spool = os.fdopen(descriptor, "w+b")
+        except Exception:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+            try:
+                os.remove(spool_path)
+            except OSError:
+                pass
+            raise
+        self._spool_path = spool_path
         return self._spool
 
     @staticmethod
