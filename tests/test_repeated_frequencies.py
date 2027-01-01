@@ -97,6 +97,19 @@ class TestORCA:
         displaced = molecule.vibrationally_displaced(mode_idx=1, amp=0.5)
         assert not np.allclose(displaced.positions, molecule.positions)
 
+    def test_output_cut_off_after_the_enthalpy(
+        self, tmp_path, orca_hcn_ts_outfile
+    ):
+        """The symmetry of the first analysis must not be used instead."""
+        with open(orca_hcn_ts_outfile, encoding="utf-8") as f:
+            text = f.read()
+        path = tmp_path / "cut.out"
+        end = text.rindex("Point Group:", text.rindex("\nENTHALPY"))
+        path.write_text(text[:end], encoding="utf-8")
+        output = ORCAOutput(str(path))
+        assert output.point_group is None
+        assert output.rotational_symmetry_number is None
+
 
 class TestOtherPrograms:
     """xTB and PySCF keep one analysis per calculation."""

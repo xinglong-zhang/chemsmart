@@ -2240,7 +2240,9 @@ class TestAssembleFailedTermination:
         output.freq = False
         output.num_basis_functions = 10
         output.spin = "singlet"
-        molecule = SimpleNamespace(structure_id="mol-1")
+        molecule = SimpleNamespace(
+            structure_id="mol-1", vibrational_frequencies=None
+        )
         assembler = _make_base_assembler(output, include_failed=True)
         with (
             patch.object(

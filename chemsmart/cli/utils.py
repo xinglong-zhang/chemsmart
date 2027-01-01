@@ -178,8 +178,14 @@ def check_source_frequencies(ctx, jobtype, last_only=False):
     warnings = []
     for check in checks:
         if not check.passed:
+            if check.has_all_frequencies:
+                advice = "Optimize the structure again"
+            elif is_chemsmart_database(filename):
+                advice = "Assemble the database again"
+            else:
+                advice = "Check that the file is complete"
             raise click.ClickException(
-                f"{check.message} Optimize the structure again, or use "
+                f"{check.message} {advice}, or use "
                 f"--no-checks-on-frequencies after '{ctx.info_name}' to "
                 f"run anyway."
             )
