@@ -4453,6 +4453,34 @@ class TestThermochemistryFileObjectAndRotationalConstants:
         )
         assert Thermochemistry.average_rotational_constant.fget(mock) is None
 
+    def test_linear_molecule_in_any_orientation(
+        self, mocker, gaussian_co2_opt_outfile
+    ):
+        """Rounding can make the moment about the axis slightly negative."""
+        load_molecule = Thermochemistry._load_molecule
+        entropies = []
+        for degrees in range(0, 90, 5):
+
+            def load_rotated(self, filename, angle=np.radians(degrees)):
+                molecule = load_molecule(self, filename).copy()
+                cos, sin = np.cos(angle), np.sin(angle)
+                about_x = [[1, 0, 0], [0, cos, -sin], [0, sin, cos]]
+                about_z = [[cos, -sin, 0], [sin, cos, 0], [0, 0, 1]]
+                molecule.positions = (
+                    molecule.positions @ np.array(about_x) @ np.array(about_z)
+                )
+                return molecule
+
+            mocker.patch.object(
+                Thermochemistry, "_load_molecule", load_rotated
+            )
+            thermochemistry = Thermochemistry(
+                gaussian_co2_opt_outfile, temperature=298.15, pressure=1.0
+            )
+            assert thermochemistry.is_linear_rotor
+            entropies.append(thermochemistry.rotational_entropy)
+        assert entropies == pytest.approx([54.737] * len(entropies), abs=0.01)
+
     def test_geometry_rotational_constants_none_for_monoatomic(self):
         mock = make_spec_thermochemistry_mock(
             molecule=MagicMock(is_monoatomic=True)

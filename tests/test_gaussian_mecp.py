@@ -317,7 +317,7 @@ def test_linear_thermochemistry_preserves_mecp_mode_count(jobtype):
 
 
 @pytest.mark.parametrize("jobtype", ["mecp", "opt"])
-def test_mecp_may_have_one_frequency_fewer(jobtype, caplog):
+def test_mecp_may_have_one_frequency_fewer(jobtype, water_molecule, caplog):
     """3N-7 modes are complete at a crossing point, but not at a minimum."""
     analysis = make_bare(
         Thermochemistry,
@@ -328,7 +328,7 @@ def test_mecp_may_have_one_frequency_fewer(jobtype, caplog):
             vibrational_frequencies=[1600.0, 3700.0],
             num_frozen_atoms=0,
         ),
-        molecule=SimpleNamespace(num_atoms=3, translation_vectors=None),
+        molecule=water_molecule,
         check_imaginary_frequencies=True,
     )
 

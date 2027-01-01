@@ -180,7 +180,7 @@ class TestFrequencyCheck:
 
 
 class TestTotalNumberOfFrequencies:
-    """3N-6 or 3N-5 frequencies are expected for N atoms."""
+    """3N-6 frequencies are expected for N atoms, or 3N-5 if linear."""
 
     @pytest.mark.parametrize(
         "num_atoms, num_frozen_atoms, expected",
@@ -192,11 +192,35 @@ class TestTotalNumberOfFrequencies:
             (14, 10, {12, 36, 37}),
         ],
     )
-    def test_possible_numbers(self, num_atoms, num_frozen_atoms, expected):
+    def test_linear_molecule(self, num_atoms, num_frozen_atoms, expected):
         positions = [[float(i), 0.0, 0.0] for i in range(num_atoms)]
         molecule = Molecule(symbols=["H"] * num_atoms, positions=positions)
         check = FrequencyCheck("a", "opt", molecule, [], num_frozen_atoms)
         assert check.possible_numbers == expected
+
+    def test_bent_molecule(self, water_molecule):
+        """3N-5 is only possible for a linear molecule."""
+        three, four = (
+            FrequencyCheck("a.log", "opt", water_molecule, [500.0] * n)
+            for n in (3, 4)
+        )
+        assert three.passed
+        assert four.has_too_many_frequencies
+        assert four.message == (
+            "a.log has 4 frequencies for 3 atoms, but 3 are expected."
+        )
+
+    def test_nearly_linear_output(
+        self, gaussian_koh_opt_outfile, orca_koh_output
+    ):
+        """KOH is 0.01 to 0.2 degrees from linear, with 3N-6 frequencies."""
+        for filename in (gaussian_koh_opt_outfile, orca_koh_output):
+            check = FrequencyCheck.from_file(
+                filename, Molecule.from_filepath(filename)
+            )
+            assert check.possible_numbers == {3, 4}
+            assert check.number_of_frequencies == 3
+            assert check.passed
 
     def test_crystal(self, gaussian_co2_molecule):
         gaussian_co2_molecule.translation_vectors = [

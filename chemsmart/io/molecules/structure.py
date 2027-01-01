@@ -27,7 +27,11 @@ from rdkit.Geometry import Point3D
 from scipy.spatial.distance import cdist
 
 from chemsmart.io.molecules import get_bond_cutoff
-from chemsmart.utils.geometry import canonicalize_positions, is_collinear
+from chemsmart.utils.geometry import (
+    canonicalize_positions,
+    clean_rotational_constants_by_geometry,
+    is_collinear,
+)
 from chemsmart.utils.periodictable import PeriodicTable as pt
 from chemsmart.utils.repattern import (
     gaussian_fragment_id_pattern,
@@ -891,6 +895,25 @@ class Molecule:
                 )
                 error = np.linalg.norm(self.positions - reconstructed, axis=1)
                 return float(np.max(error, initial=0.0)) < 1e-2
+
+    @property
+    def is_quasi_linear(self):
+        """Whether the molecule is nearly, but not exactly, linear.
+
+        It is bent by up to a few degrees, so programs may treat it either
+        way. Its rotational constant about the axis is much larger than the
+        other two, which are equal. False if ``is_linear`` is True.
+        """
+        if self.is_linear:
+            return False
+        # Rounding can make the moment about the axis slightly negative.
+        moments = np.clip(self.moments_of_inertia, 0.0, None)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            relative_constants = moments[1] / moments
+        _, status = clean_rotational_constants_by_geometry(
+            relative_constants, mode="physical", return_status=True
+        )
+        return status != "nonlinear"
 
     @property
     def moments_of_inertia_tensor(self):
