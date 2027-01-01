@@ -208,7 +208,8 @@ class GaussianRoute:
         Extract job type from route specification.
         """
         # get job type: opt/ts/sp/ircf/ircr
-        if "ts" in self.route_string:
+        # qst2 and qst3 also search for a transition state
+        if "ts" in self.route_string or "qst" in self.route_string:
             jobtype = "ts"
         elif (
             "opt" in self.route_string

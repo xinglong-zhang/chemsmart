@@ -317,6 +317,40 @@ These options are only available with ``chemsmart sub``:
 
 .. _cli-batch-array-submission:
 
+.. _frequency-check:
+
+****************************************
+ Frequency Checks Before a Single Point
+****************************************
+
+``sp`` checks the structure it is given before it builds the job, in Gaussian, ORCA, PySCF and xTB. When the input is
+the output file of an optimization or a transition-state search, the number of imaginary frequencies must be right:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   -  -  Input file
+      -  Required
+   -  -  Optimization (``opt``)
+      -  No imaginary frequencies
+   -  -  Transition-state search (``ts``)
+      -  Exactly one imaginary frequency
+
+If the number is wrong, no job is created and the command reports the frequencies it found. To run the single point
+anyway, for example when a very small imaginary frequency is acceptable, add ``--no-checks-on-frequencies`` after
+``sp``:
+
+.. code:: bash
+
+   chemsmart sub -s server gaussian -p project -f molecule_opt.log sp --no-checks-on-frequencies
+
+-  Without frequencies for the chosen structure, such as an optimization run without ``freq`` or an earlier step
+   selected with ``-i``, the command gives a warning and continues.
+-  Other inputs, such as ``.xyz`` files, scans and constrained optimizations, are not checked.
+-  Structures from a CHEMSMART database are checked with the frequencies stored in their record.
+-  Only the number is checked, not whether the imaginary frequency belongs to the intended reaction.
+
 *********************************
  Batch jobs and scheduler arrays
 *********************************

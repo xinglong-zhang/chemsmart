@@ -454,6 +454,41 @@ def get_program_type_from_file(filepath):
     return "unknown"
 
 
+def load_program_output(filepath, program=None):
+    """Open the output of a supported program with its own parser.
+
+    Args:
+        filepath (str): Path to the output file.
+        program (str, optional): Program that wrote it; detected from the
+            file when not given.
+
+    Raises:
+        ValueError: If the program is not supported.
+    """
+    program = program or get_program_type_from_file(filepath)
+    if program == "gaussian":
+        from chemsmart.io.gaussian.output import Gaussian16Output
+
+        return Gaussian16Output(filepath)
+    if program == "orca":
+        from chemsmart.io.orca.output import ORCAOutput
+
+        return ORCAOutput(filepath)
+    if program == "xtb":
+        from chemsmart.io.xtb.output import XTBOutput
+
+        # The main output identifies the xTB calculation directory;
+        # auxiliary files in that directory provide additional data.
+        return XTBOutput(os.path.dirname(os.path.abspath(filepath)))
+    if program == "pyscf":
+        from chemsmart.io.pyscf.output import PySCFOutput
+
+        # PySCF results are read from the structured sibling .h5 file;
+        # the .out log only identifies the program.
+        return PySCFOutput(filepath)
+    raise ValueError("Unsupported file format.")
+
+
 def discover_pka_target_companion_outputs(ha_gas_path, program=None):
     """Infer A- and solvent SP paths from a HA gas-phase output file."""
     from chemsmart.utils.datasets import (

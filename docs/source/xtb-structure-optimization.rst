@@ -103,6 +103,9 @@ Examples
 
 Compute energy (and optional properties) at a fixed geometry.
 
+If the input is the output of an optimization or a transition-state search, its number of imaginary frequencies is
+checked first; use ``sp --no-checks-on-frequencies`` to skip this (see :ref:`frequency-check`).
+
 .. code:: bash
 
    chemsmart run [OPTIONS] xtb [XTB_OPTIONS] sp

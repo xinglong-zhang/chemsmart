@@ -34,6 +34,18 @@ def click_job_options(f):
     return wrapper_common_options
 
 
+def click_frequency_check_options(f):
+    """Option to check the frequencies of the input structure first."""
+    return click.option(
+        "--checks-on-frequencies/--no-checks-on-frequencies",
+        default=True,
+        show_default=True,
+        help="Stop if the input structure has the wrong number of imaginary "
+        "frequencies: 0 after an optimization, 1 after a transition-state "
+        "search. Use --no-checks-on-frequencies to run anyway.",
+    )(f)
+
+
 def click_nestable_options(f):
     """Options for nestable jobs (crest/QRC/dias/traj) array child selection."""
 

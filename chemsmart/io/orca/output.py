@@ -512,6 +512,11 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         _, _, constrained_dihedral_angles = self._get_constraints
         return constrained_dihedral_angles
 
+    @property
+    def has_constrained_coordinates(self):
+        """Whether bonds, angles or dihedrals were held fixed or scanned."""
+        return any(self._get_constraints or ())
+
     @cached_property
     def _get_constraints(self):
         """Extract constrained internal coordinates from ORCA output.

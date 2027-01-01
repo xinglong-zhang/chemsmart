@@ -4433,9 +4433,9 @@ class TestThermochemistryFileObjectAndRotationalConstants:
             program="gaussian", filename="some.log"
         )
         with patch(
-            "chemsmart.analysis.thermochemistry.Gaussian16Output"
-        ) as mock_g16:
-            mock_g16.return_value = MagicMock(normal_termination=False)
+            "chemsmart.analysis.thermochemistry.load_program_output"
+        ) as mock_load:
+            mock_load.return_value = MagicMock(normal_termination=False)
             with pytest.raises(ValueError, match="did not terminate normally"):
                 thermochemistry_cached_value("file_object", mock)
 
