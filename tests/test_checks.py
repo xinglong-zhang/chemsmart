@@ -4,12 +4,16 @@ import logging
 import os
 import shutil
 from importlib import import_module
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
 
 from chemsmart.analysis.checks import FrequencyCheck
-from chemsmart.analysis.thermochemistry import Thermochemistry
+from chemsmart.analysis.thermochemistry import (
+    BoltzmannAverageThermochemistry,
+    Thermochemistry,
+)
 from chemsmart.cli.database import database
 from chemsmart.cli.gaussian import gaussian
 from chemsmart.cli.orca import orca
@@ -23,6 +27,26 @@ from tests.helpers import make_cli_ctx_obj
 @pytest.fixture()
 def co2(gaussian_co2_opt_outfile):
     return Molecule.from_filepath(gaussian_co2_opt_outfile)
+
+
+@pytest.fixture()
+def co2_miscounted_outfile(tmp_path, gaussian_co2_opt_outfile):
+    """Write a CO2 output whose frequencies are listed ``copies`` times."""
+
+    def write(copies):
+        with open(gaussian_co2_opt_outfile, encoding="utf-8") as f:
+            lines = f.readlines()
+        path = tmp_path / f"co2_{copies}.log"
+        path.write_text(
+            "".join(
+                line * copies if "Frequencies --" in line else line
+                for line in lines
+            ),
+            encoding="utf-8",
+        )
+        return str(path)
+
+    return write
 
 
 @pytest.fixture()
@@ -44,12 +68,12 @@ class TestFrequencyCheck:
     @pytest.mark.parametrize(
         "jobtype, frequencies, passed",
         [
-            ("opt", [600.0, 1300.0], True),
-            ("opt", [-20.0, 1300.0], False),
-            ("ts", [-900.0, 1300.0], True),
-            ("ts", [600.0, 1300.0], False),
-            ("ts", [-900.0, -20.0, 1300.0], False),
-            ("modred", [-900.0, -20.0], True),
+            ("opt", [600.0, 600.0, 1300.0, 2400.0], True),
+            ("opt", [-20.0, 600.0, 1300.0, 2400.0], False),
+            ("ts", [-900.0, 600.0, 1300.0, 2400.0], True),
+            ("ts", [600.0, 600.0, 1300.0, 2400.0], False),
+            ("ts", [-900.0, -20.0, 1300.0, 2400.0], False),
+            ("modred", [-900.0, -20.0, 1300.0, 2400.0], True),
             ("opt", [], True),
             ("ts", None, True),
         ],
@@ -61,7 +85,11 @@ class TestFrequencyCheck:
         assert check.passed is passed
 
     def test_message_lists_the_imaginary_frequencies(self, co2):
-        check = FrequencyCheck("a.log", "ts", co2, [-900.0, -20.0, 1300.0])
+        check = FrequencyCheck(
+            "a.log", "ts", co2, [-900.0, -20.0, 1300.0, 2400.0]
+        )
+        assert check.number_of_frequencies == 4
+        assert check.number_of_imaginary_frequencies == 2
         assert "has 2 (-900.0, -20.0 cm^-1)" in check.message
         assert "transition state with exactly 1 imaginary" in check.message
 
@@ -141,6 +169,174 @@ class TestFrequencyCheck:
             structure_id=record["molecules"][-1]["structure_id"],
         )
         assert not check.applies
+
+
+class TestTotalNumberOfFrequencies:
+    """3N-6 or 3N-5 frequencies are expected for N atoms."""
+
+    @pytest.mark.parametrize(
+        "num_atoms, num_frozen_atoms, expected",
+        [
+            (1, 0, {0}),
+            (2, 0, {1}),
+            (3, 0, {3, 4}),
+            (14, 0, {36, 37}),
+            (14, 10, {12, 36, 37}),
+        ],
+    )
+    def test_possible_numbers(self, num_atoms, num_frozen_atoms, expected):
+        positions = [[float(i), 0.0, 0.0] for i in range(num_atoms)]
+        molecule = Molecule(symbols=["H"] * num_atoms, positions=positions)
+        check = FrequencyCheck("a", "opt", molecule, [], num_frozen_atoms)
+        assert check.possible_numbers == expected
+
+    def test_crystal(self, co2):
+        co2.translation_vectors = [[5, 0, 0], [0, 5, 0], [0, 0, 5]]
+        assert FrequencyCheck("a", "opt", co2, [500.0] * 6).passed
+
+    @pytest.mark.parametrize(
+        "number, complete, too_many",
+        [(2, False, False), (3, True, False), (4, True, False)]
+        + [(5, False, True), (8, False, True)],
+    )
+    def test_number_for_three_atoms(self, co2, number, complete, too_many):
+        check = FrequencyCheck("a.log", "opt", co2, [500.0] * number)
+        assert check.has_all_frequencies is complete
+        assert check.has_too_many_frequencies is too_many
+        assert check.passed is complete
+        if not complete:
+            assert check.message == (
+                f"a.log has {number} frequencies for 3 atoms, but 3 or 4 are "
+                f"expected."
+            )
+
+    def test_unknown_frozen_atoms_allow_fewer(self, co2):
+        """Databases do not always record which atoms were frozen."""
+        few, many = (
+            FrequencyCheck("x.db", "opt", co2, [500.0] * n, None)
+            for n in (2, 8)
+        )
+        assert few.passed
+        assert not many.passed
+
+    @pytest.mark.parametrize(
+        "route, number",
+        [
+            ("! QM/MM Opt NumFreq B3LYP def2-SVP", None),
+            ("! QMMM Opt Freq", None),
+            ("# opt freq oniom(b3lyp/6-31g(d):uff)", None),
+            ("! Opt Freq B3LYP def2-SVP", 2),
+        ],
+    )
+    def test_frozen_atoms_in_output(self, route, number):
+        output = SimpleNamespace(route_string=route, frozen_atoms=[1, 2])
+        assert FrequencyCheck.frozen_atoms_in(output) == number
+
+    def test_gaussian_with_frozen_atoms(self, gaussian_frozen_opt_outfile):
+        """Ten of 14 atoms are frozen, which leaves 3 x 4 frequencies."""
+        check = FrequencyCheck.from_file(
+            gaussian_frozen_opt_outfile,
+            Molecule.from_filepath(gaussian_frozen_opt_outfile),
+        )
+        assert check.num_frozen_atoms == 10
+        assert len(check.frequencies) == 12
+        assert check.passed
+
+    @pytest.mark.parametrize("program", FrequencyCheck.PROGRAMS)
+    def test_output_of_every_program(
+        self,
+        program,
+        gaussian_co2_opt_outfile,
+        orca_sn2_ts_output,
+        pyscf_outputs_directory,
+        xtb_outputs_directory,
+    ):
+        filename = {
+            "gaussian": gaussian_co2_opt_outfile,
+            "orca": orca_sn2_ts_output,
+            "pyscf": os.path.join(
+                pyscf_outputs_directory,
+                "water_opt_gas_phase",
+                "water_opt_gas_phase.h5",
+            ),
+            "xtb": os.path.join(
+                xtb_outputs_directory, "co2_ohess", "co2_ohess.out"
+            ),
+        }[program]
+        check = FrequencyCheck.from_file(
+            filename, Molecule.from_filepath(filename)
+        )
+        assert check.has_frequencies
+        assert check.has_all_frequencies
+        check.frequencies *= 2
+        assert check.has_too_many_frequencies
+        assert not check.passed
+
+    @pytest.mark.parametrize("copies", [1, 3])
+    def test_single_point_command(
+        self, co2_miscounted_outfile, gaussian_jobrunner_no_scratch, copies
+    ):
+        result = CliRunner().invoke(
+            gaussian,
+            ["-p", "gas_solv", "-f", co2_miscounted_outfile(copies), "sp"],
+            obj=make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+        assert result.exit_code == (0 if copies == 1 else 1)
+        if copies > 1:
+            assert "frequencies for 3 atoms" in result.output
+            assert "Check that the file is complete" in result.output
+
+    def test_thermochemistry_refuses_too_many(self, co2_miscounted_outfile):
+        thermochemistry = Thermochemistry(
+            co2_miscounted_outfile(3), temperature=298.15, pressure=1.0
+        )
+        with pytest.raises(ValueError, match="frequencies for 3 atoms"):
+            thermochemistry.compute_thermochemistry()
+
+    def test_thermochemistry_only_warns_without_checks(
+        self, co2_miscounted_outfile, caplog
+    ):
+        thermochemistry = Thermochemistry(
+            co2_miscounted_outfile(3),
+            temperature=298.15,
+            pressure=1.0,
+            check_imaginary_frequencies=False,
+        )
+        thermochemistry.compute_thermochemistry()
+        assert "The results may be wrong" in caplog.text
+
+    def test_boltzmann_average_checks_every_file(
+        self, gaussian_co2_opt_outfile, co2_miscounted_outfile
+    ):
+        average = BoltzmannAverageThermochemistry(
+            [gaussian_co2_opt_outfile, co2_miscounted_outfile(3)],
+            temperature=298.15,
+            pressure=1.0,
+        )
+        with pytest.raises(ValueError, match="frequencies for 3 atoms"):
+            average.compute_boltzmann_averages()
+
+    def test_database(
+        self,
+        tmp_path,
+        co2_miscounted_outfile,
+        gaussian_jobrunner_no_scratch,
+        caplog,
+    ):
+        """Assembling warns, and a single point from the record stops."""
+        co2_miscounted_outfile(3)
+        path = str(tmp_path / "x.db")
+        CliRunner().invoke(
+            database, ["assemble", "-d", str(tmp_path), "-o", path], obj={}
+        )
+        assert "frequencies for 3 atoms" in caplog.text
+        result = CliRunner().invoke(
+            gaussian,
+            ["-p", "gas_solv", "-f", path, "--ri", "1", "sp"],
+            obj=make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        )
+        assert result.exit_code == 1
+        assert "Assemble the database again" in result.output
 
 
 class TestTransitionStateJobType:

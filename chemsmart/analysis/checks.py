@@ -1,5 +1,7 @@
 """Routine checks on finished calculations before they are built upon."""
 
+import re
+
 import numpy as np
 
 from chemsmart.database.database import Database
@@ -8,15 +10,21 @@ from chemsmart.utils.io import (
     get_program_type_from_file,
     load_program_output,
 )
+from chemsmart.utils.repattern import qmmm_route_pattern
 
 
 class FrequencyCheck:
-    """Check the number of imaginary frequencies of a stationary point.
+    """Check the number of frequencies of a structure.
 
-    A minimum (``opt``) has none and a transition state (``ts``) has exactly
-    one. Other job types, such as scans, have no expected number, so they are
-    not checked. Only the number is checked, not whether the imaginary mode
-    is the intended reaction coordinate.
+    Two numbers are checked:
+
+    - All frequencies: 3N-6 for N atoms, or 3N-5 for a linear molecule. Both
+      are accepted, since programs differ on when a nearly linear molecule
+      counts as linear. Frozen atoms leave three per free atom.
+    - Imaginary frequencies: none for a minimum (``opt``) and exactly one for
+      a transition state (``ts``). Other job types, such as scans, have no
+      expected number. Whether the imaginary mode is the intended reaction
+      coordinate is not checked.
 
     Args:
         source (str): Where the structure comes from, for messages.
@@ -24,17 +32,23 @@ class FrequencyCheck:
         molecule (Molecule): Structure to check.
         frequencies (list[float] | None): Vibrational frequencies of that
             structure in cm^-1, imaginary ones negative.
+        num_frozen_atoms (int | None): Atoms held fixed in the frequency
+            calculation. None if this is not known; fewer frequencies than
+            expected are then accepted.
     """
 
     EXPECTED_IMAGINARY_FREQUENCIES = {"opt": 0, "ts": 1}
     OUTPUT_EXTENSIONS = (".log", ".out", ".h5")
     PROGRAMS = ("gaussian", "orca", "pyscf", "xtb")
 
-    def __init__(self, source, jobtype, molecule, frequencies):
+    def __init__(
+        self, source, jobtype, molecule, frequencies, num_frozen_atoms=0
+    ):
         self.source = source
         self.jobtype = jobtype
         self.molecule = molecule
-        self.frequencies = self._last_table(frequencies or [])
+        self.frequencies = list(frequencies or [])
+        self.num_frozen_atoms = num_frozen_atoms
 
     @classmethod
     def from_file(cls, filename, molecule, required=None):
@@ -45,21 +59,48 @@ class FrequencyCheck:
         structure needed (``"opt"`` or ``"ts"``), whatever job produced it;
         by default it follows from the job type.
         """
-        jobtype, frequencies = None, None
+        program = None
         if str(filename).lower().endswith(cls.OUTPUT_EXTENSIONS):
             program = get_program_type_from_file(filename)
-            if program in cls.PROGRAMS:
-                output = load_program_output(filename, program)
-                if required is not None:
-                    jobtype = required
-                elif not getattr(output, "has_constrained_coordinates", False):
-                    jobtype = output.jobtype
-                # Frequencies describe the final structure only.
-                if jobtype in cls.EXPECTED_IMAGINARY_FREQUENCIES and (
-                    cls._same_geometry(molecule, output.molecule)
-                ):
-                    frequencies = output.vibrational_frequencies
-        return cls(filename, jobtype, molecule, frequencies)
+        if program not in cls.PROGRAMS:
+            return cls(filename, None, molecule, None)
+
+        output = load_program_output(filename, program)
+        jobtype = required
+        if required is None and not getattr(
+            output, "has_constrained_coordinates", False
+        ):
+            jobtype = output.jobtype
+        # Frequencies describe the final structure only.
+        if jobtype in cls.EXPECTED_IMAGINARY_FREQUENCIES and (
+            cls._same_geometry(molecule, output.molecule)
+        ):
+            return cls.from_output(output, molecule, filename, jobtype)
+        return cls(filename, jobtype, molecule, None)
+
+    @classmethod
+    def from_output(cls, output, molecule, source, jobtype=None):
+        """Check ``molecule`` with the frequencies in a parsed ``output``."""
+        return cls(
+            source,
+            jobtype or output.jobtype,
+            molecule,
+            output.vibrational_frequencies,
+            cls.frozen_atoms_in(output),
+        )
+
+    @staticmethod
+    def frozen_atoms_in(output):
+        """Number of atoms an output held fixed, or None if unknown.
+
+        A QM/MM calculation can leave out atoms without listing them as
+        frozen.
+        """
+        if re.search(qmmm_route_pattern, output.route_string or ""):
+            return None
+        frozen = getattr(output, "frozen_coordinate_indices", None)
+        frozen = frozen or getattr(output, "frozen_atoms", None)
+        return len(frozen or [])
 
     @classmethod
     def from_database(
@@ -89,6 +130,7 @@ class FrequencyCheck:
                 required or record["meta"]["jobtype"],
                 molecule,
                 molecule.vibrational_frequencies,
+                num_frozen_atoms=None,
             )
 
         structure_id = db.get_structure_by_partial_id(structure_id)
@@ -105,6 +147,7 @@ class FrequencyCheck:
                         jobtype,
                         molecule,
                         structure.get("vibrational_frequencies"),
+                        num_frozen_atoms=None,
                     )
                     if check.has_frequencies:
                         return check
@@ -116,19 +159,39 @@ class FrequencyCheck:
             molecule.positions, other.positions, atol=1e-5
         )
 
-    def _last_table(self, frequencies):
-        """Keep the last set when an output lists several.
+    @property
+    def number_of_frequencies(self):
+        return len(self.frequencies)
 
-        A restarted job, or one that starts from a calculated Hessian, can
-        print more than one set of frequencies.
-        """
-        if not frequencies:
-            return []
-        most_modes = max(3 * self.molecule.num_atoms - 5, 1)
-        if len(frequencies) <= most_modes:
-            return list(frequencies)
-        num_modes = most_modes - (0 if self.molecule.is_linear else 1)
-        return list(frequencies[-num_modes:])
+    @property
+    def number_of_imaginary_frequencies(self):
+        return len(self.imaginary_frequencies)
+
+    @property
+    def possible_numbers(self):
+        """Numbers of frequencies that this structure can have."""
+        num_atoms = self.molecule.num_atoms
+        if num_atoms == 1:
+            return {0}
+        full = {max(3 * num_atoms - 6, 1), 3 * num_atoms - 5}
+        if self.molecule.translation_vectors is not None:
+            full.add(3 * num_atoms - 3)  # a crystal does not rotate
+        if self.num_frozen_atoms:
+            full.add(3 * (num_atoms - self.num_frozen_atoms))
+        return full
+
+    @property
+    def has_too_many_frequencies(self):
+        return self.number_of_frequencies > max(self.possible_numbers)
+
+    @property
+    def has_all_frequencies(self):
+        """Whether the total number is right; True if there are none."""
+        if not self.has_frequencies:
+            return True
+        if self.num_frozen_atoms is None:
+            return not self.has_too_many_frequencies
+        return self.number_of_frequencies in self.possible_numbers
 
     @property
     def expected(self):
@@ -146,18 +209,27 @@ class FrequencyCheck:
 
     @property
     def has_frequencies(self):
-        return bool(self.frequencies)
+        return self.number_of_frequencies > 0
 
     @property
     def passed(self):
-        """Whether the number is right; True if it cannot be checked."""
+        """Whether both numbers are right; True if they cannot be checked."""
         if not self.applies or not self.has_frequencies:
             return True
-        return len(self.imaginary_frequencies) == self.expected
+        return (
+            self.has_all_frequencies
+            and self.number_of_imaginary_frequencies == self.expected
+        )
 
     @property
     def message(self):
         """Describe a failed check, or frequencies that are missing."""
+        if not self.has_all_frequencies:
+            numbers = " or ".join(map(str, sorted(self.possible_numbers)))
+            return (
+                f"{self.source} has {self.number_of_frequencies} frequencies for "
+                f"{self.molecule.num_atoms} atoms, but {numbers} are expected."
+            )
         kind = "a minimum" if self.expected == 0 else "a transition state"
         if not self.has_frequencies:
             return (
@@ -169,9 +241,9 @@ class FrequencyCheck:
             if self.expected == 0
             else f"exactly {self.expected} imaginary frequency"
         )
-        found = len(self.imaginary_frequencies)
         values = ", ".join(f"{f:.1f}" for f in self.imaginary_frequencies)
         return (
-            f"{self.source} should be {kind} with {required}, but has {found}"
+            f"{self.source} should be {kind} with {required}, but has "
+            f"{self.number_of_imaginary_frequencies}"
             + (f" ({values} cm^-1)." if values else ".")
         )

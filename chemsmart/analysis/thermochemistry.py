@@ -6,6 +6,7 @@ from functools import cached_property
 import numpy as np
 from ase import units
 
+from chemsmart.analysis.checks import FrequencyCheck
 from chemsmart.io.gaussian.output import Gaussian16Output
 from chemsmart.io.mecp import PROJECTED_FREQUENCY_HEADER
 from chemsmart.io.molecules.structure import Molecule
@@ -1239,8 +1240,27 @@ class Thermochemistry:
         logger.debug(f"Computing thermochemistry for {self.filename}...")
         return self._compute_thermochemistry()
 
+    def check_number_of_frequencies(self):
+        """Check the total number of frequencies against the atoms.
+
+        Too many give wrong results, so they raise an error when the imaginary
+        frequencies are checked too. Otherwise a warning is given.
+        """
+        # MECP modes leave out the crossing-normal direction.
+        if self.jobtype == "mecp" or not self.vibrational_frequencies:
+            return
+        check = FrequencyCheck.from_output(
+            self.file_object, self.molecule, self.filename
+        )
+        if check.has_all_frequencies:
+            return
+        if check.has_too_many_frequencies and self.check_imaginary_frequencies:
+            raise ValueError(check.message)
+        logger.warning(f"{check.message} The results may be wrong.")
+
     def _compute_thermochemistry(self):
         """Calculate thermochemical properties based on the parsed data."""
+        self.check_number_of_frequencies()
         # Check for imaginary frequencies if required
         if self.check_imaginary_frequencies:
             logger.debug("Checking imaginary frequencies.")
@@ -1731,6 +1751,8 @@ class BoltzmannAverageThermochemistry(Thermochemistry):
 
     def compute_boltzmann_averages(self):
         """Compute Boltzmann-averaged properties."""
+        for thermochemistry in self.thermochemistries:
+            thermochemistry.check_number_of_frequencies()
         # Check for imaginary frequencies if required
         if self.check_imaginary_frequencies:
             self.check_frequencies()

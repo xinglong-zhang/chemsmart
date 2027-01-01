@@ -156,7 +156,8 @@ Options
 
    -  -  ``-I, --check-imaginary-frequencies``
       -  bool
-      -  Check for imaginary frequencies
+      -  Check for imaginary frequencies, and stop if there are more frequencies than the structure can have. Without
+         this option, or if there are too few, a warning is given (default: enabled)
 
    -  -  ``-S/-R, --skip-completed/--no-skip-completed``
       -  bool

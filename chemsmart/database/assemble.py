@@ -190,6 +190,8 @@ class BaseAssembler(MoleculeInfoAssemblerMixin):
             logger.error(f"No molecules parsed from {self.target}.")
             return None
 
+        from chemsmart.analysis.checks import FrequencyCheck
+
         meta = self.get_meta_data()
         results = self.get_calculation_results()
         provenance = self.build_provenance()
@@ -197,6 +199,12 @@ class BaseAssembler(MoleculeInfoAssemblerMixin):
         for i, mol in enumerate(self.molecules_list):
             mol_entry = {"index": i + 1, **self.get_molecule_info(mol)}
             molecules.append(mol_entry)
+            if mol.vibrational_frequencies:
+                check = FrequencyCheck.from_output(
+                    self.output, mol, self.target
+                )
+                if not check.has_all_frequencies:
+                    logger.warning(check.message)
         trajectory_id = compute_trajectory_id(
             [m.structure_id for m in self.molecules_list]
         )
