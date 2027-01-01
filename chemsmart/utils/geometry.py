@@ -2,12 +2,11 @@
 Geometric calculations and molecular structure analysis utilities.
 
 This module provides functions for geometric analysis of molecular structures,
-including collinearity testing and moment of inertia calculations. These
-utilities are essential for computational chemistry applications involving
-molecular geometry optimization and thermochemical property calculations.
+including moment of inertia calculations. These utilities are essential for
+computational chemistry applications involving molecular geometry optimization
+and thermochemical property calculations.
 
 Key functionality includes:
-- Collinearity detection for three-point systems
 - Moment of inertia tensor calculations for molecular systems
 - Principal axis determination for rotational analysis
 - Molecular volume calculations using various methods
@@ -108,34 +107,6 @@ def get_coordinating_atoms(
                 secondary_set.add(idx)
 
     return primary_sphere, secondary_sphere
-
-
-def is_collinear(coords, tol=1e-2):
-    """
-    Check if three points are collinear using cross product method.
-
-    Determines whether three points lie on the same straight line by
-    calculating the cross product of vectors formed by the points.
-    Used for identifying linear molecular configurations.
-
-    Args:
-        coords (array-like): List or array of three coordinate points,
-            each containing [x, y, z] coordinates.
-        tol (float, optional): Tolerance for collinearity test.
-            Defaults to 1e-2.
-
-    Returns:
-        bool: True if points are collinear within tolerance, False otherwise.
-    """
-    a = coords[0]
-    b = coords[1]
-    c = coords[2]
-    vec1 = np.array(b) - np.array(a)
-    vec2 = np.array(c) - np.array(a)
-    cross_product = np.cross(vec1, vec2)
-    return (
-        np.linalg.norm(cross_product) < tol
-    )  # If cross product is close to zero, points are collinear
 
 
 # def calculate_moments_of_inertia(mass, coords):
