@@ -15,9 +15,9 @@ class FrequencyCheck:
 
     Two numbers are checked:
 
-    - All frequencies: 3N-6 for N atoms. Linear and nearly linear molecules
-      may also have 3N-5, since programs differ on which of them count as
-      linear. Frozen atoms leave three per free atom.
+    - All frequencies: 3N-6 for N atoms, or 3N-5 for a linear molecule. A
+      quasi-linear molecule may have either, since programs differ on whether
+      it counts as linear. Frozen atoms leave three per free atom.
     - Imaginary frequencies: none for a minimum (``opt``) and exactly one for
       a transition state (``ts``). Other job types, such as scans, have no
       expected number. Whether the imaginary mode is the intended reaction
@@ -157,9 +157,12 @@ class FrequencyCheck:
         num_atoms = self.molecule.num_atoms
         if num_atoms <= 2:
             return {num_atoms - 1}
-        numbers = {3 * num_atoms - 6}
-        if self.molecule.is_linear or self.molecule.is_quasi_linear:
-            numbers.add(3 * num_atoms - 5)
+        if self.molecule.is_linear:
+            numbers = {3 * num_atoms - 5}
+        elif self.molecule.is_quasi_linear:
+            numbers = {3 * num_atoms - 6, 3 * num_atoms - 5}
+        else:
+            numbers = {3 * num_atoms - 6}
         if self.molecule.translation_vectors is not None:
             numbers.add(3 * num_atoms - 3)  # a crystal does not rotate
         if self.num_frozen_atoms:

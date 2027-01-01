@@ -318,7 +318,8 @@ def orca_co2_output(orca_outputs_directory):
 
 
 @pytest.fixture()
-def orca_koh_output(orca_outputs_directory):
+def orca_koh_quasi_linear_output(orca_outputs_directory):
+    """KOH bent by 0.2 degrees, for which ORCA gives 3N-6 frequencies."""
     return os.path.join(orca_outputs_directory, "KOH.out")
 
 

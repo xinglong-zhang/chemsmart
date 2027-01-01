@@ -5518,7 +5518,8 @@ class TestMoleculeSimpleProperties:
         "degrees, linear, quasi_linear",
         [
             (0.0, True, False),
-            (0.1, True, False),
+            (1e-5, True, False),
+            (0.01, False, True),
             (1.0, False, True),
             (2.0, False, True),
             (5.0, False, False),
@@ -5541,6 +5542,8 @@ class TestMoleculeSimpleProperties:
         )
         assert molecule.is_linear == linear
         assert molecule.is_quasi_linear == quasi_linear
+        num_temperatures = 1 if linear or quasi_linear else 3
+        assert len(molecule.rotational_temperatures) == num_temperatures
 
 
 class TestMoleculeMomentsOfInertia:
