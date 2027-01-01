@@ -2508,11 +2508,11 @@ class TestORCAOutput:
         }
 
     def test_final_geometry_of_an_optimization_is_kept(
-        self, orca_koh_linear_start_output
+        self, orca_koh_linear_off_axis_output
     ):
         """ORCA takes one more step after convergence and prints no forces
         for the final geometry."""
-        output = ORCAOutput(filename=orca_koh_linear_start_output)
+        output = ORCAOutput(filename=orca_koh_linear_off_axis_output)
         first, final = output.all_structures
         assert np.allclose(first.positions[0], [-0.423403, 0.996919, 0.970146])
         assert np.allclose(final.positions[0], [-0.423237, 0.996833, 0.970153])

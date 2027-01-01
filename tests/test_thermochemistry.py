@@ -2010,6 +2010,39 @@ class TestThermochemistryKOHLinear:
     consistent with a properly constrained linear calculation.
     """
 
+    def test_orca_koh_does_not_depend_on_orientation(
+        self,
+        orca_koh_linear_on_axis_output,
+        orca_koh_linear_off_axis_output,
+        orca_koh_quasi_linear_output,
+    ):
+        """ORCA treats only the first as linear, but the free energies agree.
+
+        ORCA prints G = -675.53336284 Eh for it.
+        """
+        corrections = []
+        for filename in (
+            orca_koh_linear_on_axis_output,
+            orca_koh_linear_off_axis_output,
+            orca_koh_quasi_linear_output,
+        ):
+            thermochem = Thermochemistry(
+                filename=filename,
+                temperature=298.15,
+                pressure=1.0,
+                use_weighted_mass=False,
+            )
+            assert thermochem.is_linear_rotor
+            assert len(thermochem.cleaned_frequencies) == 4
+            results = thermochem.compute_thermochemistry()
+            electronic_energy, gibbs_free_energy = results[1], results[7]
+            corrections.append(gibbs_free_energy - electronic_energy)
+            if filename == orca_koh_linear_on_axis_output:
+                assert gibbs_free_energy == pytest.approx(
+                    -675.53336284, abs=1e-5
+                )
+        assert corrections == pytest.approx([corrections[0]] * 3, abs=1e-5)
+
     def test_koh_linear_is_truly_linear(self, gaussian_koh_linear_outfile):
         """KOH_linear must be identified as linear with 4 vibrational
         frequencies (3N-5)."""

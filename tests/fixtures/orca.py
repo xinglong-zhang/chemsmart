@@ -324,9 +324,16 @@ def orca_koh_quasi_linear_output(orca_outputs_directory):
 
 
 @pytest.fixture()
-def orca_koh_linear_start_output(orca_outputs_directory):
-    """KOH that starts exactly linear, but ends bent by 0.02 degrees."""
-    return os.path.join(orca_outputs_directory, "KOH_linear.out")
+def orca_koh_linear_on_axis_output(orca_outputs_directory):
+    """KOH along x. It stays exactly linear: 3N-5 frequencies."""
+    return os.path.join(orca_outputs_directory, "KOH_linear_on_axis.out")
+
+
+@pytest.fixture()
+def orca_koh_linear_off_axis_output(orca_outputs_directory):
+    """KOH that starts linear, but not along x, y or z. The optimization bends
+    it by 0.02 degrees: 3N-6 frequencies."""
+    return os.path.join(orca_outputs_directory, "KOH_linear_off_axis.out")
 
 
 @pytest.fixture()

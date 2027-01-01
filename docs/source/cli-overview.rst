@@ -362,7 +362,7 @@ The number must be:
    -  -  Any output file used for ``irc``
       -  Exactly one imaginary frequency
 
-If the number is wrong, no job is created and the command reports the frequencies it found. To run the job anyway, for
+If a number is wrong, no job is created and the command reports the frequencies it found. To run the job anyway, for
 example when a very small imaginary frequency is acceptable, add ``--no-checks-on-frequencies`` after the job name:
 
 .. code:: bash
