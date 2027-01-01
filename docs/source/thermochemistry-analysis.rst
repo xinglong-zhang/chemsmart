@@ -421,3 +421,17 @@ Output:
    chemsmart run thermochemistry -T 298.15 -d . -p gaussian boltzmann
 
 Results are saved to ``thermochemistry_job_boltzmann.dat``.
+
+Files with Problems
+===================
+
+Every conformer affects the average, so files that cannot be used are never left out silently. The command stops and
+lists all of them:
+
+.. code:: text
+
+   Error: Cannot average: 2 of 20 files have problems.
+     conf4.log: imaginary frequencies in a geometry optimization (-12.3 cm^-1)
+     conf9.log: did not terminate normally
+   Fix or leave out these files. To average despite imaginary frequencies, use
+   --no-check-imaginary-frequencies before 'boltzmann'.

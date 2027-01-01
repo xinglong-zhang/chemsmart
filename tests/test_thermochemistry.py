@@ -13,6 +13,7 @@ from click.testing import CliRunner
 from chemsmart.analysis.thermochemistry import (
     BoltzmannAverageThermochemistry,
     Thermochemistry,
+    ThermochemistryError,
     thermochemistry_from_file,
 )
 from chemsmart.cli.thermochemistry.thermochemistry import (
@@ -5477,6 +5478,68 @@ class TestBoltzmannJobCompute:
                 job.compute_boltzmann_averages()
 
 
+class TestBoltzmannCommandErrors:
+    """The command gives a plain message for files that it cannot use."""
+
+    @staticmethod
+    def run(*filenames, options=()):
+        args = [arg for name in filenames for arg in ("-f", name)]
+        return CliRunner().invoke(
+            thermochemistry,
+            [*args, "-T", "298.15", *options, "boltzmann"],
+            obj={},
+        )
+
+    def test_imaginary_frequencies(
+        self, gaussian_co2_opt_outfile, gaussian_co2_imaginary_outfile, caplog
+    ):
+        files = (gaussian_co2_opt_outfile, gaussian_co2_imaginary_outfile)
+        result = self.run(*files)
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)  # no traceback
+        assert "Error: Cannot average: 1 of 2 files has" in result.output
+        assert "--no-check-imaginary-frequencies" in result.output
+        # the good file, which comes first, is not blamed
+        assert gaussian_co2_opt_outfile not in result.output
+        assert "Error processing" not in caplog.text
+
+    def test_imaginary_frequencies_can_be_allowed(
+        self,
+        gaussian_co2_opt_outfile,
+        gaussian_co2_imaginary_outfile,
+        tmp_path,
+    ):
+        output = tmp_path / "average.dat"
+        result = self.run(
+            gaussian_co2_opt_outfile,
+            gaussian_co2_imaginary_outfile,
+            options=["--no-check-imaginary-frequencies", "-o", str(output)],
+        )
+        assert result.exit_code == 0, result.output
+        assert "_boltzmann_avg_by_gibbs" in output.read_text(encoding="utf-8")
+
+    def test_option_is_suggested_only_if_it_helps(
+        self, gaussian_co2_opt_outfile, gaussian_co2_unfinished_outfile
+    ):
+        result = self.run(
+            gaussian_co2_opt_outfile, gaussian_co2_unfinished_outfile
+        )
+        assert result.exit_code == 1
+        assert "did not terminate normally" in result.output
+        assert "--no-check-imaginary-frequencies" not in result.output
+
+    def test_unexpected_errors_keep_their_traceback(
+        self, gaussian_co2_opt_outfile
+    ):
+        with patch.object(
+            BoltzmannAverageThermochemistry,
+            "_compute_boltzmann_averages",
+            side_effect=ValueError("a bug"),
+        ):
+            result = self.run(gaussian_co2_opt_outfile)
+        assert str(result.exception) == "a bug"
+
+
 class TestBoltzmannAverageThermochemistry:
     """BoltzmannAverageThermochemistry.__init__'s validation branches,
     compute_boltzmann_averages' check_imaginary_frequencies skip, the
@@ -5485,12 +5548,8 @@ class TestBoltzmannAverageThermochemistry:
     happens to exercise directly.
     """
 
-    def test_empty_files_raises_indexerror_before_reaching_guard(self):
-        """BUGS_FOUND.md: __init__ calls super().__init__(filename=
-        files[0], ...) before the `if not files: raise ValueError(...)`
-        guard further down, so an empty file list raises IndexError, not
-        the documented ValueError("List of files cannot be empty.")."""
-        with pytest.raises(IndexError):
+    def test_empty_files_raises_value_error(self):
+        with pytest.raises(ValueError, match="List of files cannot be empty"):
             BoltzmannAverageThermochemistry(files=[], temperature=298.15)
 
     def test_unparseable_molecule_raises_value_error(
@@ -5499,12 +5558,60 @@ class TestBoltzmannAverageThermochemistry:
         empty_file = write_tmp_file("empty.log", "")
         with pytest.raises(
             ValueError,
-            match="Could not parse molecule from one or more files",
+            match="empty.log: could not be read",
         ):
             BoltzmannAverageThermochemistry(
                 files=[gaussian_singlet_opt_outfile, empty_file],
                 temperature=298.15,
             )
+
+    def test_all_unusable_files_are_reported_together(
+        self,
+        gaussian_co2_opt_outfile,
+        gaussian_co2_imaginary_outfile,
+        gaussian_co2_miscounted_outfile,
+        gaussian_co2_unfinished_outfile,
+    ):
+        miscounted = gaussian_co2_miscounted_outfile(3)
+        files = [
+            gaussian_co2_imaginary_outfile,
+            gaussian_co2_opt_outfile,
+            gaussian_co2_unfinished_outfile,
+            miscounted,
+        ]
+        with pytest.raises(ThermochemistryError) as error:
+            BoltzmannAverageThermochemistry(files, temperature=298.15)
+        lines = str(error.value).splitlines()
+        assert lines[0] == "Cannot average: 3 of 4 files have problems."
+        assert lines[1].startswith(
+            f"  {gaussian_co2_imaginary_outfile}: imaginary frequencies in a "
+            "geometry optimization (-"
+        )
+        assert lines[2:] == [
+            f"  {gaussian_co2_unfinished_outfile}: "
+            "did not terminate normally",
+            f"  {miscounted}: 12 frequencies for 3 atoms, but 4 are expected",
+            "Fix or leave out these files.",
+        ]
+        assert error.value.has_imaginary_frequencies
+
+    def test_transition_state_with_extra_imaginary_frequency(
+        self, gaussian_conformer1_outfile
+    ):
+        """The reason gives the number, which should be one for a TS."""
+        frequencies = [-500.0, -20.0, 100.0]
+        with (
+            patch.object(Gaussian16Output, "jobtype", "ts"),
+            patch.object(
+                Gaussian16Output, "vibrational_frequencies", frequencies
+            ),
+            pytest.raises(ThermochemistryError) as error,
+        ):
+            Thermochemistry(gaussian_conformer1_outfile, temperature=298.15)
+        assert error.value.reason == (
+            "2 imaginary frequencies in a transition state, which should have "
+            "one (-500.0, -20.0 cm^-1)"
+        )
 
     def test_mismatched_formulae_raises_value_error(
         self, gaussian_singlet_opt_outfile, gaussian_triplet_opt_outfile

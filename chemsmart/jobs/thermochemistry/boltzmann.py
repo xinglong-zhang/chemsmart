@@ -158,7 +158,7 @@ class BoltzmannAverageThermochemistryJob(ThermochemistryJob):
 
         Raises:
             ValueError: If no input files are provided
-            Exception: If calculation fails during processing
+            ThermochemistryError: If files cannot be averaged, naming all of them
         """
         if not self.files:
             raise ValueError(
@@ -169,56 +169,51 @@ class BoltzmannAverageThermochemistryJob(ThermochemistryJob):
         if self.settings.outputfile is None:
             self.settings.outputfile = self.outputfile
 
-        try:
-            from chemsmart.analysis.thermochemistry import (
-                BoltzmannAverageThermochemistry,
-            )
+        from chemsmart.analysis.thermochemistry import (
+            BoltzmannAverageThermochemistry,
+        )
 
-            # Initialize thermochemistry analyzer with job settings
-            thermochemistry = BoltzmannAverageThermochemistry(
-                files=self.files,
-                energy_type=self.energy_type,
-                temperature=self.settings.temperature,
-                concentration=self.settings.concentration,
-                pressure=self.settings.pressure,
-                use_weighted_mass=self.settings.use_weighted_mass,
-                alpha=self.settings.alpha,
-                s_freq_cutoff=self.settings.s_freq_cutoff,
-                entropy_method=self.settings.entropy_method,
-                h_freq_cutoff=self.settings.h_freq_cutoff,
-                energy_units=self.settings.energy_units,
-                outputfile=self.settings.outputfile,
-                overwrite=self.settings.overwrite,
-                check_imaginary_frequencies=(
-                    self.settings.check_imaginary_frequencies
-                ),
-            )
-            (
-                structure,
-                electronic_energy,
-                zero_point_energy,
-                enthalpy,
-                qrrho_enthalpy,
-                entropy_times_temperature,
-                qrrho_entropy_times_temperature,
-                gibbs_free_energy,
-                qrrho_gibbs_free_energy,
-            ) = thermochemistry.compute_boltzmann_averages()
-            thermochemistry.log_results_to_file(
-                structure,
-                electronic_energy,
-                zero_point_energy,
-                enthalpy,
-                qrrho_enthalpy,
-                entropy_times_temperature,
-                qrrho_entropy_times_temperature,
-                gibbs_free_energy,
-                qrrho_gibbs_free_energy,
-                outputfile=self.settings.outputfile,
-                overwrite=self.settings.overwrite,
-                write_header=self.settings.write_header,
-            )
-
-        except Exception as e:
-            logger.error(f"Error processing {self.filename}: {e}")
-            raise
+        # Initialize thermochemistry analyzer with job settings
+        thermochemistry = BoltzmannAverageThermochemistry(
+            files=self.files,
+            energy_type=self.energy_type,
+            temperature=self.settings.temperature,
+            concentration=self.settings.concentration,
+            pressure=self.settings.pressure,
+            use_weighted_mass=self.settings.use_weighted_mass,
+            alpha=self.settings.alpha,
+            s_freq_cutoff=self.settings.s_freq_cutoff,
+            entropy_method=self.settings.entropy_method,
+            h_freq_cutoff=self.settings.h_freq_cutoff,
+            energy_units=self.settings.energy_units,
+            outputfile=self.settings.outputfile,
+            overwrite=self.settings.overwrite,
+            check_imaginary_frequencies=(
+                self.settings.check_imaginary_frequencies
+            ),
+        )
+        (
+            structure,
+            electronic_energy,
+            zero_point_energy,
+            enthalpy,
+            qrrho_enthalpy,
+            entropy_times_temperature,
+            qrrho_entropy_times_temperature,
+            gibbs_free_energy,
+            qrrho_gibbs_free_energy,
+        ) = thermochemistry.compute_boltzmann_averages()
+        thermochemistry.log_results_to_file(
+            structure,
+            electronic_energy,
+            zero_point_energy,
+            enthalpy,
+            qrrho_enthalpy,
+            entropy_times_temperature,
+            qrrho_entropy_times_temperature,
+            gibbs_free_energy,
+            qrrho_gibbs_free_energy,
+            outputfile=self.settings.outputfile,
+            overwrite=self.settings.overwrite,
+            write_header=self.settings.write_header,
+        )

@@ -395,13 +395,12 @@ class TestTotalNumberOfFrequencies:
     def test_boltzmann_average_checks_every_file(
         self, gaussian_co2_opt_outfile, gaussian_co2_miscounted_outfile
     ):
-        average = BoltzmannAverageThermochemistry(
-            [gaussian_co2_opt_outfile, gaussian_co2_miscounted_outfile(3)],
-            temperature=298.15,
-            pressure=1.0,
-        )
         with pytest.raises(ValueError, match="frequencies for 3 atoms"):
-            average.compute_boltzmann_averages()
+            BoltzmannAverageThermochemistry(
+                [gaussian_co2_opt_outfile, gaussian_co2_miscounted_outfile(3)],
+                temperature=298.15,
+                pressure=1.0,
+            )
 
     def test_database(
         self,

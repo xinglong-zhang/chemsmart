@@ -33,6 +33,7 @@ def boltzmann(
     jobs = ctx.obj.get("jobs", [])
     files = ctx.obj.get("filenames", [])
     job_settings = ctx.obj.get("job_settings", {})
+    from chemsmart.analysis.thermochemistry import ThermochemistryError
     from chemsmart.jobs.thermochemistry.boltzmann import (
         BoltzmannAverageThermochemistryJob,
     )
@@ -49,7 +50,16 @@ def boltzmann(
     if ctx.obj.get("submitting"):
         return boltzmann_thermochemistry
 
-    boltzmann_thermochemistry.compute_boltzmann_averages()
+    try:
+        boltzmann_thermochemistry.compute_boltzmann_averages()
+    except ThermochemistryError as e:
+        message = str(e)
+        if e.has_imaginary_frequencies:
+            message += (
+                " To average despite imaginary frequencies, use\n"
+                "--no-check-imaginary-frequencies before 'boltzmann'."
+            )
+        raise click.ClickException(message) from e
 
     logger.info(
         f"Boltzmann-averaged thermochemistry calculation completed for "
