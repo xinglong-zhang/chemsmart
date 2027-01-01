@@ -62,6 +62,9 @@ Follow the reaction path down from a transition state to the minima on either si
 
    chemsmart sub [OPTIONS] pyscf [PYSCF_OPTIONS] irc [SUBCMD_OPTIONS]
 
+If ``-f`` is an output file with frequencies, it must have exactly one imaginary frequency; use ``irc
+--no-checks-on-frequencies`` to skip this (see :ref:`frequency-check`).
+
 IRC Options
 ===========
 

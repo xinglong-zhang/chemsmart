@@ -127,22 +127,35 @@ def build_jobs(
     )
 
 
-def check_source_frequencies(ctx):
+# Kind of structure each job type needs: "ts", or None for what the job that
+# produced it was looking for. Other job types are not checked.
+REQUIRED_STRUCTURES = {"sp": None, "td": None, "resp": None, "irc": "ts"}
+
+
+def check_source_frequencies(ctx, jobtype, last_only=False):
     """Stop if a structure to run has the wrong number of imaginary modes.
 
     Structures without frequencies only give a warning, since they cannot be
     checked.
+
+    Args:
+        jobtype (str | None): Job type to run on the structure. Types that
+            are not in ``REQUIRED_STRUCTURES`` are not checked.
+        last_only (bool): Whether the command runs only the last selected
+            structure, rather than all that ``-i`` selects.
     """
     from chemsmart.analysis.checks import FrequencyCheck
     from chemsmart.database.utils import is_chemsmart_database
 
+    jobtype = jobtype.lower() if jobtype else None
     filename = ctx.obj.get("filename")
     molecules = ctx.obj.get("molecules")
-    if not filename or not molecules:
+    if jobtype not in REQUIRED_STRUCTURES or not filename or not molecules:
         return
-    if ctx.obj.get("molecule_indices") is None:
-        molecules = molecules[-1:]  # the structure build_jobs runs
+    if last_only or ctx.obj.get("molecule_indices") is None:
+        molecules = molecules[-1:]
 
+    required = REQUIRED_STRUCTURES[jobtype]
     if is_chemsmart_database(filename):
         options = ctx.parent.params
         checks = [
@@ -152,15 +165,17 @@ def check_source_frequencies(ctx):
                 record_index=options.get("record_index"),
                 record_id=options.get("record_id"),
                 structure_id=options.get("structure_id"),
+                required=required,
             )
             for molecule in molecules
         ]
     else:
         checks = [
-            FrequencyCheck.from_file(filename, molecule)
+            FrequencyCheck.from_file(filename, molecule, required=required)
             for molecule in molecules
         ]
 
+    warnings = []
     for check in checks:
         if not check.passed:
             raise click.ClickException(
@@ -169,7 +184,9 @@ def check_source_frequencies(ctx):
                 f"run anyway."
             )
         if check.applies and not check.has_frequencies:
-            logger.warning(check.message)
+            warnings.append(check.message)
+    for message in dict.fromkeys(warnings):  # once for several structures
+        logger.warning(message)
 
 
 def freeze_atoms_on_copy(freeze_atoms):

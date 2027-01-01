@@ -1,4 +1,4 @@
-"""Tests for the checks made on a structure before a single point."""
+"""Tests for the checks made on a structure before it is used."""
 
 import logging
 
@@ -9,6 +9,7 @@ from chemsmart.analysis.checks import FrequencyCheck
 from chemsmart.analysis.thermochemistry import Thermochemistry
 from chemsmart.cli.database import database
 from chemsmart.cli.gaussian import gaussian
+from chemsmart.cli.orca import orca
 from chemsmart.database.database import Database
 from chemsmart.io.gaussian.route import GaussianRoute
 from chemsmart.io.molecules.structure import Molecule
@@ -198,16 +199,161 @@ class TestSinglePointCommand:
         assert result.exit_code == 0, result.output
         assert "No frequencies found" in caplog.text
 
-    @pytest.mark.parametrize("program", ["gaussian", "orca", "pyscf", "xtb"])
-    def test_every_program_has_the_option(self, program):
+    @pytest.mark.parametrize(
+        "program, command",
+        [
+            ("gaussian", "sp"),
+            ("gaussian", "link"),
+            ("gaussian", "fragment"),
+            ("gaussian", "traj"),
+            ("gaussian", "td"),
+            ("gaussian", "resp"),
+            ("gaussian", "irc"),
+            ("orca", "sp"),
+            ("orca", "td"),
+            ("orca", "irc"),
+            ("pyscf", "sp"),
+            ("pyscf", "irc"),
+            ("xtb", "sp"),
+        ],
+    )
+    def test_commands_with_the_option(self, program, command):
         from importlib import import_module
 
         group = getattr(import_module(f"chemsmart.cli.{program}"), program)
         option = next(
             param
-            for param in group.commands["sp"].params
+            for param in group.commands[command].params
             if param.name == "checks_on_frequencies"
         )
         assert option.default is True
         assert option.opts == ["--checks-on-frequencies"]
         assert option.secondary_opts == ["--no-checks-on-frequencies"]
+
+
+FRAGMENT = ["-fi", "[[1],[2,3]]", "-fc", "[0,0]", "-fm", "[1,1]"]
+
+
+class TestOtherCommands:
+    """Commands other than ``sp`` that run on a stationary point."""
+
+    @staticmethod
+    def run(group, filename, runner, *command):
+        if command[0] == "td":  # needs a project with a td section
+            project = "solv" if group is gaussian else "orca_td"
+        else:
+            project = "gas_solv" if group is gaussian else "orca"
+        return CliRunner().invoke(
+            group,
+            ["-p", project, "-f", filename, *command],
+            obj=make_cli_ctx_obj(runner),
+        )
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ["link", "-j", "sp"],
+            ["link", "-j", "SP"],
+            ["fragment", "-j", "sp", *FRAGMENT],
+            ["traj", "-j", "sp"],
+            ["td"],
+            ["resp"],
+        ],
+    )
+    def test_gaussian_stops_on_wrong_number(
+        self, co2_imaginary_outfile, gaussian_jobrunner_no_scratch, command
+    ):
+        args = (gaussian, co2_imaginary_outfile, gaussian_jobrunner_no_scratch)
+        result = self.run(*args, *command)
+        assert result.exit_code == 1
+        assert "has 1 (-" in result.output
+
+        if "SP" not in command:  # link labels accept lower case only
+            result = self.run(*args, *command, "--no-checks-on-frequencies")
+            assert result.exit_code == 0, result.output
+
+    @pytest.mark.parametrize(
+        "command", [["link", "-j", "opt"], ["traj", "-j", "opt"]]
+    )
+    def test_optimizations_are_not_checked(
+        self, co2_imaginary_outfile, gaussian_jobrunner_no_scratch, command
+    ):
+        result = self.run(
+            gaussian,
+            co2_imaginary_outfile,
+            gaussian_jobrunner_no_scratch,
+            *command,
+        )
+        assert result.exit_code == 0, result.output
+
+    @pytest.mark.parametrize(
+        "command",
+        [["irc"], ["link", "-j", "irc"], ["fragment", "-j", "irc", *FRAGMENT]],
+    )
+    def test_irc_needs_a_transition_state(
+        self, gaussian_co2_opt_outfile, gaussian_jobrunner_no_scratch, command
+    ):
+        """A valid minimum is still the wrong start for an IRC."""
+        result = self.run(
+            gaussian,
+            gaussian_co2_opt_outfile,
+            gaussian_jobrunner_no_scratch,
+            *command,
+        )
+        assert result.exit_code == 1
+        assert "should be a transition state" in result.output
+        assert "has 0." in result.output
+
+    def test_irc_accepts_a_transition_state(
+        self, gaussian_pd_insertion_ts_r_outfile, gaussian_jobrunner_no_scratch
+    ):
+        result = self.run(
+            gaussian,
+            gaussian_pd_insertion_ts_r_outfile,
+            gaussian_jobrunner_no_scratch,
+            "irc",
+        )
+        assert result.exit_code == 0, result.output
+
+    @pytest.mark.parametrize(
+        "command, exit_code",
+        [
+            (["td"], 1),
+            (["irc"], 0),
+            (["irc", "-d", "down"], 0),
+            (["td", "--no-checks-on-frequencies"], 0),
+        ],
+    )
+    def test_orca_from_a_bad_minimum(
+        self,
+        co2_imaginary_outfile,
+        orca_jobrunner_no_scratch,
+        command,
+        exit_code,
+    ):
+        """One imaginary frequency is wrong for a minimum, right for IRC."""
+        result = self.run(
+            orca, co2_imaginary_outfile, orca_jobrunner_no_scratch, *command
+        )
+        assert result.exit_code == exit_code, result.output
+
+    @pytest.mark.parametrize(
+        "direction, exit_code", [("both", 1), ("down", 0)]
+    )
+    def test_orca_irc_from_a_minimum(
+        self,
+        gaussian_co2_opt_outfile,
+        orca_jobrunner_no_scratch,
+        direction,
+        exit_code,
+    ):
+        """``down`` does not start from a transition state."""
+        result = self.run(
+            orca,
+            gaussian_co2_opt_outfile,
+            orca_jobrunner_no_scratch,
+            "irc",
+            "-d",
+            direction,
+        )
+        assert result.exit_code == exit_code, result.output

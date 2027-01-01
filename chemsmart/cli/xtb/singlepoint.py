@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 def sp(ctx, skip_completed, checks_on_frequencies, **kwargs):
     """Run xTB single point calculations."""
     if checks_on_frequencies:
-        check_source_frequencies(ctx)
+        check_source_frequencies(ctx, "sp")
 
     sp_settings = ctx.obj["project_settings"].sp_settings()
     sp_settings = sp_settings.merge(

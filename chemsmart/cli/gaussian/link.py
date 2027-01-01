@@ -17,7 +17,8 @@ from chemsmart.cli.gaussian.mecp_options import (
     click_mecp_state_options,
     click_mecp_step_size_method_option,
 )
-from chemsmart.cli.job import click_job_options
+from chemsmart.cli.job import click_frequency_check_options, click_job_options
+from chemsmart.cli.utils import check_source_frequencies
 from chemsmart.utils.cli import (
     get_setting_from_jobtype_for_gaussian,
     update_irc_label,
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 @gaussian.command("link", cls=MECPCommand)
 @click_job_options
+@click_frequency_check_options
 @click_gaussian_jobtype_options
 @click_gaussian_solvent_options
 @click_gaussian_irc_options
@@ -172,6 +174,7 @@ def link(
     follow_seam_imaginary_mode,
     seam_mode_displacement,
     seam_mode_max_steps,
+    checks_on_frequencies,
     **kwargs,
 ):
     """Run Gaussian link jobs.
@@ -179,6 +182,8 @@ def link(
     With -j mecp, append numfreq, anafreq or followseam to analyze the
     optimized crossing or follow an imaginary seam mode.
     """
+    if checks_on_frequencies:
+        check_source_frequencies(ctx, jobtype, last_only=True)
 
     # Dispatch to MECP handler when jobtype is 'mecp'
     if jobtype == "mecp":

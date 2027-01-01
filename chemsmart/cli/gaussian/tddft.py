@@ -3,8 +3,8 @@ import logging
 import click
 
 from chemsmart.cli.gaussian.gaussian import click_gaussian_td_options, gaussian
-from chemsmart.cli.job import click_job_options
-from chemsmart.cli.utils import build_jobs
+from chemsmart.cli.job import click_frequency_check_options, click_job_options
+from chemsmart.cli.utils import build_jobs, check_source_frequencies
 from chemsmart.utils.cli import MyCommand
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -13,10 +13,22 @@ logger = logging.getLogger(__name__)
 
 @gaussian.command("td", cls=MyCommand)
 @click_job_options
+@click_frequency_check_options
 @click_gaussian_td_options
 @click.pass_context
-def td(ctx, states, root, nstates, eqsolv, skip_completed, **kwargs):
+def td(
+    ctx,
+    states,
+    root,
+    nstates,
+    eqsolv,
+    skip_completed,
+    checks_on_frequencies,
+    **kwargs,
+):
     """CLI subcommand for running Gaussian TDDFT jobs."""
+    if checks_on_frequencies:
+        check_source_frequencies(ctx, "td")
 
     from chemsmart.jobs.gaussian.settings import GaussianTDDFTJobSettings
 

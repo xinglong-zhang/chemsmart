@@ -40,9 +40,10 @@ def click_frequency_check_options(f):
         "--checks-on-frequencies/--no-checks-on-frequencies",
         default=True,
         show_default=True,
-        help="Stop if the input structure has the wrong number of imaginary "
-        "frequencies: 0 after an optimization, 1 after a transition-state "
-        "search. Use --no-checks-on-frequencies to run anyway.",
+        help="For sp, td, resp and irc jobs: stop if the input structure has "
+        "the wrong number of imaginary frequencies. It must be 0 after an "
+        "optimization, and 1 after a transition-state search or for irc. "
+        "Use --no-checks-on-frequencies to run anyway.",
     )(f)
 
 

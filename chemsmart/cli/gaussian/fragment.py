@@ -9,8 +9,9 @@ from chemsmart.cli.gaussian.gaussian import (
     click_gaussian_stability_option,
     gaussian,
 )
-from chemsmart.cli.job import click_job_options
+from chemsmart.cli.job import click_frequency_check_options, click_job_options
 from chemsmart.cli.utils import (
+    check_source_frequencies,
     job_label_from_context,
     parse_fragment_ids,
     parse_fragment_option,
@@ -27,6 +28,7 @@ from chemsmart.utils.cli import (
 
 @gaussian.command("fragment", cls=MyCommand)
 @click_job_options
+@click_frequency_check_options
 @click_gaussian_jobtype_options
 @click_gaussian_irc_options
 @click.option(
@@ -64,6 +66,7 @@ def fragment(
     maxcycles,
     stepsize,
     flat_irc,
+    checks_on_frequencies,
     **kwargs,
 ):
     """Fragment guess -> stability step -> task.
@@ -73,6 +76,9 @@ def fragment(
 
     Supported continuations: opt, ts, modred, scan, sp, irc, td, wbi, nci.
     """
+    if checks_on_frequencies:
+        check_source_frequencies(ctx, jobtype)
+
     if jobtype is None:
         raise click.BadParameter(
             "Provide -j/--jobtype, as for a link job.", param_hint="--jobtype"
