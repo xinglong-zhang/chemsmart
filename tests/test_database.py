@@ -1087,9 +1087,8 @@ class TestDatabaseRecordMoleculeStructureQueries:
 
 
 class TestDatabaseForcesQueries:
-    """pick_primary_forces_method_basis, resolve_method_basis,
-    get_forces_for_structure_at, and get_forces_for_record_structure_at
-    had no test coverage at all. Populated via raw SQL rows rather than
+    """pick_primary_forces_method_basis, resolve_method_basis, and
+    get_forces_for_structure_at had no test coverage at all. Populated via raw SQL rows rather than
     a full SingleFileAssembler pipeline, since these queries only care
     about the records/structures/record_structures columns directly."""
 
@@ -1157,20 +1156,6 @@ class TestDatabaseForcesQueries:
         db = self._seed_forces_db(tmp_path)
         assert db.get_forces_for_structure_at(
             "nomatch", "b3lyp", "def2svp"
-        ) == (None, None)
-
-    def test_get_forces_for_record_structure_at_match(self, tmp_path):
-        db = self._seed_forces_db(tmp_path)
-        forces, energy = db.get_forces_for_record_structure_at(
-            "rec1", "struct1", "b3lyp", "def2svp"
-        )
-        assert forces == [[0.1, 0.2, 0.3]]
-        assert energy == -100.0
-
-    def test_get_forces_for_record_structure_at_no_match(self, tmp_path):
-        db = self._seed_forces_db(tmp_path)
-        assert db.get_forces_for_record_structure_at(
-            "rec1", "nomatch", "b3lyp", "def2svp"
         ) == (None, None)
 
 
@@ -2739,8 +2724,24 @@ class TestCollectFramesSelectorValidation:
         assert len(result) == 1
         assert result[0]["structure_id"] == "sid-good"
 
-    def test_include_forces_raises_when_all_frames_filtered_out(self):
+    def test_record_structures_without_forces_are_kept(self, caplog):
         exporter = _make_exporter(record_index=1)
+        frame = {
+            "molecule": FakeMolecule(forces=None),
+            "structure_id": "sid",
+            "energies": [("b3lyp", "sto-3g", -1.0)],
+            "primary_energy": -1.0,
+            "primary_method": "b3lyp",
+            "primary_basis": "sto-3g",
+        }
+        with patch.object(
+            exporter, "frames_from_record", return_value=[frame]
+        ):
+            assert exporter._collect_frames(include_forces=True) == [frame]
+        assert "1 of 1 structure(s) have no forces" in caplog.text
+
+    def test_include_forces_raises_when_all_frames_filtered_out(self):
+        exporter = _make_exporter(structure_id="sid-bad")
         bad_mol = FakeMolecule(forces=None)
         frame = {
             "molecule": bad_mol,
@@ -2751,7 +2752,7 @@ class TestCollectFramesSelectorValidation:
             "primary_basis": "sto-3g",
         }
         with patch.object(
-            exporter, "frames_from_record", return_value=[frame]
+            exporter, "frames_from_structure_id", return_value=[frame]
         ):
             with pytest.raises(ValueError, match="energy and forces at"):
                 exporter._collect_frames(include_forces=True)
@@ -3028,38 +3029,59 @@ class TestFramesFromRecord:
             frames = exporter.frames_from_record()
         assert len(frames) == 2
 
-    def test_include_forces_queries_forces_for_record_structure(self):
-        exporter = _make_exporter(record_index=1)
+    def test_each_step_keeps_its_own_energy_and_forces(self):
+        """Steps with the same structure ID are not mixed up."""
+        exporter = _make_exporter(record_index=1, structure_index=":")
+        steps = [
+            {"structure_id": "sid", "energy": -1.0, "forces": [[0.1, 0, 0]]},
+            {"structure_id": "sid", "energy": -1.5, "forces": None},
+        ]
         exporter.db.get_record.return_value = {
             "record_id": "rid1",
             "meta": {"method": "b3lyp", "basis": "sto-3g"},
-            "molecules": [{"structure_id": "sid1", "energy": -1.0}],
+            "molecules": steps,
         }
-        exporter.db.get_forces_for_record_structure_at.return_value = (
-            [[0.0, 0.0, 0.0]],
-            -1.5,
-        )
-        with _patch_database_file(build_molecule=lambda d: FakeMolecule()):
-            frames = exporter.frames_from_record(include_forces=True)
-        assert frames[0]["primary_energy"] == -1.5
-        assert frames[0]["primary_method"] == "b3lyp"
+        with _patch_database_file(
+            build_molecule=lambda d: FakeMolecule(forces=d["forces"])
+        ):
+            frames = exporter.frames_from_record()
+        assert [f["primary_energy"] for f in frames] == [-1.0, -1.5]
+        assert [f["molecule"].forces for f in frames] == [[[0.1, 0, 0]], None]
 
-    def test_include_forces_with_no_energy_from_forces_omits_primary(self):
-        exporter = _make_exporter(record_index=1)
-        exporter.db.get_record.return_value = {
-            "record_id": "rid1",
-            "meta": {"method": "b3lyp", "basis": "sto-3g"},
-            "molecules": [{"structure_id": "sid1", "energy": -1.0}],
-        }
-        exporter.db.get_forces_for_record_structure_at.return_value = (
-            None,
-            None,
-        )
-        with _patch_database_file(build_molecule=lambda d: FakeMolecule()):
-            frames = exporter.frames_from_record(include_forces=True)
-        assert frames[0]["primary_energy"] is None
-        assert frames[0]["primary_method"] is None
-        assert frames[0]["energies"] == []
+
+class TestOrcaFinalGeometryExport:
+    @pytest.mark.parametrize(
+        "structure_index, has_forces", [(None, [False]), (":", [True, False])]
+    )
+    def test_final_geometry_is_exported_without_forces(
+        self,
+        tmp_path,
+        orca_koh_linear_off_axis_output,
+        structure_index,
+        has_forces,
+    ):
+        """ORCA prints no forces for it, but it has its own energy."""
+        db_file = str(tmp_path / "koh.db")
+        db = Database(db_file)
+        db.create()
+        record = SingleFileAssembler(
+            orca_koh_linear_off_axis_output
+        ).assemble_data
+        db.insert_records([record])
+        output = tmp_path / "koh.extxyz"
+        DatabaseExporter(
+            db_file,
+            str(output),
+            record_index=1,
+            structure_index=structure_index,
+        ).to_extxyz()
+        headers = [
+            line
+            for line in output.read_text().splitlines()
+            if line.startswith("Properties=")
+        ]
+        assert ["forces:R:3" in line for line in headers] == has_forces
+        assert "energy=-675.5228080788" in headers[-1]
 
 
 class TestFramesFromStructureId:

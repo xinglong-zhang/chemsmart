@@ -81,7 +81,7 @@ def export(
       .json  - Full structured database content
       .csv   - Scalar properties table
       .xyz   - Cartesian coordinates of selected structure(s)
-      .extxyz - Extended XYZ with per-frame energy and per-atom forces
+      .extxyz - Extended XYZ with per-frame energy and, if available, per-atom forces
 
     \b
     JSON and CSV always export the entire database; selection options
