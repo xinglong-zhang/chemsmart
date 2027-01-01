@@ -504,12 +504,11 @@ class Thermochemistry:
         imaginary_indices = [
             i for i, freq in enumerate(frequencies) if freq < 0.0
         ]
+        if not imaginary_indices:
+            return frequencies
         imaginary_values = ", ".join(
             f"{frequencies[i]:.1f}" for i in imaginary_indices
         )
-
-        if not imaginary_indices:
-            return frequencies
 
         # IMPORTANT:
         # cleaned_frequencies is still in cm^-1.
@@ -1283,6 +1282,21 @@ class Thermochemistry:
         logger.debug(f"Computing thermochemistry for {self.filename}...")
         return self._compute_thermochemistry()
 
+    def check_has_frequencies(self):
+        """Raise an error if the file has no frequencies.
+
+        A single atom has none, but its output must be of a frequency job.
+        """
+        if self.vibrational_frequencies or (
+            self.molecule.is_monoatomic
+            and self.vibrational_frequencies is not None
+        ):
+            return
+        raise ThermochemistryError(
+            f"{self.filename} has no frequencies.",
+            reason="has no frequencies",
+        )
+
     def check_number_of_frequencies(self):
         """Check the total number of frequencies against the atoms.
 
@@ -1299,7 +1313,7 @@ class Thermochemistry:
             return
         if check.has_too_many_frequencies and self.check_imaginary_frequencies:
             raise ThermochemistryError(
-                check.message, reason=check.wrong_number
+                check.message, reason=check.wrong_number_message
             )
         logger.warning(f"{check.message} The results may be wrong.")
 
@@ -1728,14 +1742,16 @@ class MECPThermochemistry(Thermochemistry):
         """Read the dedicated CHEMSMART MECP frequency output."""
         output = MECPProjectedFrequencyOutput(self.filename)
         if not output.normal_termination:
-            raise ValueError(
+            raise ThermochemistryError(
                 f"File '{self.filename}' did not terminate normally. "
-                "Skipping thermochemistry calculation for this file."
+                "Skipping thermochemistry calculation for this file.",
+                reason="did not terminate normally",
             )
         if not output.freq:
-            raise ValueError(
+            raise ThermochemistryError(
                 f"File '{self.filename}' does not contain projected "
-                "MECP frequencies."
+                "MECP frequencies.",
+                reason="has no frequencies",
             )
         return output
 
@@ -1793,11 +1809,28 @@ class BoltzmannAverageThermochemistry(Thermochemistry):
         for filename in self.files:
             try:
                 conformer = Thermochemistry(filename=filename, **kwargs)
+                conformer.check_has_frequencies()
                 conformer.check_number_of_frequencies()
             except ThermochemistryError as e:
                 errors[filename] = e
             else:
                 conformers.append(conformer)
+
+        formulae = {}
+        for conformer in conformers:
+            formulae.setdefault(
+                conformer.molecule.empirical_formula, conformer.filename
+            )
+        different_molecules = ""
+        if len(formulae) > 1:
+            found = " and ".join(
+                f"{formula} in {filename}"
+                for formula, filename in formulae.items()
+            )
+            different_molecules = (
+                f"All files must contain the same molecular structure, but "
+                f"there is {found}."
+            )
         if errors:
             problems = "\n".join(
                 f"  {filename}: {e.reason}" for filename, e in errors.items()
@@ -1806,26 +1839,15 @@ class BoltzmannAverageThermochemistry(Thermochemistry):
                 f"Cannot average: {len(errors)} of {len(self.files)} files "
                 f"{'has' if len(errors) == 1 else 'have'} problems.\n"
                 f"{problems}\n"
-                f"Fix or leave out these files.",
+                + (f"{different_molecules}\n" if different_molecules else "")
+                + "Fix or leave out these files.",
                 has_imaginary_frequencies=any(
                     e.has_imaginary_frequencies for e in errors.values()
                 ),
             )
 
-        formulae = {}
-        for conformer in conformers:
-            formulae.setdefault(
-                conformer.molecule.empirical_formula, conformer.filename
-            )
-        if len(formulae) > 1:
-            found = " and ".join(
-                f"{formula} in {filename}"
-                for formula, filename in formulae.items()
-            )
-            raise ThermochemistryError(
-                f"All files must contain the same molecular structure, but "
-                f"there is {found}."
-            )
+        if different_molecules:
+            raise ThermochemistryError(different_molecules)
         return conformers
 
     def compute_boltzmann_averages(self):

@@ -211,7 +211,7 @@ class FrequencyCheck:
         )
 
     @property
-    def wrong_number(self):
+    def wrong_number_message(self):
         """Describe a wrong total number of frequencies."""
         numbers = " or ".join(map(str, sorted(self.possible_numbers)))
         return (
@@ -223,7 +223,7 @@ class FrequencyCheck:
     def message(self):
         """Describe a failed check, or frequencies that are missing."""
         if not self.has_all_frequencies:
-            return f"{self.source} has {self.wrong_number}."
+            return f"{self.source} has {self.wrong_number_message}."
         kind = "a minimum" if self.expected == 0 else "a transition state"
         if not self.has_frequencies:
             return (
