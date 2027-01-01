@@ -139,6 +139,45 @@ class TestFrequencyCheck:
         )
         assert not check.applies
 
+    def test_database_record_with_frequencies_is_found(
+        self,
+        tmp_path,
+        gaussian_co2_no_freq_outfile,
+        gaussian_co2_imaginary_outfile,
+    ):
+        """Two jobs gave this structure, but only one has frequencies."""
+        molecule = Molecule.from_filepath(gaussian_co2_no_freq_outfile)
+        for name, filenames in (
+            ("one", [gaussian_co2_no_freq_outfile]),
+            (
+                "two",
+                [gaussian_co2_no_freq_outfile, gaussian_co2_imaginary_outfile],
+            ),
+        ):
+            folder = tmp_path / name
+            folder.mkdir()
+            for filename in filenames:
+                shutil.copy(filename, folder)
+            # another basis set, or the jobs would share one record
+            copy = folder / os.path.basename(gaussian_co2_no_freq_outfile)
+            copy.write_text(
+                copy.read_text(encoding="utf-8").replace(
+                    "def2svp", "def2tzvp"
+                ),
+                encoding="utf-8",
+            )
+            path = str(tmp_path / f"{name}.db")
+            CliRunner().invoke(
+                database, ["assemble", "-d", str(folder), "-o", path], obj={}
+            )
+            assert Database(path).count_records() == len(filenames)
+            check = FrequencyCheck.from_database(
+                path, molecule, structure_id=molecule.structure_id
+            )
+            assert check.applies
+            assert check.has_frequencies is (name == "two")
+            assert check.passed is (name == "one")
+
 
 class TestTotalNumberOfFrequencies:
     """3N-6 or 3N-5 frequencies are expected for N atoms."""
@@ -430,21 +469,37 @@ class TestSinglePointCommand:
 
     def test_missing_frequencies_only_warn(
         self,
-        tmp_path,
-        gaussian_co2_opt_outfile,
+        gaussian_co2_no_freq_outfile,
         gaussian_jobrunner_no_scratch,
         caplog,
     ):
-        with open(gaussian_co2_opt_outfile, encoding="utf-8") as f:
-            text = f.read().replace("Frequencies --", "Removed --")
-        path = tmp_path / "co2_nofreq.log"
-        path.write_text(text, encoding="utf-8")
         with caplog.at_level(logging.WARNING):
             result = invoke_program_cli(
-                "gaussian", str(path), gaussian_jobrunner_no_scratch, "sp"
+                "gaussian",
+                gaussian_co2_no_freq_outfile,
+                gaussian_jobrunner_no_scratch,
+                "sp",
             )
         assert result.exit_code == 0, result.output
         assert "No frequencies found" in caplog.text
+
+    def test_every_selected_structure_is_checked(
+        self, gaussian_co2_imaginary_outfile, gaussian_jobrunner_no_scratch
+    ):
+        """``-i`` runs several structures, so the last one is not enough."""
+        molecules = Molecule.from_filepath(
+            gaussian_co2_imaginary_outfile, index=":"
+        )
+        assert len(molecules) > 1
+        last = len(molecules)
+        for index, exit_code in ((f"{last},1", 1), ("1", 0)):
+            result = CliRunner().invoke(
+                gaussian,
+                ["-p", "gas_solv", "-f", gaussian_co2_imaginary_outfile]
+                + ["-i", index, "sp"],
+                obj=make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+            )
+            assert result.exit_code == exit_code, result.output
 
     @pytest.mark.parametrize(
         "program, command",
