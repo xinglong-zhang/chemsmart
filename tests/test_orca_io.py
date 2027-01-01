@@ -2507,6 +2507,23 @@ class TestORCAOutput:
             "D(O18,H14,C13,C4)": -125.9028,
         }
 
+    def test_final_geometry_of_an_optimization_is_kept(
+        self, orca_koh_linear_start_output
+    ):
+        """ORCA takes one more step after convergence and prints no forces
+        for the final geometry."""
+        output = ORCAOutput(filename=orca_koh_linear_start_output)
+        first, final = output.all_structures
+        assert np.allclose(first.positions[0], [-0.423403, 0.996919, 0.970146])
+        assert np.allclose(final.positions[0], [-0.423237, 0.996833, 0.970153])
+        assert first.energy == pytest.approx(-675.522799159685)
+        assert final.energy == pytest.approx(-675.522808078777)
+        assert first.forces is not None
+        assert final.forces is None
+        assert final.is_optimized_structure
+        assert not first.is_optimized_structure
+        assert output.molecule == final
+
     def test_sn2_ts_orca_output(self, orca_sn2_ts_output):
         orca_out = ORCAOutput(filename=orca_sn2_ts_output)
         assert orca_out.route_string == "! m062x def2-svp optts freq"
@@ -2525,12 +2542,12 @@ class TestORCAOutput:
             np.array(
                 [
                     [
-                        [-0.000000e00, -1.080000e-03, -4.434500e-02],
-                        [0.000000e00, 1.833000e-03, 1.978187e00],
-                        [-0.000000e00, 1.057065e00, -2.682420e-01],
-                        [9.166220e-01, -5.311370e-01, -2.657160e-01],
-                        [-9.166220e-01, -5.311370e-01, -2.657160e-01],
-                        [1.000000e-06, 4.457000e-03, -2.155338e00],
+                        [-0.000000, -0.001136, -0.044596],
+                        [0.000000, 0.001774, 1.978028],
+                        [-0.000000, 1.057066, -0.268196],
+                        [0.916761, -0.531061, -0.265604],
+                        [-0.916761, -0.531060, -0.265605],
+                        [0.000000, 0.004417, -2.155197],
                     ]
                 ]
             ),

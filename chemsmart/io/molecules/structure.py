@@ -877,8 +877,9 @@ class Molecule:
     def is_linear(self):
         """Whether all atoms lie on one line.
 
-        Each atom must be within 1e-5 Angstrom of it, which allows for the
-        rounding of printed coordinates only. See ``is_quasi_linear`` for
+        Each atom must be within 1e-6 Angstrom of it, which allows for the
+        rounding of printed coordinates only. Programs treat even a bend of
+        0.01 degrees as non-linear. See ``is_quasi_linear`` for
         molecules that are slightly bent.
         """
         if self.num_atoms <= 2:
@@ -886,7 +887,7 @@ class Molecule:
         centered = self.positions - np.mean(self.positions, axis=0)
         axis = np.linalg.svd(centered)[2][0]
         off_axis = centered - np.outer(centered @ axis, axis)
-        return bool(np.linalg.norm(off_axis, axis=1).max() < 1e-5)
+        return bool(np.linalg.norm(off_axis, axis=1).max() < 1e-6)
 
     @property
     def is_quasi_linear(self):

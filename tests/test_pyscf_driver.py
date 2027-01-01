@@ -909,7 +909,8 @@ class TestAppliedMethodIsRecorded:
         to about 1e-4 Eh rather than 1e-6; b3lyp misses by 0.1 Eh.
         """
         molecule = Molecule.from_filepath(
-            os.path.join(orca_outputs_directory, "KOH.out"), index="-1"
+            os.path.join(orca_outputs_directory, "KOH_quasi_linear.out"),
+            index="-1",
         )
         reference = -675.52250804211144
         energies = {}
@@ -2128,9 +2129,9 @@ class TestTransitionStatesAgainstORCA:
         committed = orca_structures(
             orca_outputs_directory, "hcn_hnc_optts_b3lypg_def2svp.xyz"
         )
-        # The IRC fixtures start from this run's saddle.
+        # The IRC fixtures start from this run's saddle, one cycle earlier.
         assert interatomic_distances(saddle) == pytest.approx(
-            interatomic_distances(committed), abs=1e-5
+            interatomic_distances(committed), abs=5e-5
         )
         output = self._run(
             run_pyscf_driver,

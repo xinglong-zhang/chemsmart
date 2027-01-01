@@ -134,7 +134,8 @@ def create_molecule_list(
         orientations_pbc (list[np.ndarray]): Per-structure translation vectors
             (periodic cell info) aligned with `orientations`.
         energies (list[float] | None): Per-structure energies (optional).
-        forces (list[np.ndarray] | None): Per-structure forces (optional).
+        forces (list[np.ndarray | None] | None): Per-structure forces
+            (optional); None for a structure without forces.
         symbols (list[str]): Chemical symbols for the atoms.
         charge (int): Molecular charge.
         multiplicity (int): Spin multiplicity.
@@ -169,9 +170,6 @@ def create_molecule_list(
         f"Energies shape: {np.array(energies).shape if energies else 'N/A'}"
     )
     logger.debug(f"Number of forces: {len(forces) if forces else 'N/A'}")
-    logger.debug(
-        f"Forces shape: {np.array(forces).shape if forces else 'N/A'}"
-    )
 
     return [
         Molecule(
