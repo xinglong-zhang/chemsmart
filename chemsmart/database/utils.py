@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+from chemsmart.utils.io import canonical_json_hash as canonical_json_hash
+from chemsmart.utils.io import sha256_file as sha256_file  # noqa: F401
 from chemsmart.utils.repattern import route_split_pattern
 
 logger = logging.getLogger(__name__)
@@ -169,16 +171,6 @@ def canonicalize_route_string(route_string, drop_terms=()):
     return sorted(kept) or None
 
 
-def canonical_json_hash(obj):
-    """SHA-256 of canonical JSON of a dict/list object."""
-    if not obj:
-        return None
-    payload = json.dumps(
-        obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
 def canonical_custom_basis_hash(custom_basis):
     """Hash a ``custom_basis`` mapping by its functions and ECPs only.
 
@@ -247,15 +239,6 @@ def sha256_content(output):
     """Compute SHA-256 hash of a file."""
     sha256 = hashlib.sha256(output.content_lines_string.encode()).hexdigest()
     return sha256
-
-
-def sha256_file(filename):
-    """Compute the SHA-256 hash of a file's raw bytes."""
-    digest = hashlib.sha256()
-    with open(filename, "rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def convert_numpy(obj):

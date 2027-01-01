@@ -13,6 +13,8 @@ Key functionality includes:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
 import re
@@ -1877,6 +1879,25 @@ def update_powershell_profiles(profiles: list, ps_env_vars: list) -> None:
         "To apply changes in the current PowerShell session, run:\n"
         "  . $PROFILE"
     )
+
+
+def canonical_json_hash(obj):
+    """SHA-256 of canonical JSON of a dict/list object."""
+    if not obj:
+        return None
+    payload = json.dumps(
+        obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def sha256_file(filename):
+    """Compute the SHA-256 hash of a file's raw bytes."""
+    digest = hashlib.sha256()
+    with open(filename, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def resolve_output_path(input_file, output_file):

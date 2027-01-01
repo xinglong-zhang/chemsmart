@@ -16,6 +16,7 @@ from chemsmart.cli.run import run
 from tests.helpers import (
     assert_uses_submitting_python,
     read_grouper_structures,
+    read_iterate_zip,
     run_generated_script_command,
     run_submit_script,
     submit_for_test,
@@ -153,65 +154,78 @@ class TestBoltzmannSubmission:
 
 
 class TestIterateSubmission:
-    # Few samples keep the run short; these flags must also survive rebuilding
-    SAMPLING = ["-s", "16", "-a", "2"]
+    # Fast deterministic ETKDG flags; these must also survive rebuilding
+    ALGORITHM = ["etkdg", "--num-conformers", "2", "--random-seed", "42"]
 
     def test_writes_scripts_without_generating_structures(
         self, iterate_submission_folder, server_yaml_file
     ):
         folder = iterate_submission_folder
         result = submit_for_test(
-            server_yaml_file, "iterate", "-f", "config.toml", *self.SAMPLING
+            server_yaml_file,
+            "iterate",
+            "yaml",
+            "-f",
+            "config.yaml",
+            *self.ALGORITHM,
         )
         assert result.exit_code == 0, result.output
-        assert (folder / "chemsmart_run_iterate_config.py").exists()
+        assert (folder / "chemsmart_run_iterate_config_iterate.py").exists()
         assert_uses_submitting_python(
-            folder / "chemsmart_sub_iterate_config.sh"
+            folder / "chemsmart_sub_iterate_config_iterate.sh"
         )
-        assert not (folder / "iterate_out.xyz").exists()
+        assert not (folder / "config_iterate.xyz").exists()
+        assert not (folder / "config_iterate.out").exists()
 
     def test_generated_command_matches_a_local_run(
         self, iterate_submission_folder, server_yaml_file
     ):
         folder = iterate_submission_folder
-        args = ["iterate", "-f", "config.toml", *self.SAMPLING]
+        base_args = ["iterate", "yaml", "-f", "config.yaml"]
         assert (
-            CliRunner().invoke(run, [*args, "-o", "local"]).exit_code == 0
+            CliRunner()
+            .invoke(run, [*base_args, "-o", "local", *self.ALGORITHM])
+            .exit_code
+            == 0
         ), "local run failed"
 
-        result = submit_for_test(server_yaml_file, *args, "-o", "node")
+        result = submit_for_test(
+            server_yaml_file, *base_args, "-o", "node", *self.ALGORITHM
+        )
         assert result.exit_code == 0, result.output
         node_result = run_generated_script_command(
-            folder / "chemsmart_run_iterate_config.py"
+            folder / "chemsmart_run_iterate_config_iterate.py"
         )
         assert node_result.exit_code == 0, node_result.output
         assert (folder / "node.xyz").read_text(encoding="utf-8") == (
             folder / "local.xyz"
         ).read_text(encoding="utf-8")
 
-    def test_separate_outputs_survive_the_generated_command(
+    def test_zip_output_mode_survives_the_generated_command(
         self, iterate_submission_folder, server_yaml_file
     ):
-        """The default output name must not reach the node as an option."""
+        """ZIP output mode and default stem survive generated sub scripts."""
         folder = iterate_submission_folder
-        (folder / "separate").mkdir()
         result = submit_for_test(
             server_yaml_file,
             "iterate",
+            "yaml",
             "-f",
-            "config.toml",
-            "--separate-outputs",
-            "-d",
-            "separate",
-            *self.SAMPLING,
+            "config.yaml",
+            "--output-mode",
+            "zip",
+            *self.ALGORITHM,
         )
         assert result.exit_code == 0, result.output
+        assert not (folder / "config_iterate.zip").exists()
 
         node_result = run_generated_script_command(
-            folder / "chemsmart_run_iterate_config.py"
+            folder / "chemsmart_run_iterate_config_iterate.py"
         )
         assert node_result.exit_code == 0, node_result.output
-        assert list((folder / "separate").glob("*.xyz"))
+        zip_path = folder / "config_iterate.zip"
+        assert zip_path.is_file()
+        assert read_iterate_zip(zip_path)
 
 
 class TestGrouperSubmission:
@@ -502,17 +516,19 @@ class TestSelectedServer:
         result = submit_for_test(
             server_yaml_file,
             "iterate",
+            "yaml",
             "-f",
-            "config.toml",
-            "-s",
-            "16",
-            "-a",
+            "config.yaml",
+            "etkdg",
+            "--num-conformers",
             "2",
+            "--random-seed",
+            "42",
         )
         assert result.exit_code == 0, result.output
 
         node_result = run_generated_script_command(
-            folder / "chemsmart_run_iterate_config.py"
+            folder / "chemsmart_run_iterate_config_iterate.py"
         )
         assert node_result.exit_code == 0, node_result.output
         no_default_server.assert_not_called()
