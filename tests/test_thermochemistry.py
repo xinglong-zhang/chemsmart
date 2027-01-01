@@ -321,7 +321,7 @@ class TestThermochemistry:
         assert np.isclose(
             thermochem1.translational_partition_function, 1.15e7, rtol=1e5
         )
-        assert len(thermochem1.vibrational_frequencies) == 0
+        assert thermochem1.vibrational_frequencies is None
 
 
 class TestThermochemistryCO2:
@@ -5476,6 +5476,32 @@ class TestBoltzmannJobCompute:
         ):
             with pytest.raises(RuntimeError, match="boom"):
                 job.compute_boltzmann_averages()
+
+
+class TestMissingFrequencies:
+    """Outputs that end normally, but have no frequencies."""
+
+    def test_requested_but_missing(self, fe2_quintet_output, tmp_path):
+        """ORCA was asked for ``Opt Freq``, but wrote no frequencies."""
+        analysis = Thermochemistry(fe2_quintet_output, temperature=298.15)
+        assert analysis.file_object.freq
+        assert analysis.vibrational_frequencies is None
+        assert analysis.zero_point_energy is None
+
+        output = tmp_path / "fe2.dat"
+        result = CliRunner().invoke(
+            thermochemistry,
+            ["-f", fe2_quintet_output, "-T", "298.15", "-o", str(output)],
+            obj={},
+        )
+        assert result.exit_code == 0, result.output
+        text = output.read_text(encoding="utf-8")
+        assert "[NO FREQ INFO] Thermochemistry skipped" in text
+
+    def test_single_atom_does_not_vibrate(self, gaussian_he_opt_outfile):
+        analysis = Thermochemistry(gaussian_he_opt_outfile, temperature=298.15)
+        assert analysis.vibrational_frequencies == []
+        assert analysis.zero_point_energy == 0
 
 
 class TestBoltzmannCommandErrors:
