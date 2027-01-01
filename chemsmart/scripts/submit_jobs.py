@@ -51,18 +51,35 @@ def entry_point(filename, command):
     # Read filenames from the input file
     with open(filename, "r", encoding="utf-8") as f:
         filenames = f.readlines()
-    filenames = [filename.strip() for filename in filenames]
+    # Skip blank lines, which would submit a job without a filename
+    filenames = [name.strip() for name in filenames if name.strip()]
 
-    # Submit job for each filename
+    # Submit every job, then report the ones that failed
+    failed = []
     for filename in filenames:
         logger.info(f"Submitting job for {filename}")
         cmd = command.replace("file", filename)
         logger.info(f"Command executed: {cmd}")
-
-        # Execute the submission command using subprocess
-        p = subprocess.Popen(shlex.split(cmd), stdout=subprocess.PIPE)
-        p.communicate()
+        try:
+            returncode = subprocess.run(shlex.split(cmd)).returncode
+        except OSError as e:
+            logger.error(f"Cannot run the command for {filename}: {e}")
+            failed.append(filename)
+            continue
+        if returncode != 0:
+            logger.error(
+                f"Submission of {filename} failed with exit code "
+                f"{returncode}."
+            )
+            failed.append(filename)
+            continue
         logger.info(f"Job submitted for {filename}")
+
+    if failed:
+        raise click.ClickException(
+            f"{len(failed)} of {len(filenames)} jobs were not submitted: "
+            f"{', '.join(failed)}"
+        )
 
 
 if __name__ == "__main__":

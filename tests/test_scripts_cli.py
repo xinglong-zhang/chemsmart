@@ -8,6 +8,7 @@ argument-parsing and dispatch logic can be exercised without touching
 real files or performing real computation.
 """
 
+import importlib
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -78,7 +79,7 @@ class TestFileOrganizerScript:
             filename="data.xlsx",
             sheetname="sheet1",
             filetype="log",
-            cols=None,
+            cols="B:D",
             skip=2,
             row=100,
             keep_default_na=False,
@@ -100,12 +101,8 @@ class TestSubmitJobsScript:
         list_file = write_tmp_file("jobs.txt", "job1.com\njob2.com\n")
 
         runner = CliRunner()
-        with patch(
-            "chemsmart.scripts.submit_jobs.subprocess.Popen"
-        ) as mock_popen:
-            mock_process = MagicMock()
-            mock_process.communicate.return_value = (b"", b"")
-            mock_popen.return_value = mock_process
+        with patch("chemsmart.scripts.submit_jobs.subprocess.run") as mock_run:
+            mock_run.return_value.returncode = 0
             result = runner.invoke(
                 entry_point,
                 [
@@ -118,13 +115,50 @@ class TestSubmitJobsScript:
             )
 
         assert result.exit_code == 0, result.output
-        assert mock_popen.call_count == 2
-        called_cmds = [c.args[0] for c in mock_popen.call_args_list]
-        assert (
-            called_cmds[0][-2:] == ["-f", "job1.com"]
-            or "job1.com" in called_cmds[0]
-        )
-        assert any("job2.com" in c for c in called_cmds[1])
+        commands = [" ".join(c.args[0]) for c in mock_run.call_args_list]
+        assert commands == [
+            "chemsmart sub gaussian -p test -f job1.com sp",
+            "chemsmart sub gaussian -p test -f job2.com sp",
+        ]
+
+    def test_blank_lines_are_skipped(self, write_tmp_file):
+        from chemsmart.scripts.submit_jobs import entry_point
+
+        list_file = write_tmp_file("jobs.txt", "job1.com\n\n  \njob2.com\n\n")
+        with patch("chemsmart.scripts.submit_jobs.subprocess.run") as mock_run:
+            mock_run.return_value.returncode = 0
+            result = CliRunner().invoke(
+                entry_point, ["-f", list_file, "-c", "submit file"]
+            )
+
+        assert result.exit_code == 0, result.output
+        assert [c.args[0][1] for c in mock_run.call_args_list] == [
+            "job1.com",
+            "job2.com",
+        ]
+
+    def test_failed_submissions_are_reported(self, write_tmp_file):
+        """The other jobs are still submitted, and the script then fails."""
+        from chemsmart.scripts.submit_jobs import entry_point
+
+        list_file = write_tmp_file("jobs.txt", "a.com\nb.com\nc.com\n")
+        with patch(
+            "chemsmart.scripts.submit_jobs.subprocess.run",
+            side_effect=[
+                MagicMock(returncode=1),
+                FileNotFoundError("no such command"),
+                MagicMock(returncode=0),
+            ],
+        ) as mock_run:
+            result = CliRunner().invoke(
+                entry_point, ["-f", list_file, "-c", "submit file"]
+            )
+
+        assert mock_run.call_count == 3
+        assert result.exit_code == 1
+        assert "2 of 3 jobs were not submitted: a.com, b.com" in result.output
+        assert "Job submitted for a.com" not in result.output
+        assert "Job submitted for c.com" in result.output
 
 
 class TestWbiAnalysisScript:
@@ -364,3 +398,61 @@ class TestMullikenScript:
             )
 
         assert result.exit_code == 0, result.output
+
+
+class TestAtomNumbers:
+    """-n/--numbers with real outputs, for the three charge scripts."""
+
+    def test_mulliken(self, gaussian_rc_hirshfeld_outfile):
+        from chemsmart.scripts.mulliken import entry_point
+
+        result = CliRunner().invoke(
+            entry_point, ["-f", gaussian_rc_hirshfeld_outfile, "-n", "1"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "Mulliken Charge at O1 is 0.020." in result.output
+        assert "Mulliken Spin density at O1 is 0.685." in result.output
+
+    def test_hirshfeld(self, gaussian_rc_hirshfeld_outfile):
+        from chemsmart.scripts.hirshfeld import entry_point
+
+        result = CliRunner().invoke(
+            entry_point, ["-f", gaussian_rc_hirshfeld_outfile, "-n", "1"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "Hirshfeld Charge at O1 is 0.100." in result.output
+        assert "Hirshfeld Spin at O1 is 0.610." in result.output
+
+    def test_wbi(self, wbi_outputfile):
+        from chemsmart.scripts.wbi_analysis import entry_point
+
+        result = CliRunner().invoke(
+            entry_point, ["-f", wbi_outputfile, "-n", "2"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "Natural Charge at atom 2 is 0.930." in result.output
+
+    @pytest.mark.parametrize(
+        "script, fixture, natoms",
+        [
+            ("mulliken", "gaussian_rc_hirshfeld_outfile", 33),
+            ("hirshfeld", "gaussian_rc_hirshfeld_outfile", 33),
+            ("wbi_analysis", "wbi_outputfile", 128),
+        ],
+    )
+    def test_missing_atom_is_a_clear_error(
+        self, script, fixture, natoms, request
+    ):
+        entry_point = importlib.import_module(
+            f"chemsmart.scripts.{script}"
+        ).entry_point
+        result = CliRunner().invoke(
+            entry_point,
+            ["-f", request.getfixturevalue(fixture), "-n", "999"],
+        )
+        assert result.exit_code == 2
+        assert (
+            f"there is no atom 999; the file has {natoms} atoms."
+            in result.output
+        )
+        assert "Charges:" not in result.output

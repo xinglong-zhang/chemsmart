@@ -7,16 +7,14 @@ output files, providing bond order analysis and molecular bonding
 characterization for chemical systems.
 """
 
-import logging
 import os
 
 import click
 
 from chemsmart.io.gaussian.output import Gaussian16WBIOutput
+from chemsmart.utils.cli import echo_atomic_values, get_atomic_value
 from chemsmart.utils.logger import create_logger
-from chemsmart.utils.utils import get_value_by_number
 
-logger = logging.getLogger(__name__)
 os.environ["OMP_NUM_THREADS"] = "1"
 
 
@@ -45,30 +43,13 @@ def entry_point(filename, numbers):
     create_logger()
     outputfile = Gaussian16WBIOutput(filename=filename)
 
-    # Extract Natural Population Analysis data (alternative method commented)
-    # npa = outputfile.natural_population_analysis
-    # logger.info("\nNatural Population Analysis:")
-    # for npkey, npvalue in npa.items():
-    #     natural_charge = npvalue["natural_charge"]
-    #     logger.info(f"{npkey}  :  {natural_charge:.3f}")
-    # logger.info("\n")
-
-    # Extract and display natural charges
     natural_charges = outputfile.natural_charges
-    logger.info("\nNatural Charges:")
-    for nkey, nvalue in natural_charges.items():
-        logger.info(f"{nkey:<6}  :  {nvalue:>8.3f}")
-    logger.info("\n")
+    # Look the atoms up first, so that a wrong number stops the script early
+    selected_charges = [get_atomic_value(n, natural_charges) for n in numbers]
 
-    # Display specific atom charges if requested
-    if numbers:
-        for n in numbers:
-            # Get natural population analysis value
-            # corresponding to the atom number
-            charge_value = get_value_by_number(n, natural_charges)
-            logger.info(f"Natural Charge at atom {n} is {charge_value:.3f}.")
-            logger.info("\n")
-        logger.info("\n")
+    echo_atomic_values("Natural Charges", natural_charges)
+    for number, (_, charge) in zip(numbers, selected_charges):
+        click.echo(f"Natural Charge at atom {number} is {charge:.3f}.")
 
 
 if __name__ == "__main__":

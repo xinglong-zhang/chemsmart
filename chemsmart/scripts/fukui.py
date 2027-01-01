@@ -14,6 +14,7 @@ import click
 
 from chemsmart.io.gaussian.output import Gaussian16WBIOutput
 from chemsmart.io.orca.output import ORCAOutput
+from chemsmart.utils.cli import echo_atomic_values
 from chemsmart.utils.io import get_program_type_from_file
 from chemsmart.utils.logger import create_logger
 
@@ -135,16 +136,16 @@ def entry_point(
             global_electrophilicity_index = chemical_potential**2 / (
                 2 * chemical_hardness
             )
-        logger.info(f"Ionization energy = {ionization_energy}")
-        logger.info(f"Electron affinity energy = {affinity_energy}")
-        logger.info(f"Chemical potential = {chemical_potential}")
-        logger.info(f"Chemical hardness = {chemical_hardness}")
-        logger.info(
+        click.echo(f"Ionization energy = {ionization_energy}")
+        click.echo(f"Electron affinity energy = {affinity_energy}")
+        click.echo(f"Chemical potential = {chemical_potential}")
+        click.echo(f"Chemical hardness = {chemical_hardness}")
+        click.echo(
             f"Global electrophilicity index = {global_electrophilicity_index}"
         )
 
     if mode == "mulliken":
-        logger.info(
+        click.echo(
             "\nUsing Mulliken Charges for computing Fukui Reactivity "
             "Indices."
         )
@@ -158,7 +159,7 @@ def entry_point(
                 radical_anion_output.mulliken_atomic_charges
             )
     elif mode == "nbo":
-        logger.info(
+        click.echo(
             "\nUsing NBO Charges for computing Fukui Reactivity Indices."
         )
         charge_for_neutral = neutral_output.natural_charges
@@ -167,7 +168,7 @@ def entry_point(
         if radical_anion_filename is not None:
             charge_for_radical_anion = radical_anion_output.natural_charges
     elif mode == "hirshfeld":
-        logger.info(
+        click.echo(
             "\nUsing Hirshfeld Charges for computing Fukui Reactivity "
             "Indices."
         )
@@ -177,7 +178,7 @@ def entry_point(
         if radical_anion_filename is not None:
             charge_for_radical_anion = radical_anion_output.hirshfeld_charges
     elif mode == "cm5":
-        logger.info(
+        click.echo(
             "\nUsing CM5 Charges for computing Fukui Reactivity Indices."
         )
         assert (
@@ -198,24 +199,17 @@ def entry_point(
             f"hirshfeld, cm5."
         )
 
-    logger.info("\nNeutral System Charges:")
-    for key, value in charge_for_neutral.items():
-        logger.info(f"{key:<6}  :  {value:>8.3f}")
-    logger.info("\n")
-
+    echo_atomic_values("Neutral System Charges", charge_for_neutral)
     if radical_cation_filename is not None:
-        logger.info("\nRadical Cationic System Charges:")
-        for key, value in charge_for_radical_cation.items():
-            logger.info(f"{key:<6}  :  {value:>8.3f}")
-        logger.info("\n")
-
+        echo_atomic_values(
+            "Radical Cationic System Charges", charge_for_radical_cation
+        )
     if radical_anion_filename is not None:
-        logger.info("\nRadical Anionic System Charges:")
-        for key, value in charge_for_radical_anion.items():
-            logger.info(f"{key:<6}  :  {value:>8.3f}")
-        logger.info("\n")
+        echo_atomic_values(
+            "Radical Anionic System Charges", charge_for_radical_anion
+        )
 
-    logger.info(
+    click.echo(
         "\nAtom        Fukui Minus (f-)   Fukui Plus(f+)    Fukui Zero(f0)    Fukui Dual Descriptor(f(2))"
     )
     for key, value in charge_for_neutral.items():
@@ -238,7 +232,7 @@ def entry_point(
         else:
             fukui_zero = 0.0
             fukui_dual = 0.0
-        logger.info(
+        click.echo(
             f"{key:<4}        {fukui_minus:>12.3f}     {fukui_plus:>12.3f}     {fukui_zero:>12.3f}     {fukui_dual:>12.3f}"
         )
 

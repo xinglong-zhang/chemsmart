@@ -15,6 +15,7 @@ tools, including:
 
 Public API:
 - `MyGroup`, `MyCommand`
+- `echo_atomic_values`, `get_atomic_value`
 - `CtxObjArguments`
 - `get_setting_from_jobtype_for_gaussian`, `check_scan_coordinates_gaussian`
 - `get_setting_from_jobtype_for_orca`, `check_scan_coordinates_orca`,
@@ -31,6 +32,10 @@ import click
 from click import Context
 
 from chemsmart.utils.labels import JobLabel
+from chemsmart.utils.utils import (
+    get_key_by_value_and_number,
+    get_value_by_number,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -825,3 +830,44 @@ def create_sp_label(label, sp_settings):
     ``job_label.qualified(sp_label_qualifier(sp_settings))``.
     """
     return str(JobLabel(base=label).qualified(sp_label_qualifier(sp_settings)))
+
+
+def echo_atomic_values(title, values):
+    """
+    Print one value per atom, such as charges, under a title.
+
+    Results are printed rather than logged, because the logger leaves out
+    messages it has already shown, e.g. an atom with the same charge in two
+    files.
+
+    Args:
+        title (str): Heading of the list.
+        values (dict): Values by atom label, e.g. ``{"C1": 0.062}``.
+    """
+    click.echo(f"\n{title}:")
+    for atom, value in values.items():
+        click.echo(f"{atom:<6}  :  {value:>8.3f}")
+    click.echo()
+
+
+def get_atomic_value(number, values):
+    """
+    Find the value of an atom chosen with ``-n/--numbers``.
+
+    Args:
+        number (int): Atom number, 1-indexed.
+        values (dict): Values by atom label, e.g. ``{"C1": 0.062}``.
+
+    Returns:
+        tuple: Atom label and its value.
+
+    Raises:
+        click.BadParameter: If there is no such atom.
+    """
+    value = get_value_by_number(number, values)
+    if value is None:
+        raise click.BadParameter(
+            f"there is no atom {number}; the file has {len(values)} atoms.",
+            param_hint="'-n' / '--numbers'",
+        )
+    return get_key_by_value_and_number(value, number, values), value

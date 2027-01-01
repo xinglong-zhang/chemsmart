@@ -182,8 +182,37 @@ class TestFmoScript:
 
         assert result.exit_code == 0, result.output
 
+    def test_no_stream_hides_logs_but_not_results(
+        self, gaussian_rc_hirshfeld_outfile
+    ):
+        from chemsmart.scripts.fmo import entry_point
+
+        args = ["-f", gaussian_rc_hirshfeld_outfile]
+        shown = CliRunner().invoke(entry_point, [*args, "--debug"])
+        hidden = CliRunner().invoke(entry_point, [*args, "--no-stream"])
+
+        assert " - DEBUG " in shown.output
+        assert hidden.exit_code == 0, hidden.output
+        assert hidden.output.startswith("System multiplicity: 2")
+        assert " - INFO " not in hidden.output
+        assert "SOMO-1 energy: -8.1248 eV" in hidden.output
+
 
 class TestFukuiScript:
+    def test_repeated_charges_are_all_printed(
+        self, gaussian_rc_hirshfeld_outfile
+    ):
+        """Equal charges in the three files gave lines that were left out."""
+        from chemsmart.scripts.fukui import entry_point
+
+        f = gaussian_rc_hirshfeld_outfile
+        result = CliRunner().invoke(entry_point, ["-n", f, "-c", f, "-a", f])
+
+        assert result.exit_code == 0, result.output
+        charge_lines = [x for x in result.output.splitlines() if "  :  " in x]
+        assert len(charge_lines) == 3 * 33
+        assert charge_lines[:33] == charge_lines[33:66] == charge_lines[66:]
+
     def test_requires_at_least_one_radical_file(self):
         from chemsmart.scripts.fukui import entry_point
 

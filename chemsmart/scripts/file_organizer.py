@@ -48,7 +48,8 @@ os.environ["OMP_NUM_THREADS"] = "1"
 @click.option(
     "-c",
     "--cols",
-    default=None,
+    default="B:D",
+    show_default=True,
     help="Columns to be used.",
 )
 @click.option(
