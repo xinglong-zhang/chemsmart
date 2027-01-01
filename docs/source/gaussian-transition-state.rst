@@ -105,6 +105,9 @@ Run IRC calculations to follow the reaction path from a transition state:
 
    chemsmart sub [OPTIONS] gaussian [GAUSSIAN_OPTIONS] irc [SUBCMD_OPTIONS]
 
+If ``-f`` is an output file with frequencies, it must have exactly one imaginary frequency; use ``irc
+--no-checks-on-frequencies`` to skip this (see :ref:`frequency-check`).
+
 IRC Options
 ===========
 

@@ -37,18 +37,22 @@ class FrequencyCheck:
         self.frequencies = self._last_table(frequencies or [])
 
     @classmethod
-    def from_file(cls, filename, molecule):
+    def from_file(cls, filename, molecule, required=None):
         """Check ``molecule``, a structure read from ``filename``.
 
         A file that is not an output of a supported program has no job type,
-        so the check does not apply to it.
+        so the check does not apply to it. ``required`` is the kind of
+        structure needed (``"opt"`` or ``"ts"``), whatever job produced it;
+        by default it follows from the job type.
         """
         jobtype, frequencies = None, None
         if str(filename).lower().endswith(cls.OUTPUT_EXTENSIONS):
             program = get_program_type_from_file(filename)
             if program in cls.PROGRAMS:
                 output = load_program_output(filename, program)
-                if not getattr(output, "has_constrained_coordinates", False):
+                if required is not None:
+                    jobtype = required
+                elif not getattr(output, "has_constrained_coordinates", False):
                     jobtype = output.jobtype
                 # Frequencies describe the final structure only.
                 if jobtype in cls.EXPECTED_IMAGINARY_FREQUENCIES and (
@@ -65,6 +69,7 @@ class FrequencyCheck:
         record_index=None,
         record_id=None,
         structure_id=None,
+        required=None,
     ):
         """Check ``molecule``, read from a CHEMSMART database.
 
@@ -81,22 +86,23 @@ class FrequencyCheck:
             )
             return cls(
                 filename,
-                record["meta"]["jobtype"],
+                required or record["meta"]["jobtype"],
                 molecule,
                 molecule.vibrational_frequencies,
             )
 
         structure_id = db.get_structure_by_partial_id(structure_id)
-        check = cls(filename, None, molecule, None)
+        check = cls(filename, required, molecule, None)
         for summary in db.get_records_for_structure(structure_id):
-            if summary["jobtype"] not in cls.EXPECTED_IMAGINARY_FREQUENCIES:
+            jobtype = required or summary["jobtype"]
+            if jobtype not in cls.EXPECTED_IMAGINARY_FREQUENCIES:
                 continue
             record = db.get_record(record_id=summary["record_id"])
             for structure in record["molecules"]:
                 if structure["structure_id"] == structure_id:
                     check = cls(
                         filename,
-                        summary["jobtype"],
+                        jobtype,
                         molecule,
                         structure.get("vibrational_frequencies"),
                     )

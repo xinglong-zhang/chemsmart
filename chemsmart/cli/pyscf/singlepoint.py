@@ -28,7 +28,7 @@ def sp(ctx, skip_completed, checks_on_frequencies, **kwargs):
     optimise-in-gas, refine-in-solvent workflow.
     """
     if checks_on_frequencies:
-        check_source_frequencies(ctx)
+        check_source_frequencies(ctx, "sp")
 
     from chemsmart.jobs.pyscf.singlepoint import PySCFSinglePointJob
 

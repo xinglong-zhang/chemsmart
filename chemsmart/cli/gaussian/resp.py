@@ -3,7 +3,8 @@ import logging
 import click
 
 from chemsmart.cli.gaussian.gaussian import gaussian
-from chemsmart.cli.job import click_job_options
+from chemsmart.cli.job import click_frequency_check_options, click_job_options
+from chemsmart.cli.utils import check_source_frequencies
 from chemsmart.utils.cli import MyCommand
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -12,9 +13,12 @@ logger = logging.getLogger(__name__)
 
 @gaussian.command("resp", cls=MyCommand)
 @click_job_options
+@click_frequency_check_options
 @click.pass_context
-def resp(ctx, **kwargs):
+def resp(ctx, checks_on_frequencies, **kwargs):
     """CLI subcommand for running Gaussian RESP jobs."""
+    if checks_on_frequencies:
+        check_source_frequencies(ctx, "resp", last_only=True)
 
     # get jobrunner for running Gaussian RESP jobs
     jobrunner = ctx.obj["jobrunner"]

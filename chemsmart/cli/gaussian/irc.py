@@ -6,7 +6,8 @@ from chemsmart.cli.gaussian.gaussian import (
     click_gaussian_irc_options,
     gaussian,
 )
-from chemsmart.cli.job import click_job_options
+from chemsmart.cli.job import click_frequency_check_options, click_job_options
+from chemsmart.cli.utils import check_source_frequencies
 from chemsmart.utils.cli import MyCommand, update_irc_label
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 @gaussian.command("irc", cls=MyCommand)
 @click_job_options
+@click_frequency_check_options
 @click_gaussian_irc_options
 @click.pass_context
 def irc(
@@ -28,9 +30,12 @@ def irc(
     stepsize,
     direction,
     skip_completed,
+    checks_on_frequencies,
     **kwargs,
 ):
     """CLI subcommand for running Gaussian IRC jobs."""
+    if checks_on_frequencies:
+        check_source_frequencies(ctx, "irc", last_only=True)
 
     # get jobrunner for running Gaussian IRC jobs
     jobrunner = ctx.obj["jobrunner"]

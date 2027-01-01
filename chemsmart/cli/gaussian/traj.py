@@ -8,7 +8,12 @@ from chemsmart.cli.gaussian.gaussian import (
     gaussian,
 )
 from chemsmart.cli.grouper.grouper import click_grouper_common_options
-from chemsmart.cli.job import click_job_options, click_nestable_options
+from chemsmart.cli.job import (
+    click_frequency_check_options,
+    click_job_options,
+    click_nestable_options,
+)
+from chemsmart.cli.utils import check_source_frequencies
 from chemsmart.jobs.gaussian import GaussianTrajJob
 from chemsmart.utils.cli import (
     MyCommand,
@@ -21,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 @gaussian.command(cls=MyCommand)
 @click_job_options
+@click_frequency_check_options
 @click_nestable_options
 @click_gaussian_jobtype_options
 @click_grouper_common_options
@@ -63,9 +69,12 @@ def traj(
     max_dev,
     num_structures_to_run,
     proportion_structures_to_use,
+    checks_on_frequencies,
     **kwargs,
 ):
     """CLI subcommand for running Gaussian set jobs."""
+    if checks_on_frequencies:
+        check_source_frequencies(ctx, jobtype, last_only=True)
 
     # Validate mutual exclusivity of -g and -ns
     if grouping_strategy is not None and num_structures_to_run is not None:

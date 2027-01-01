@@ -36,7 +36,7 @@ def sp(
     """CLI subcommand for running Gaussian single point calculation."""
 
     if checks_on_frequencies:
-        check_source_frequencies(ctx)
+        check_source_frequencies(ctx, "sp")
 
     # get settings from project
     project_settings = ctx.obj["project_settings"]

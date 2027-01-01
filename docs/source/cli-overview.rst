@@ -319,16 +319,41 @@ These options are only available with ``chemsmart sub``:
 
 .. _frequency-check:
 
-****************************************
- Frequency Checks Before a Single Point
-****************************************
+******************
+ Frequency Checks
+******************
 
-``sp`` checks the structure it is given before it builds the job, in Gaussian, ORCA, PySCF and xTB. When the input is
-the output file of an optimization or a transition-state search, the number of imaginary frequencies must be right:
+Some jobs need a structure that is a true minimum or transition state. When the input is the output file of an
+optimization or a transition-state search, these jobs check its number of imaginary frequencies before they are built:
 
 .. list-table::
    :header-rows: 1
-   :widths: 35 65
+   :widths: 50 50
+
+   -  -  Job
+      -  Programs
+
+   -  -  ``sp``
+      -  Gaussian, ORCA, PySCF, xTB
+
+   -  -  ``td``
+      -  Gaussian, ORCA
+
+   -  -  ``resp``
+      -  Gaussian
+
+   -  -  ``irc``
+      -  Gaussian, ORCA, PySCF
+
+   -  -  ``link``, ``fragment`` and ``traj`` with ``-j sp`` (``link`` and ``fragment`` also with ``-j td`` or ``-j
+         irc``)
+      -  Gaussian
+
+The number must be:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 50
 
    -  -  Input file
       -  Required
@@ -336,10 +361,11 @@ the output file of an optimization or a transition-state search, the number of i
       -  No imaginary frequencies
    -  -  Transition-state search (``ts``)
       -  Exactly one imaginary frequency
+   -  -  Any output file used for ``irc``
+      -  Exactly one imaginary frequency
 
-If the number is wrong, no job is created and the command reports the frequencies it found. To run the single point
-anyway, for example when a very small imaginary frequency is acceptable, add ``--no-checks-on-frequencies`` after
-``sp``:
+If the number is wrong, no job is created and the command reports the frequencies it found. To run the job anyway, for
+example when a very small imaginary frequency is acceptable, add ``--no-checks-on-frequencies`` after the job name:
 
 .. code:: bash
 
@@ -348,6 +374,8 @@ anyway, for example when a very small imaginary frequency is acceptable, add ``-
 -  Without frequencies for the chosen structure, such as an optimization run without ``freq`` or an earlier step
    selected with ``-i``, the command gives a warning and continues.
 -  Other inputs, such as ``.xyz`` files, scans and constrained optimizations, are not checked.
+-  ORCA's ``irc -d down`` is not checked, since it starts from a structure that is not a transition state.
+-  ``traj`` and ``link`` check the last structure only, which is the one an output file gives frequencies for.
 -  Structures from a CHEMSMART database are checked with the frequencies stored in their record.
 -  Only the number is checked, not whether the imaginary frequency belongs to the intended reaction.
 

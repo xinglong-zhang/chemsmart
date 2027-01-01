@@ -12,9 +12,9 @@ import logging
 
 import click
 
-from chemsmart.cli.job import click_job_options
+from chemsmart.cli.job import click_frequency_check_options, click_job_options
 from chemsmart.cli.orca.orca import click_orca_solvent_options, orca
-from chemsmart.cli.utils import build_jobs
+from chemsmart.cli.utils import build_jobs, check_source_frequencies
 from chemsmart.utils.cli import MyCommand
 from chemsmart.utils.utils import check_charge_and_multiplicity
 
@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 @orca.command("irc", cls=MyCommand)
 @click_job_options
+@click_frequency_check_options
 @click_orca_solvent_options
 @click.option(
     "--maxiter",
@@ -192,6 +193,7 @@ def irc(
     tolmaxg,
     internal_modred,
     skip_completed,
+    checks_on_frequencies,
     **kwargs,
 ):
     """
@@ -297,6 +299,10 @@ def irc(
         modred_info = ast.literal_eval(internal_modred)
         irc_settings.internal_modred = modred_info
         logger.debug(f"Set internal coordinates to monitor: {modred_info}")
+
+    # "down" follows the gradient from a structure that is not a TS
+    if checks_on_frequencies and irc_settings.direction != "down":
+        check_source_frequencies(ctx, "irc")
 
     # validate charge and multiplicity consistency
     check_charge_and_multiplicity(irc_settings)

@@ -52,7 +52,7 @@ def sp(
     before running the calculation.
     """
     if checks_on_frequencies:
-        check_source_frequencies(ctx)
+        check_source_frequencies(ctx, "sp")
 
     # get single point settings from project configuration
     project_settings = ctx.obj["project_settings"]

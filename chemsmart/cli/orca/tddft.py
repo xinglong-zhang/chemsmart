@@ -5,8 +5,9 @@ import logging
 
 import click
 
-from chemsmart.cli.job import click_job_options
+from chemsmart.cli.job import click_frequency_check_options, click_job_options
 from chemsmart.cli.orca.orca import click_orca_solvent_options, orca
+from chemsmart.cli.utils import check_source_frequencies
 from chemsmart.utils.cli import MyCommand
 from chemsmart.utils.utils import (
     check_charge_and_multiplicity,
@@ -192,6 +193,7 @@ def _split_task_tokens(additional_route_parameters):
 
 @orca.command("td", cls=MyCommand)
 @click_job_options
+@click_frequency_check_options
 @click_orca_solvent_options
 @click_orca_td_options
 @click.pass_context
@@ -221,6 +223,7 @@ def td(
     root_mult,
     follow_root,
     skip_completed,
+    checks_on_frequencies,
     **kwargs,
 ):
     """Run TDDFT / TDA excited-state calculations with ORCA.
@@ -262,6 +265,9 @@ def td(
       chemsmart run orca -p td -f mol.xyz -c 0 -m 1 -r 'Opt NumFreq' td --root 1
       chemsmart run orca -p td -f mol.xyz -c 0 -m 1 -r '' td   # force vertical
     """
+    if checks_on_frequencies:
+        check_source_frequencies(ctx, "td")
+
     from chemsmart.jobs.orca.settings import ORCATDDFTJobSettings
     from chemsmart.jobs.orca.tddft import ORCATDDFTJob
 

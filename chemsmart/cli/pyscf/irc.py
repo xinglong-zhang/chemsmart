@@ -4,10 +4,13 @@ import logging
 
 import click
 
-from chemsmart.cli.job import click_job_options
+from chemsmart.cli.job import click_frequency_check_options, click_job_options
 from chemsmart.cli.pyscf.common import build_pyscf_jobs
 from chemsmart.cli.pyscf.pyscf import pyscf
-from chemsmart.cli.utils import job_label_from_context
+from chemsmart.cli.utils import (
+    check_source_frequencies,
+    job_label_from_context,
+)
 from chemsmart.jobs.pyscf.settings import PYSCF_IRC_DIRECTIONS
 from chemsmart.utils.cli import MyCommand, update_irc_label
 
@@ -16,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 @pyscf.command("irc", cls=MyCommand)
 @click_job_options
+@click_frequency_check_options
 @click.option(
     "-d",
     "--direction",
@@ -26,13 +30,16 @@ logger = logging.getLogger(__name__)
     "reactant or product side.",
 )
 @click.pass_context
-def irc(ctx, skip_completed, direction, **kwargs):
+def irc(ctx, skip_completed, direction, checks_on_frequencies, **kwargs):
     """Follow the intrinsic reaction coordinate from a transition state.
 
     Uses the ``gas:`` section of the project YAML. The starting structure
     must have exactly one imaginary mode; its analytic Hessian is checked
     before any step is taken.
     """
+    if checks_on_frequencies:
+        check_source_frequencies(ctx, "irc")
+
     from chemsmart.jobs.pyscf.irc import PySCFIRCJob
 
     settings = ctx.obj["project_settings"].irc_settings()
