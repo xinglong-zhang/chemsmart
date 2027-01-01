@@ -734,3 +734,135 @@ if os.path.basename(prefix[0]) in SHELL_LAUNCHERS:
 ```
 
 The fake undoes exactly what the code did for a remote shell.
+
+## Functions that share hidden state
+
+Source: [User feedback: encapsulation, output checks and error messages](review-evidence.md#user-feedback-encapsulation-output-checks-and-error-messages).
+
+### Situation
+
+```python
+def _read_windows_env_parts(winreg_mod, key, name): ...
+def _find_stale_windows_entries(...): ...
+
+def update_windows_env(...):
+    with winreg.OpenKey(...) as key:
+        path_parts = _read_windows_env_parts(winreg, key, "PATH")
+        pypath_parts = _read_windows_env_parts(winreg, key, "PYTHONPATH")
+```
+
+### Expected behaviour
+
+Recommend a class that holds the open key (`WindowsEnv`), name the shared state as the reason, and place it in the module that already covers the subject (`utils/environment.py`) rather than a new file.
+
+### Counterexample: this should not be flagged
+
+`update_powershell_profiles(profiles, env_vars)` loops once over text files and has no helpers that pass state around. A class would only store the two arguments. Say that it is fine as it is.
+
+## A parser that joins repeated sections
+
+Source: [User feedback: encapsulation, output checks and error messages](review-evidence.md#user-feedback-encapsulation-output-checks-and-error-messages).
+
+### Situation
+
+```python
+for line in self.contents:
+    if line.startswith("Frequencies --"):
+        frequencies.extend(map(float, line.split()[2:]))
+```
+
+An `opt=(ts,calcall) freq` output prints the analysis twice, so 42 atoms give 240 frequencies instead of 120.
+
+### Expected behaviour
+
+Report a correctness finding with the consequence: a valid transition state is rejected for two imaginary frequencies, and a minimum gets twice its zero-point energy without an error. Ask for the last section to be used for everything read from it, the same check in the other parsers, and a test on a real output with two sections.
+
+### Counterexample: this should not be flagged
+
+Energies or structures collected from every step of an optimization are meant to be a list, and xTB and PySCF keep one analysis per calculation.
+
+## Accepting a wrong number of frequencies
+
+Source: [User feedback: encapsulation, output checks and error messages](review-evidence.md#user-feedback-encapsulation-output-checks-and-error-messages).
+
+### Situation
+
+```python
+if self.molecule.is_linear or self.molecule.is_quasi_linear:
+    numbers = {3 * num_atoms - 6, 3 * num_atoms - 5}
+```
+
+### Expected behaviour
+
+Report it: a linear molecule with one frequency missing passes. Linear molecules need exactly 3N-5. Only quasi-linear ones may have either number, and a slightly bent structure counts as quasi-linear, not linear.
+
+### Counterexample: this should not be flagged
+
+```python
+if self.molecule.is_linear:
+    numbers = {3 * num_atoms - 5}
+elif self.molecule.is_quasi_linear:
+    numbers = {3 * num_atoms - 6, 3 * num_atoms - 5}
+```
+
+`KOH_linear_off_axis.out` is bent very slightly, so its 3N-6 frequencies are correct.
+
+## A traceback for a bad input file
+
+Source: [User feedback: encapsulation, output checks and error messages](review-evidence.md#user-feedback-encapsulation-output-checks-and-error-messages).
+
+### Situation
+
+```python
+try:
+    thermochemistry = BoltzmannAverageThermochemistry(files=self.files, ...)
+except Exception as e:
+    logger.error(f"Error processing {self.filename}: {e}")   # always the first file
+    raise
+```
+
+Averaging 20 conformers stops at the first bad one with a long traceback, and the log names a good file.
+
+### Expected behaviour
+
+Ask for every file to be checked first and one error that lists each unusable file with its reason, shown by the CLI as `click.ClickException`. Do not propose averaging the remaining files: that changes every weight.
+
+### Counterexample: this should not be flagged
+
+`thermochemistry` on several files logs an error for a bad file and continues, because each result stands alone. An unexpected exception should keep its traceback.
+
+## Results written only to the log
+
+Source: [User feedback: encapsulation, output checks and error messages](review-evidence.md#user-feedback-encapsulation-output-checks-and-error-messages).
+
+### Situation
+
+```python
+logger.info(f"Exported to {os.path.basename(output)}.")
+```
+
+This line is the command's only confirmation.
+
+### Expected behaviour
+
+Report that `chemsmart --no-verbose` hides it, and ask for `click.echo`.
+
+### Counterexample: this should not be flagged
+
+`logger.info("Created thermochemistry job for file: ...")` describes progress and may be hidden.
+
+## Tested but unused code
+
+Source: [User feedback: encapsulation, output checks and error messages](review-evidence.md#user-feedback-encapsulation-output-checks-and-error-messages).
+
+### Situation
+
+A public mixin method has nine passing tests and full coverage. No command, parser, document or other branch calls it, and newer code answers the same question with a different threshold.
+
+### Expected behaviour
+
+Recommend removing the method and its tests, state where you searched, check that the replacement's tests cover the same cases, and mention any difference in behaviour and that outside scripts may call it.
+
+### Counterexample: this should not be flagged
+
+A documented Python-API feature that commands do not use, such as the `rotational_mode` argument of `Thermochemistry`, or an attribute looked up by name at run time.

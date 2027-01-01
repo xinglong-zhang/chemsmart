@@ -7,7 +7,9 @@ For CHEMSMART code reviews, read and apply:
   completion, energies, forces, and frequencies from parsed output.
   Retain units, spin/state identity, and complete linked-job routes.
   Report missing evidence explicitly; never fabricate success or
-  silently discard scientific data.
+  silently discard scientific data. Read the last of repeated output
+  sections, and check parsed data against what the structure requires,
+  such as the number of vibrational frequencies.
 
 - Preserve object ownership and usable APIs. Molecular operations
   belong on the molecular abstraction, parsed-file operations on the
@@ -30,6 +32,10 @@ For CHEMSMART code reviews, read and apply:
 - Make a helper public when other modules import it, after checking
   that no existing utility does the same job. When a name changes,
   follow it through callers, tests, docstrings, and Read the Docs.
+
+- Recommend a class when functions share state, not for every group of
+  functions. Report problems the user can fix in one plain message that
+  names every bad input, and keep results visible with `--no-verbose`.
 
 - Establish usable instance state through the constructor or an
   explicit property contract. Reset per-run state before reusing a
