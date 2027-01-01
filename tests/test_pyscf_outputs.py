@@ -617,3 +617,17 @@ class TestPySCFResultsWithoutTheirLog:
     def test_molecule_reads_the_results_file(self, pyscf_benzene_outfolder):
         path = os.path.join(pyscf_benzene_outfolder, "benzene_gas_phase.h5")
         assert Molecule.from_filepath(path).chemical_formula == "C6H6"
+
+
+class TestPySCFRepeatedFrequencies:
+    """PySCF keeps one frequency analysis per calculation."""
+
+    @pytest.mark.parametrize(
+        "folder", ["water_opt_gas_phase", "water_hess_gas_phase"]
+    )
+    def test_one_analysis_is_read(self, pyscf_outputs_directory, folder):
+        output = PySCFOutput(
+            os.path.join(pyscf_outputs_directory, folder, f"{folder}.h5")
+        )
+        assert len(output.vibrational_frequencies) == 3
+        assert len(output.vibrational_modes) == 3

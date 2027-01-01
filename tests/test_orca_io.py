@@ -5110,3 +5110,49 @@ class TestORCApKaOutput:
         )
         captured = capsys.readouterr()
         assert "pKa" in captured.out or captured.out != ""
+
+
+class TestORCARepeatedFrequencies:
+    """A search from a calculated Hessian lists the frequencies twice.
+
+    Only the last analysis, which belongs to the final
+    structure, may be used.
+    """
+
+    def test_last_frequencies_and_modes_are_used(self, orca_hcn_ts_outfile):
+        output = ORCAOutput(orca_hcn_ts_outfile)
+        # starting structure: -1076.84, 2079.56, 2742.63
+        assert output.vibrational_frequencies == [-1122.72, 2091.27, 2629.38]
+        assert output.num_translation_and_rotation_modes == 6
+        assert len(output.normal_modes) == 9
+        assert len(output.vibrational_modes) == 3
+        assert output.integrated_absorption_coefficients == [10.31, 151.11]
+        assert len(output.transition_dipoles) == 2
+
+    def test_last_thermochemistry_is_used(self, orca_hcn_ts_outfile):
+        output = ORCAOutput(orca_hcn_ts_outfile)
+        assert output.zero_point_energy == 0.01075445
+        assert output.electronic_energy == -93.27590902
+        assert output.enthalpy == -93.26137738
+        assert output.gibbs_free_energy == -93.28616476
+        assert np.isclose(output.electronic_energy, output.energies[-1])
+
+    def test_structure_can_be_displaced_along_imaginary_mode(
+        self, orca_hcn_ts_outfile
+    ):
+        molecule = ORCAOutput(orca_hcn_ts_outfile).molecule
+        displaced = molecule.vibrationally_displaced(mode_idx=1, amp=0.5)
+        assert not np.allclose(displaced.positions, molecule.positions)
+
+    def test_output_cut_off_after_the_enthalpy(
+        self, tmp_path, orca_hcn_ts_outfile
+    ):
+        """The symmetry of the first analysis must not be used instead."""
+        with open(orca_hcn_ts_outfile, encoding="utf-8") as f:
+            text = f.read()
+        path = tmp_path / "cut.out"
+        end = text.rindex("Point Group:", text.rindex("\nENTHALPY"))
+        path.write_text(text[:end], encoding="utf-8")
+        output = ORCAOutput(str(path))
+        assert output.point_group is None
+        assert output.rotational_symmetry_number is None
