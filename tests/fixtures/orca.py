@@ -278,6 +278,14 @@ def orca_outputs_directory(orca_test_directory):
 
 
 @pytest.fixture()
+def orca_hcn_ts_outfile(orca_outputs_directory):
+    """ORCA TS search of HCN -> HNC that starts from a calculated Hessian."""
+    return os.path.join(
+        orca_outputs_directory, "hcn_hnc_optts_freq_b3lypg_def2svp.out"
+    )
+
+
+@pytest.fixture()
 def water_sp_gas_path(orca_outputs_directory):
     return os.path.join(orca_outputs_directory, "water_dlpno_ccsdt_sp.out")
 
