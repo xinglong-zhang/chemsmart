@@ -18,7 +18,6 @@ from chemsmart.utils.constants import (
     energy_conversion,
     hartree_to_joules,
 )
-from chemsmart.utils.geometry import clean_rotational_constants_by_geometry
 from chemsmart.utils.io import (
     file_content_begins_with,
     get_program_type_from_file,
@@ -346,10 +345,11 @@ class Thermochemistry:
         if self.molecule.is_monoatomic:
             return None
         if self.rotational_mode == "physical":
-            return clean_rotational_constants_by_geometry(
-                self.geometry_rotational_constants_in_Hz,
-                mode="physical",
-            )
+            constants = self.geometry_rotational_constants_in_Hz
+            if self.molecule.is_linear or self.molecule.is_quasi_linear:
+                # Only rotation perpendicular to the axis counts.
+                return np.array([constants[1:].mean()])
+            return constants
         if self.rotational_mode == "gaussian":
             if self.gaussian_rotational_constants_in_Hz is None:
                 logger.warning(

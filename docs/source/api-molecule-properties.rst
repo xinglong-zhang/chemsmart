@@ -323,6 +323,8 @@ of the 3D geometry (bonds, rings, stereochemistry).
       -  ``True`` for two-atom molecules
    -  -  :attr:`~Molecule.is_linear`
       -  ``True`` if all atoms are collinear
+   -  -  :attr:`~Molecule.is_quasi_linear`
+      -  ``True`` if the molecule is nearly, but not exactly, linear
    -  -  :attr:`~Molecule.is_chiral`
       -  ``True`` if the molecule has chiral centers
    -  -  :attr:`~Molecule.is_multicomponent`
@@ -346,6 +348,8 @@ of the 3D geometry (bonds, rings, stereochemistry).
 -  ``is_monoatomic`` (bool) — ``True`` when ``num_atoms == 1``.
 -  ``is_diatomic`` (bool) — ``True`` when ``num_atoms == 2``.
 -  ``is_linear`` (bool) — ``True`` if all atoms are collinear (within tolerance).
+-  ``is_quasi_linear`` (bool) — ``True`` if the molecule is bent by up to a few degrees, so that programs may treat it
+   either way. Never ``True`` together with ``is_linear``.
 -  ``is_chiral`` (bool) — ``True`` if any tetrahedral centre has no improper-rotation symmetry.
 -  ``chiral_centers`` (dict) — Map of 1-based atom index → stereodescriptor (``"R"``/``"S"``) for detected chiral
    centres.

@@ -5512,6 +5512,35 @@ class TestMoleculeSimpleProperties:
 
     def test_is_linear_single_atom_molecule(self, single_atom_molecule):
         assert single_atom_molecule.is_linear is True
+        assert single_atom_molecule.is_quasi_linear is False
+
+    @pytest.mark.parametrize(
+        "degrees, linear, quasi_linear",
+        [
+            (0.0, True, False),
+            (0.1, True, False),
+            (1.0, False, True),
+            (2.0, False, True),
+            (5.0, False, False),
+            (75.0, False, False),
+        ],
+    )
+    @pytest.mark.parametrize("axis", [(1, 0, 0), (1, 2, 3), (-3, 1, 2)])
+    def test_linear_and_quasi_linear_exclude_each_other(
+        self, degrees, linear, quasi_linear, axis
+    ):
+        """CO2 bent by ``degrees``, also when not along x, y or z."""
+        along = np.array(axis) / np.linalg.norm(axis)
+        across = np.cross(along, (0, 0, 1))
+        across /= np.linalg.norm(across)
+        angle = np.radians(degrees)
+        end = np.cos(angle) * along + np.sin(angle) * across
+        molecule = Molecule(
+            symbols=["O", "C", "O"],
+            positions=np.array([-1.16 * along, 0 * along, 1.16 * end]),
+        )
+        assert molecule.is_linear == linear
+        assert molecule.is_quasi_linear == quasi_linear
 
 
 class TestMoleculeMomentsOfInertia:
