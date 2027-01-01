@@ -425,8 +425,8 @@ Results are saved to ``thermochemistry_job_boltzmann.dat``.
 Files with Problems
 ===================
 
-Every conformer affects the average, so files that cannot be used are never left out silently. The command stops and
-lists all of them:
+Every conformer affects the average, so files that cannot be used are never left out silently. This includes files
+without frequencies, also when weighting by electronic energy. The command stops and lists all of them:
 
 .. code:: text
 

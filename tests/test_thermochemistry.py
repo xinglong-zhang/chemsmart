@@ -5518,6 +5518,32 @@ class TestBoltzmannCommandErrors:
         assert result.exit_code == 0, result.output
         assert "_boltzmann_avg_by_gibbs" in output.read_text(encoding="utf-8")
 
+    def test_electronic_degeneracy_is_used(
+        self, gaussian_co2_opt_outfile, tmp_path
+    ):
+        """A degeneracy of 4 raises the entropy by R ln 4."""
+        ts = {}
+        for degeneracy in ("1", "4"):
+            output = tmp_path / f"{degeneracy}.dat"
+            result = self.run(
+                gaussian_co2_opt_outfile,
+                options=[
+                    "--electronic-degeneracy",
+                    degeneracy,
+                    "-o",
+                    str(output),
+                ],
+            )
+            assert result.exit_code == 0, result.output
+            line = [
+                line
+                for line in output.read_text(encoding="utf-8").splitlines()
+                if "_boltzmann_avg_by_gibbs" in line
+            ][-1]
+            ts[degeneracy] = float(line.split()[4])
+        expected = 8.314462618 * 298.15 * np.log(4) / 2625499.64
+        assert ts["4"] - ts["1"] == pytest.approx(expected, abs=2e-6)
+
     def test_option_is_suggested_only_if_it_helps(
         self, gaussian_co2_opt_outfile, gaussian_co2_unfinished_outfile
     ):
@@ -5594,6 +5620,50 @@ class TestBoltzmannAverageThermochemistry:
             "Fix or leave out these files.",
         ]
         assert error.value.has_imaginary_frequencies
+
+    @pytest.mark.parametrize("energy_type", ["gibbs", "electronic"])
+    def test_files_without_frequencies_are_reported(
+        self,
+        gaussian_acetone_opt_outfile,
+        fe2_quintet_output,
+        gaussian_co2_opt_outfile,
+        gaussian_he_opt_outfile,
+        energy_type,
+    ):
+        """Without a zero-point energy, a file would get all the weight.
+
+        The first file did not ask for frequencies, and the second did.
+        The different molecules are reported at the same time.
+        """
+        files = [
+            gaussian_acetone_opt_outfile,
+            fe2_quintet_output,
+            gaussian_co2_opt_outfile,
+            gaussian_he_opt_outfile,
+        ]
+        with pytest.raises(ThermochemistryError) as error:
+            BoltzmannAverageThermochemistry(
+                files, energy_type=energy_type, temperature=298.15
+            )
+        assert str(error.value) == (
+            "Cannot average: 2 of 4 files have problems.\n"
+            f"  {gaussian_acetone_opt_outfile}: has no frequencies\n"
+            f"  {fe2_quintet_output}: has no frequencies\n"
+            "All files must contain the same molecular structure, but there "
+            f"is CO2 in {gaussian_co2_opt_outfile} and He in "
+            f"{gaussian_he_opt_outfile}.\n"
+            "Fix or leave out these files."
+        )
+
+    def test_single_atom_can_be_averaged(self, gaussian_he_opt_outfile):
+        average = BoltzmannAverageThermochemistry(
+            [gaussian_he_opt_outfile], temperature=298.15
+        )
+        single = Thermochemistry(gaussian_he_opt_outfile, temperature=298.15)
+        average.compute_boltzmann_averages()
+        assert average.boltzmann_gibbs_free_energy == pytest.approx(
+            single.gibbs_free_energy
+        )
 
     def test_transition_state_with_extra_imaginary_frequency(
         self, gaussian_conformer1_outfile

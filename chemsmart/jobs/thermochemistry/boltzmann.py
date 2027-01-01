@@ -191,6 +191,7 @@ class BoltzmannAverageThermochemistryJob(ThermochemistryJob):
             check_imaginary_frequencies=(
                 self.settings.check_imaginary_frequencies
             ),
+            electronic_degeneracy=self.settings.electronic_degeneracy,
         )
         (
             structure,
