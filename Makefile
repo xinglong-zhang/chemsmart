@@ -218,10 +218,15 @@ endif
 # check_test_results.py fails the target when the JUnit report has failures,
 # even if pytest's exit code was lost (e.g. a library ending the process
 # with code 0). Recipe-line comments would reach cmd.exe on Windows.
+# Set PYTEST_WORKERS to run tests in parallel, e.g. PYTEST_WORKERS=auto for one
+# process per CPU core. Tests in the same file stay in the same process.
+PYTEST_WORKERS ?=
+
 .PHONY: test
 test: lint coverage-clean ## Run tests and generate terminal, XML, and HTML coverage reports.
 	$(ENV_PREFIX)pytest \
 		-v \
+		$(if $(PYTEST_WORKERS),-n $(PYTEST_WORKERS) --dist loadfile) \
 		--junitxml=test-results.xml \
 		--cov-config=pyproject.toml \
 		--cov=chemsmart \
