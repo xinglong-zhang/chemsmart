@@ -298,9 +298,9 @@ magnitude larger than the perpendicular constant. CHEMSMART detects this quasi-l
 ``"physical"`` mode.
 
 When a quasi-linear species is treated as a linear rotor, its vibrational degrees of freedom should be 3N-5, but
-Gaussian and ORCA typically report only 3N-6 frequencies (e.g. three modes for a triatomic). In ``"physical"`` mode,
-CHEMSMART pads ``cleaned_frequencies`` by duplicating the lowest positive frequency to restore the missing degenerate
-bending mode.
+Gaussian and ORCA typically report only 3N-6 frequencies (e.g. three modes for a triatomic), even for a bend of only
+0.01 degrees. In ``"physical"`` mode, CHEMSMART pads ``cleaned_frequencies`` by duplicating the lowest positive
+frequency to restore the missing degenerate bending mode.
 
 Rotational Modes
 ================
@@ -342,7 +342,8 @@ Python API Examples
    print(thermo.rotational_partition_function)
 
 The molecule is analysed geometrically; any near-linear or truly linear structure is automatically collapsed to a
-linear-rotor model.
+linear-rotor model. These are the molecules for which ``Molecule.is_linear`` or ``Molecule.is_quasi_linear`` is ``True``
+(see :doc:`api-molecule-properties`).
 
 **Gaussian mode — reproduce Gaussian output file values:**
 

@@ -10,6 +10,15 @@ already exists in the database, the existing record is updated with the newly pa
 allows ``assemble`` to be safely re-run on the same project directory after additional calculations have finished or
 existing outputs have been updated.
 
+If an output has more or fewer frequencies than its structure can have, its record is still stored, and a warning is
+given (see :ref:`frequency-check`).
+
+.. note::
+
+   Databases assembled with CHEMSMART 3.6.15 or earlier can contain repeated frequencies, and lack the final geometry of
+   ORCA optimizations. To correct them, assemble the outputs into a new file with ``-o``. In an existing file, the old
+   ORCA records would stay next to the new ones.
+
 *******
  Usage
 *******

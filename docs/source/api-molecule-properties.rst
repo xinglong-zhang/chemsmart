@@ -132,7 +132,8 @@ These are populated from calculation output files (Gaussian ``.log``, ORCA ``.ou
 **Attributes:**
 
 -  ``energy`` (float or None) — Total molecular energy in Hartree.
--  ``forces`` (numpy.ndarray or None) — ``(N, 3)`` array of forces in Hartree/Bohr.
+-  ``forces`` (numpy.ndarray or None) — ``(N, 3)`` array of forces in Hartree/Bohr. ``None`` if the output has none for
+   this structure, such as the final geometry of an ORCA optimization.
 -  ``velocities`` (numpy.ndarray or None) — ``(N, 3)`` array of atomic velocities.
 
 .. note::

@@ -136,8 +136,8 @@ Solvent-phase single point on an optimized structure:
 
    chemsmart sub pyscf -p test -f molecule_opt_gas_phase.out sp
 
-If the input is the output of an optimization or a transition-state search, its number of imaginary frequencies is
-checked first; use ``sp --no-checks-on-frequencies`` to skip this (see :ref:`frequency-check`).
+If the input is the output of an optimization or a transition-state search, its number of frequencies, including
+imaginary ones, is checked first; use ``sp --no-checks-on-frequencies`` to skip this (see :ref:`frequency-check`).
 
 The ``.h5`` file can also be given directly, and is all that is needed. If the calculation failed before producing a
 geometry, reading either file reports the recorded failure.

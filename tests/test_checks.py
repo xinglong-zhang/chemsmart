@@ -215,7 +215,8 @@ class TestTotalNumberOfFrequencies:
         gaussian_koh_linear_outfile,
         gaussian_koh_quasi_linear_outfile,
         orca_koh_quasi_linear_output,
-        orca_koh_linear_start_output,
+        orca_koh_linear_on_axis_output,
+        orca_koh_linear_off_axis_output,
         orca_co2_output,
     ):
         """Programs give 3N-5 only if the final geometry is exactly linear."""
@@ -224,7 +225,8 @@ class TestTotalNumberOfFrequencies:
             (gaussian_koh_quasi_linear_outfile, False, 3, {3, 4}),
             (orca_co2_output, True, 4, {4}),
             (orca_koh_quasi_linear_output, False, 3, {3, 4}),
-            (orca_koh_linear_start_output, False, 3, {3, 4}),
+            (orca_koh_linear_on_axis_output, True, 4, {4}),
+            (orca_koh_linear_off_axis_output, False, 3, {3, 4}),
         ):
             check = FrequencyCheck.from_file(
                 filename, Molecule.from_filepath(filename)
