@@ -5964,13 +5964,13 @@ class TestGaussian16OutputAdditionalCoverage:
         assert all(m.size == 0 for m in modes)
 
     def test_entropy_in_j_per_mol_per_k_with_real_thermochemistry_data(
-        self, gaussian_koh_linear_opt_outfile
+        self, gaussian_koh_linear_outfile
     ):
         """A real fixture with a full 'E (Thermal) ... CV ... S' table
         (including its 'Total' row) exercises the successful-parse
         return path of entropy_in_J_per_mol_per_K, and by extension
         entropy and entropy_times_temperature."""
-        g16 = Gaussian16Output(filename=gaussian_koh_linear_opt_outfile)
+        g16 = Gaussian16Output(filename=gaussian_koh_linear_outfile)
         assert g16.entropy_in_J_per_mol_per_K is not None
         assert g16.entropy is not None
         assert g16.entropy > 0
@@ -6042,10 +6042,8 @@ class TestGaussian16OutputAdditionalCoverage:
         g16 = Gaussian16Output(filename=outputfile)
         assert g16.tddft_transitions == [(2.0, 200.0, 0.2)]
 
-    def test_mass_parsed_from_real_fixture(
-        self, gaussian_koh_linear_opt_outfile
-    ):
-        g16 = Gaussian16Output(filename=gaussian_koh_linear_opt_outfile)
+    def test_mass_parsed_from_real_fixture(self, gaussian_koh_linear_outfile):
+        g16 = Gaussian16Output(filename=gaussian_koh_linear_outfile)
         assert g16.mass == pytest.approx(55.96645)
 
     def test_moments_of_inertia_wrapper_properties_and_eof_handling(
@@ -6095,27 +6093,27 @@ class TestGaussian16OutputAdditionalCoverage:
         assert g16.rotational_constants_in_Hz is None
 
     def test_rotational_temperatures_and_constants_overflow_dedup(
-        self, gaussian_koh_opt_outfile
+        self, gaussian_koh_quasi_linear_outfile
     ):
-        """KOH.log (a linear molecule) prints an overflow token
+        """KOH.log (quasi-linear) prints an overflow token
         ('************') for the axial rotational temperature/constant
         and duplicate values for the two degenerate perpendicular axes,
         exercising both the overflow-token-skip branch and the
         duplicate-collapsing dedup loop for both properties."""
-        g16 = Gaussian16Output(filename=gaussian_koh_opt_outfile)
+        g16 = Gaussian16Output(filename=gaussian_koh_quasi_linear_outfile)
         rot_temps = g16.rotational_temperatures
         rot_consts = g16.rotational_constants_in_Hz
         assert rot_temps == [pytest.approx(0.39865)]
         assert rot_consts == [pytest.approx(8306469999.999999)]
 
     def test_all_rotational_constants_with_return_status(
-        self, gaussian_koh_linear_opt_outfile
+        self, gaussian_koh_linear_outfile
     ):
         """Calling all_rotational_constants with return_status=True (not
         exercised by the default-arg call inside
         _get_all_molecular_structures) exercises the
         (vals_ghz, status)-tuple-appending branch."""
-        g16 = Gaussian16Output(filename=gaussian_koh_linear_opt_outfile)
+        g16 = Gaussian16Output(filename=gaussian_koh_linear_outfile)
         result = g16.all_rotational_constants(
             mode="physical", return_status=True
         )

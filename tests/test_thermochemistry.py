@@ -1580,7 +1580,7 @@ class TestThermochemistryCO2:
 
 
 class TestThermochemistryKOH:
-    """KOH is a linear heteronuclear triatomic molecule whose Gaussian output
+    """KOH is a quasi-linear triatomic molecule whose Gaussian output
     prints '****...' instead of a numeric value for the rotational constant
     and temperature along the molecular axis (because the moment of inertia
     for that axis is zero, making the rotational constant effectively
@@ -1588,11 +1588,13 @@ class TestThermochemistryKOH:
     calculations work correctly in that situation."""
 
     def test_koh_parsing_does_not_raise(
-        self, gaussian_koh_opt_outfile, orca_koh_output
+        self, gaussian_koh_quasi_linear_outfile, orca_koh_quasi_linear_output
     ):
         """Ensure KOH outputs from Gaussian and ORCA can be parsed successfully."""
-        assert os.path.exists(gaussian_koh_opt_outfile)
-        g16_output = Gaussian16Output(filename=gaussian_koh_opt_outfile)
+        assert os.path.exists(gaussian_koh_quasi_linear_outfile)
+        g16_output = Gaussian16Output(
+            filename=gaussian_koh_quasi_linear_outfile
+        )
         assert g16_output.normal_termination
 
         # This previously raised:
@@ -1600,33 +1602,37 @@ class TestThermochemistryKOH:
         mol = g16_output.molecule
         assert mol is not None
 
-        assert os.path.exists(orca_koh_output)
-        orca_out = ORCAOutput(filename=orca_koh_output)
+        assert os.path.exists(orca_koh_quasi_linear_output)
+        orca_out = ORCAOutput(filename=orca_koh_quasi_linear_output)
         assert orca_out.normal_termination
         mol = orca_out.molecule
         assert mol is not None
 
-    def test_koh_molecule_is_linear(
-        self, gaussian_koh_opt_outfile, orca_koh_output
+    def test_koh_molecule_is_quasi_linear(
+        self, gaussian_koh_quasi_linear_outfile, orca_koh_quasi_linear_output
     ):
-        """KOH must be identified as a linear molecule."""
-        g16_output = Gaussian16Output(filename=gaussian_koh_opt_outfile)
+        """KOH is bent by 0.01 to 0.2 degrees in these outputs."""
+        g16_output = Gaussian16Output(
+            filename=gaussian_koh_quasi_linear_outfile
+        )
         mol_gaussian = g16_output.molecule
-        assert mol_gaussian.is_linear
+        assert mol_gaussian.is_quasi_linear
         assert not mol_gaussian.is_monoatomic
 
-        orca_out = ORCAOutput(filename=orca_koh_output)
+        orca_out = ORCAOutput(filename=orca_koh_quasi_linear_output)
         mol_orca = orca_out.molecule
-        assert mol_orca.is_linear
+        assert mol_orca.is_quasi_linear
         assert not mol_orca.is_monoatomic
 
     def test_koh_rotational_constants_skip_overflow(
-        self, gaussian_koh_opt_outfile
+        self, gaussian_koh_quasi_linear_outfile
     ):
         """Rotational constants in Hz must only return one unique finite value;
         '****...' tokens must be skipped and the two degenerate B = C values
         for a linear molecule collapsed to a single entry."""
-        g16_output = Gaussian16Output(filename=gaussian_koh_opt_outfile)
+        g16_output = Gaussian16Output(
+            filename=gaussian_koh_quasi_linear_outfile
+        )
         rot_consts = g16_output.rotational_constants_in_Hz
         assert rot_consts is not None
         # '****' for the molecular-axis constant is skipped; the two degenerate
@@ -1636,12 +1642,14 @@ class TestThermochemistryKOH:
         assert np.allclose(rot_consts, [8.30647e9], rtol=1e-4)
 
     def test_koh_rotational_temperatures_skip_overflow(
-        self, gaussian_koh_opt_outfile
+        self, gaussian_koh_quasi_linear_outfile
     ):
         """Rotational temperatures must return one unique finite value;
         '****...' tokens must be skipped and the two degenerate B = C
         temperatures for a linear molecule collapsed to a single entry."""
-        g16_output = Gaussian16Output(filename=gaussian_koh_opt_outfile)
+        g16_output = Gaussian16Output(
+            filename=gaussian_koh_quasi_linear_outfile
+        )
         rot_temps = g16_output.rotational_temperatures
         assert rot_temps is not None
         # '****' for the molecular-axis temperature is skipped; the two
@@ -1651,13 +1659,15 @@ class TestThermochemistryKOH:
         assert np.allclose(rot_temps, [0.39865], atol=1e-4)
 
     def test_koh_all_rotational_constants_uses_inf(
-        self, gaussian_koh_opt_outfile
+        self, gaussian_koh_quasi_linear_outfile
     ):
         """Per-step rotational constants must handle '****...' overflow tokens.
         Linear/quasi-linear geometries should be collapsed to a single perpendicular
         constant (degenerate B = C) without raising parsing errors."""
 
-        g16_output = Gaussian16Output(filename=gaussian_koh_opt_outfile)
+        g16_output = Gaussian16Output(
+            filename=gaussian_koh_quasi_linear_outfile
+        )
         all_rot_consts = g16_output.all_rotational_constants(mode="gaussian")
         all_rot_consts_with_status = g16_output.all_rotational_constants(
             mode="gaussian",
@@ -1673,11 +1683,13 @@ class TestThermochemistryKOH:
         assert all_rot_consts_with_status[-1][1] == "gaussian_overflow"
 
     def test_koh_all_rotational_constants_physical_cleanup(
-        self, gaussian_koh_opt_outfile
+        self, gaussian_koh_quasi_linear_outfile
     ):
         """Physical mode must collapse the effectively linear final steps to a
         single perpendicular rotational constant."""
-        g16_output = Gaussian16Output(filename=gaussian_koh_opt_outfile)
+        g16_output = Gaussian16Output(
+            filename=gaussian_koh_quasi_linear_outfile
+        )
         all_rot_consts = g16_output.all_rotational_constants(mode="physical")
         all_rot_consts_with_status = g16_output.all_rotational_constants(
             mode="physical",
@@ -1692,14 +1704,16 @@ class TestThermochemistryKOH:
         assert all_rot_consts_with_status[-1][1] == "linear"
 
     def test_koh_molecule_rotational_temperatures_linear(
-        self, gaussian_koh_opt_outfile
+        self, gaussian_koh_quasi_linear_outfile
     ):
         """The Molecule.rotational_temperatures property must not raise
         ZeroDivisionError for a linear molecule and must return the finite
          perpendicular-axis rotational temperature."""
-        g16_output = Gaussian16Output(filename=gaussian_koh_opt_outfile)
+        g16_output = Gaussian16Output(
+            filename=gaussian_koh_quasi_linear_outfile
+        )
         mol = g16_output.molecule
-        assert mol.is_linear
+        assert mol.is_quasi_linear
         # Must not raise ZeroDivisionError
         rot_temps = mol.rotational_temperatures
         assert len(rot_temps) == 1
@@ -1709,17 +1723,17 @@ class TestThermochemistryKOH:
         assert np.isclose(rot_consts[0], 8.30647 * 1e9, rtol=1e-4)
 
     def test_koh_thermochemistry_runs_without_error(
-        self, gaussian_koh_opt_outfile, orca_koh_output
+        self, gaussian_koh_quasi_linear_outfile, orca_koh_quasi_linear_output
     ):
         """Running the full thermochemistry calculation for KOH must succeed."""
         thermochem_gaussian = Thermochemistry(
-            filename=gaussian_koh_opt_outfile,
+            filename=gaussian_koh_quasi_linear_outfile,
             temperature=298.15,
             pressure=1.0,
             use_weighted_mass=False,
         )
         # Basic sanity checks on the computed quantities
-        assert thermochem_gaussian.molecule.is_linear
+        assert thermochem_gaussian.molecule.is_quasi_linear
         assert thermochem_gaussian.rotational_symmetry_number == 1
         # Rotational partition function for a linear molecule
         assert np.isfinite(thermochem_gaussian.rotational_partition_function)
@@ -1730,12 +1744,12 @@ class TestThermochemistryKOH:
         assert np.isfinite(thermochem_gaussian.gibbs_free_energy)
 
         thermochem_orca = Thermochemistry(
-            filename=orca_koh_output,
+            filename=orca_koh_quasi_linear_output,
             temperature=298.15,
             pressure=1.0,
             use_weighted_mass=False,
         )
-        assert thermochem_orca.molecule.is_linear
+        assert thermochem_orca.molecule.is_quasi_linear
         assert thermochem_orca.rotational_symmetry_number == 1
         assert np.isfinite(thermochem_orca.rotational_partition_function)
         assert thermochem_orca.rotational_partition_function > 0
@@ -1744,7 +1758,7 @@ class TestThermochemistryKOH:
         assert np.isfinite(thermochem_orca.gibbs_free_energy)
 
     def test_koh_physical_mode_pads_degenerate_bending_frequency(
-        self, gaussian_koh_opt_outfile, orca_koh_output
+        self, gaussian_koh_quasi_linear_outfile, orca_koh_quasi_linear_output
     ):
         """In physical mode, quasi-linear KOH has only 3N-6 = 3 frequencies
         from Gaussian/ORCA, but linear treatment requires 3N-5 = 4. The
@@ -1754,7 +1768,7 @@ class TestThermochemistryKOH:
         # KOH.log raw frequencies: [396.9613, 501.2227, 3851.9955]
         # After padding:           [396.9613, 501.2227, 3851.9955, 396.9613]
         thermochem_gaussian = Thermochemistry(
-            filename=gaussian_koh_opt_outfile,
+            filename=gaussian_koh_quasi_linear_outfile,
             temperature=298.15,
             pressure=1.0,
             use_weighted_mass=False,
@@ -1773,7 +1787,7 @@ class TestThermochemistryKOH:
         # KOH.out raw frequencies: [394.53, 501.16, 3846.03]
         # After padding:           [394.53, 501.16, 3846.03, 394.53]
         thermochem_orca = Thermochemistry(
-            filename=orca_koh_output,
+            filename=orca_koh_quasi_linear_output,
             temperature=298.15,
             pressure=1.0,
             use_weighted_mass=False,
@@ -1790,13 +1804,13 @@ class TestThermochemistryKOH:
         )
 
     def test_gaussian_mode_does_not_pad_frequencies(
-        self, gaussian_koh_opt_outfile
+        self, gaussian_koh_quasi_linear_outfile
     ):
         """In gaussian mode the quasi-linear KOH must retain the original
         3N-6 = 3 frequencies without any padding, because the correction
         only applies in physical mode."""
         thermochem = Thermochemistry(
-            filename=gaussian_koh_opt_outfile,
+            filename=gaussian_koh_quasi_linear_outfile,
             temperature=298.15,
             pressure=1.0,
             use_weighted_mass=False,
@@ -1807,7 +1821,9 @@ class TestThermochemistryKOH:
             thermochem.vibrational_frequencies
         )
 
-    def test_koh_thermochemistry_matches_log(self, gaussian_koh_opt_outfile):
+    def test_koh_thermochemistry_matches_log(
+        self, gaussian_koh_quasi_linear_outfile
+    ):
         """Thermochemistry values calculated from the molecular structure must
         match the reference values recorded in the KOH log file.
 
@@ -1837,7 +1853,7 @@ class TestThermochemistryKOH:
         from chemsmart.utils.constants import cal_to_joules
 
         thermochem = Thermochemistry(
-            filename=gaussian_koh_opt_outfile,
+            filename=gaussian_koh_quasi_linear_outfile,
             temperature=298.15,
             pressure=1.0,
             use_weighted_mass=False,
@@ -1917,11 +1933,11 @@ class TestThermochemistryKOH:
         )
 
     def test_koh_physical_rotational_thermochemistry(
-        self, gaussian_koh_opt_outfile
+        self, gaussian_koh_quasi_linear_outfile
     ):
         """Physical mode must treat KOH as a linear rotor."""
         thermochem = Thermochemistry(
-            filename=gaussian_koh_opt_outfile,
+            filename=gaussian_koh_quasi_linear_outfile,
             temperature=298.15,
             pressure=1.0,
             use_weighted_mass=False,
@@ -1994,10 +2010,10 @@ class TestThermochemistryKOHLinear:
     consistent with a properly constrained linear calculation.
     """
 
-    def test_koh_linear_is_truly_linear(self, gaussian_koh_linear_opt_outfile):
+    def test_koh_linear_is_truly_linear(self, gaussian_koh_linear_outfile):
         """KOH_linear must be identified as linear with 4 vibrational
         frequencies (3N-5)."""
-        g16 = Gaussian16Output(filename=gaussian_koh_linear_opt_outfile)
+        g16 = Gaussian16Output(filename=gaussian_koh_linear_outfile)
         assert g16.normal_termination
         mol = g16.molecule
         assert mol.is_linear
@@ -2012,7 +2028,7 @@ class TestThermochemistryKOHLinear:
         ]
 
     def test_koh_linear_thermochemistry_matches_log(
-        self, gaussian_koh_linear_opt_outfile
+        self, gaussian_koh_linear_outfile
     ):
         """Thermochemistry values must match the KOH_linear.log reference.
 
@@ -2043,7 +2059,7 @@ class TestThermochemistryKOHLinear:
          Rotational      0.747904D+03          2.873846          6.617274
         """
         thermochem = Thermochemistry(
-            filename=gaussian_koh_linear_opt_outfile,
+            filename=gaussian_koh_linear_outfile,
             temperature=298.15,
             pressure=1.0,
             use_weighted_mass=False,
@@ -2105,8 +2121,8 @@ class TestThermochemistryKOHLinear:
 
     def test_quasi_linear_koh_physical_matches_true_linear_koh(
         self,
-        gaussian_koh_opt_outfile,
-        gaussian_koh_linear_opt_outfile,
+        gaussian_koh_quasi_linear_outfile,
+        gaussian_koh_linear_outfile,
     ):
         """Core validation: quasi-linear KOH.log processed with
         rotational_mode="physical" must yield thermochemistry close to
@@ -2120,14 +2136,14 @@ class TestThermochemistryKOHLinear:
         works correctly.
         """
         quasi = Thermochemistry(
-            filename=gaussian_koh_opt_outfile,
+            filename=gaussian_koh_quasi_linear_outfile,
             temperature=298.15,
             pressure=1.0,
             use_weighted_mass=False,
             rotational_mode="physical",
         )
         linear = Thermochemistry(
-            filename=gaussian_koh_linear_opt_outfile,
+            filename=gaussian_koh_linear_outfile,
             temperature=298.15,
             pressure=1.0,
             use_weighted_mass=False,

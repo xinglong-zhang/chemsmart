@@ -187,9 +187,9 @@ class TestTotalNumberOfFrequencies:
         [
             (1, 0, {0}),
             (2, 0, {1}),
-            (3, 0, {3, 4}),
-            (14, 0, {36, 37}),
-            (14, 10, {12, 36, 37}),
+            (3, 0, {4}),
+            (14, 0, {37}),
+            (14, 10, {12, 37}),
         ],
     )
     def test_linear_molecule(self, num_atoms, num_frozen_atoms, expected):
@@ -210,16 +210,25 @@ class TestTotalNumberOfFrequencies:
             "a.log has 4 frequencies for 3 atoms, but 3 are expected."
         )
 
-    def test_nearly_linear_output(
-        self, gaussian_koh_opt_outfile, orca_koh_output
+    def test_linear_and_quasi_linear_outputs(
+        self,
+        gaussian_koh_linear_outfile,
+        gaussian_koh_quasi_linear_outfile,
+        orca_koh_quasi_linear_output,
     ):
-        """KOH is 0.01 to 0.2 degrees from linear, with 3N-6 frequencies."""
-        for filename in (gaussian_koh_opt_outfile, orca_koh_output):
+        """Programs give 3N-5 frequencies only if KOH is exactly linear."""
+        for filename, linear, number, possible in (
+            (gaussian_koh_linear_outfile, True, 4, {4}),
+            (gaussian_koh_quasi_linear_outfile, False, 3, {3, 4}),
+            (orca_koh_quasi_linear_output, False, 3, {3, 4}),
+        ):
             check = FrequencyCheck.from_file(
                 filename, Molecule.from_filepath(filename)
             )
-            assert check.possible_numbers == {3, 4}
-            assert check.number_of_frequencies == 3
+            assert check.molecule.is_linear == linear
+            assert check.molecule.is_quasi_linear == (not linear)
+            assert check.number_of_frequencies == number
+            assert check.possible_numbers == possible
             assert check.passed
 
     def test_crystal(self, gaussian_co2_molecule):
@@ -234,7 +243,7 @@ class TestTotalNumberOfFrequencies:
 
     @pytest.mark.parametrize(
         "number, complete, too_many",
-        [(2, False, False), (3, True, False), (4, True, False)]
+        [(2, False, False), (3, False, False), (4, True, False)]
         + [(5, False, True), (8, False, True)],
     )
     def test_number_for_three_atoms(
@@ -248,7 +257,7 @@ class TestTotalNumberOfFrequencies:
         assert check.passed is complete
         if not complete:
             assert check.message == (
-                f"a.log has {number} frequencies for 3 atoms, but 3 or 4 are "
+                f"a.log has {number} frequencies for 3 atoms, but 4 are "
                 f"expected."
             )
 

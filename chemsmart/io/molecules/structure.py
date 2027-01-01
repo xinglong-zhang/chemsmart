@@ -30,7 +30,6 @@ from chemsmart.io.molecules import get_bond_cutoff
 from chemsmart.utils.geometry import (
     canonicalize_positions,
     clean_rotational_constants_by_geometry,
-    is_collinear,
 )
 from chemsmart.utils.periodictable import PeriodicTable as pt
 from chemsmart.utils.repattern import (
@@ -876,25 +875,18 @@ class Molecule:
 
     @property
     def is_linear(self):
-        """
-        Check if molecule is linear or not.
+        """Whether all atoms lie on one line.
+
+        Each atom must be within 1e-5 Angstrom of it, which allows for the
+        rounding of printed coordinates only. See ``is_quasi_linear`` for
+        molecules that are slightly bent.
         """
         if self.num_atoms <= 2:
             return True
-        else:
-            if self.num_atoms == 3:
-                return is_collinear(self.positions)
-            else:
-                from sklearn.decomposition import PCA
-
-                # Use PCA to check if all atoms lie on one principal axis
-                pca = PCA(n_components=1)
-                pca.fit(self.positions)
-                reconstructed = pca.inverse_transform(
-                    pca.transform(self.positions)
-                )
-                error = np.linalg.norm(self.positions - reconstructed, axis=1)
-                return float(np.max(error, initial=0.0)) < 1e-2
+        centered = self.positions - np.mean(self.positions, axis=0)
+        axis = np.linalg.svd(centered)[2][0]
+        off_axis = centered - np.outer(centered @ axis, axis)
+        return bool(np.linalg.norm(off_axis, axis=1).max() < 1e-5)
 
     @property
     def is_quasi_linear(self):
@@ -1014,8 +1006,8 @@ class Molecule:
 
         For linear molecules the moment of inertia along the molecular axis
         is (effectively) zero, so the axial rotational temperature is infinite.
-        For linear molecules this property returns only the finite
-        perpendicular-axis value.
+        For linear and quasi-linear molecules this property returns only the
+        finite perpendicular-axis value.
         """
         moi_in_si_units = [
             float(i) * units._amu * (1 / units.m) ** 2
@@ -1029,7 +1021,7 @@ class Molecule:
                 result.append(
                     units._hplanck**2 / (8 * np.pi**2 * moi * units._k)
                 )
-        if self.is_linear:
+        if self.is_linear or self.is_quasi_linear:
             # for linear molecule, has only one rotational temperature
             return [result[-1]]
         return result

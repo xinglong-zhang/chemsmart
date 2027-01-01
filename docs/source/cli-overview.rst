@@ -369,9 +369,9 @@ example when a very small imaginary frequency is acceptable, add ``--no-checks-o
 
    chemsmart sub -s server gaussian -p project -f molecule_opt.log sp --no-checks-on-frequencies
 
--  The total number of frequencies is checked as well: 3N-6 for N atoms, either 3N-6 or 3N-5 for a linear or nearly
-   linear molecule, or three per free atom when atoms are frozen. Any other number means that the output is incomplete
-   or was not read correctly.
+-  The total number of frequencies is checked as well: 3N-6 for N atoms, 3N-5 for a linear molecule, either of them for
+   a nearly linear molecule, or three per free atom when atoms are frozen. Any other number means that the output is
+   incomplete or was not read correctly.
 
 -  Without frequencies for the chosen structure, such as an optimization run without ``freq`` or an earlier step
    selected with ``-i``, the command gives a warning and continues.

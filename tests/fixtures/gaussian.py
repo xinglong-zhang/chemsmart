@@ -652,19 +652,15 @@ def gaussian_co2_imaginary_outfile(tmp_path, gaussian_co2_opt_outfile):
 
 
 @pytest.fixture()
-def gaussian_koh_opt_outfile(gaussian_outputs_test_directory):
-    gaussian_koh_opt_outfile = os.path.join(
-        gaussian_outputs_test_directory, "KOH.log"
-    )
-    return gaussian_koh_opt_outfile
+def gaussian_koh_quasi_linear_outfile(gaussian_outputs_test_directory):
+    """KOH bent by 0.01 degrees, for which Gaussian gives 3N-6 frequencies."""
+    return os.path.join(gaussian_outputs_test_directory, "KOH.log")
 
 
 @pytest.fixture()
-def gaussian_koh_linear_opt_outfile(gaussian_outputs_test_directory):
-    gaussian_koh_linear_opt_outfile = os.path.join(
-        gaussian_outputs_test_directory, "KOH_linear.log"
-    )
-    return gaussian_koh_linear_opt_outfile
+def gaussian_koh_linear_outfile(gaussian_outputs_test_directory):
+    """Exactly linear KOH, for which Gaussian gives 3N-5 frequencies."""
+    return os.path.join(gaussian_outputs_test_directory, "KOH_linear.log")
 
 
 @pytest.fixture()
