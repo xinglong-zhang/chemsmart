@@ -320,7 +320,13 @@ def orca_co2_output(orca_outputs_directory):
 @pytest.fixture()
 def orca_koh_quasi_linear_output(orca_outputs_directory):
     """KOH bent by 0.2 degrees, for which ORCA gives 3N-6 frequencies."""
-    return os.path.join(orca_outputs_directory, "KOH.out")
+    return os.path.join(orca_outputs_directory, "KOH_quasi_linear.out")
+
+
+@pytest.fixture()
+def orca_koh_linear_start_output(orca_outputs_directory):
+    """KOH that starts exactly linear, but ends bent by 0.02 degrees."""
+    return os.path.join(orca_outputs_directory, "KOH_linear.out")
 
 
 @pytest.fixture()

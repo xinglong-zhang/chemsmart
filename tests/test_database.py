@@ -1945,7 +1945,9 @@ class TestStaticDatabaseContent:
             == assembled.molecules[-1]["chemical_formula"]
             == "H2O"
         )
-        assert len(record["molecules"]) == len(assembled.molecules) == 5
+        # The stored database predates reading ORCA's final geometry.
+        assert len(record["molecules"]) == 5
+        assert len(assembled.molecules) == 6
 
     def test_h2o_molecule(self, database_chemsmart_file):
         """H2O molecule: composition, topology, and cross-record linkage.

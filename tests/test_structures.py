@@ -5519,6 +5519,7 @@ class TestMoleculeSimpleProperties:
         [
             (0.0, True, False),
             (1e-5, True, False),
+            (0.001, False, True),
             (0.01, False, True),
             (1.0, False, True),
             (2.0, False, True),

@@ -1784,7 +1784,7 @@ class TestThermochemistryKOH:
             rtol=1e-4,
         )
 
-        # KOH.out raw frequencies: [394.53, 501.16, 3846.03]
+        # KOH_quasi_linear.out raw frequencies: [394.53, 501.16, 3846.03]
         # After padding:           [394.53, 501.16, 3846.03, 394.53]
         thermochem_orca = Thermochemistry(
             filename=orca_koh_quasi_linear_output,

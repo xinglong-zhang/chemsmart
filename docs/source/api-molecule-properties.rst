@@ -347,9 +347,9 @@ of the 3D geometry (bonds, rings, stereochemistry).
 -  ``is_ring`` (bool) — ``True`` if the molecular graph contains at least one cycle.
 -  ``is_monoatomic`` (bool) — ``True`` when ``num_atoms == 1``.
 -  ``is_diatomic`` (bool) — ``True`` when ``num_atoms == 2``.
--  ``is_linear`` (bool) — ``True`` if all atoms are on one line, within 10\ :sup:`-5` Å.
--  ``is_quasi_linear`` (bool) — ``True`` if the molecule is bent by up to a few degrees, so that programs may treat it
-   either way. Never ``True`` together with ``is_linear``.
+-  ``is_linear`` (bool) — ``True`` if all atoms are on one line, within 10\ :sup:`-6` Å.
+-  ``is_quasi_linear`` (bool) — ``True`` if the molecule is bent, even very slightly, by up to a few degrees, so that
+   programs may treat it either way. Never ``True`` together with ``is_linear``.
 -  ``is_chiral`` (bool) — ``True`` if any tetrahedral centre has no improper-rotation symmetry.
 -  ``chiral_centers`` (dict) — Map of 1-based atom index → stereodescriptor (``"R"``/``"S"``) for detected chiral
    centres.

@@ -1029,8 +1029,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
             else [None] * len(orientations)
         )
 
-        # Truncate to the shortest of structures, energies and forces
-        num_structures_to_use = min(len(orientations), len(forces))
+        # The final evaluation of an optimization prints no forces.
+        forces = list(forces) + [None] * (len(orientations) - len(forces))
+        num_structures_to_use = len(orientations)
         orientations = orientations[:num_structures_to_use]
         orientations_pbc = orientations_pbc[:num_structures_to_use]
         energies = energies[:num_structures_to_use]
