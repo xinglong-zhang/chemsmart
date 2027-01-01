@@ -1255,20 +1255,29 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
 
     #### FREQUENCY CALCULATIONS
     @cached_property
+    def _frequency_contents(self):
+        """Lines from the last frequency analysis onwards.
+
+        An output can hold several, e.g. ``opt=(ts,calcall) freq`` prints
+        one after the optimization and one for ``freq``. The last one belongs
+        to the final structure. All lines are returned if there is none.
+        """
+        for i in range(len(self.contents) - 1, -1, -1):
+            if self.contents[i].startswith("Harmonic frequencies (cm**-1)"):
+                return self.contents[i:]
+        return self.contents
+
+    @cached_property
     def vibrational_frequencies(self):
         """
         Read the vibrational frequencies from the Gaussian output file.
         """
         frequencies = []
-        for line in self.contents:
+        for line in self._frequency_contents:
             if line.startswith("Frequencies --"):
                 freq_string = line.split("--")[1].strip()
                 for freq in freq_string.split():
                     frequencies.append(float(freq))
-            else:
-                continue
-            if "Thermochemistry" in line:
-                break
         return frequencies
 
     @cached_property
@@ -1278,15 +1287,11 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         corresponding to the vibrational frequency.
         """
         reduced_masses = []
-        for line in self.contents:
+        for line in self._frequency_contents:
             if line.startswith("Red. masses --"):
                 reduced_masses_string = line.split("--")[1].strip()
                 for mass in reduced_masses_string.split():
                     reduced_masses.append(float(mass))
-            else:
-                continue
-            if "Thermochemistry" in line:
-                break
         return reduced_masses
 
     @cached_property
@@ -1296,15 +1301,11 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         corresponding to the vibrational frequency.
         """
         force_constants = []
-        for line in self.contents:
+        for line in self._frequency_contents:
             if line.startswith("Frc consts  --"):
                 force_constants_string = line.split("--")[1].strip()
                 for force in force_constants_string.split():
                     force_constants.append(float(force))
-            else:
-                continue
-            if "Thermochemistry" in line:
-                break
         return force_constants
 
     @cached_property
@@ -1314,15 +1315,11 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         corresponding to the vibrational frequency.
         """
         IR_intensities = []
-        for line in self.contents:
+        for line in self._frequency_contents:
             if line.startswith("IR Inten    --"):
                 IR_intensities_string = line.split("--")[1].strip()
                 for intensity in IR_intensities_string.split():
                     IR_intensities.append(float(intensity))
-            else:
-                continue
-            if "Thermochemistry" in line:
-                break
         return IR_intensities
 
     @cached_property
@@ -1332,16 +1329,12 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         corresponding to the vibrational frequency.
         """
         vibrational_mode_symmetries = []
-        for i, line in enumerate(self.contents):
+        for i, line in enumerate(self._frequency_contents):
             if line.startswith("Frequencies --"):
                 # go back one line to get the symmetries
-                symmetries = self.contents[i - 1].split()
+                symmetries = self._frequency_contents[i - 1].split()
                 for sym in symmetries:
                     vibrational_mode_symmetries.append(sym)
-            else:
-                continue
-            if "Thermochemistry" in line:
-                break
         return vibrational_mode_symmetries
 
     @cached_property
@@ -1353,12 +1346,12 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         vibration.
         """
         list_of_vib_modes = []
-        for i, line in enumerate(self.contents):
+        for i, line in enumerate(self._frequency_contents):
             if line.startswith("Frequencies --"):
                 first_col_vib_modes = []
                 second_col_vib_modes = []
                 third_col_vib_modes = []
-                for j_line in self.contents[i + 5 :]:
+                for j_line in self._frequency_contents[i + 5 :]:
                     # if line match normal mode pattern
                     if re.match(normal_mode_pattern, j_line):
                         normal_mode = [float(val) for val in j_line.split()]
@@ -1373,10 +1366,6 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
                 list_of_vib_modes.append(np.array(first_col_vib_modes))
                 list_of_vib_modes.append(np.array(second_col_vib_modes))
                 list_of_vib_modes.append(np.array(third_col_vib_modes))
-            else:
-                continue
-            if "Thermochemistry" in line:
-                break
         return list_of_vib_modes
 
     @cached_property
@@ -1708,7 +1697,7 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Zero point energy in Hartree.
         """
-        for line in self.contents:
+        for line in self._frequency_contents:
             if "Zero-point correction=" in line:
                 return float(line.split()[2])
         return None
@@ -1719,9 +1708,9 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         Thermal vibration correction in Hartree.
         """
         if self.zero_point_energy is not None:
-            for i, line_i in enumerate(self.contents):
+            for i, line_i in enumerate(self._frequency_contents):
                 if "E (Thermal)" in line_i and "CV" in line_i:
-                    for line_j in self.contents[i + 1 :]:
+                    for line_j in self._frequency_contents[i + 1 :]:
                         if "Vibrational" in line_j:
                             return (
                                 float(line_j.split()[1])
@@ -1735,9 +1724,9 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Thermal rotation correction in Hartree.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "E (Thermal)" in line_i and "CV" in line_i:
-                for line_j in self.contents[i + 1 :]:
+                for line_j in self._frequency_contents[i + 1 :]:
                     if "Rotational" in line_j:
                         return (
                             float(line_j.split()[1]) * kcal_per_mol_to_hartree
@@ -1749,9 +1738,9 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Thermal translation correction in Hartree.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "E (Thermal)" in line_i and "CV" in line_i:
-                for line_j in self.contents[i + 1 :]:
+                for line_j in self._frequency_contents[i + 1 :]:
                     if "Translational" in line_j:
                         return (
                             float(line_j.split()[1]) * kcal_per_mol_to_hartree
@@ -1763,7 +1752,7 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         thermal correction to energy in Hartree.
         """
-        for line in self.contents:
+        for line in self._frequency_contents:
             if "Thermal correction to Energy=" in line:
                 return float(line.split()[-1])
         return None
@@ -1773,7 +1762,7 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         thermal correction to enthalpy in Hartree.
         """
-        for line in self.contents:
+        for line in self._frequency_contents:
             if "Thermal correction to Enthalpy=" in line:
                 return float(line.split()[-1])
         return None
@@ -1783,7 +1772,7 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         thermal correction to Gibbs free energy in Hartree.
         """
-        for line in self.contents:
+        for line in self._frequency_contents:
             if "Thermal correction to Gibbs Free Energy=" in line:
                 return float(line.split()[-1])
         return None
@@ -1793,7 +1782,7 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Sum of electronic and thermal energies in Hartree.
         """
-        for line in self.contents:
+        for line in self._frequency_contents:
             if "Sum of electronic and thermal Energies=" in line:
                 return float(line.split()[-1])
         return None
@@ -1803,7 +1792,7 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Sum of electronic and thermal enthalpies in Hartree.
         """
-        for line in self.contents:
+        for line in self._frequency_contents:
             if "Sum of electronic and thermal Enthalpies=" in line:
                 return float(line.split()[-1])
         return None
@@ -1813,9 +1802,9 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Electronic entropy in J/mol/K.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "E (Thermal)" in line_i and "CV" in line_i:
-                for line_j in self.contents[i + 1 :]:
+                for line_j in self._frequency_contents[i + 1 :]:
                     if "Electronic" in line_j:
                         return float(line_j.split()[-1]) * cal_to_joules
         return None
@@ -1825,9 +1814,9 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Vibrational entropy in J/mol/K.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "E (Thermal)" in line_i and "CV" in line_i:
-                for line_j in self.contents[i + 1 :]:
+                for line_j in self._frequency_contents[i + 1 :]:
                     if "Vibrational" in line_j:
                         return float(line_j.split()[-1]) * cal_to_joules
         return None
@@ -1837,9 +1826,9 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Rotational entropy in J/mol/K.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "E (Thermal)" in line_i and "CV" in line_i:
-                for line_j in self.contents[i + 1 :]:
+                for line_j in self._frequency_contents[i + 1 :]:
                     if "Rotational" in line_j:
                         return float(line_j.split()[-1]) * cal_to_joules
         return None
@@ -1849,9 +1838,9 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Translational entropy in J/mol/K.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "E (Thermal)" in line_i and "CV" in line_i:
-                for line_j in self.contents[i + 1 :]:
+                for line_j in self._frequency_contents[i + 1 :]:
                     if "Translational" in line_j:
                         return float(line_j.split()[-1]) * cal_to_joules
         return None
@@ -1861,9 +1850,9 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Total entropy in J/mol/K.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "E (Thermal)" in line_i and "CV" in line_i:
-                for line_j in self.contents[i + 1 :]:
+                for line_j in self._frequency_contents[i + 1 :]:
                     if "Total" in line_j:
                         return float(line_j.split()[-1]) * cal_to_joules
         return None
@@ -1873,7 +1862,7 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Sum of electronic and thermal free energies in Hartree.
         """
-        for line in self.contents:
+        for line in self._frequency_contents:
             if "Sum of electronic and thermal Free Energies=" in line:
                 return float(line.split()[-1])
         return None
@@ -2693,19 +2682,19 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
 
     @cached_property
     def temperature_in_K(self):
-        for line in self.contents:
+        for line in self._frequency_contents:
             if "Temperature" in line and "Kelvin." in line:
                 return float(line.split()[1])
 
     @cached_property
     def pressure_in_atm(self):
-        for line in self.contents:
+        for line in self._frequency_contents:
             if "Pressure" in line and "Atm." in line:
                 return float(line.split()[-2])
 
     @property
     def mass(self):
-        for line in self.contents:
+        for line in self._frequency_contents:
             if "Molecular mass:" in line and "amu." in line:
                 return float(line.split()[2])
 
@@ -2771,7 +2760,7 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         """
         Obtain the rotational symmetry number from the output file.
         """
-        for line in self.contents:
+        for line in self._frequency_contents:
             if "Rotational symmetry number" in line:
                 return int(line.split()[-1].split(".")[0])
 

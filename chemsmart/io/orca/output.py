@@ -2522,9 +2522,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         """
         Obtain the rotational symmetry number from the output file.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "ENTHALPY":
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if (
                         "Point Group:" in line_j
                         and "Symmetry Number:" in line_j
@@ -2539,9 +2539,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
     @property
     def point_group(self):
         """Obtain the molecular point group from the ORCA output file."""
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "ENTHALPY":
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if (
                         "Point Group:" in line_j
                         and "Symmetry Number:" in line_j
@@ -2651,6 +2651,19 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
             rotational_temperatures.append(theta_rot)
         return rotational_temperatures
 
+    @cached_property
+    def _frequency_contents(self):
+        """Lines from the last frequency analysis onwards.
+
+        A job that starts from a calculated Hessian also prints an analysis
+        of its starting structure. The last one belongs to the final
+        structure. All lines are returned if there is none.
+        """
+        for i in range(len(self.contents) - 1, -1, -1):
+            if self.contents[i] == "VIBRATIONAL FREQUENCIES":
+                return self.contents[i:]
+        return self.contents
+
     @property
     def all_vibrational_frequencies(self):
         """
@@ -2658,9 +2671,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         Including translational and rotational modes.
         """
         vibrational_frequencies = []
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "VIBRATIONAL FREQUENCIES":
-                for line_j in self.contents[i + 5 :]:
+                for line_j in self._frequency_contents[i + 5 :]:
                     if len(line_j) == 0:
                         break
                     # if 'Rotational constants in MHz :' in line_j:
@@ -2696,12 +2709,12 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
 
         normal_modes = []
 
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "NORMAL MODES":
                 j = i + 7  # Start after header lines
 
-                while j < len(self.contents):
-                    j_line = self.contents[j]
+                while j < len(self._frequency_contents):
+                    j_line = self._frequency_contents[j]
 
                     # Check for empty line (end of normal modes section)
                     if len(j_line.strip()) == 0:
@@ -2718,7 +2731,7 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
 
                         pre_modes = []
                         for k in range(coord_lines_to_read):
-                            coord_line = self.contents[j + 1 + k]
+                            coord_line = self._frequency_contents[j + 1 + k]
 
                             # Check if this line matches the coordinate pattern
                             if re.fullmatch(
@@ -2752,7 +2765,7 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
                     else:
                         j += 1
 
-                break  # Only process first occurrence of "NORMAL MODES"
+                break
 
         return normal_modes
 
@@ -2765,9 +2778,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
 
     @property
     def vib_freq_scale_factor(self):
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "VIBRATIONAL FREQUENCIES":
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "Scaling factor for frequencies =" in line_j:
                         line_j_elements = line_j.split()
                         return float(line_j_elements[-3])
@@ -2786,9 +2799,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
             0.0 for freq in self.vibrational_frequencies if freq == 0.0
         ]
 
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "IR SPECTRUM":
-                for line_j in self.contents[i + 6 :]:
+                for line_j in self._frequency_contents[i + 6 :]:
                     if (
                         "* The epsilon (eps) is given for a Dirac delta lineshape."
                         in line_j
@@ -2813,9 +2826,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
             0.0 for freq in self.vibrational_frequencies if freq == 0.0
         ]
 
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "IR SPECTRUM":
-                for line_j in self.contents[i + 6 :]:
+                for line_j in self._frequency_contents[i + 6 :]:
                     if (
                         "* The epsilon (eps) is given for a Dirac delta lineshape."
                         in line_j
@@ -2838,9 +2851,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
             0.0 for freq in self.vibrational_frequencies if freq == 0.0
         ]
 
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "IR SPECTRUM":
-                for line_j in self.contents[i + 6 :]:
+                for line_j in self._frequency_contents[i + 6 :]:
                     if (
                         "* The epsilon (eps) is given for a Dirac delta lineshape."
                         in line_j
@@ -2858,9 +2871,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
     def transition_dipoles(self):
         """Transition dipole for each vibrational mode, (Tx, Ty, Tz)."""
         transition_dipoles = []
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "IR SPECTRUM":
-                for line_j in self.contents[i + 6 :]:
+                for line_j in self._frequency_contents[i + 6 :]:
                     if len(line_j) == 0:
                         break
                     line_j_elements = line_j.split()
@@ -2936,9 +2949,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
     # ** ** ** ** ** ** ** ** ** ** ** ** ** ** *
     @property
     def temperature_in_K(self):
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "THERMOCHEMISTRY" in line_i:
-                for line_j in self.contents[i + 3 :]:
+                for line_j in self._frequency_contents[i + 3 :]:
                     if "Temperature" in line_j:
                         line_j_elements = line_j.split()
                         return float(line_j_elements[-2])
@@ -2946,9 +2959,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
 
     @property
     def pressure_in_atm(self):
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "THERMOCHEMISTRY" in line_i:
-                for line_j in self.contents[i + 3 :]:
+                for line_j in self._frequency_contents[i + 3 :]:
                     if "Pressure" in line_j:
                         line_j_elements = line_j.split()
                         return float(line_j_elements[-2])
@@ -2959,9 +2972,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         """
         Total mass in amu.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "THERMOCHEMISTRY" in line_i:
-                for line_j in self.contents[i + 3 :]:
+                for line_j in self._frequency_contents[i + 3 :]:
                     if "Total Mass" in line_j:
                         line_j_elements = line_j.split()
                         return float(line_j_elements[-2])
@@ -3001,9 +3014,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         E(trans)- is the translational thermal energy.
         Default units are Hartree.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "INNER ENERGY" in line_i:
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "Total thermal energy" in line_j:
                         line_j_elements = line_j.split()
                         internal_energy_in_Hartree = float(line_j_elements[-2])
@@ -3021,9 +3034,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         Total energy from the electronic structure calculation.
         Defaults to Hartree.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "INNER ENERGY" in line_i:
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "Electronic energy" in line_j:
                         line_j_elements = line_j.split()
                         electronic_energy_in_Hartree = float(
@@ -3041,9 +3054,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         """E(ZPE)  - the zero temperature vibrational
         energy from the frequency calculation.
         Default units are Hartree."""
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "INNER ENERGY" in line_i:
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "Zero point energy" in line_j:
                         line_j_elements = line_j.split()
                         zpe_in_Hartree = float(line_j_elements[-4])
@@ -3060,9 +3073,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         E(vib) - the finite temperature correction to
         E(ZPE) due to population of excited vibrational states.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "INNER ENERGY" in line_i:
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "Thermal vibrational correction" in line_j:
                         line_j_elements = line_j.split()
                         thermal_vibration_correction_in_Hartree = float(
@@ -3082,9 +3095,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
     def thermal_rotation_correction(self):
         """E(rot)  - is the rotational thermal energy.
         Default units are Hartree."""
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "INNER ENERGY" in line_i:
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "Thermal rotational correction" in line_j:
                         line_j_elements = line_j.split()
                         thermal_rotation_correction_energy_in_Hartree = float(
@@ -3105,9 +3118,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         """
         E(trans)- is the translational thermal energy.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "INNER ENERGY" in line_i:
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "Thermal translational correction" in line_j:
                         line_j_elements = line_j.split()
                         thermal_translation_correction_in_Hartree = float(
@@ -3140,9 +3153,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         """
         Total correction due to Thermal (trans, rot, vib) + ZPE.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "INNER ENERGY" in line_i:
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "Total correction" in line_j:
                         line_j_elements = line_j.split()
                         thermal_energy_correction_in_Hartree = float(
@@ -3158,9 +3171,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         kB is Boltzmann's constant.
         Default units are Hartree.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "ENTHALPY":
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "Total Enthalpy" in line_j:
                         line_j_elements = line_j.split()
                         enthalpy_in_Hartree = float(line_j_elements[-2])
@@ -3181,9 +3194,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         kB is Boltzmann's constant.
         Default units are Hartree.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "ENTHALPY":
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "Thermal Enthalpy correction" in line_j:
                         line_j_elements = line_j.split()
                         thermal_enthalpy_correction_in_Hartree = float(
@@ -3207,9 +3220,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         """
         Return electronic entropy in J/mol/K.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "ENTROPY":
-                for line_j in self.contents[i + 10 :]:
+                for line_j in self._frequency_contents[i + 10 :]:
                     if "Electronic entropy" in line_j:
                         line_j_elements = line_j.split()
                         electronic_entropy_hartree = float(line_j_elements[-4])
@@ -3230,9 +3243,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         """
         Return vibrational entropy in J/mol/K.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "ENTROPY":
-                for line_j in self.contents[i + 10 :]:
+                for line_j in self._frequency_contents[i + 10 :]:
                     if "Vibrational entropy" in line_j:
                         line_j_elements = line_j.split()
                         vibrational_entropy_hartree = float(
@@ -3255,9 +3268,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         """
         Return rotational entropy in J/mol/K.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "ENTROPY":
-                for line_j in self.contents[i + 10 :]:
+                for line_j in self._frequency_contents[i + 10 :]:
                     if "Rotational entropy" in line_j:
                         line_j_elements = line_j.split()
                         rotational_entropy_hartree = float(line_j_elements[-4])
@@ -3278,9 +3291,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         """
         Return translational entropy in J/mol/K.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "ENTROPY":
-                for line_j in self.contents[i + 10 :]:
+                for line_j in self._frequency_contents[i + 10 :]:
                     if "Translational entropy" in line_j:
                         line_j_elements = line_j.split()
                         translational_entropy_hartree = float(
@@ -3324,9 +3337,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         The entropies will be listed as multiplied by the temperature
         to get units of energy, in Hartree.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "ENTROPY":
-                for line_j in self.contents[i + 10 :]:
+                for line_j in self._frequency_contents[i + 10 :]:
                     if "Final entropy term" in line_j:
                         line_j_elements = line_j.split()
                         entropy_hartree = float(line_j_elements[-4])
@@ -3339,9 +3352,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         Return rotational entropy in J/mol/K for different symmetry numbers.
         """
         rotational_entropy_symmetry_correction_J_per_mol_per_K = {}
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if "rotational entropy values for sn=1,12" in line_i:
-                for line_j in self.contents[i + 2 :]:  # i+2 onwards
+                for line_j in self._frequency_contents[i + 2 :]:  # i+2 onwards
                     if len(line_j) == 0:
                         break
                     if "S(rot)" in line_j:
@@ -3375,9 +3388,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         """
         The Gibbs free energy is G = H - T*S.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "GIBBS FREE ENERGY":
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "Final Gibbs free energy" in line_j:
                         line_j_elements = line_j.split()
                         entropy_hartree = float(line_j_elements[-2])
@@ -3397,9 +3410,9 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         the Gibbs free energy minus the electronic energy, G - E(el).
         Default units are Hartree.
         """
-        for i, line_i in enumerate(self.contents):
+        for i, line_i in enumerate(self._frequency_contents):
             if line_i == "GIBBS FREE ENERGY":
-                for line_j in self.contents[i:]:
+                for line_j in self._frequency_contents[i:]:
                     if "G-E(el)" in line_j:
                         line_j_elements = line_j.split()
                         thermal_gibbs_free_energy_correction_in_Hartree = (

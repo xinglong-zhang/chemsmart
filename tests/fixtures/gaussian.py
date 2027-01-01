@@ -591,6 +591,17 @@ def gaussian_co2_opt_outfile(gaussian_outputs_test_directory):
 
 
 @pytest.fixture()
+def gaussian_co2_repeated_freq_outfile(tmp_path, gaussian_co2_opt_outfile):
+    """Gaussian CO2 minimum whose frequency analysis is printed twice."""
+    with open(gaussian_co2_opt_outfile, encoding="utf-8") as f:
+        text = f.read()
+    start = text.index(" Harmonic frequencies (cm**-1)")
+    path = tmp_path / "co2_repeated.log"
+    path.write_text(text + text[start:], encoding="utf-8")
+    return str(path)
+
+
+@pytest.fixture()
 def gaussian_koh_opt_outfile(gaussian_outputs_test_directory):
     gaussian_koh_opt_outfile = os.path.join(
         gaussian_outputs_test_directory, "KOH.log"
