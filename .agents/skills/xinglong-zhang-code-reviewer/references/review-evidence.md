@@ -18,6 +18,7 @@ Sample retrieved on 16 October 2026 from 12 CHEMSMART PR discussions: #391, #475
 - [User feedback: reusable helpers and hard-coded values](#user-feedback-reusable-helpers-and-hard-coded-values)
 - [User feedback: generated files and history records](#user-feedback-generated-files-and-history-records)
 - [User feedback: public helpers, shared mixins and naming](#user-feedback-public-helpers-shared-mixins-and-naming)
+- [User feedback: encapsulation, output checks and error messages](#user-feedback-encapsulation-output-checks-and-error-messages)
 - [PR #391](#pr-391)
 - [PR #475](#pr-475)
 - [PR #524](#pr-524)
@@ -213,6 +214,39 @@ Retrieved on 7 November 2026: all 943 inline review comments by `xinglong-zhang`
 - **Assistant finding, not a user preference:** the rule on fakes comes from six failures of `tests/test_node_batch.py` in the `tests_win` job. `make_fake_node_batch_launch` applied `shlex.split` to unquoted Windows paths. The clock tie was a risk seen in the same helper, not an observed failure.
 - **Rationale:** three copies of `normalize_header` could have drifted apart, and an identical-body scan missed xTB's entropy conversions because they were worded differently. One interface tells the author of the next parser what to define.
 - **Scope:** helpers that depend on nothing in their module, constants used by several modules, and calculations repeated across parsers. It is not a request to publish every private helper or to rename existing public names in bulk.
+
+## User feedback: encapsulation, output checks and error messages
+
+- **Date and source:** conversation from 23 December 2026 to 1 January 2027 (Asia/Singapore), during PRs #768, #771, #778, #781, #783, #785, #787, #793 and #794 and the `fix-boltzmann-errors` branch. It closed with "learn these code design skills and bug discovery and preferences and update the code reviewer skill in a separate PR".
+- **Classification:** general review principles (when a class helps, one implementation per concept, unused code, error messages), corrections of the assistant (frequencies of linear molecules, placement of new code), and repository-specific conventions (`--no-verbose`, documentation examples, test lookup).
+- **User statements on design:**
+  - "is it better to introduce a NodeBatch class to encapsulate the functions such as node_batch_tasks_per_node, node_batch_step_command, ..." (#768).
+  - "it seems like update_windows_env() depends on a lot of private methods, can this be encapsulated into WindowsEnv object?", then "instead of creating a new file called windows_env.py, this can be added in the existing utils/environment.py", which corrected the assistant (#785).
+  - "now check if powershell configs can be encapsulated as a PowerShellConfigs object, and if that is better? If not better, leave as is" (#785). It was left as it is.
+  - "actually CCDCSection is a child class/subclass of YAMLSection" (#783).
+  - "can this _normalize_site_compare_path use existing utility functions instead? can it be useable by other classes? can it be encapsulated in existing class?" (#785).
+  - On `stream_default`: whether it should be public, a click option or a utility, then "do the move of stream_default to chemsmart/cli/logger.py" (#781).
+  - "the method def _check_number_of_frequencies(self), should simply be a propery of FrequencyCheck.number_of_frequencies, isn't it? there can also be FrequencyCheck.number_of_imaginary_frequencies" (#794).
+  - "for validate_frequencies() in utils/mixins.py, is it used at all? if not, it may be removed" (#794).
+  - "is_linear vs is_collinear are different? should be the same, even for 2-atom and 3-atom molecules", then "check that Molecule.is_linear also works for triatomic, 4-atom molecules and hypothetically n-atom molecules, add tests for these too" (#794).
+  - "should the file be refactored into individual program for test: tests/test_repeated_frequencies.py?", then "do so" (#794).
+- **User statements on the command line and docs:**
+  - "is -j and -ts doing the same thing? if so perhaps keep one and maybe refactor as -m/--mode", then "check if -j and -ts have been used by scripts in chemsmart, if so update accordingly" (#778).
+  - "this bash code will not run: ... as it requires charge and multipliciy, via -c and -m", "add quotes in bash code examples and note this requirement in RTD" and "use double quotes consistently if they work well too" (#778).
+  - "remove -N flag and keep only --no-checks-on-frequencies with default set as --checks-on-frequencies" (#793).
+  - "check that in some jobs such as thermochemistry, the results are printed via logger.info? in that case --no-verbose would supress them, right?", then "Send warnings to stderr whenever log messages are hidden" and "Print the final "Exported to ..." and "Assembled ... record(s)" lines directly" (#781).
+  - On Boltzmann averaging: "The message is right but hard to spot", followed by choosing one message that lists every unusable file with its reason.
+- **User statements on scientific checks:**
+  - "if an input file supplied is a geometry optimisation, it should have zero imaginary frequency, and if it is a transition state, it should have one", with the same check asked for in `link`, `fragment`, `traj`, `td`, `resp` and `irc` (#793).
+  - "in all program parsers, implement the check on total number of frequencies obtained to make sure that they are correct, for the total number of atoms in the structure" and "please check all others, including xtb and pyscf" (#794).
+  - "for linear molecule, it should accept only 3N-5 but not 3N-6, fix this". This corrected the assistant, which had accepted both. Earlier: "for clearly non-linear/bent, 3N-6 allowed and for linear or quasi-linear ... both".
+  - "chemsmart should follow and not round up the bent degrees, so even very small bents should be considered quasi-linear and not linear" (#794).
+  - "yes, keep structures without forces, esp where calculations terminate normally, as in ORCA" (#794).
+- **User statement on tests:** "the exact fixtures in tests/data/<program>/*yaml should be used and it should not be looked up in ~/.chemsmart" (#771).
+- **Assistant findings, not user preferences:** repeated sections read as one (#794); `ENVARS` passed to programs without expansion (#787), where the user confirmed that passing them on is right; the stop-then-run form of tests for switches; comparing all parsed values before and after; the advice against a broad `except`. Each came from a bug or a gap found in these PRs.
+- **Inferred principle:** the three signs that a class helps are the assistant's reading of which proposals the user accepted (`NodeBatch`, `WindowsEnv`, `ServerFile`) and which was left (`PowerShellConfigs`).
+- **Rationale:** the serious bugs here were silent: a doubled zero-point energy, `mpirun` not found because of a literal `$PATH`, and a log line that blamed the wrong file. Checks against what must be true catch these, while a reader of the diff may not.
+- **Scope:** new or changed code. It is not a request to turn every group of functions into a class, to add checks without a scientific basis, or to remove public functions without a search. `ThermochemistryError` was not on `main` when this was written.
 
 ## PR #391
 
