@@ -7761,12 +7761,25 @@ H 1.0 0.0 0.0 L
         mol.pbc_conditions = [1, 0, 0]
         assert mol.pbc is False
 
-    def test_is_linear_three_atom_collinear(self):
+    @pytest.mark.parametrize(
+        "positions, is_linear",
+        [
+            ([[0, 0, 0]], True),
+            ([[0, 0, 0], [1, 2, 3]], True),
+            ([[0, 0, 0], [1, 0, 0], [2, 0, 0]], True),
+            ([[-2, -2, -2], [0, 0, 0], [2, 2, 2]], True),
+            ([[-2.2, 0, 0], [0, 0, 0], [0.96, 1.7e-4, 0]], False),  # 0.01 deg
+            ([[0, 0, 0], [1, 0, 0], [0, 1, 0]], False),
+            ([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]], True),
+            ([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 1, 0]], False),
+        ],
+    )
+    def test_is_linear_for_any_number_of_atoms(self, positions, is_linear):
         mol = Molecule(
-            symbols=["C", "C", "C"],
-            positions=np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0]]),
+            symbols=["C"] * len(positions),
+            positions=np.array(positions, dtype=float),
         )
-        assert mol.is_linear
+        assert mol.is_linear is is_linear
 
     def test_vibrationally_displaced_negative_index(
         self, gaussian_singlet_opt_outfile
