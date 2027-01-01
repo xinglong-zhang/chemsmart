@@ -3057,18 +3057,18 @@ def write_overlapping_slot_config(
     water = input_dir / "water.xyz"
     if shared_substituent:
         substituents = f"""\
-  - file_path: "{methane}"
+  - file_path: "{methane.as_posix()}"
     label: Me
     link_index: 1
     groups: [1, 2]
 """
     else:
         substituents = f"""\
-  - file_path: "{water}"
+  - file_path: "{water.as_posix()}"
     label: OH
     link_index: 1
     groups: [1]
-  - file_path: "{methane}"
+  - file_path: "{methane.as_posix()}"
     label: Me
     link_index: 1
     groups: [2]
@@ -3078,7 +3078,7 @@ def write_overlapping_slot_config(
         Path(tmp_path) / name,
         f"""\
 skeletons:
-  - file_path: "{benzene}"
+  - file_path: "{benzene.as_posix()}"
     label: overlap
     skeleton_indices: "1-6"
     slots:

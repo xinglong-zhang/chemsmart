@@ -71,7 +71,7 @@ def click_iterate_combination_options(f):
     """Common combination-generation options for Iterate inputs."""
 
     @click.option(
-        "-mins",
+        "-M",
         "--min-substituted-sites",
         default=None,
         type=click.IntRange(min=1),
@@ -79,7 +79,7 @@ def click_iterate_combination_options(f):
         "combination. Unset defaults to 1.",
     )
     @click.option(
-        "-maxs",
+        "-X",
         "--max-substituted-sites",
         default=None,
         type=click.IntRange(min=0),
@@ -87,12 +87,12 @@ def click_iterate_combination_options(f):
         "combination. Unset or 0 means unlimited.",
     )
     @click.option(
-        "-es",
+        "-E",
         "--exact-substituted-sites",
         default=None,
         type=click.IntRange(min=1),
         help="Exact number of substituted skeleton attachment sites per "
-        "combination. Cannot be combined with -mins or -maxs.",
+        "combination. Cannot be combined with -M or -X.",
     )
     @functools.wraps(f)
     def wrapper_iterate_combination_options(*args, **kwargs):
@@ -128,9 +128,9 @@ def validate_iterate_combination_options(
 
     if has_exact and (has_min or has_max):
         raise click.UsageError(
-            "Option '-es' / '--exact-substituted-sites' cannot be combined "
-            "with '-mins' / '--min-substituted-sites' or "
-            "'-maxs' / '--max-substituted-sites'."
+            "Option '-E' / '--exact-substituted-sites' cannot be combined "
+            "with '-M' / '--min-substituted-sites' or "
+            "'-X' / '--max-substituted-sites'."
         )
 
     if (
@@ -140,9 +140,9 @@ def validate_iterate_combination_options(
         and min_substituted_sites > max_substituted_sites
     ):
         raise click.UsageError(
-            f"Option '-mins' / '--min-substituted-sites' "
+            f"Option '-M' / '--min-substituted-sites' "
             f"({min_substituted_sites}) cannot be greater than "
-            f"'-maxs' / '--max-substituted-sites' ({max_substituted_sites})."
+            f"'-X' / '--max-substituted-sites' ({max_substituted_sites})."
         )
 
 

@@ -107,21 +107,20 @@ Shell quoting matters only before Click receives the arguments. Bash usually pas
 zsh expands square brackets as globs, so quote list arguments or prefix the command with ``noglob``. Click still
 receives the literal list string, for example ``[[1,2,3],[4,5,6]]``.
 
-To bound the number of substituted sites in each generated combination, use the CLI-only
-``-mins/--min-substituted-sites``, ``-maxs/--max-substituted-sites`` or ``-es/--exact-substituted-sites`` options:
+To bound the number of substituted sites in each generated combination, use the CLI-only ``-M/--min-substituted-sites``,
+``-X/--max-substituted-sites`` or ``-E/--exact-substituted-sites`` options:
 
 .. code:: bash
 
-   chemsmart run iterate yaml -f config.yaml -mins 2
-   chemsmart run iterate yaml -f config.yaml -maxs 2
-   chemsmart run iterate yaml -f config.yaml -mins 2 -maxs 3
-   chemsmart run iterate yaml -f config.yaml -es 2
+   chemsmart run iterate yaml -f config.yaml -M 2
+   chemsmart run iterate yaml -f config.yaml -X 2
+   chemsmart run iterate yaml -f config.yaml -M 2 -X 3
+   chemsmart run iterate yaml -f config.yaml -E 2
 
-When omitted, ``-mins`` defaults to ``1`` and ``-maxs`` is ``unlimited`` (passing ``-maxs 0`` is also treated as
-unlimited). ``-es k`` selects combinations with exactly ``k`` substituted sites and cannot be combined with ``-mins`` or
-``-maxs`` (including ``-maxs 0``). Passing ``-mins`` greater than a finite ``-maxs`` (``> 0``) is rejected as a CLI
-usage error. These values belong to the command line only; none of them is supported in the YAML manifest or the YAML
-template.
+When omitted, ``-M`` defaults to ``1`` and ``-X`` is ``unlimited`` (passing ``-X 0`` is also treated as unlimited). ``-E
+k`` selects combinations with exactly ``k`` substituted sites and cannot be combined with ``-M`` or ``-X`` (including
+``-X 0``). Passing ``-M`` greater than a finite ``-X`` (``> 0``) is rejected as a CLI usage error. These values belong
+to the command line only; none of them is supported in the YAML manifest or the YAML template.
 
 Skeleton entries
 ================
@@ -258,18 +257,18 @@ For skeletons using ``link_index`` instead of explicit ``slots``, all listed lin
 virtual slot. ``independent`` and ``global`` therefore produce the same combination set for that skeleton, and both
 modes allow multi-site substitutions within the implicit group.
 
-``-mins/--min-substituted-sites``, ``-maxs/--max-substituted-sites`` and ``-es/--exact-substituted-sites`` count the
-non-empty assignments in each generated combination. In ``independent`` mode the bounds apply within the current
-independently expanded slot/group. In ``global`` mode they apply across all slots/groups participating in the current
-skeleton's combination, so with ``-maxs 2`` or ``-es 2`` the two assignments may come from one group or from two
-different groups. The bounds are evaluated separately for each skeleton in the YAML file. If a skeleton or slot has
-fewer available attachment sites than ``-mins``, it is skipped with a warning while remaining skeletons/slots continue;
-if no combinations remain overall, Iterate logs a warning and writes a normal 0-combination report.
+``-M/--min-substituted-sites``, ``-X/--max-substituted-sites`` and ``-E/--exact-substituted-sites`` count the non-empty
+assignments in each generated combination. In ``independent`` mode the bounds apply within the current independently
+expanded slot/group. In ``global`` mode they apply across all slots/groups participating in the current skeleton's
+combination, so with ``-X 2`` or ``-E 2`` the two assignments may come from one group or from two different groups. The
+bounds are evaluated separately for each skeleton in the YAML file. If a skeleton or slot has fewer available attachment
+sites than ``-M``, it is skipped with a warning while remaining skeletons/slots continue; if no combinations remain
+overall, Iterate logs a warning and writes a normal 0-combination report.
 
 .. code:: bash
 
-   chemsmart run iterate yaml -f config.yaml -maxs 2 jlgo
-   chemsmart run iterate yaml -f config.yaml -es 2 jlgo
+   chemsmart run iterate yaml -f config.yaml -X 2 jlgo
+   chemsmart run iterate yaml -f config.yaml -E 2 jlgo
 
 .. important::
 

@@ -92,7 +92,7 @@ def _load_yaml_config(filename: str) -> dict:
     # Load and validate the YAML configuration file. A parse error or a
     # non-mapping top level is a usage/configuration error -> Click exit 2.
     try:
-        with open(filename, "r") as f:
+        with open(filename, "r", encoding="utf-8") as f:
             raw_config = yaml.safe_load(f)
     except yaml.YAMLError as exc:
         raise click.BadParameter(
