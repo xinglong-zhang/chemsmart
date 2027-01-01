@@ -1,6 +1,9 @@
 """Tests for the checks made on a structure before it is used."""
 
 import logging
+import os
+import shutil
+from importlib import import_module
 
 import pytest
 from click.testing import CliRunner
@@ -100,6 +103,43 @@ class TestFrequencyCheck:
     ):
         molecule = Molecule.from_filepath(single_molecule_xyz_file)
         check = FrequencyCheck.from_file(single_molecule_xyz_file, molecule)
+        assert not check.applies
+
+    def test_constrained_optimization_is_not_checked(
+        self, orca_fixed_bonds_and_angles
+    ):
+        check = FrequencyCheck.from_file(
+            orca_fixed_bonds_and_angles,
+            Molecule.from_filepath(orca_fixed_bonds_and_angles),
+        )
+        assert check.jobtype is None
+        assert not check.applies
+
+    def test_output_of_another_program_is_not_checked(
+        self, co2, crest_styrene_outfolder
+    ):
+        filename = os.path.join(
+            crest_styrene_outfolder, "styrene_conformers.out"
+        )
+        assert not FrequencyCheck.from_file(filename, co2).applies
+
+    def test_database_record_of_another_job_type_is_not_checked(
+        self, tmp_path, water_sp_gas_path
+    ):
+        """A structure ID can belong to a record that is not an opt or ts."""
+        shutil.copy(water_sp_gas_path, tmp_path)
+        path = str(tmp_path / "sp.db")
+        result = CliRunner().invoke(
+            database, ["assemble", "-d", str(tmp_path), "-o", path], obj={}
+        )
+        assert result.exit_code == 0, result.output
+        record = Database(path).get_record(record_index=1)
+        assert record["meta"]["jobtype"] == "sp"
+        check = FrequencyCheck.from_database(
+            path,
+            Molecule.from_filepath(water_sp_gas_path),
+            structure_id=record["molecules"][-1]["structure_id"],
+        )
         assert not check.applies
 
 
@@ -218,8 +258,6 @@ class TestSinglePointCommand:
         ],
     )
     def test_commands_with_the_option(self, program, command):
-        from importlib import import_module
-
         group = getattr(import_module(f"chemsmart.cli.{program}"), program)
         option = next(
             param
@@ -357,3 +395,43 @@ class TestOtherCommands:
             direction,
         )
         assert result.exit_code == exit_code, result.output
+
+    @pytest.mark.parametrize(
+        "program, project, command",
+        [
+            ("gaussian", "gas_solv", "irc"),
+            ("orca", "orca", "sp"),
+            ("pyscf", "test", "sp"),
+            ("pyscf", "test", "irc"),
+            ("xtb", "test", "sp"),
+        ],
+    )
+    def test_option_turns_off_the_check_in_every_program(
+        self,
+        request,
+        co2_imaginary_outfile,
+        gaussian_co2_opt_outfile,
+        program,
+        project,
+        command,
+    ):
+        """Each command stops on a wrong structure unless told not to."""
+        filename = (
+            gaussian_co2_opt_outfile
+            if command == "irc"
+            else co2_imaginary_outfile
+        )
+        group = getattr(import_module(f"chemsmart.cli.{program}"), program)
+        runner = request.getfixturevalue(f"{program}_jobrunner_no_scratch")
+        args = ["-p", project, "-f", filename, command]
+
+        result = CliRunner().invoke(group, args, obj=make_cli_ctx_obj(runner))
+        assert result.exit_code == 1
+        assert "--no-checks-on-frequencies" in result.output
+
+        result = CliRunner().invoke(
+            group,
+            [*args, "--no-checks-on-frequencies"],
+            obj=make_cli_ctx_obj(runner),
+        )
+        assert result.exit_code == 0, result.output
