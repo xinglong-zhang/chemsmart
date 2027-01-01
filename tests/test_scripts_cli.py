@@ -2,8 +2,8 @@
 Tests for the standalone CLI scripts under ``chemsmart/scripts``.
 
 These scripts are thin click-command wrappers around already-tested
-library classes (``CubeFileOperator``, ``FileConverter``, ``FileOrganizer``,
-output parsers, etc). Each test mocks the underlying class so the CLI
+library classes (``CubeFileOperator``, ``FileOrganizer``, output parsers,
+etc). Each test mocks the underlying class so the CLI
 argument-parsing and dispatch logic can be exercised without touching
 real files or performing real computation.
 """
@@ -54,74 +54,6 @@ class TestCubeOperationScript:
         runner = CliRunner()
         result = runner.invoke(entry_point, ["-c1", "a.cube"])
         assert result.exit_code != 0
-
-
-class TestFileConverterScript:
-    def test_entry_point_converts_single_file(self):
-        from chemsmart.scripts.file_converter import entry_point
-
-        runner = CliRunner()
-        with patch(
-            "chemsmart.scripts.file_converter.FileConverter"
-        ) as mock_cls:
-            mock_converter = MagicMock()
-            mock_cls.return_value = mock_converter
-            result = runner.invoke(
-                entry_point,
-                ["-f", "test.xyz", "-o", "sdf"],
-                catch_exceptions=False,
-            )
-
-        assert result.exit_code == 0, result.output
-        mock_cls.assert_called_once_with(
-            filename="test.xyz",
-            output_filetype="sdf",
-            include_intermediate_structures=False,
-        )
-        mock_converter.convert_files.assert_called_once()
-
-    def test_entry_point_converts_directory(self):
-        from chemsmart.scripts.file_converter import entry_point
-
-        runner = CliRunner()
-        with patch(
-            "chemsmart.scripts.file_converter.FileConverter"
-        ) as mock_cls:
-            mock_converter = MagicMock()
-            mock_cls.return_value = mock_converter
-            result = runner.invoke(
-                entry_point,
-                ["-d", "some_dir", "-t", "log"],
-                catch_exceptions=False,
-            )
-
-        assert result.exit_code == 0, result.output
-        mock_cls.assert_called_once_with(
-            directory="some_dir",
-            type="log",
-            program=None,
-            output_filetype="xyz",
-            include_intermediate_structures=False,
-        )
-        mock_converter.convert_files.assert_called_once()
-
-    def test_directory_requires_filetype(self):
-        from chemsmart.scripts.file_converter import entry_point
-
-        runner = CliRunner()
-        with pytest.raises(AssertionError, match="filetype"):
-            runner.invoke(
-                entry_point,
-                ["-d", "some_dir"],
-                catch_exceptions=False,
-            )
-
-    def test_requires_filename_when_no_directory(self):
-        from chemsmart.scripts.file_converter import entry_point
-
-        runner = CliRunner()
-        with pytest.raises(AssertionError, match="Filename must be"):
-            runner.invoke(entry_point, [], catch_exceptions=False)
 
 
 class TestFileOrganizerScript:
@@ -228,96 +160,6 @@ class TestWbiAnalysisScript:
             result = runner.invoke(
                 entry_point,
                 ["-f", "some.log"],
-                catch_exceptions=False,
-            )
-
-        assert result.exit_code == 0, result.output
-
-
-class TestWriteXyzScript:
-    def test_single_structure_writes_single_file(
-        self, tmp_path, write_tmp_file
-    ):
-        from chemsmart.scripts.write_xyz import entry_point
-
-        input_file = write_tmp_file("mymol.xyz", "dummy")
-
-        runner = CliRunner()
-        with patch(
-            "chemsmart.scripts.write_xyz.Molecule.from_filepath"
-        ) as mock_from_filepath:
-            mol = MagicMock()
-            mock_from_filepath.return_value = [mol]
-            result = runner.invoke(
-                entry_point,
-                ["-f", input_file],
-                catch_exceptions=False,
-            )
-
-        assert result.exit_code == 0, result.output
-        mol.write_xyz.assert_called_once_with(
-            str(tmp_path / "mymol_single.xyz")
-        )
-
-    def test_multiple_structures_single_file_mode(
-        self, tmp_path, write_tmp_file
-    ):
-        from chemsmart.scripts.write_xyz import entry_point
-
-        input_file = write_tmp_file("traj.xyz", "dummy")
-
-        runner = CliRunner()
-        with patch(
-            "chemsmart.scripts.write_xyz.Molecule.from_filepath"
-        ) as mock_from_filepath:
-            mols = [MagicMock(), MagicMock()]
-            mock_from_filepath.return_value = mols
-            result = runner.invoke(
-                entry_point,
-                ["-f", input_file, "-i", ":"],
-                catch_exceptions=False,
-            )
-
-        assert result.exit_code == 0, result.output
-        expected_path = str(tmp_path / "traj_all.xyz")
-        for mol in mols:
-            mol.write_xyz.assert_called_once_with(expected_path, mode="a")
-
-    def test_multiple_structures_multi_file_mode(
-        self, tmp_path, write_tmp_file
-    ):
-        from chemsmart.scripts.write_xyz import entry_point
-
-        input_file = write_tmp_file("traj.xyz", "dummy")
-
-        runner = CliRunner()
-        with patch(
-            "chemsmart.scripts.write_xyz.Molecule.from_filepath"
-        ) as mock_from_filepath:
-            mols = [MagicMock(), MagicMock()]
-            mock_from_filepath.return_value = mols
-            result = runner.invoke(
-                entry_point,
-                ["-f", input_file, "-i", ":", "--no-single-files"],
-                catch_exceptions=False,
-            )
-
-        assert result.exit_code == 0, result.output
-        mols[0].write_xyz.assert_called_once_with(str(tmp_path / "traj_1.xyz"))
-        mols[1].write_xyz.assert_called_once_with(str(tmp_path / "traj_2.xyz"))
-
-    def test_missing_file_logs_error_and_returns(self, tmp_path):
-        from chemsmart.scripts.write_xyz import entry_point
-
-        runner = CliRunner()
-        missing_file = str(tmp_path / "does_not_exist.xyz")
-        with patch(
-            "chemsmart.scripts.write_xyz.Molecule.from_filepath",
-            side_effect=FileNotFoundError("nope"),
-        ):
-            result = runner.invoke(
-                entry_point,
-                ["-f", missing_file],
                 catch_exceptions=False,
             )
 

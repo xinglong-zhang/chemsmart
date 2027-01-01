@@ -1879,24 +1879,6 @@ def make_fukui_output(shift):
     return output
 
 
-def make_thermochemistry_results_mock():
-    thermo = MagicMock()
-    thermo.electronic_energy = -100.0
-    thermo.zero_point_energy = 0.05
-    thermo.enthalpy = -99.9
-    thermo.qrrho_enthalpy = -99.9
-    thermo.entropy_times_temperature = -0.02
-    thermo.qrrho_entropy_times_temperature = -0.02
-    thermo.gibbs_free_energy = -99.92
-    thermo.qrrho_gibbs_free_energy = -99.92
-    thermo.qrrho_gibbs_free_energy_qh = -99.92
-    thermo.qrrho_gibbs_free_energy_qs = -99.92
-    thermo.imaginary_frequencies = []
-    thermo.jobtype = "opt"
-    thermo.vibrational_frequencies = [100.0]
-    return thermo
-
-
 # ── mock job for submitter tests ──
 def make_mock_job(
     label="job1", program="Gaussian", complete=False, folder="."
