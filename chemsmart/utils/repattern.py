@@ -369,8 +369,3 @@ chemsmart_export_line_pattern = (
     r"(?:[/\\]chemsmart[/\\](?:cli|scripts))?:\$(?:PATH|PYTHONPATH)"
     r"[\"']?[ \t]*$"
 )
-
-# Route of a multilayer calculation: ONIOM in Gaussian; QM/MM, QM/XTB, QMMM and
-# similar in ORCA
-# e.g., "# opt freq oniom(b3lyp/6-31g(d):uff)", "! QM/MM Opt NumFreq B3LYP"
-qmmm_route_pattern = r"(?i)\boniom\b|\bQM/|\bQMMM\b"

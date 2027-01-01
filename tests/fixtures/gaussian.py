@@ -602,6 +602,46 @@ def gaussian_co2_repeated_freq_outfile(tmp_path, gaussian_co2_opt_outfile):
 
 
 @pytest.fixture()
+def gaussian_co2_molecule(gaussian_co2_opt_outfile):
+    return Molecule.from_filepath(gaussian_co2_opt_outfile)
+
+
+@pytest.fixture()
+def gaussian_co2_miscounted_outfile(tmp_path, gaussian_co2_opt_outfile):
+    """Write a CO2 output whose frequencies are listed ``copies`` times."""
+
+    def write(copies):
+        with open(gaussian_co2_opt_outfile, encoding="utf-8") as f:
+            lines = f.readlines()
+        path = tmp_path / f"co2_{copies}.log"
+        path.write_text(
+            "".join(
+                line * copies if "Frequencies --" in line else line
+                for line in lines
+            ),
+            encoding="utf-8",
+        )
+        return str(path)
+
+    return write
+
+
+@pytest.fixture()
+def gaussian_co2_imaginary_outfile(tmp_path, gaussian_co2_opt_outfile):
+    """Output of a CO2 optimization whose first frequency is imaginary."""
+    with open(gaussian_co2_opt_outfile, encoding="utf-8") as f:
+        text = f.read()
+    start, rest = text.split("Frequencies --", 1)
+    value = rest.split()[0]
+    path = tmp_path / "co2_bad.log"
+    path.write_text(
+        start + "Frequencies --" + rest.replace(value, f"-{value}", 1),
+        encoding="utf-8",
+    )
+    return str(path)
+
+
+@pytest.fixture()
 def gaussian_koh_opt_outfile(gaussian_outputs_test_directory):
     gaussian_koh_opt_outfile = os.path.join(
         gaussian_outputs_test_directory, "KOH.log"

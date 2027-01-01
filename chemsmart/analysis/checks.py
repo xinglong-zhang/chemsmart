@@ -1,7 +1,5 @@
 """Routine checks on finished calculations before they are built upon."""
 
-import re
-
 import numpy as np
 
 from chemsmart.database.database import Database
@@ -10,7 +8,6 @@ from chemsmart.utils.io import (
     get_program_type_from_file,
     load_program_output,
 )
-from chemsmart.utils.repattern import qmmm_route_pattern
 
 
 class FrequencyCheck:
@@ -86,21 +83,8 @@ class FrequencyCheck:
             jobtype or output.jobtype,
             molecule,
             output.vibrational_frequencies,
-            cls.frozen_atoms_in(output),
+            output.num_frozen_atoms,
         )
-
-    @staticmethod
-    def frozen_atoms_in(output):
-        """Number of atoms an output held fixed, or None if unknown.
-
-        A QM/MM calculation can leave out atoms without listing them as
-        frozen.
-        """
-        if re.search(qmmm_route_pattern, output.route_string or ""):
-            return None
-        frozen = getattr(output, "frozen_coordinate_indices", None)
-        frozen = frozen or getattr(output, "frozen_atoms", None)
-        return len(frozen or [])
 
     @classmethod
     def from_database(
@@ -173,12 +157,12 @@ class FrequencyCheck:
         num_atoms = self.molecule.num_atoms
         if num_atoms == 1:
             return {0}
-        full = {max(3 * num_atoms - 6, 1), 3 * num_atoms - 5}
+        numbers = {max(3 * num_atoms - 6, 1), 3 * num_atoms - 5}
         if self.molecule.translation_vectors is not None:
-            full.add(3 * num_atoms - 3)  # a crystal does not rotate
+            numbers.add(3 * num_atoms - 3)  # a crystal does not rotate
         if self.num_frozen_atoms:
-            full.add(3 * (num_atoms - self.num_frozen_atoms))
-        return full
+            numbers.add(3 * (num_atoms - self.num_frozen_atoms))
+        return numbers
 
     @property
     def has_too_many_frequencies(self):

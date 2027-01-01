@@ -190,6 +190,7 @@ class BaseAssembler(MoleculeInfoAssemblerMixin):
             logger.error(f"No molecules parsed from {self.target}.")
             return None
 
+        # Imported here because the checks also read databases.
         from chemsmart.analysis.checks import FrequencyCheck
 
         meta = self.get_meta_data()

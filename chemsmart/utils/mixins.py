@@ -480,7 +480,32 @@ class ThermochemistryMixin:
 
     The class must also define ``temperature_in_K``, or override
     ``entropy_times_temperature`` if the program reports that value itself.
+
+    A program whose output can hold several frequency analyses sets
+    ``FREQUENCY_HEADER``, the start of the line that opens each of them, and
+    reads its values from ``_frequency_contents``. One that can freeze atoms
+    overrides ``num_frozen_atoms``.
     """
+
+    FREQUENCY_HEADER = None
+
+    @cached_property
+    def _frequency_contents(self):
+        """Lines from the last frequency analysis onwards.
+
+        The last one belongs to the final structure. Gaussian prints several
+        for e.g. ``opt=(ts,calcall) freq``, and ORCA for a search that starts
+        from a calculated Hessian. All lines are returned if there is none.
+        """
+        for i in reversed(range(len(self.contents))):
+            if self.contents[i].startswith(self.FREQUENCY_HEADER):
+                return self.contents[i:]
+        return self.contents
+
+    @property
+    def num_frozen_atoms(self):
+        """Number of atoms held fixed, or None if the output may not say."""
+        return 0
 
     @staticmethod
     def _entropy_in_hartree(entropy_in_si):

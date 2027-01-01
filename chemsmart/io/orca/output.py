@@ -79,6 +79,8 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
         filename (str): Path to the ORCA output file
     """
 
+    FREQUENCY_HEADER = "VIBRATIONAL FREQUENCIES"
+
     def __init__(self, filename):
         """
         Initialize ORCA output file parser.
@@ -487,6 +489,14 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
                 if atom_index not in frozen_atoms:
                     frozen_atoms.append(atom_index)
         return frozen_atoms
+
+    @property
+    def num_frozen_atoms(self):
+        """Number of frozen atoms; None for QM/MM, which can leave out atoms
+        from the frequencies without listing them."""
+        if self.route_object.qmmm_jobtype:
+            return None
+        return len(self.frozen_atoms)
 
     @property
     def constrained_bond_lengths(self):
@@ -2650,19 +2660,6 @@ class ORCAOutput(ThermochemistryMixin, ORCAFileMixin):
             theta_rot = (units._hplanck * rotational_constant_in_Hz) / units._k
             rotational_temperatures.append(theta_rot)
         return rotational_temperatures
-
-    @cached_property
-    def _frequency_contents(self):
-        """Lines from the last frequency analysis onwards.
-
-        A job that starts from a calculated Hessian also prints an analysis
-        of its starting structure. The last one belongs to the final
-        structure. All lines are returned if there is none.
-        """
-        for i in range(len(self.contents) - 1, -1, -1):
-            if self.contents[i] == "VIBRATIONAL FREQUENCIES":
-                return self.contents[i:]
-        return self.contents
 
     @property
     def all_vibrational_frequencies(self):
