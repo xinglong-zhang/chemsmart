@@ -11,6 +11,7 @@ from chemsmart.io.orca import (
     ORCA_ALL_QM2_BUILT_IN_METHODS,
     ORCA_ALL_SCF_ALGORITHMS,
     ORCA_SCF_CONVERGENCE,
+    ORCA_TS_KEYWORDS,
 )
 
 logger = logging.getLogger(__name__)
@@ -161,9 +162,11 @@ class ORCARoute:
         Extract job type from route keywords.
 
         Returns:
-            str: Job type (e.g., 'opt', 'freq') or 'sp' as default
+            str: Job type (e.g., 'opt', 'ts') or 'sp' as default
         """
         for route_input in self.route_inputs:
+            if route_input in ORCA_TS_KEYWORDS:
+                return "ts"
             if route_input in ORCA_ALL_JOB_TYPES:
                 return route_input
         return "sp"

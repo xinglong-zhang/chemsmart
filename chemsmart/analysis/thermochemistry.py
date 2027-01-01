@@ -9,8 +9,6 @@ from ase import units
 from chemsmart.io.gaussian.output import Gaussian16Output
 from chemsmart.io.mecp import PROJECTED_FREQUENCY_HEADER
 from chemsmart.io.molecules.structure import Molecule
-from chemsmart.io.orca.output import ORCAOutput
-from chemsmart.io.xtb.output import XTBOutput
 from chemsmart.utils.constants import (
     MECP_FREQUENCY_HEADER,
     MECP_FREQUENCY_TERMINATION_MARKER,
@@ -23,6 +21,7 @@ from chemsmart.utils.geometry import clean_rotational_constants_by_geometry
 from chemsmart.utils.io import (
     file_content_begins_with,
     get_program_type_from_file,
+    load_program_output,
 )
 from chemsmart.utils.mixins import FileMixin
 from chemsmart.utils.references import (
@@ -277,25 +276,7 @@ class Thermochemistry:
     @cached_property
     def file_object(self):
         """Open the file and return the file object."""
-        program = self.program
-        if program == "gaussian":
-            output = Gaussian16Output(self.filename)
-        elif program == "orca":
-            output = ORCAOutput(self.filename)
-        elif program == "xtb":
-            # The main output identifies the xTB calculation directory;
-            # auxiliary files in that directory will provide additional data.
-            folder = os.path.dirname(os.path.abspath(self.filename))
-            output = XTBOutput(folder)
-        elif program == "pyscf":
-            # PySCF results are read from the structured sibling .h5 file;
-            # the .out log only identifies the program.
-            from chemsmart.io.pyscf.output import PySCFOutput
-
-            output = PySCFOutput(self.filename)
-        else:
-            # can be added in future to parse other file formats
-            raise ValueError("Unsupported file format.")
+        output = load_program_output(self.filename, self.program)
         if not output.normal_termination:
             raise ValueError(
                 f"File '{self.filename}' did not terminate normally. "

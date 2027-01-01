@@ -127,6 +127,51 @@ def build_jobs(
     )
 
 
+def check_source_frequencies(ctx):
+    """Stop if a structure to run has the wrong number of imaginary modes.
+
+    Structures without frequencies only give a warning, since they cannot be
+    checked.
+    """
+    from chemsmart.analysis.checks import FrequencyCheck
+    from chemsmart.database.utils import is_chemsmart_database
+
+    filename = ctx.obj.get("filename")
+    molecules = ctx.obj.get("molecules")
+    if not filename or not molecules:
+        return
+    if ctx.obj.get("molecule_indices") is None:
+        molecules = molecules[-1:]  # the structure build_jobs runs
+
+    if is_chemsmart_database(filename):
+        options = ctx.parent.params
+        checks = [
+            FrequencyCheck.from_database(
+                filename,
+                molecule,
+                record_index=options.get("record_index"),
+                record_id=options.get("record_id"),
+                structure_id=options.get("structure_id"),
+            )
+            for molecule in molecules
+        ]
+    else:
+        checks = [
+            FrequencyCheck.from_file(filename, molecule)
+            for molecule in molecules
+        ]
+
+    for check in checks:
+        if not check.passed:
+            raise click.ClickException(
+                f"{check.message} Optimize the structure again, or use "
+                f"--no-checks-on-frequencies after '{ctx.info_name}' to "
+                f"run anyway."
+            )
+        if check.applies and not check.has_frequencies:
+            logger.warning(check.message)
+
+
 def freeze_atoms_on_copy(freeze_atoms):
     """Return a ``prepare_molecule`` hook for ``build_jobs`` that freezes atoms.
 
