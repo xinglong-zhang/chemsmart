@@ -7,21 +7,16 @@ from Gaussian and ORCA output files, providing atomic charge distributions
 and electron population analysis for molecular systems.
 """
 
-import logging
 import os
 
 import click
 
 from chemsmart.io.gaussian.output import Gaussian16Output
 from chemsmart.io.orca.output import ORCAOutput
+from chemsmart.utils.cli import echo_atomic_values, get_atomic_value
 from chemsmart.utils.io import get_program_type_from_file
 from chemsmart.utils.logger import create_logger
-from chemsmart.utils.utils import (
-    get_key_by_value_and_number,
-    get_value_by_number,
-)
 
-logger = logging.getLogger(__name__)
 os.environ["OMP_NUM_THREADS"] = "1"
 
 
@@ -62,41 +57,25 @@ def entry_point(filename, numbers):
     if spin is None:
         raise ValueError("No spin information found in output file.")
 
-    # Extract and display Mulliken charges
-    mulliken_charges = outputfile.mulliken_atomic_charges
-    logger.info("\nMulliken Charges:")
-    for hkey, hvalue in mulliken_charges.items():
-        logger.info(f"{hkey:<6}  :  {hvalue:>8.3f}")
-    logger.info("\n")
+    charges = outputfile.mulliken_atomic_charges
+    spins = (
+        outputfile.mulliken_spin_densities if spin == "unrestricted" else None
+    )
+    # Look the atoms up first, so that a wrong number stops the script early
+    selected_charges = [get_atomic_value(n, charges) for n in numbers]
+    selected_spins = (
+        [get_atomic_value(n, spins) for n in numbers] if spins else []
+    )
 
-    # Extract and display Mulliken spin densities
-    if spin == "unrestricted":
-        mulliken_spins = outputfile.mulliken_spin_densities
-        logger.info("\nMulliken Spin densities:")
-        for hkey, hvalue in mulliken_spins.items():
-            logger.info(f"{hkey:<6}  :  {hvalue:>8.3f}")
-        logger.info("\n")
+    echo_atomic_values("Mulliken Charges", charges)
+    if spins:
+        echo_atomic_values("Mulliken Spin densities", spins)
     else:
-        logger.info("\nNo Mulliken Spin Densities Found.")
-
-    # Display specific atom charges if requested
-    if numbers:
-        for n in numbers:
-            charge_value = get_value_by_number(n, mulliken_charges)
-            hk = get_key_by_value_and_number(charge_value, n, mulliken_charges)
-            logger.info(f"Mulliken Charge at {hk} is {charge_value:.3f}.")
-        logger.info("\n")
-
-        if spin == "unrestricted":
-            for n in numbers:
-                spin_value = get_value_by_number(n, mulliken_spins)
-                hk = get_key_by_value_and_number(spin_value, n, mulliken_spins)
-                logger.info(
-                    f"Mulliken Spin density at {hk} is {spin_value:.3f}."
-                )
-            logger.info("\n")
-        else:
-            logger.info("\nNo Mulliken Spin Densities Found.")
+        click.echo("No Mulliken Spin Densities Found.")
+    for atom, charge in selected_charges:
+        click.echo(f"Mulliken Charge at {atom} is {charge:.3f}.")
+    for atom, spin_density in selected_spins:
+        click.echo(f"Mulliken Spin density at {atom} is {spin_density:.3f}.")
 
 
 if __name__ == "__main__":

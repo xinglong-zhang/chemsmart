@@ -7,21 +7,16 @@ Gaussian and ORCA output files, providing atomic charge distributions
 and population analysis for molecular systems.
 """
 
-import logging
 import os
 
 import click
 
 from chemsmart.io.gaussian.output import Gaussian16Output
 from chemsmart.io.orca.output import ORCAOutput
+from chemsmart.utils.cli import echo_atomic_values, get_atomic_value
 from chemsmart.utils.io import get_program_type_from_file
 from chemsmart.utils.logger import create_logger
-from chemsmart.utils.utils import (
-    get_key_by_value_and_number,
-    get_value_by_number,
-)
 
-logger = logging.getLogger(__name__)
 os.environ["OMP_NUM_THREADS"] = "1"
 
 
@@ -58,37 +53,18 @@ def entry_point(filename, numbers):
     else:
         raise TypeError(f"File {filename} is of unknown filetype.")
 
-    # Extract and display Hirshfeld charges
-    hirshfeld_charges = outputfile.hirshfeld_charges
-    logger.info("\nHirshfeld Charges:")
-    for hkey, hvalue in hirshfeld_charges.items():
-        logger.info(f"{hkey:<6}  :  {hvalue:>8.3f}")
-    logger.info("\n")
+    charges = outputfile.hirshfeld_charges
+    spins = outputfile.hirshfeld_spin_densities
+    # Look the atoms up first, so that a wrong number stops the script early
+    selected_charges = [get_atomic_value(n, charges) for n in numbers]
+    selected_spins = [get_atomic_value(n, spins) for n in numbers]
 
-    # Extract and display Hirshfeld spin densities
-    hirshfeld_spins = outputfile.hirshfeld_spin_densities
-    logger.info("\nHirshfeld Spins:")
-    for hkey, hvalue in hirshfeld_spins.items():
-        logger.info(f"{hkey:<6}  :  {hvalue:>8.3f}")
-    logger.info("\n")
-
-    # Display specific atom charges if requested
-    if numbers:
-        for n in numbers:
-            charge_value = get_value_by_number(n, hirshfeld_charges)
-            hk = get_key_by_value_and_number(
-                charge_value, n, hirshfeld_charges
-            )
-            logger.info(f"Hirshfeld Charge at {hk} is {charge_value:.3f}.")
-        logger.info("\n")
-
-    # Display specific atom spins if requested
-    if numbers:
-        for n in numbers:
-            spin_value = get_value_by_number(n, hirshfeld_spins)
-            hk = get_key_by_value_and_number(spin_value, n, hirshfeld_spins)
-            logger.info(f"Hirshfeld Spin at {hk} is {spin_value:.3f}.")
-        logger.info("\n")
+    echo_atomic_values("Hirshfeld Charges", charges)
+    echo_atomic_values("Hirshfeld Spins", spins)
+    for atom, charge in selected_charges:
+        click.echo(f"Hirshfeld Charge at {atom} is {charge:.3f}.")
+    for atom, spin in selected_spins:
+        click.echo(f"Hirshfeld Spin at {atom} is {spin:.3f}.")
 
 
 if __name__ == "__main__":
