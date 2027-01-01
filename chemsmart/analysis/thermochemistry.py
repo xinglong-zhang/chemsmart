@@ -35,6 +35,23 @@ from chemsmart.utils.references import (
 logger = logging.getLogger(__name__)
 
 
+class ThermochemistryError(ValueError):
+    """Output files that cannot be used for thermochemistry.
+
+    Args:
+        message (str): Full description, naming the file.
+        reason (str, optional): Short description without the file name, for
+            lists of files. Defaults to ``message``.
+        has_imaginary_frequencies (bool): Whether imaginary frequencies are
+            a cause, which ``check_imaginary_frequencies=False`` allows.
+    """
+
+    def __init__(self, message, reason=None, has_imaginary_frequencies=False):
+        super().__init__(message)
+        self.reason = reason or message
+        self.has_imaginary_frequencies = has_imaginary_frequencies
+
+
 class MECPProjectedFrequencyOutput(FileMixin):
     """Read a CHEMSMART ``*_mecp_freq.log`` thermochemistry input."""
 
@@ -276,11 +293,18 @@ class Thermochemistry:
     @cached_property
     def file_object(self):
         """Open the file and return the file object."""
-        output = load_program_output(self.filename, self.program)
+        try:
+            output = load_program_output(self.filename, self.program)
+        except (OSError, ValueError) as e:
+            raise ThermochemistryError(
+                f"Could not read '{self.filename}': {e}",
+                reason=f"could not be read ({e})",
+            ) from e
         if not output.normal_termination:
-            raise ValueError(
+            raise ThermochemistryError(
                 f"File '{self.filename}' did not terminate normally. "
-                "Skipping thermochemistry calculation for this file."
+                "Skipping thermochemistry calculation for this file.",
+                reason="did not terminate normally",
             )
         return output
 
@@ -480,6 +504,9 @@ class Thermochemistry:
         imaginary_indices = [
             i for i, freq in enumerate(frequencies) if freq < 0.0
         ]
+        imaginary_values = ", ".join(
+            f"{frequencies[i]:.1f}" for i in imaginary_indices
+        )
 
         if not imaginary_indices:
             return frequencies
@@ -516,11 +543,17 @@ class Thermochemistry:
 
             # Invalid TS: more than one imaginary frequency.
             if self.check_imaginary_frequencies:
-                raise ValueError(
+                raise ThermochemistryError(
                     f"!! ERROR: Detected multiple imaginary frequencies in "
                     f"TS calculation for {self.filename}. Only one "
                     f"imaginary frequency is allowed for a valid TS. "
-                    f"Please re-optimize the geometry to locate a true TS."
+                    f"Please re-optimize the geometry to locate a true TS.",
+                    reason=(
+                        f"{len(imaginary_indices)} imaginary frequencies in a "
+                        f"transition state, which should have one "
+                        f"({imaginary_values} cm^-1)"
+                    ),
+                    has_imaginary_frequencies=True,
                 )
 
             # Permissive mode:
@@ -536,11 +569,21 @@ class Thermochemistry:
 
         # Non-TS jobs: any imaginary frequency is invalid in strict mode.
         if self.check_imaginary_frequencies:
-            raise ValueError(
+            job = (
+                "geometry optimization"
+                if self.jobtype == "opt"
+                else f"{self.jobtype} job"
+            )
+            raise ThermochemistryError(
                 f"!! ERROR: Detected imaginary frequencies in geometry "
                 f"optimization for {self.filename}. A valid optimized "
                 f"geometry should not contain imaginary frequencies. "
-                f"Please re-optimize the geometry to locate a true minimum."
+                f"Please re-optimize the geometry to locate a true minimum.",
+                reason=(
+                    f"imaginary frequencies in a {job} "
+                    f"({imaginary_values} cm^-1)"
+                ),
+                has_imaginary_frequencies=True,
             )
 
         # Permissive mode:
@@ -1255,7 +1298,9 @@ class Thermochemistry:
         if check.has_all_frequencies:
             return
         if check.has_too_many_frequencies and self.check_imaginary_frequencies:
-            raise ValueError(check.message)
+            raise ThermochemistryError(
+                check.message, reason=check.wrong_number
+            )
         logger.warning(f"{check.message} The results may be wrong.")
 
     def _compute_thermochemistry(self):
@@ -1709,14 +1754,8 @@ class BoltzmannAverageThermochemistry(Thermochemistry):
     thermochemical properties from a list of files."""
 
     def __init__(self, files, energy_type="gibbs", **kwargs):
-        super().__init__(
-            filename=files[
-                0
-            ],  # No single file, we will take molecule from first filename
-            **kwargs,
-        )
         """
-        Initialize with a list of Gaussian or ORCA output files.
+        Initialize with a list of output files, which are all checked first.
 
         Parameters
         ----------
@@ -1725,34 +1764,72 @@ class BoltzmannAverageThermochemistry(Thermochemistry):
         energy_type : str, optional
             Energy type to use for Boltzmann weighting
             ("electronic" or "gibbs"). Default is "gibbs".
+
+        Raises
+        ------
+        ThermochemistryError
+            If files cannot be used, naming all of them, or if the files are
+            not of the same molecule.
         """
         if not files:
             raise ValueError("List of files cannot be empty.")
-
-        # Check that all files have the same molecular structure
-        molecules = [Molecule.from_filepath(f) for f in files]
-        if any(mol is None for mol in molecules):
-            raise ValueError("Could not parse molecule from one or more files")
-        formulae = {mol.empirical_formula for mol in molecules}
-        if len(formulae) > 1:
-            raise ValueError(
-                "All files must contain the same molecular structure"
-            )
 
         self.files = files
         self.energy_type = energy_type.lower()
         if self.energy_type not in ["electronic", "gibbs"]:
             raise ValueError("energy_type must be 'electronic' or 'gibbs'.")
 
-        # Create Thermochemistry instances for each file
-        self.thermochemistries = [
-            Thermochemistry(filename=f, **kwargs) for f in files
-        ]
+        self.thermochemistries = self._load_conformers(**kwargs)
+        # The shared settings and the molecule are those of the first file.
+        super().__init__(filename=files[0], **kwargs)
+
+    def _load_conformers(self, **kwargs):
+        """Analyze every file, and report all unusable ones together.
+
+        Files are never left out: each conformer affects all the weights.
+        """
+        conformers = []
+        errors = {}
+        for filename in self.files:
+            try:
+                conformer = Thermochemistry(filename=filename, **kwargs)
+                conformer.check_number_of_frequencies()
+            except ThermochemistryError as e:
+                errors[filename] = e
+            else:
+                conformers.append(conformer)
+        if errors:
+            problems = "\n".join(
+                f"  {filename}: {e.reason}" for filename, e in errors.items()
+            )
+            raise ThermochemistryError(
+                f"Cannot average: {len(errors)} of {len(self.files)} files "
+                f"{'has' if len(errors) == 1 else 'have'} problems.\n"
+                f"{problems}\n"
+                f"Fix or leave out these files.",
+                has_imaginary_frequencies=any(
+                    e.has_imaginary_frequencies for e in errors.values()
+                ),
+            )
+
+        formulae = {}
+        for conformer in conformers:
+            formulae.setdefault(
+                conformer.molecule.empirical_formula, conformer.filename
+            )
+        if len(formulae) > 1:
+            found = " and ".join(
+                f"{formula} in {filename}"
+                for formula, filename in formulae.items()
+            )
+            raise ThermochemistryError(
+                f"All files must contain the same molecular structure, but "
+                f"there is {found}."
+            )
+        return conformers
 
     def compute_boltzmann_averages(self):
         """Compute Boltzmann-averaged properties."""
-        for thermochemistry in self.thermochemistries:
-            thermochemistry.check_number_of_frequencies()
         # Check for imaginary frequencies if required
         if self.check_imaginary_frequencies:
             self.check_frequencies()

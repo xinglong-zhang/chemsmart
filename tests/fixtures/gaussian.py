@@ -637,6 +637,16 @@ def gaussian_co2_no_freq_outfile(tmp_path, gaussian_co2_opt_outfile):
 
 
 @pytest.fixture()
+def gaussian_co2_unfinished_outfile(tmp_path, gaussian_co2_opt_outfile):
+    """Output of a CO2 optimization that stopped halfway."""
+    with open(gaussian_co2_opt_outfile, encoding="utf-8") as f:
+        lines = f.readlines()
+    path = tmp_path / "co2_unfinished.log"
+    path.write_text("".join(lines[: len(lines) // 2]), encoding="utf-8")
+    return str(path)
+
+
+@pytest.fixture()
 def gaussian_co2_imaginary_outfile(tmp_path, gaussian_co2_opt_outfile):
     """Output of a CO2 optimization whose first frequency is imaginary."""
     with open(gaussian_co2_opt_outfile, encoding="utf-8") as f:
