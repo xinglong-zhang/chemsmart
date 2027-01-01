@@ -1307,39 +1307,6 @@ class Database:
             return None, None
         return from_json(row["forces_json"]), row["energy"]
 
-    def get_forces_for_record_structure_at(
-        self, record_id, structure_id, method, basis
-    ):
-        """Return (forces, energy) for a structure within a specific record.
-        Returns:
-            tuple: (forces, energy), or (None, None) if no matching data exists.
-        """
-        conn = self.get_connection()
-        conn.row_factory = sqlite3.Row
-        try:
-            cursor = conn.execute(
-                """
-                SELECT rs.forces_json AS forces_json,
-                       rs.energy      AS energy
-                FROM record_structures rs
-                JOIN records r ON rs.record_id = r.record_id
-                WHERE r.record_id = ?
-                  AND rs.structure_id = ?
-                  AND rs.forces_json IS NOT NULL
-                  AND rs.energy IS NOT NULL
-                  AND r.method IS ?
-                  AND r.basis  IS ?
-                LIMIT 1
-                """,
-                (record_id, structure_id, method, basis),
-            )
-            row = cursor.fetchone()
-        finally:
-            conn.close()
-        if row is None:
-            return None, None
-        return from_json(row["forces_json"]), row["energy"]
-
     def get_structures_for_molecule(self, molecule_id):
         """Get all structures (conformers) belonging to a molecule."""
         conn = self.get_connection()

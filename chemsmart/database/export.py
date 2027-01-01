@@ -157,7 +157,9 @@ class DatabaseExporter:
         """Export selected structure(s) as extended XYZ.
         Same selection semantics as to_xyz, but each frame also
         carries the calculation energy in the comment line and per-atom
-        forces as a forces:R:3 property.
+        forces as a forces:R:3 property. Structures of a single record are
+        written without that property if they have no forces; with
+        --sid/--mid, they are skipped.
         """
         frames = self._collect_frames(include_forces=True)
         logger.info(
@@ -210,7 +212,7 @@ class DatabaseExporter:
                         f0.get("primary_basis"),
                     )
         else:
-            frames = self.frames_from_record(include_forces=include_forces)
+            frames = self.frames_from_record()
             # Infer effective_primary from the frame for --ri/--rid path.
             if effective_primary is None and frames:
                 f0 = frames[0]
@@ -235,15 +237,29 @@ class DatabaseExporter:
         if effective_primary is not None:
             mb_str = "/".join(x for x in effective_primary if x) or "unknown"
             if include_forces:
-                # extxyz: keep only structures that have BOTH energy and forces
-                kept, skipped = [], []
+                # extxyz: every frame needs an energy. Forces may be missing
+                # only for the structures of one record.
+                from_record = self.molecule_id is None and (
+                    self.structure_id is None
+                )
+                required = (
+                    "energy" if from_record else "both energy and forces"
+                )
+                kept, skipped, without_forces = [], [], 0
                 for f in frames:
-                    if f.get(
-                        "primary_energy"
-                    ) is not None and self._validate_forces(f["molecule"]):
+                    has_forces = self._validate_forces(f["molecule"])
+                    if f.get("primary_energy") is not None and (
+                        has_forces or from_record
+                    ):
                         kept.append(f)
+                        without_forces += not has_forces
                     else:
                         skipped.append(f.get("structure_id"))
+                if without_forces:
+                    logger.warning(
+                        f"{without_forces} of {len(kept)} structure(s) have "
+                        f"no forces and are written with their energy only."
+                    )
                 if skipped:
                     max_show = 5
                     shown = ", ".join(
@@ -256,13 +272,13 @@ class DatabaseExporter:
                         else ""
                     )
                     logger.warning(
-                        f"Skipped {len(skipped)} structure(s) without both "
-                        f"energy and forces at {mb_str}: {shown}{more}."
+                        f"Skipped {len(skipped)} structure(s) without "
+                        f"{required} at {mb_str}: {shown}{more}."
                     )
                 if not kept:
                     raise ValueError(
-                        "No structures found with both energy and forces at "
-                        "the given selection."
+                        f"No structures found with {required} at the given "
+                        f"selection."
                     )
                 frames = kept
                 sort_primary = effective_primary
@@ -288,8 +304,12 @@ class DatabaseExporter:
 
         return frames
 
-    def frames_from_record(self, include_forces=False):
-        """Build frames from --ri/--rid (+ optional --si)."""
+    def frames_from_record(self):
+        """Build frames from --ri/--rid (+ optional --si).
+
+        Each frame has the energy and forces that the record stores for that
+        step, so the final geometry of an ORCA optimization has no forces.
+        """
         from chemsmart.io.database import DatabaseFile
         from chemsmart.utils.utils import string2index_1based
 
@@ -328,59 +348,21 @@ class DatabaseExporter:
             selected = mol_dicts[idx]
 
         db_file = DatabaseFile(filename=self.db_file)
-        primary_method, primary_basis = method, basis
         frames = []
         for mol_dict in selected:
-            if include_forces:
-                # For --rid path, query forces within the specific record
-                forces, energy_from_forces = (
-                    self.db.get_forces_for_record_structure_at(
-                        record["record_id"],
-                        mol_dict.get("structure_id"),
-                        primary_method,
-                        primary_basis,
-                    )
-                )
-                mol_dict_with_forces = dict(mol_dict)
-                mol_dict_with_forces["forces"] = forces
-                molecule = db_file.build_molecule_from_database(
-                    mol_dict_with_forces
-                )
-                # Only show energy at record's method/basis
-                energy = energy_from_forces
-                energies = (
-                    [(method, basis, energy)] if energy is not None else []
-                )
-                frames.append(
-                    {
-                        "molecule": molecule,
-                        "structure_id": mol_dict.get("structure_id"),
-                        "energies": energies,
-                        "primary_energy": energy,
-                        "primary_method": (
-                            method if energy is not None else None
-                        ),
-                        "primary_basis": basis if energy is not None else None,
-                    }
-                )
-            else:
-                molecule = db_file.build_molecule_from_database(mol_dict)
-                energy = mol_dict.get("energy")
-                energies = (
-                    [(method, basis, energy)] if energy is not None else []
-                )
-                frames.append(
-                    {
-                        "molecule": molecule,
-                        "structure_id": mol_dict.get("structure_id"),
-                        "energies": energies,
-                        "primary_energy": energy,
-                        "primary_method": (
-                            method if energy is not None else None
-                        ),
-                        "primary_basis": basis if energy is not None else None,
-                    }
-                )
+            molecule = db_file.build_molecule_from_database(mol_dict)
+            energy = mol_dict.get("energy")
+            energies = [(method, basis, energy)] if energy is not None else []
+            frames.append(
+                {
+                    "molecule": molecule,
+                    "structure_id": mol_dict.get("structure_id"),
+                    "energies": energies,
+                    "primary_energy": energy,
+                    "primary_method": method if energy is not None else None,
+                    "primary_basis": basis if energy is not None else None,
+                }
+            )
         return frames
 
     def frames_from_structure_id(self, include_forces=False):

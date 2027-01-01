@@ -205,12 +205,13 @@ from the extension of the output file specified with ``-o/--output``.
 
 .. note::
 
-   For ``.extxyz`` export, each exported frame contains an ``energy`` field in **Hartree** and a ``forces`` field in
-   **Hartree/Bohr**. These units are written explicitly in the header. Structures that do not have both energy and
-   forces at the chosen level of theory are skipped, and a warning summarizing the skipped structures is logged.
+   For ``.extxyz`` export, each exported frame contains an ``energy`` field in **Hartree** and, if available, a
+   ``forces`` field in **Hartree/Bohr**. These units are written explicitly in the header.
 
-   ORCA prints no forces for the final geometry of an optimization. If that structure cannot be exported to ``.extxyz``,
-   select the one before it with ``--si``, or export to ``.xyz``.
+   With ``--ri``/``--rid``, structures without forces are kept: their frames have the energy but no ``forces`` field,
+   and a warning is given. This is usual for the final geometry of an ORCA optimization, for which ORCA prints no
+   forces. With ``--sid``/``--mid``, structures that do not have both energy and forces at the chosen level of theory
+   are skipped, and a warning lists them.
 
    When ``-x``/``--method-basis`` is omitted for extended XYZ export with ``--mid``, CHEMSMART automatically picks the
    ``(method, basis)`` pair that covers the most structures with both energy and forces stored. With ``--sid``,
