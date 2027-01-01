@@ -7781,6 +7781,30 @@ H 1.0 0.0 0.0 L
         )
         assert mol.is_linear is is_linear
 
+    @pytest.mark.parametrize("num_atoms", [3, 4, 5, 10, 50])
+    def test_is_linear_for_chains_in_any_direction(self, num_atoms):
+        """Direction, position, atom order and printed rounding don't matter,
+        but a single atom off the line does, whichever it is."""
+        direction = np.array([1.0, -2.0, 3.0]) / np.sqrt(14)
+        perpendicular = np.array([2.0, 1.0, 0.0]) / np.sqrt(5)
+        distances = 1.1 * np.arange(num_atoms) + 0.1 * (
+            np.arange(num_atoms) % 2
+        )
+        line = np.outer(distances, direction) + [10.0, -20.0, 30.0]
+        order = np.random.default_rng(0).permutation(num_atoms)
+
+        def chain(positions):
+            return Molecule(symbols=["C"] * num_atoms, positions=positions)
+
+        for positions in (line, line[order], line.round(6)):
+            assert chain(positions).is_linear is True
+            assert chain(positions).is_quasi_linear is False
+        for atom in range(num_atoms):
+            bent = line.copy()
+            bent[atom] += 1e-4 * perpendicular
+            assert chain(bent).is_linear is False
+            assert chain(bent).is_quasi_linear is True
+
     def test_vibrationally_displaced_negative_index(
         self, gaussian_singlet_opt_outfile
     ):
