@@ -4,7 +4,6 @@ import logging
 import os
 import shutil
 from importlib import import_module
-from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
@@ -16,52 +15,13 @@ from chemsmart.analysis.thermochemistry import (
 )
 from chemsmart.cli.database import database
 from chemsmart.cli.gaussian import gaussian
-from chemsmart.cli.orca import orca
 from chemsmart.database.database import Database
+from chemsmart.io.gaussian.output import Gaussian16Output
 from chemsmart.io.gaussian.route import GaussianRoute
 from chemsmart.io.molecules.structure import Molecule
+from chemsmart.io.orca.output import ORCAOutput
 from chemsmart.io.orca.route import ORCARoute
-from tests.helpers import make_cli_ctx_obj
-
-
-@pytest.fixture()
-def co2(gaussian_co2_opt_outfile):
-    return Molecule.from_filepath(gaussian_co2_opt_outfile)
-
-
-@pytest.fixture()
-def co2_miscounted_outfile(tmp_path, gaussian_co2_opt_outfile):
-    """Write a CO2 output whose frequencies are listed ``copies`` times."""
-
-    def write(copies):
-        with open(gaussian_co2_opt_outfile, encoding="utf-8") as f:
-            lines = f.readlines()
-        path = tmp_path / f"co2_{copies}.log"
-        path.write_text(
-            "".join(
-                line * copies if "Frequencies --" in line else line
-                for line in lines
-            ),
-            encoding="utf-8",
-        )
-        return str(path)
-
-    return write
-
-
-@pytest.fixture()
-def co2_imaginary_outfile(tmp_path, gaussian_co2_opt_outfile):
-    """Output of a CO2 optimization whose first frequency is imaginary."""
-    with open(gaussian_co2_opt_outfile, encoding="utf-8") as f:
-        text = f.read()
-    start, rest = text.split("Frequencies --", 1)
-    value = rest.split()[0]
-    path = tmp_path / "co2_bad.log"
-    path.write_text(
-        start + "Frequencies --" + rest.replace(value, f"-{value}", 1),
-        encoding="utf-8",
-    )
-    return str(path)
+from tests.helpers import invoke_program_cli, make_cli_ctx_obj
 
 
 class TestFrequencyCheck:
@@ -79,14 +39,21 @@ class TestFrequencyCheck:
         ],
     )
     def test_number_of_imaginary_frequencies(
-        self, co2, jobtype, frequencies, passed
+        self, gaussian_co2_molecule, jobtype, frequencies, passed
     ):
-        check = FrequencyCheck("a.log", jobtype, co2, frequencies)
+        check = FrequencyCheck(
+            "a.log", jobtype, gaussian_co2_molecule, frequencies
+        )
         assert check.passed is passed
 
-    def test_message_lists_the_imaginary_frequencies(self, co2):
+    def test_message_lists_the_imaginary_frequencies(
+        self, gaussian_co2_molecule
+    ):
         check = FrequencyCheck(
-            "a.log", "ts", co2, [-900.0, -20.0, 1300.0, 2400.0]
+            "a.log",
+            "ts",
+            gaussian_co2_molecule,
+            [-900.0, -20.0, 1300.0, 2400.0],
         )
         assert check.number_of_frequencies == 4
         assert check.number_of_imaginary_frequencies == 2
@@ -144,12 +111,14 @@ class TestFrequencyCheck:
         assert not check.applies
 
     def test_output_of_another_program_is_not_checked(
-        self, co2, crest_styrene_outfolder
+        self, gaussian_co2_molecule, crest_styrene_outfolder
     ):
         filename = os.path.join(
             crest_styrene_outfolder, "styrene_conformers.out"
         )
-        assert not FrequencyCheck.from_file(filename, co2).applies
+        assert not FrequencyCheck.from_file(
+            filename, gaussian_co2_molecule
+        ).applies
 
     def test_database_record_of_another_job_type_is_not_checked(
         self, tmp_path, water_sp_gas_path
@@ -190,17 +159,27 @@ class TestTotalNumberOfFrequencies:
         check = FrequencyCheck("a", "opt", molecule, [], num_frozen_atoms)
         assert check.possible_numbers == expected
 
-    def test_crystal(self, co2):
-        co2.translation_vectors = [[5, 0, 0], [0, 5, 0], [0, 0, 5]]
-        assert FrequencyCheck("a", "opt", co2, [500.0] * 6).passed
+    def test_crystal(self, gaussian_co2_molecule):
+        gaussian_co2_molecule.translation_vectors = [
+            [5, 0, 0],
+            [0, 5, 0],
+            [0, 0, 5],
+        ]
+        assert FrequencyCheck(
+            "a", "opt", gaussian_co2_molecule, [500.0] * 6
+        ).passed
 
     @pytest.mark.parametrize(
         "number, complete, too_many",
         [(2, False, False), (3, True, False), (4, True, False)]
         + [(5, False, True), (8, False, True)],
     )
-    def test_number_for_three_atoms(self, co2, number, complete, too_many):
-        check = FrequencyCheck("a.log", "opt", co2, [500.0] * number)
+    def test_number_for_three_atoms(
+        self, gaussian_co2_molecule, number, complete, too_many
+    ):
+        check = FrequencyCheck(
+            "a.log", "opt", gaussian_co2_molecule, [500.0] * number
+        )
         assert check.has_all_frequencies is complete
         assert check.has_too_many_frequencies is too_many
         assert check.passed is complete
@@ -210,27 +189,49 @@ class TestTotalNumberOfFrequencies:
                 f"expected."
             )
 
-    def test_unknown_frozen_atoms_allow_fewer(self, co2):
+    def test_unknown_frozen_atoms_allow_fewer(self, gaussian_co2_molecule):
         """Databases do not always record which atoms were frozen."""
         few, many = (
-            FrequencyCheck("x.db", "opt", co2, [500.0] * n, None)
+            FrequencyCheck(
+                "x.db", "opt", gaussian_co2_molecule, [500.0] * n, None
+            )
             for n in (2, 8)
         )
         assert few.passed
         assert not many.passed
 
     @pytest.mark.parametrize(
-        "route, number",
+        "parser, route, number",
         [
-            ("! QM/MM Opt NumFreq B3LYP def2-SVP", None),
-            ("! QMMM Opt Freq", None),
-            ("# opt freq oniom(b3lyp/6-31g(d):uff)", None),
-            ("! Opt Freq B3LYP def2-SVP", 2),
+            (Gaussian16Output, "# opt freq b3lyp/6-31g(d)", 10),
+            (Gaussian16Output, "# opt freq oniom(b3lyp/6-31g(d):uff)", None),
+            (ORCAOutput, "! Opt Freq B3LYP def2-SVP", 0),
+            (ORCAOutput, "! QM/MM Opt NumFreq B3LYP def2-SVP", None),
+            (ORCAOutput, "! QMMM Opt Freq B3LYP def2-SVP", None),
         ],
     )
-    def test_frozen_atoms_in_output(self, route, number):
-        output = SimpleNamespace(route_string=route, frozen_atoms=[1, 2])
-        assert FrequencyCheck.frozen_atoms_in(output) == number
+    def test_number_of_frozen_atoms(
+        self,
+        mocker,
+        gaussian_frozen_opt_outfile,
+        orca_sn2_ts_output,
+        parser,
+        route,
+        number,
+    ):
+        """It is unknown for multilayer calculations."""
+        mocker.patch.object(
+            parser,
+            "route_string",
+            new_callable=mocker.PropertyMock,
+            return_value=route,
+        )
+        filename = (
+            gaussian_frozen_opt_outfile
+            if parser is Gaussian16Output
+            else orca_sn2_ts_output
+        )
+        assert parser(filename).num_frozen_atoms == number
 
     def test_gaussian_with_frozen_atoms(self, gaussian_frozen_opt_outfile):
         """Ten of 14 atoms are frozen, which leaves 3 x 4 frequencies."""
@@ -274,30 +275,38 @@ class TestTotalNumberOfFrequencies:
 
     @pytest.mark.parametrize("copies", [1, 3])
     def test_single_point_command(
-        self, co2_miscounted_outfile, gaussian_jobrunner_no_scratch, copies
+        self,
+        gaussian_co2_miscounted_outfile,
+        gaussian_jobrunner_no_scratch,
+        copies,
     ):
-        result = CliRunner().invoke(
-            gaussian,
-            ["-p", "gas_solv", "-f", co2_miscounted_outfile(copies), "sp"],
-            obj=make_cli_ctx_obj(gaussian_jobrunner_no_scratch),
+        result = invoke_program_cli(
+            "gaussian",
+            gaussian_co2_miscounted_outfile(copies),
+            gaussian_jobrunner_no_scratch,
+            "sp",
         )
         assert result.exit_code == (0 if copies == 1 else 1)
         if copies > 1:
             assert "frequencies for 3 atoms" in result.output
             assert "Check that the file is complete" in result.output
 
-    def test_thermochemistry_refuses_too_many(self, co2_miscounted_outfile):
+    def test_thermochemistry_refuses_too_many(
+        self, gaussian_co2_miscounted_outfile
+    ):
         thermochemistry = Thermochemistry(
-            co2_miscounted_outfile(3), temperature=298.15, pressure=1.0
+            gaussian_co2_miscounted_outfile(3),
+            temperature=298.15,
+            pressure=1.0,
         )
         with pytest.raises(ValueError, match="frequencies for 3 atoms"):
             thermochemistry.compute_thermochemistry()
 
     def test_thermochemistry_only_warns_without_checks(
-        self, co2_miscounted_outfile, caplog
+        self, gaussian_co2_miscounted_outfile, caplog
     ):
         thermochemistry = Thermochemistry(
-            co2_miscounted_outfile(3),
+            gaussian_co2_miscounted_outfile(3),
             temperature=298.15,
             pressure=1.0,
             check_imaginary_frequencies=False,
@@ -306,10 +315,10 @@ class TestTotalNumberOfFrequencies:
         assert "The results may be wrong" in caplog.text
 
     def test_boltzmann_average_checks_every_file(
-        self, gaussian_co2_opt_outfile, co2_miscounted_outfile
+        self, gaussian_co2_opt_outfile, gaussian_co2_miscounted_outfile
     ):
         average = BoltzmannAverageThermochemistry(
-            [gaussian_co2_opt_outfile, co2_miscounted_outfile(3)],
+            [gaussian_co2_opt_outfile, gaussian_co2_miscounted_outfile(3)],
             temperature=298.15,
             pressure=1.0,
         )
@@ -319,12 +328,12 @@ class TestTotalNumberOfFrequencies:
     def test_database(
         self,
         tmp_path,
-        co2_miscounted_outfile,
+        gaussian_co2_miscounted_outfile,
         gaussian_jobrunner_no_scratch,
         caplog,
     ):
         """Assembling warns, and a single point from the record stops."""
-        co2_miscounted_outfile(3)
+        gaussian_co2_miscounted_outfile(3)
         path = str(tmp_path / "x.db")
         CliRunner().invoke(
             database, ["assemble", "-d", str(tmp_path), "-o", path], obj={}
@@ -358,19 +367,14 @@ class TestTransitionStateJobType:
 
 
 class TestSinglePointCommand:
-    @staticmethod
-    def run_sp(filename, runner, *options):
-        return CliRunner().invoke(
-            gaussian,
-            ["-p", "gas_solv", "-f", filename, "sp", *options],
-            obj=make_cli_ctx_obj(runner),
-        )
-
     def test_stops_on_wrong_number(
-        self, co2_imaginary_outfile, gaussian_jobrunner_no_scratch
+        self, gaussian_co2_imaginary_outfile, gaussian_jobrunner_no_scratch
     ):
-        result = self.run_sp(
-            co2_imaginary_outfile, gaussian_jobrunner_no_scratch
+        result = invoke_program_cli(
+            "gaussian",
+            gaussian_co2_imaginary_outfile,
+            gaussian_jobrunner_no_scratch,
+            "sp",
         )
         assert result.exit_code == 1
         assert "has 1 (-" in result.output
@@ -380,7 +384,7 @@ class TestSinglePointCommand:
     def test_database_structure(
         self,
         tmp_path,
-        co2_imaginary_outfile,
+        gaussian_co2_imaginary_outfile,
         gaussian_jobrunner_no_scratch,
         selector,
     ):
@@ -402,11 +406,13 @@ class TestSinglePointCommand:
         assert "has 1 (-" in result.output
 
     def test_option_runs_anyway(
-        self, co2_imaginary_outfile, gaussian_jobrunner_no_scratch
+        self, gaussian_co2_imaginary_outfile, gaussian_jobrunner_no_scratch
     ):
-        result = self.run_sp(
-            co2_imaginary_outfile,
+        result = invoke_program_cli(
+            "gaussian",
+            gaussian_co2_imaginary_outfile,
             gaussian_jobrunner_no_scratch,
+            "sp",
             "--no-checks-on-frequencies",
         )
         assert result.exit_code == 0, result.output
@@ -414,8 +420,11 @@ class TestSinglePointCommand:
     def test_valid_minimum_runs(
         self, gaussian_co2_opt_outfile, gaussian_jobrunner_no_scratch
     ):
-        result = self.run_sp(
-            gaussian_co2_opt_outfile, gaussian_jobrunner_no_scratch
+        result = invoke_program_cli(
+            "gaussian",
+            gaussian_co2_opt_outfile,
+            gaussian_jobrunner_no_scratch,
+            "sp",
         )
         assert result.exit_code == 0, result.output
 
@@ -431,7 +440,9 @@ class TestSinglePointCommand:
         path = tmp_path / "co2_nofreq.log"
         path.write_text(text, encoding="utf-8")
         with caplog.at_level(logging.WARNING):
-            result = self.run_sp(str(path), gaussian_jobrunner_no_scratch)
+            result = invoke_program_cli(
+                "gaussian", str(path), gaussian_jobrunner_no_scratch, "sp"
+            )
         assert result.exit_code == 0, result.output
         assert "No frequencies found" in caplog.text
 
@@ -471,18 +482,6 @@ FRAGMENT = ["-fi", "[[1],[2,3]]", "-fc", "[0,0]", "-fm", "[1,1]"]
 class TestOtherCommands:
     """Commands other than ``sp`` that run on a stationary point."""
 
-    @staticmethod
-    def run(group, filename, runner, *command):
-        if command[0] == "td":  # needs a project with a td section
-            project = "solv" if group is gaussian else "orca_td"
-        else:
-            project = "gas_solv" if group is gaussian else "orca"
-        return CliRunner().invoke(
-            group,
-            ["-p", project, "-f", filename, *command],
-            obj=make_cli_ctx_obj(runner),
-        )
-
     @pytest.mark.parametrize(
         "command",
         [
@@ -495,26 +494,38 @@ class TestOtherCommands:
         ],
     )
     def test_gaussian_stops_on_wrong_number(
-        self, co2_imaginary_outfile, gaussian_jobrunner_no_scratch, command
+        self,
+        gaussian_co2_imaginary_outfile,
+        gaussian_jobrunner_no_scratch,
+        command,
     ):
-        args = (gaussian, co2_imaginary_outfile, gaussian_jobrunner_no_scratch)
-        result = self.run(*args, *command)
+        args = (
+            "gaussian",
+            gaussian_co2_imaginary_outfile,
+            gaussian_jobrunner_no_scratch,
+        )
+        result = invoke_program_cli(*args, *command)
         assert result.exit_code == 1
         assert "has 1 (-" in result.output
 
         if "SP" not in command:  # link labels accept lower case only
-            result = self.run(*args, *command, "--no-checks-on-frequencies")
+            result = invoke_program_cli(
+                *args, *command, "--no-checks-on-frequencies"
+            )
             assert result.exit_code == 0, result.output
 
     @pytest.mark.parametrize(
         "command", [["link", "-j", "opt"], ["traj", "-j", "opt"]]
     )
     def test_optimizations_are_not_checked(
-        self, co2_imaginary_outfile, gaussian_jobrunner_no_scratch, command
+        self,
+        gaussian_co2_imaginary_outfile,
+        gaussian_jobrunner_no_scratch,
+        command,
     ):
-        result = self.run(
-            gaussian,
-            co2_imaginary_outfile,
+        result = invoke_program_cli(
+            "gaussian",
+            gaussian_co2_imaginary_outfile,
             gaussian_jobrunner_no_scratch,
             *command,
         )
@@ -528,8 +539,8 @@ class TestOtherCommands:
         self, gaussian_co2_opt_outfile, gaussian_jobrunner_no_scratch, command
     ):
         """A valid minimum is still the wrong start for an IRC."""
-        result = self.run(
-            gaussian,
+        result = invoke_program_cli(
+            "gaussian",
             gaussian_co2_opt_outfile,
             gaussian_jobrunner_no_scratch,
             *command,
@@ -541,8 +552,8 @@ class TestOtherCommands:
     def test_irc_accepts_a_transition_state(
         self, gaussian_pd_insertion_ts_r_outfile, gaussian_jobrunner_no_scratch
     ):
-        result = self.run(
-            gaussian,
+        result = invoke_program_cli(
+            "gaussian",
             gaussian_pd_insertion_ts_r_outfile,
             gaussian_jobrunner_no_scratch,
             "irc",
@@ -560,14 +571,17 @@ class TestOtherCommands:
     )
     def test_orca_from_a_bad_minimum(
         self,
-        co2_imaginary_outfile,
+        gaussian_co2_imaginary_outfile,
         orca_jobrunner_no_scratch,
         command,
         exit_code,
     ):
         """One imaginary frequency is wrong for a minimum, right for IRC."""
-        result = self.run(
-            orca, co2_imaginary_outfile, orca_jobrunner_no_scratch, *command
+        result = invoke_program_cli(
+            "orca",
+            gaussian_co2_imaginary_outfile,
+            orca_jobrunner_no_scratch,
+            *command,
         )
         assert result.exit_code == exit_code, result.output
 
@@ -582,8 +596,8 @@ class TestOtherCommands:
         exit_code,
     ):
         """``down`` does not start from a transition state."""
-        result = self.run(
-            orca,
+        result = invoke_program_cli(
+            "orca",
             gaussian_co2_opt_outfile,
             orca_jobrunner_no_scratch,
             "irc",
@@ -593,41 +607,35 @@ class TestOtherCommands:
         assert result.exit_code == exit_code, result.output
 
     @pytest.mark.parametrize(
-        "program, project, command",
+        "program, command",
         [
-            ("gaussian", "gas_solv", "irc"),
-            ("orca", "orca", "sp"),
-            ("pyscf", "test", "sp"),
-            ("pyscf", "test", "irc"),
-            ("xtb", "test", "sp"),
+            ("gaussian", "irc"),
+            ("orca", "sp"),
+            ("pyscf", "sp"),
+            ("pyscf", "irc"),
+            ("xtb", "sp"),
         ],
     )
     def test_option_turns_off_the_check_in_every_program(
         self,
         request,
-        co2_imaginary_outfile,
+        gaussian_co2_imaginary_outfile,
         gaussian_co2_opt_outfile,
         program,
-        project,
         command,
     ):
         """Each command stops on a wrong structure unless told not to."""
         filename = (
             gaussian_co2_opt_outfile
             if command == "irc"
-            else co2_imaginary_outfile
+            else gaussian_co2_imaginary_outfile
         )
-        group = getattr(import_module(f"chemsmart.cli.{program}"), program)
         runner = request.getfixturevalue(f"{program}_jobrunner_no_scratch")
-        args = ["-p", project, "-f", filename, command]
+        args = (program, filename, runner, command)
 
-        result = CliRunner().invoke(group, args, obj=make_cli_ctx_obj(runner))
+        result = invoke_program_cli(*args)
         assert result.exit_code == 1
         assert "--no-checks-on-frequencies" in result.output
 
-        result = CliRunner().invoke(
-            group,
-            [*args, "--no-checks-on-frequencies"],
-            obj=make_cli_ctx_obj(runner),
-        )
+        result = invoke_program_cli(*args, "--no-checks-on-frequencies")
         assert result.exit_code == 0, result.output

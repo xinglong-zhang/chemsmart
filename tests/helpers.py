@@ -397,6 +397,22 @@ def make_cli_ctx_obj(jobrunner, **extra):
     return {"jobrunner": jobrunner, **extra}
 
 
+def invoke_program_cli(program, filename, jobrunner, command, *options):
+    """Run a job command of a program on a file with its test project."""
+    group = getattr(
+        importlib.import_module(f"chemsmart.cli.{program}"), program
+    )
+    projects = {"gaussian": "gas_solv", "orca": "orca"}
+    if command == "td":  # needs a project with a td section
+        projects = {"gaussian": "solv", "orca": "orca_td"}
+    return CliRunner().invoke(
+        group,
+        ["-p", projects.get(program, "test"), "-f", filename]
+        + [command, *options],
+        obj=make_cli_ctx_obj(jobrunner),
+    )
+
+
 def make_cli_ctx(
     molecules, molecule_indices, label, jobrunner=None, info_name=None
 ):

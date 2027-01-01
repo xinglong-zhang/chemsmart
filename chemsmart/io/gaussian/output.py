@@ -65,6 +65,8 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
             analysis or selecting specific points from scan calculations.
     """
 
+    FREQUENCY_HEADER = "Harmonic frequencies (cm**-1)"
+
     def __init__(self, filename, use_frozen=False, include_intermediate=False):
         """
         Initialize the Gaussian output parser.
@@ -1255,19 +1257,6 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
 
     #### FREQUENCY CALCULATIONS
     @cached_property
-    def _frequency_contents(self):
-        """Lines from the last frequency analysis onwards.
-
-        An output can hold several, e.g. ``opt=(ts,calcall) freq`` prints
-        one after the optimization and one for ``freq``. The last one belongs
-        to the final structure. All lines are returned if there is none.
-        """
-        for i in range(len(self.contents) - 1, -1, -1):
-            if self.contents[i].startswith("Harmonic frequencies (cm**-1)"):
-                return self.contents[i:]
-        return self.contents
-
-    @cached_property
     def vibrational_frequencies(self):
         """
         Read the vibrational frequencies from the Gaussian output file.
@@ -1434,6 +1423,13 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
         if len(frozen_coordinate_indices) == 0:
             return None
         return frozen_coordinate_indices
+
+    @property
+    def num_frozen_atoms(self):
+        """Number of frozen atoms; None for ONIOM, which lists them apart."""
+        if "oniom" in (self.route_string or "").lower():
+            return None
+        return len(self.frozen_coordinate_indices or [])
 
     @cached_property
     def free_coordinate_indices(self):
