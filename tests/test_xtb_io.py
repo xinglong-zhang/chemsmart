@@ -3218,3 +3218,20 @@ def test_numeric_property_falls_back_to_default_on_malformed_value(
 ):
     inp = malformed_xtb_input
     assert getattr(inp, attr) == expected_default
+
+
+class TestXTBRepeatedFrequencies:
+    """xTB keeps one frequency analysis per calculation."""
+
+    @pytest.mark.parametrize(
+        "folder, num_atoms",
+        [("water_ohess", 3), ("acetaldehyde_hess", 7)],
+    )
+    def test_one_analysis_is_read(
+        self, xtb_outputs_directory, folder, num_atoms
+    ):
+        output = XTBOutput(os.path.join(xtb_outputs_directory, folder))
+        num_modes = 3 * num_atoms - 6
+        assert len(output.vibrational_frequencies) == num_modes
+        assert len(output.g98_file.vibrational_frequencies) == num_modes
+        assert len(output.g98_file.vibrational_modes) == num_modes

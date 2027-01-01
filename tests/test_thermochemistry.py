@@ -6419,3 +6419,43 @@ class TestMECPMergeCoverage:
 
         assert result.exit_code == 0, result.output
         assert settings is not None
+
+
+class TestGaussianRepeatedFrequenciesThermochemistry:
+    """Frequencies that are listed twice must be counted once."""
+
+    def test_thermochemistry_of_transition_state(
+        self, gaussian_pd_insertion_ts_r_outfile
+    ):
+        """One imaginary frequency is found, and G matches Gaussian's."""
+        thermochemistry = Thermochemistry(
+            gaussian_pd_insertion_ts_r_outfile,
+            temperature=298.15,
+            pressure=1.0,
+            energy_units="hartree",
+        )
+        thermochemistry.check_frequencies()
+        energy = 4.3597447222e-18 * 6.02214076e23
+        assert np.isclose(
+            thermochemistry.zero_point_energy / energy, 0.326865, atol=1e-5
+        )
+        assert np.isclose(
+            thermochemistry.gibbs_free_energy / energy,
+            -1178.515941,
+            atol=2e-4,
+        )
+
+    def test_thermochemistry_of_minimum(
+        self, gaussian_co2_opt_outfile, gaussian_co2_repeated_freq_outfile
+    ):
+        """A minimum has no imaginary mode to reveal doubled frequencies."""
+        once, twice = (
+            Thermochemistry(path, temperature=298.15, pressure=1.0)
+            for path in (
+                gaussian_co2_opt_outfile,
+                gaussian_co2_repeated_freq_outfile,
+            )
+        )
+        assert twice.vibrational_frequencies == once.vibrational_frequencies
+        assert twice.zero_point_energy == once.zero_point_energy
+        assert twice.gibbs_free_energy == once.gibbs_free_energy

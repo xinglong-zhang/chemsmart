@@ -6474,3 +6474,27 @@ def test_invalid_fragment_charge_line_raises(
     source = Gaussian16Input(str(fragment_input))
     with pytest.raises(ValueError, match=message):
         source.fragment_charge_multiplicities
+
+
+class TestGaussianRepeatedFrequencies:
+    """``opt=(ts,calcall) freq`` lists the frequencies twice.
+
+    Only the last analysis, which belongs to the final
+    structure, may be used.
+    """
+
+    def test_last_analysis_is_used(self, gaussian_pd_insertion_ts_r_outfile):
+        output = Gaussian16Output(gaussian_pd_insertion_ts_r_outfile)
+        assert output.num_atoms == 42
+        # first analysis: -112.2257, 34.8697
+        assert output.vibrational_frequencies[:2] == [-112.2250, 34.8750]
+        for values in (
+            output.vibrational_frequencies,
+            output.reduced_masses,
+            output.force_constants,
+            output.ir_intensities,
+            output.vibrational_mode_symmetries,
+            output.vibrational_modes,
+            output.molecule.vibrational_frequencies,
+        ):
+            assert len(values) == 3 * 42 - 6
