@@ -434,10 +434,18 @@ class Thermochemistry:
 
     @property
     def vibrational_frequencies(self):
-        """Obtain the vibrational frequencies of the molecule."""
+        """Obtain the vibrational frequencies of the molecule.
+
+        None if the file has none, even if they were asked for: an ORCA
+        ``Opt Freq`` job can end normally without them. A single atom has an
+        empty list instead, as it does not vibrate.
+        """
         if not self.file_object.freq:
             return None
-        return self.file_object.vibrational_frequencies
+        frequencies = self.file_object.vibrational_frequencies
+        if not frequencies and not self.molecule.is_monoatomic:
+            return None
+        return frequencies
 
     @property
     def real_frequencies(self):
@@ -1283,19 +1291,12 @@ class Thermochemistry:
         return self._compute_thermochemistry()
 
     def check_has_frequencies(self):
-        """Raise an error if the file has no frequencies.
-
-        A single atom has none, but its output must be of a frequency job.
-        """
-        if self.vibrational_frequencies or (
-            self.molecule.is_monoatomic
-            and self.vibrational_frequencies is not None
-        ):
-            return
-        raise ThermochemistryError(
-            f"{self.filename} has no frequencies.",
-            reason="has no frequencies",
-        )
+        """Raise an error if the file has no frequencies."""
+        if self.vibrational_frequencies is None:
+            raise ThermochemistryError(
+                f"{self.filename} has no frequencies.",
+                reason="has no frequencies",
+            )
 
     def check_number_of_frequencies(self):
         """Check the total number of frequencies against the atoms.
