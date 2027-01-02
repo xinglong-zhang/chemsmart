@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 def irc(ctx, skip_completed, direction, checks_on_frequencies, **kwargs):
     """Follow the intrinsic reaction coordinate from a transition state.
 
-    Uses the ``gas:`` section of the project YAML. The starting structure
+    Uses the ``opt:`` section of the project YAML. The starting structure
     must have exactly one imaginary mode; its analytic Hessian is checked
     before any step is taken.
     """

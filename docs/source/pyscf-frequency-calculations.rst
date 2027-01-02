@@ -4,19 +4,19 @@
 
 This page covers Hessian and harmonic frequency calculations using PySCF.
 
-Frequencies are controlled by ``freq`` in the ``gas`` section of the project YAML. They can be taken as part of an
+Frequencies are controlled by ``freq`` in the ``opt`` section of the project YAML. They can be taken as part of an
 optimization, or as a separate job on a geometry you already have.
 
 **********************************
  Frequencies with an Optimization
 **********************************
 
-With ``freq: True`` in the ``gas`` section, an ``opt`` job runs the Hessian immediately after the geometry converges, in
+With ``freq: True`` in the ``opt`` section, an ``opt`` job runs the Hessian immediately after the geometry converges, in
 the same process:
 
 .. code:: yaml
 
-   gas:
+   opt:
      functional: b3lyp
      basis: def2-svp
      freq: True
@@ -44,7 +44,7 @@ Compute the Hessian and harmonic frequencies on a geometry that is already optim
 
    chemsmart sub [OPTIONS] pyscf [PYSCF_OPTIONS] hess
 
-The ``hess`` job reads the same ``gas`` section as ``opt``.
+The ``hess`` job reads the same ``opt`` section as ``opt``.
 
 Basic Usage
 ===========
@@ -88,7 +88,7 @@ Then run the frequency job on that output:
 
    chemsmart sub pyscf -p test -f molecule_opt_gas_phase.out hess
 
-The result supplies the geometry, charge, and multiplicity. The level of theory comes from the ``gas`` section of the
+The result supplies the geometry, charge, and multiplicity. The level of theory comes from the ``opt`` section of the
 project YAML, and an option given on the command line, such as ``-x``, replaces that setting. Use the same project and
 options as the optimization: CHEMSMART logs a warning if the level differs from the result, because the optimized
 geometry is then not a stationary point at the new level, or if the result is not a converged optimization.

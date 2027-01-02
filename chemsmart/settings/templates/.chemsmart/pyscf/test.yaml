@@ -2,7 +2,7 @@
 #
 # Deliberately small and fast: B3LYP/def2-SVP with density fitting converges
 # H2O in well under a second, which keeps CLI tests cheap.
-gas:
+opt:
   functional: b3lyp
   basis: def2-svp
   freq: True
@@ -10,7 +10,7 @@ gas:
   defgrid: defgrid2
   scf_tol: 1.0e-9
   opt_solver: geometric
-solv:
+sp:
   functional: b3lyp
   basis: def2-svp
   freq: False

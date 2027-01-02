@@ -4,10 +4,10 @@
 
 This page covers geometry optimization and single point calculations using PySCF.
 
-A PySCF project splits its settings into two sections. ``gas`` supplies the ``opt``, ``ts``, ``irc`` and ``hess`` jobs,
-and ``solv`` supplies ``sp``. The examples below use the packaged ``test`` project; substitute your own project name.
-For the complete option reference, see :doc:`pyscf-cli-options`. Transition state searches and IRC calculations are
-covered in :doc:`pyscf-transition-state`.
+A PySCF project splits its settings into two sections. ``opt`` supplies the ``opt``, ``ts``, ``irc`` and ``hess`` jobs,
+and ``sp`` supplies ``sp``. The examples below use the packaged ``test`` project; substitute your own project name. For
+the complete option reference, see :doc:`pyscf-cli-options`. Transition state searches and IRC calculations are covered
+in :doc:`pyscf-transition-state`.
 
 ***********************
  Geometry Optimization
@@ -19,11 +19,11 @@ Find the minimum energy structure by adjusting atomic positions.
 
    chemsmart sub [OPTIONS] pyscf [PYSCF_OPTIONS] opt
 
-The ``gas`` section of the project YAML supplies the method, basis set, and optimizer:
+The ``opt`` section of the project YAML supplies the method, basis set, and optimizer:
 
 .. code:: yaml
 
-   gas:
+   opt:
      functional: b3lyp
      basis: def2-svp
      freq: True
@@ -77,7 +77,7 @@ Raise the step ceiling for a shallow or awkward potential energy surface:
 
    chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 --opt-maxsteps 300 opt
 
-With ``freq: True`` in the ``gas`` section, the optimization is followed by a Hessian in the same process, so one
+With ``freq: True`` in the ``opt`` section, the optimization is followed by a Hessian in the same process, so one
 command gives both the optimized geometry and its frequencies. See :doc:`pyscf-frequency-calculations`.
 
 ***************************
@@ -90,11 +90,11 @@ Compute energy and properties at a fixed geometry.
 
    chemsmart sub [OPTIONS] pyscf [PYSCF_OPTIONS] sp
 
-Single points read the ``solv`` section, which is normally where the larger basis set and the solvent model live:
+Single points read the ``sp`` section, which is normally where the larger basis set and the solvent model live:
 
 .. code:: yaml
 
-   solv:
+   sp:
      functional: b3lyp
      basis: def2-tzvp
      freq: False
@@ -113,8 +113,8 @@ Standard single point calculation:
 
    chemsmart sub pyscf -p test -f molecule.xyz -c 0 -m 1 sp
 
-Because the ``solv`` section requests C-PCM water, the results file is named ``molecule_sp_cpcm_water.h5``. A section
-with no solvent produces ``_gas_phase`` instead.
+Because the ``sp`` section requests C-PCM water, the results file is named ``molecule_sp_cpcm_water.h5``. A section with
+no solvent produces ``_gas_phase`` instead.
 
 Single point on one structure of a multi-structure file, using 1-based indexing:
 

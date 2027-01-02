@@ -54,7 +54,7 @@ frozen orbitals in Gaussian before comparing correlation energies for those elem
 Density fitting must be off, because PySCF would otherwise run the density-fitted variant of the method: pass
 ``--no-density-fit`` or set ``density_fit: false``. Dispersion corrections, solvent models and the GPU engine cannot be
 combined with these methods. PySCF has no analytic Hessian for them, so ``hess``, ``freq: True`` and every other job
-that needs a Hessian are refused; set ``freq: false`` in the ``gas`` section to optimize. Optimizations use the
+that needs a Hessian are refused; set ``freq: false`` in the ``opt`` section to optimize. Optimizations use the
 ``geometric`` optimizer.
 
 The reported energy is the correlated total, as in Gaussian's output. The Hartree-Fock energy, the correlation energy
@@ -77,7 +77,7 @@ CCSD(T) single point, with the quotes the shell needs:
 
    chemsmart sub pyscf -p project -f molecule.xyz -c 0 -m 1 -A "ccsd(t)" -b cc-pvtz --no-density-fit sp
 
-CCSD geometry optimization, with ``freq: false`` in the ``gas`` section:
+CCSD geometry optimization, with ``freq: false`` in the ``opt`` section:
 
 .. code:: bash
 
@@ -87,7 +87,7 @@ The same calculation set in the project YAML, correlating every electron:
 
 .. code:: yaml
 
-   solv:
+   sp:
      ab_initio: ccsd(t)
      basis: cc-pvtz
      density_fit: false
@@ -191,11 +191,11 @@ spread.
 Basic Usage
 ===========
 
-CASSCF(6,6) with the frontier orbitals, in the ``solv`` section:
+CASSCF(6,6) with the frontier orbitals, in the ``sp`` section:
 
 .. code:: yaml
 
-   solv:
+   sp:
      ab_initio: casscf
      basis: cc-pvdz
      density_fit: false
@@ -213,7 +213,7 @@ Two-root state-averaged CASSCF on listed orbitals, with NEVPT2:
 
 .. code:: yaml
 
-   solv:
+   sp:
      ab_initio: casscf
      basis: cc-pvdz
      density_fit: false

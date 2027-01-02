@@ -1,11 +1,11 @@
 """PySCF project settings.
 
-A PySCF project YAML uses the same ``gas:`` / ``solv:`` shape as Gaussian and
+A PySCF project YAML uses the same ``opt:`` / ``sp:`` shape as Gaussian and
 ORCA, because PySCF's functional, basis and phase genuinely vary per job --
-which is the reason that split exists. ``gas:`` feeds ``opt``, ``hess``,
-``ts`` and ``irc``; ``solv:`` feeds ``sp``. That is the standard workflow:
+which is the reason that split exists. ``opt:`` feeds ``opt``, ``hess``,
+``ts`` and ``irc``; ``sp:`` feeds ``sp``. That is the standard workflow:
 optimise and take frequencies at one level, refine the single point in
-solvent.
+solvent. The older names ``gas:`` and ``solv:`` are still accepted.
 
 Unlike Gaussian and ORCA, PySCF passes its own jobtype lists to
 ``read_molecular_job_yaml`` so that exactly five configs are produced rather
@@ -19,6 +19,7 @@ import os
 import yaml
 
 from chemsmart.jobs.pyscf.settings import PySCFJobSettings
+from chemsmart.jobs.settings import rename_old_project_sections
 from chemsmart.settings.settings import (
     ProjectSettings,
     ProjectSettingsManager,
@@ -26,19 +27,19 @@ from chemsmart.settings.settings import (
 
 logger = logging.getLogger(__name__)
 
-#: Jobtypes fed by the ``gas:`` section of a PySCF project YAML.
-PYSCF_GAS_PHASE_JOBS = ["opt", "hess", "ts", "irc"]
+#: Jobtypes fed by the ``opt:`` section of a PySCF project YAML.
+PYSCF_OPT_JOBS = ["opt", "hess", "ts", "irc"]
 
-#: Jobtypes fed by the ``solv:`` section.
+#: Jobtypes fed by the ``sp:`` section.
 PYSCF_SP_JOBS = ["sp"]
 
 #: Every jobtype a PySCF project YAML produces.
-PYSCF_JOBTYPES = PYSCF_GAS_PHASE_JOBS + PYSCF_SP_JOBS
+PYSCF_JOBTYPES = PYSCF_OPT_JOBS + PYSCF_SP_JOBS
 
 #: Top-level sections a PySCF project YAML may contain. The shared reader
-#: ignores any other section, so a ``td:`` block or a misspelt ``gass:``
+#: ignores any other section, so a ``td:`` block or a misspelt ``optt:``
 #: would silently configure nothing.
-PYSCF_PROJECT_SECTIONS = ("gas", "solv")
+PYSCF_PROJECT_SECTIONS = ("opt", "sp")
 
 
 class PySCFProjectSettings(ProjectSettings):
@@ -150,14 +151,16 @@ class YamlPySCFProjectSettingsBuilder:
     def _check_sections(self):
         """Raise if the project YAML has a section PySCF would not read."""
         with open(self.filename, encoding="utf-8") as handle:
-            project = yaml.safe_load(handle) or {}
+            project = rename_old_project_sections(
+                yaml.safe_load(handle) or {}, self.filename
+            )
         unknown = sorted(set(project) - set(PYSCF_PROJECT_SECTIONS))
         if unknown:
             raise ValueError(
                 f"PySCF project {self.filename} has sections that no PySCF "
                 f"job reads: {', '.join(unknown)}. A PySCF project has only "
-                f"{' and '.join(PYSCF_PROJECT_SECTIONS)}: 'gas' configures "
-                "opt, hess, ts and irc, 'solv' configures sp."
+                f"{' and '.join(PYSCF_PROJECT_SECTIONS)}: 'opt' configures "
+                "opt, hess, ts and irc, 'sp' configures sp."
             )
 
     def _read_config(self):
@@ -166,7 +169,7 @@ class YamlPySCFProjectSettingsBuilder:
         return read_molecular_job_yaml(
             self.filename,
             job_settings_class=PySCFJobSettings,
-            gas_phase_jobs=PYSCF_GAS_PHASE_JOBS,
+            opt_jobs=PYSCF_OPT_JOBS,
             sp_jobs=PYSCF_SP_JOBS,
         )
 

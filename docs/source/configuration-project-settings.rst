@@ -32,28 +32,37 @@ Job Type Settings
 Project settings are organized by job type, allowing you to specify different computational methods for different phases
 of your calculations:
 
--  ``gas``: Used for geometry optimization, transition state searches, and other gas-phase structural calculations.
--  ``solv``: Used for single point energy calculations in solution.
+-  ``opt``: Used for all jobs other than single points and TD-DFT, such as geometry optimization, ``modred``, ``scan``,
+   transition state searches and IRC.
+-  ``sp``: Used for single point energy calculations.
 -  ``td``: Used for TD-DFT (time-dependent DFT) calculations for excited states and UV-Vis spectra.
 
-If ``gas: Null`` is set, then all job types will be run in solvent phase specified by ``solv``.
+Each section can set a solvent with ``solvent_model`` and ``solvent_id``; without them, its jobs run in the gas phase.
+If ``opt: Null`` is set, all job types use the ``sp`` settings, except those with a section of their own, such as
+``td``.
+
+.. note::
+
+   These sections were called ``gas`` and ``solv`` in older versions. Gaussian, ORCA and PySCF project files with the
+   old names still work and need no changes. New files should use ``opt`` and ``sp``. A file must not contain both names
+   of the same section, for example ``gas`` and ``opt``.
 
 Default Settings
 ================
 
 CHEMSMART has built-in default values for the job settings keys, such as ``chk``, ``freq``, ``title``, ``dieze_tag``,
 ``solvent_model``, ``solvent_id`` and ``additional_route_parameters``. Every key can be customised in your own project
-file (e.g. ``~/.chemsmart/gaussian/project.yaml``) under ``gas``, ``solv`` or ``td``; a value set there overrides the
+file (e.g. ``~/.chemsmart/gaussian/project.yaml``) under ``opt``, ``sp`` or ``td``; a value set there overrides the
 default for that project only:
 
 .. code:: yaml
 
-   gas:
+   opt:
      functional: m062x
      basis: def2svp
      freq: False          # overrides the default "freq: True"
      title: My project    # overrides the default title
-   solv:
+   sp:
      functional: m062x
      basis: def2tzvp
      solvent_model: smd
@@ -84,7 +93,7 @@ have):
    cp -n tests/data/ORCATests/project_yaml/defaults.yaml ~/.chemsmart/orca/
 
 Then edit the copy. You may also write the file yourself and list only the keys to change; the keys left out keep their
-built-in defaults. The keys are written directly, without ``gas``, ``solv`` or ``td`` sections, and each key only once:
+built-in defaults. The keys are written directly, without ``opt``, ``sp`` or ``td`` sections, and each key only once:
 
 .. code:: yaml
 
@@ -95,7 +104,7 @@ built-in defaults. The keys are written directly, without ``gas``, ``solv`` or `
 A value is taken from the first of these places that sets it:
 
 #. the command-line option, if there is one;
-#. the ``gas``, ``solv`` or ``td`` section of the project file;
+#. the ``opt``, ``sp`` or ``td`` section of the project file;
 #. ``defaults.yaml`` in the same folder as the project file;
 #. the built-in defaults.
 
@@ -109,19 +118,19 @@ A value is taken from the first of these places that sets it:
 Example 1: Basic Multi-Phase Settings
 =====================================
 
-This example (``~/.chemsmart/gaussian/test.yaml``) demonstrates how to configure different settings for gas-phase
-optimizations, solution-phase single points, and TD-DFT calculations:
+This example (``~/.chemsmart/gaussian/test.yaml``) demonstrates how to configure different settings for optimizations,
+single points, and TD-DFT calculations:
 
 .. code:: yaml
 
-   gas:
+   opt:
      ab_initio: Null
      functional: m062x
      basis: def2svp
      semiempirical: Null
      solvent_model: smd
      solvent_id: dichloroethane
-   solv:
+   sp:
      functional: m062x
      basis: def2tzvp
      freq: False
@@ -137,9 +146,9 @@ optimizations, solution-phase single points, and TD-DFT calculations:
 
 In this configuration:
 
--  **Gas phase** optimizations use M062X/def2-SVP with SMD(dichloroethane) implicit solvation
+-  **Optimizations** (``opt``) use M062X/def2-SVP with SMD(dichloroethane) implicit solvation
 
--  **Solution phase** single points use M062X/def2-TZVP with higher basis set for better energies
+-  **Single points** (``sp``) use M062X/def2-TZVP with higher basis set for better energies
 
 -  **TD-DFT** calculations use CAM-B3LYP with mixed basis sets for systems containing iodine where ``I`` element takes
    def2-SVPD basis set whereas all other elements take def2-SVP basis set. Since iodine (Z=53) has atomic number > 36,
@@ -153,14 +162,14 @@ different elements, as seen in example project settings file in ``~/.chemsmart/g
 
 .. code:: yaml
 
-   gas:
+   opt:
      functional: b3lyp
      basis: genecp
      additional_route_parameters: empiricaldispersion=gd3bj
      heavy_elements: ['Pd', 'Ag', 'Br', 'Cu', 'Mn']
      heavy_elements_basis: def2-TZVPPD
      light_elements_basis: def2-SVP
-   solv:
+   sp:
      functional: b3lyp
      freq: False
      basis: def2qzvp
@@ -174,7 +183,7 @@ This configuration:
 -  Assigns def2-TZVPPD basis to heavy elements (Pd, Ag, Br, Cu, Mn); if such elements do not occur in the molecule, it
    will be simply ignored.
 -  Assigns def2-SVP basis to all other light elements (H, C, N, O, etc.)
--  Solution phase calculations use uniform def2-QZVP basis set for all atoms for high accuracy
+-  Single point calculations use uniform def2-QZVP basis set for all atoms for high accuracy
 
 .. note::
 
@@ -200,13 +209,13 @@ For non-standard solvents, you can define custom solvent parameters (``~/.chemsm
 
 .. code:: yaml
 
-   gas:
+   opt:
      functional: mn15
      basis: genecp
      heavy_elements: ['Rh','Ag','Br','Cu', 'Pd']
      heavy_elements_basis: def2tzvpd
      light_elements_basis: def2svp
-   solv:
+   sp:
      functional: mn15
      basis: def2qzvp
      freq: False
@@ -231,18 +240,18 @@ This example shows how to:
 Special Settings
 ================
 
-To run all calculations with solvent (skip gas phase), set ``gas: Null``:
+To run all calculations with the ``sp`` settings, including its solvent, set ``opt: Null``:
 
 .. code:: yaml
 
-   gas: Null
+   opt: Null
 
 Other project settings can also be specified, for example, if one requires ``#p`` dieze tag for Gaussian input, then in
 the project settings, one can add
 
 .. code:: yaml
 
-   gas:
+   opt:
      dieze_tag: p
      functional: M062X
      basis: def2svp
@@ -264,11 +273,11 @@ Job Type Settings
 
 Similar to Gaussian, ORCA project settings support multiple job types:
 
--  ``gas``: Used for geometry optimization and transition state searches in gas phase.
--  ``solv``: Used for single point energy calculations, often with higher-level methods.
+-  ``opt``: Used for geometry optimization, transition state searches and all other jobs except single points.
+-  ``sp``: Used for single point energy calculations, often with higher-level methods.
 
 As for Gaussian, the built-in defaults of the ORCA job settings keys (e.g. ``freq``, ``numfreq``, ``defgrid``,
-``scf_maxiter``, ``aux_basis``) can be customised in your own ORCA project file under ``gas`` or ``solv``, or for every
+``scf_maxiter``, ``aux_basis``) can be customised in your own ORCA project file under ``opt`` or ``sp``, or for every
 ORCA project in an optional ``~/.chemsmart/orca/defaults.yaml`` (see `Changing the Defaults of Every Project
 (defaults.yaml)`_ above).
 
@@ -280,10 +289,10 @@ by high-accuracy single point calculations using coupled cluster methods:
 
 .. code:: yaml
 
-   gas:
+   opt:
      functional: M062X
      basis: def2-SVP
-   solv:
+   sp:
      ab_initio: DLPNO-CCSD(T)
      functional: Null
      basis: Extrapolate(2/3,cc)
@@ -301,9 +310,9 @@ by high-accuracy single point calculations using coupled cluster methods:
 
 This configuration:
 
--  **Gas phase**: Performs geometry optimizations using M062X/def2-SVP DFT method
+-  **Optimization** (``opt``): Performs geometry optimizations using M062X/def2-SVP DFT method
 
--  **Solution phase**: Performs high-accuracy single point energies with DLPNO-CCSD(T) using:
+-  **Single point** (``sp``): Performs high-accuracy single point energies with DLPNO-CCSD(T) using:
 
    -  Complete basis set (CBS) extrapolation from cc-pVDZ and cc-pVTZ (``Extrapolate(2/3,cc)``)
    -  Automatic auxiliary basis set selection (``AutoAux``)
@@ -365,11 +374,11 @@ Supported solvent models and their corresponding ORCA blocks:
 
 .. code:: yaml
 
-   gas:
+   opt:
      functional: m062x
      basis: def2-svp
      defgrid: DEFGRID3
-   solv:
+   sp:
      functional: m062x
      basis: def2-tzvp
      defgrid: DEFGRID3
@@ -379,7 +388,7 @@ Supported solvent models and their corresponding ORCA blocks:
        Epsilon 16.7
        Refrac 1.275
 
-This produces the following ORCA input for the ``solv`` job type:
+This produces the following ORCA input for the ``sp`` job type:
 
 .. code:: text
 
@@ -393,7 +402,7 @@ This produces the following ORCA input for the ``solv`` job type:
 
 .. code:: yaml
 
-   solv:
+   sp:
      functional: m062x
      basis: def2-tzvp
      solvent_model: cpcmc
@@ -415,7 +424,7 @@ This produces:
 
 .. code:: yaml
 
-   solv:
+   sp:
      functional: m062x
      basis: def2-tzvp
      solvent_model: cosmors
@@ -500,7 +509,7 @@ listed.
 
 .. code:: yaml
 
-   solv:
+   sp:
      functional: m062x
      basis: def2-tzvp
      solvent_model: smd

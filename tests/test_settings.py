@@ -19,6 +19,7 @@ import os
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from chemsmart.jobs.gaussian.settings import (
     GaussianIRCJobSettings,
@@ -284,3 +285,118 @@ class TestProjectSettingsBase:
     def test_base_manager_requires_a_yaml_class(self):
         with pytest.raises(NotImplementedError, match="YAML_SETTINGS_CLASS"):
             ProjectSettingsManager(filename="project.yaml").create()
+
+
+class TestProjectSectionNames:
+    """``opt``/``sp`` sections and their older names ``gas``/``solv``."""
+
+    YAML_CLASSES = [
+        YamlGaussianProjectSettings,
+        YamlORCAProjectSettings,
+        YamlPySCFProjectSettings,
+    ]
+    PROJECTS = [
+        (YamlGaussianProjectSettings, "gaussian_yaml_settings_gas_solv"),
+        (YamlGaussianProjectSettings, "gaussian_yaml_settings_solv"),
+        (YamlGaussianProjectSettings, "gaussian_yaml_settings_qmmm"),
+        (YamlORCAProjectSettings, "orca_yaml_settings_gas_solv"),
+        (YamlORCAProjectSettings, "orca_yaml_settings_solv"),
+        (YamlPySCFProjectSettings, "pyscf_test_project_yaml"),
+    ]
+
+    @staticmethod
+    def _settings(yaml_cls, filename):
+        """Settings of every job of a project, as plain dictionaries."""
+        return {
+            job: {
+                key: value
+                for key, value in vars(settings).items()
+                if key != "_project_yaml_digest"  # differs for every file
+            }
+            for job, settings in vars(yaml_cls.from_yaml(filename)).items()
+            if job.endswith("_settings") and settings is not None
+        }
+
+    @pytest.mark.parametrize("old_names", [(), ("gas",), ("solv",)])
+    @pytest.mark.parametrize("yaml_cls, fixture", PROJECTS)
+    def test_old_and_new_names_give_the_same_settings(
+        self, yaml_cls, fixture, old_names, request, write_tmp_file
+    ):
+        """Files with two new names, and with one old and one new name."""
+        old_file = str(request.getfixturevalue(fixture))
+        with open(old_file, encoding="utf-8") as f:
+            project = yaml.safe_load(f)
+        assert {"gas", "solv"} <= set(project)
+        for old, new in (("gas", "opt"), ("solv", "sp")):
+            if old not in old_names:
+                project[new] = project.pop(old)
+        defaults = os.path.join(os.path.dirname(old_file), "defaults.yaml")
+        if os.path.exists(defaults):
+            with open(defaults, encoding="utf-8") as f:
+                write_tmp_file("defaults.yaml", f.read())
+        new_file = write_tmp_file("project.yaml", yaml.safe_dump(project))
+
+        settings = self._settings(yaml_cls, str(new_file))
+        assert settings["_opt_settings"]["jobtype"] == "opt"
+        assert settings == self._settings(yaml_cls, old_file)
+
+    @pytest.mark.parametrize("yaml_cls", YAML_CLASSES)
+    def test_gas_and_solv_still_configure_their_jobs(
+        self, yaml_cls, write_tmp_file
+    ):
+        """``gas`` configures every job but ``sp``, which ``solv`` does."""
+        filename = write_tmp_file(
+            "project.yaml",
+            "gas:\n  functional: pbe0\n  basis: def2-svp\n"
+            "solv:\n  functional: m062x\n  basis: def2-tzvp\n"
+            "  solvent_model: smd\n  solvent_id: water\n",
+        )
+        settings = self._settings(yaml_cls, str(filename))
+        sp = settings.pop("_sp_settings")
+        assert (sp["functional"], sp["basis"]) == ("m062x", "def2-tzvp")
+        assert (sp["solvent_model"], sp["solvent_id"]) == ("smd", "water")
+        assert {"_opt_settings", "_ts_settings", "_irc_settings"} <= set(
+            settings
+        )
+        for job, values in settings.items():
+            assert values["functional"] == "pbe0", job
+            assert values["basis"] == "def2-svp", job
+            assert values["solvent_model"] is None, job
+
+    @pytest.mark.parametrize("gas", ["gas: Null\n", ""])
+    @pytest.mark.parametrize("yaml_cls", YAML_CLASSES)
+    def test_solv_configures_all_jobs_without_gas_settings(
+        self, yaml_cls, gas, write_tmp_file
+    ):
+        filename = write_tmp_file(
+            "project.yaml",
+            f"{gas}solv:\n  functional: m062x\n  basis: def2-tzvp\n"
+            "  solvent_model: smd\n  solvent_id: water\n",
+        )
+        settings = self._settings(yaml_cls, str(filename))
+        assert {"_opt_settings", "_ts_settings", "_sp_settings"} <= set(
+            settings
+        )
+        for job, values in settings.items():
+            assert values["functional"] == "m062x", job
+            assert values["solvent_id"] == "water", job
+
+    @pytest.mark.parametrize("old, new", [("gas", "opt"), ("solv", "sp")])
+    @pytest.mark.parametrize("yaml_cls", YAML_CLASSES)
+    def test_section_under_both_names_is_refused(
+        self, yaml_cls, old, new, write_tmp_file
+    ):
+        project = {"opt": {"basis": "a"}, "sp": {"basis": "b"}, old: None}
+        filename = write_tmp_file("project.yaml", yaml.safe_dump(project))
+        with pytest.raises(ValueError, match=f"has both '{new}' and '{old}'"):
+            yaml_cls.from_yaml(str(filename))
+
+    @pytest.mark.parametrize(
+        "project_cls",
+        [GaussianProjectSettings, ORCAProjectSettings, PySCFProjectSettings],
+    )
+    def test_templates_use_the_new_names(self, project_cls):
+        folder = project_cls.packaged_projects_dir()
+        for name in os.listdir(folder):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                assert not {"gas", "solv"} & set(yaml.safe_load(f)), name

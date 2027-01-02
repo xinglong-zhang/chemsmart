@@ -30,7 +30,7 @@ qmmm:
   freq: false
   embedding_type: "Electronic"
   delete_la_double_counting: true
-solv:
+sp:
   functional: mn15
   basis: def2qzvp
   freq: false

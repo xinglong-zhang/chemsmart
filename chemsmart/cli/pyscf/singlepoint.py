@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 def sp(ctx, skip_completed, checks_on_frequencies, **kwargs):
     """Run a PySCF single point energy calculation.
 
-    Uses the ``solv:`` section of the project YAML, so a single point is
+    Uses the ``sp:`` section of the project YAML, so a single point is
     solvated by default while ``opt`` and ``hess`` are not -- the standard
     optimise-in-gas, refine-in-solvent workflow.
     """

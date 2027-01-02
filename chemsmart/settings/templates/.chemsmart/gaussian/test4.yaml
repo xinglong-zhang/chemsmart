@@ -1,9 +1,9 @@
 # Default Gaussian settings for calculations for project ring strain (rs)
-gas:
+opt:
   dieze_tag: p  # comment/remove if not using
   functional: mn15
   basis: def2svp
-solv:
+sp:
   dieze_tag: p  # comment/remove if not using
   functional: mn15
   basis: def2qzvp

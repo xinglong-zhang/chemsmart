@@ -23,7 +23,7 @@ def hess(ctx, skip_completed, **kwargs):
 
     The geometry is used as given and is not re-optimised, so it should
     already be a stationary point at the same method and basis. The level of
-    theory comes from the ``gas:`` section of the project YAML unless overridden
+    theory comes from the ``opt:`` section of the project YAML unless overridden
     on the command line, even when the structure comes from a PySCF result.
     Frequencies are reported; free energies are computed by CHEMSMART's own
     thermochemistry engine so that they stay comparable with Gaussian and
