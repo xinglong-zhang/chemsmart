@@ -27,6 +27,9 @@ from chemsmart.cli.update import (
     update,
 )
 from chemsmart.io.yaml import YAMLSection
+from chemsmart.settings.gaussian import YamlGaussianProjectSettings
+from chemsmart.settings.orca import YamlORCAProjectSettings
+from chemsmart.settings.pyscf import YamlPySCFProjectSettings
 from chemsmart.settings.server_file import (
     COMMENTED_KEYS_NOTE,
     EXTRA_COMMANDS_MARKER,
@@ -37,6 +40,7 @@ from tests.helpers import (
     FakeYamlParser,
     invoke_update,
     invoke_update_server,
+    project_job_settings,
     read_yaml_file,
     write_server_yaml,
     write_text_file,
@@ -564,7 +568,7 @@ class TestProjectUpdater:
     def _update(config_dir, text, name="gaussian/mine.yaml"):
         """Update one project file; return its report and new text."""
         path = write_text_file(config_dir / name, text)
-        (report,) = ProjectUpdater(config_dir).update()
+        (report,) = ProjectUpdater(config_dir, add_settings=True).update()
         return report, path.read_text(encoding="utf-8")
 
     @pytest.fixture()
@@ -582,15 +586,15 @@ class TestProjectUpdater:
     def test_own_project_keeps_its_level_of_theory(self, tmp_path):
         """A DFT project must not become the template's DLPNO-CCSD(T)."""
         text = (
-            "gas:\n    functional: pbe0\n    basis: def2-svp\n"
-            "solv:\n    functional: pbe0\n    basis: def2-tzvp\n"
+            "opt:\n    functional: pbe0\n    basis: def2-svp\n"
+            "sp:\n    functional: pbe0\n    basis: def2-tzvp\n"
         )
         report, new = self._update(tmp_path, text, "orca/mine.yaml")
         assert yaml.safe_load(new) == yaml.safe_load(text)
         assert new.startswith(f"{text}    {COMMENTED_KEYS_NOTE}\n")
         assert "    # ab_initio: DLPNO-CCSD(T)\n" in new
-        assert "ab_initio" in dict(report.commented_keys)["solv"]
-        assert "gas" not in dict(report.commented_keys)
+        assert "ab_initio" in dict(report.commented_keys)["sp"]
+        assert "opt" not in dict(report.commented_keys)
 
     @pytest.mark.parametrize("program", ["gaussian", "orca", "xtb", "pyscf"])
     def test_uncommented_lines_give_the_template(self, tmp_path, program):
@@ -611,7 +615,7 @@ class TestProjectUpdater:
 
     def test_second_update_changes_nothing(self, tmp_path):
         self._update(tmp_path, "gas:\n  basis: def2svp\n")
-        (report,) = ProjectUpdater(tmp_path).update()
+        (report,) = ProjectUpdater(tmp_path, add_settings=True).update()
         assert not report.changed
         assert report.summary_lines() == []
 
@@ -627,7 +631,7 @@ class TestProjectUpdater:
 
     def test_copied_templates_are_up_to_date(self, tmp_path):
         assert "gaussian" in ProgramUpdater(tmp_path).update()
-        reports = ProjectUpdater(tmp_path).update()
+        reports = ProjectUpdater(tmp_path, add_settings=True).update()
         assert len(reports) > 10
         assert not any(r.changed or r.problem for r in reports)
 
@@ -648,7 +652,7 @@ class TestProjectUpdater:
             tmp_path, "qmmm:\n  high_level_basis: def2svp\n"
         )
         assert "high_level_functional" in dict(report.commented_keys)["qmmm"]
-        assert report.commented_sections == ("gas", "solv", "td")
+        assert report.commented_sections == ("opt", "sp", "td")
         assert yaml.safe_load(new) == {"qmmm": {"high_level_basis": "def2svp"}}
 
     def test_nested_settings_are_updated(self, tmp_path, templates):
@@ -701,23 +705,25 @@ class TestProjectUpdater:
 
     def test_program_defaults_are_not_a_project(self, tmp_path):
         write_text_file(tmp_path / "gaussian" / "defaults.yaml", "freq: 1\n")
-        assert ProjectUpdater(tmp_path).update() == []
+        assert ProjectUpdater(tmp_path, add_settings=True).update() == []
 
     def test_command_reports_problems_and_updates_the_rest(self, tmp_path):
         folder = tmp_path / "gaussian"
         bad = write_text_file(folder / "bad.yaml", "gas: [\n")
-        good = write_text_file(folder / "good.yaml", "gas:\n  basis: b\n")
+        good = write_text_file(folder / "good.yaml", "opt:\n  basis: b\n")
         target = write_text_file(tmp_path / "shared.yaml", "gas:\n  x: 1\n")
         (folder / "link.yaml").symlink_to(target)
 
-        result = invoke_update(tmp_path, "projects", "--with-existing")
+        result = invoke_update(
+            tmp_path, "projects", "--with-existing", "--add-settings"
+        )
 
         assert result.exit_code == 1
         assert "gaussian/bad.yaml:\n  not updated: " in result.output
         assert "gaussian/link.yaml:\n  not updated: " in result.output
         assert "1 project file(s) could not be updated" in result.output
-        assert "gaussian/good.yaml:\n  added to gas as" in result.output
-        assert "added sections as comments: solv, td" in result.output
+        assert "gaussian/good.yaml:\n  added to opt as" in result.output
+        assert "added sections as comments: sp, td" in result.output
         assert bad.read_text() == "gas: [\n"
         assert target.read_text() == "gas:\n  x: 1\n"
         assert "# functional" in good.read_text()
@@ -752,11 +758,39 @@ class TestProjectUpdater:
         ).replace("td:", f"  {COMMENTED_KEYS_NOTE}\n  # freq: False\ntd:")
         assert "  renamed section: gas -> opt" in report.summary_lines()
 
-        (report,) = ProjectUpdater(tmp_path).update()
+        (report,) = ProjectUpdater(tmp_path, add_settings=True).update()
         assert not report.changed
 
-    def test_sections_keep_names_that_the_template_uses(self, tmp_path):
-        """The bundled templates, and so the code, still use ``gas``."""
+    @pytest.mark.parametrize(
+        "program, yaml_cls",
+        [
+            ("gaussian", YamlGaussianProjectSettings),
+            ("orca", YamlORCAProjectSettings),
+            ("pyscf", YamlPySCFProjectSettings),
+        ],
+    )
+    def test_renaming_with_the_bundled_templates_keeps_all_job_settings(
+        self, tmp_path, program, yaml_cls
+    ):
+        text = (
+            "gas:\n  functional: pbe0\n  basis: def2-svp\n"
+            "solv:\n  functional: m062x\n  basis: def2-tzvp\n"
+            "  solvent_model: smd\n  solvent_id: water\n"
+        )
+        path = write_text_file(tmp_path / program / "mine.yaml", text)
+        before = project_job_settings(yaml_cls, str(path))
+
+        (report,) = ProjectUpdater(tmp_path, add_settings=True).update()
+
+        assert report.renamed_sections == (("gas", "opt"), ("solv", "sp"))
+        assert set(yaml.safe_load(path.read_text())) == {"opt", "sp"}
+        assert project_job_settings(yaml_cls, str(path)) == before
+
+    def test_sections_keep_names_that_the_template_uses(
+        self, tmp_path, templates
+    ):
+        """The templates come with the code that reads the files."""
+        templates(test="gas:\n  basis: a\nsolv:\n  basis: b\n")
         report, new = self._update(tmp_path, self.OLD_NAMES)
         assert report.renamed_sections == ()
         assert set(yaml.safe_load(new)) == {"gas", "solv", "td"}
@@ -785,9 +819,22 @@ class TestProjectUpdater:
         assert not report.changed
         assert new == text
 
+    def test_only_sections_are_renamed_by_default(self, tmp_path):
+        """Project settings are for the user to control."""
+        path = write_text_file(tmp_path / "gaussian/mine.yaml", self.OLD_NAMES)
+        (report,) = ProjectUpdater(tmp_path).update()
+        assert report.renamed_sections == (("gas", "opt"), ("solv", "sp"))
+        assert report.commented_keys == report.commented_sections == ()
+        assert path.read_text() == self.OLD_NAMES.replace(
+            "gas:", "opt:"
+        ).replace("solv:", "sp:")
+
+        (report,) = ProjectUpdater(tmp_path).update()
+        assert not report.changed
+
 
 class TestUpdateProjectsOptions:
-    OWN = "gas:\n  basis: mine\n"
+    OWN = "opt:\n  basis: mine\n"
 
     @pytest.fixture()
     def files(self, tmp_path):
@@ -826,7 +873,7 @@ class TestUpdateProjectsOptions:
         """A user may protect a file because calculations use it."""
         locked, own = files
         locked.chmod(0o444)
-        options = ["projects"]
+        options = ["projects", "--add-settings"]
         options += ["--with-existing"] * with_existing
         options += ["--with-read-only"] * with_read_only
         result = invoke_update(tmp_path, *options)
@@ -868,6 +915,28 @@ class TestUpdateProjectsOptions:
         result = invoke_update(tmp_path, "projects")
         assert result.exit_code == 1
         assert "Expected a file" in result.output
+
+    @pytest.mark.parametrize("options", [(), ("--no-add-settings",)])
+    def test_settings_are_not_added_by_default(self, tmp_path, options):
+        folder = tmp_path / "gaussian"
+        old = write_text_file(folder / "old.yaml", "gas:\n  basis: mine\n")
+        new = write_text_file(folder / "new.yaml", self.OWN)
+        modified = new.stat().st_mtime_ns
+        result = invoke_update(
+            tmp_path, "projects", "--with-existing", *options
+        )
+        assert result.exit_code == 0, result.output
+        assert "gaussian/old.yaml:\n  renamed section: gas" in result.output
+        assert "as comments" not in result.output
+        assert old.read_text() == new.read_text() == self.OWN
+        assert new.stat().st_mtime_ns == modified
+
+    def test_add_settings_needs_files_to_add_them_to(self, tmp_path, files):
+        result = invoke_update(tmp_path, "projects", "--add-settings")
+        assert result.exit_code == 2
+        assert "needs --with-existing or --with-read-only" in result.output
+        assert all(file.read_text() == self.OWN for file in files)
+        assert not (tmp_path / "gaussian" / "test2.yaml").exists()
 
 
 class TestUpdaterAbstractBase:

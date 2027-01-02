@@ -758,8 +758,8 @@ class ProjectUpdater(YAMLUpdater):
     """Bring the existing project files ``~/.chemsmart/<program>/*.yaml`` in
     line with the bundled templates.
 
-    Sections with a new name are renamed, and missing settings are added as
-    comments.
+    Sections with a new name are renamed. Missing settings are added as
+    comments on request.
 
     Each file is compared with the bundled template of the same name, or
     else with the program's ``test.yaml``; see
@@ -774,6 +774,7 @@ class ProjectUpdater(YAMLUpdater):
         config_dir: str | os.PathLike | None = None,
         with_existing: bool = True,
         with_read_only: bool = False,
+        add_settings: bool = False,
     ):
         """
         Args:
@@ -782,7 +783,10 @@ class ProjectUpdater(YAMLUpdater):
             with_existing: Update the files that are not read-only.
             with_read_only: Update the read-only files. Without it, they are
                 skipped and reported if ``with_existing`` is set.
+            add_settings: Add the settings that the files lack as comments,
+                besides renaming sections.
         """
+        self.add_settings = add_settings
         self.with_existing = with_existing
         self.with_read_only = with_read_only
         self.config_dir = None if config_dir is None else Path(config_dir)
@@ -834,7 +838,7 @@ class ProjectUpdater(YAMLUpdater):
         name = f"{path.parent.name}/{path.name}"
         try:
             project = ProjectFile(name, *self._load_user_yaml(path), templates)
-            report = project.update()
+            report = project.update(self.add_settings)
             if report.changed:
                 if obstacle := self._obstacle(path):
                     return ProjectUpdateReport(name=name, skipped=obstacle)
@@ -1225,7 +1229,14 @@ def click_read_only_option(f):
     help="Also update existing project files, leaving out read-only files.",
 )
 @click_read_only_option
-def projects(with_existing: bool, with_read_only: bool):
+@click.option(
+    "--add-settings/--no-add-settings",
+    default=False,
+    show_default=True,
+    help="Also add template settings that the updated files lack, as "
+    "comments. Needs --with-existing or --with-read-only.",
+)
+def projects(with_existing: bool, with_read_only: bool, add_settings: bool):
     """Update the project files in ~/.chemsmart/<program>.
 
     \b
@@ -1235,15 +1246,20 @@ def projects(with_existing: bool, with_read_only: bool):
                       existing files; check that no queued job uses them
     Give both options to update all existing files.
 
-    Existing files are compared with the bundled template of the same name,
-    or else with the program's test.yaml. Sections with a new name are
-    renamed and keep your settings. Missing settings and sections are added
-    as comments.
+    Updating renames sections with an older name (gas to opt, solv to sp)
+    and keeps your settings. With --add-settings, settings and sections that
+    the file lacks are also added as comments, from the bundled template of
+    the same name, or else from the program's test.yaml.
 
     Calculations read their project file when they start, so make the files
     that queued jobs use read-only, or update when none are queued. Missing
     program folders are added by `chemsmart update programs`.
     """
+    if add_settings and not (with_existing or with_read_only):
+        raise click.UsageError(
+            "--add-settings needs --with-existing or --with-read-only, which "
+            "select the files to add settings to."
+        )
     try:
         added = ProjectTemplateUpdater().update()
     except ProgramUpdateError as exc:
@@ -1252,7 +1268,9 @@ def projects(with_existing: bool, with_read_only: bool):
         click.echo("Added missing project files to:")
         for program in added:
             click.echo(f"  {program}")
-    updated = update_existing_projects(with_existing, with_read_only)
+    updated = update_existing_projects(
+        with_existing, with_read_only, add_settings
+    )
     if not added and not updated:
         if with_existing:
             message = "No project files needed updating."
@@ -1273,13 +1291,14 @@ def projects(with_existing: bool, with_read_only: bool):
 
 
 def update_existing_projects(
-    with_existing: bool, with_read_only: bool
+    with_existing: bool, with_read_only: bool, add_settings: bool = False
 ) -> bool:
     """Update the existing project files and echo one report per file.
 
     Args:
         with_existing: Update the files that are not read-only.
         with_read_only: Update the read-only files.
+        add_settings: Add the settings that the files lack as comments.
 
     Returns:
         Whether there was anything to report.
@@ -1292,7 +1311,9 @@ def update_existing_projects(
         return False
     with ruamel_install_hint("chemsmart update projects"):
         reports = ProjectUpdater(
-            with_existing=with_existing, with_read_only=with_read_only
+            with_existing=with_existing,
+            with_read_only=with_read_only,
+            add_settings=add_settings,
         ).update()
     lines = [line for report in reports for line in report.summary_lines()]
     for line in lines:
