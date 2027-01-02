@@ -813,7 +813,7 @@ class TestUpdateProjectsOptions:
             assert file.stat().st_mode == old.st_mode
 
         result = invoke_update(tmp_path, "projects")
-        assert "No project files needed updating." in result.output
+        assert "No project files are missing; existing" in result.output
         assert "chemsmart update programs" in result.output
 
     @pytest.mark.parametrize(
@@ -849,7 +849,12 @@ class TestUpdateProjectsOptions:
 
         if with_read_only:
             result = invoke_update(tmp_path, *options)
-            assert "No project files needed updating." in result.output
+            expected = (
+                "No project files needed updating."
+                if with_existing
+                else "the other existing files were not checked"
+            )
+            assert expected in result.output
 
     def test_help_explains_which_files_are_left_out(self, tmp_path):
         output = " ".join(

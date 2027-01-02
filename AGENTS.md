@@ -11,18 +11,22 @@ Support findings with inspected code and concrete consequences.
 If the skill files are unavailable, report that limitation rather than
 claiming to have applied them.
 
-## Verifying changes
+## Before showing a code change
 
-Before committing or opening a PR for a change to what CHEMSMART does, read
-and follow:
-`.agents/skills/verify/SKILL.md`
+Before presenting a finished change to what CHEMSMART does, even one that stays
+uncommitted, check your own diff and fix what you find:
 
-Do this after the tests pass and any code-review findings are fixed, so that
-the final code is what gets checked. If verifying leads to another fix, rerun
-the affected tests and commands.
+1. Run the affected tests.
+2. Review the diff with
+   `.agents/skills/xinglong-zhang-code-reviewer/SKILL.md`.
+3. Verify the final code with `.agents/skills/verify/SKILL.md`.
 
-Not needed for changes to docs or tests alone, or when only asked to review.
-A reviewer may still run single commands from it to confirm a finding.
+If a step leads to another fix, rerun the affected tests and commands. Then
+report what was found, what was fixed and what could not be checked.
+
+Verifying is not needed for changes to docs or tests alone. When only asked to
+review, do not change the code; single commands from the verify skill may still
+be run to confirm a finding.
 
 ## Improving the code-review skill
 

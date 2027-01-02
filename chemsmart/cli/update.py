@@ -1254,9 +1254,21 @@ def projects(with_existing: bool, with_read_only: bool):
             click.echo(f"  {program}")
     updated = update_existing_projects(with_existing, with_read_only)
     if not added and not updated:
+        if with_existing:
+            message = "No project files needed updating."
+        elif with_read_only:
+            message = (
+                "No read-only project files needed updating; the other "
+                "existing files were not checked."
+            )
+        else:
+            message = (
+                "No project files are missing; existing files were not "
+                "checked (see --with-existing)."
+            )
         click.echo(
-            "No project files needed updating. Missing program folders are "
-            "added by `chemsmart update programs`."
+            f"{message} Missing program folders are added by `chemsmart "
+            "update programs`."
         )
 
 
