@@ -46,6 +46,7 @@ from chemsmart.settings.pyscf import (
 )
 from chemsmart.settings.settings import (
     PACKAGED_CONFIG_DIR,
+    MolecularProjectSettingsBuilder,
     ProjectSettings,
     ProjectSettingsManager,
 )
@@ -286,6 +287,41 @@ class TestProjectSettingsBase:
     def test_base_manager_requires_a_yaml_class(self):
         with pytest.raises(NotImplementedError, match="YAML_SETTINGS_CLASS"):
             ProjectSettingsManager(filename="project.yaml").create()
+
+
+class TestMolecularProjectSettingsBuilder:
+    def test_program_must_define_how_its_yaml_is_read(self):
+        builder = MolecularProjectSettingsBuilder("project.yaml")
+        with pytest.raises(
+            NotImplementedError,
+            match="MolecularProjectSettingsBuilder defines no _read_config",
+        ):
+            builder._config_for_job("opt")
+
+    def test_yaml_is_read_once_for_all_jobs(
+        self, gaussian_yaml_settings_gas_solv
+    ):
+        builder = YamlGaussianProjectSettingsBuilder(
+            gaussian_yaml_settings_gas_solv
+        )
+        with patch.object(
+            builder, "_read_config", wraps=builder._read_config
+        ) as read_config:
+            project = builder.build()
+        assert project.opt_settings().jobtype == "opt"
+        assert project.sp_settings().jobtype == "sp"
+        read_config.assert_called_once_with()
+
+    def test_jobs_do_not_share_mutable_settings(self, write_tmp_file):
+        """``opt`` and ``ts`` come from the same section of the file."""
+        filename = write_tmp_file(
+            "project.yaml",
+            "opt:\n  basis: genecp\n  heavy_elements: ['Pd']\nsp: Null\n",
+        )
+        project = YamlGaussianProjectSettings.from_yaml(str(filename))
+        project.opt_settings().heavy_elements.append("I")
+        assert project.opt_settings().heavy_elements == ["Pd", "I"]
+        assert project.ts_settings().heavy_elements == ["Pd"]
 
 
 class TestProjectSectionNames:

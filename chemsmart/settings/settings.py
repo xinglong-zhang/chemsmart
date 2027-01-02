@@ -151,7 +151,10 @@ class MolecularProjectSettingsBuilder:
         return self._read_config()
 
     def _read_config(self):
-        raise NotImplementedError
+        """Read the project YAML into one settings dict per jobtype."""
+        raise NotImplementedError(
+            f"{type(self).__name__} defines no _read_config"
+        )
 
     def _config_for_job(self, jobtype):
         """Return the jobtype's own copy of its settings, or ``None``."""
