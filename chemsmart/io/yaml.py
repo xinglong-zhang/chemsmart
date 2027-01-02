@@ -24,7 +24,7 @@ COMMENTED_KEYS_NOTE = (
 )
 
 
-def update_obstacle(path: Path, force: bool = False) -> str | None:
+def update_obstacle(path: Path, with_read_only: bool = False) -> str | None:
     """Return why the YAML file of a user must not be updated, or None.
 
     A read-only file has to be checked for, since replacing it with a new
@@ -33,8 +33,8 @@ def update_obstacle(path: Path, force: bool = False) -> str | None:
 
     Args:
         path: The YAML file.
-        force: Accept a read-only file of the user. Symbolic links and
-            read-only files of other users are still refused.
+        with_read_only: Accept a read-only file of the user. Symbolic links
+            and read-only files of other users are still refused.
     """
     if path.is_symlink():
         return (
@@ -46,9 +46,9 @@ def update_obstacle(path: Path, force: bool = False) -> str | None:
     # Windows has no getuid
     if hasattr(os, "getuid") and path.stat().st_uid != os.getuid():
         return "\nThe file is read-only and belongs to another user"
-    if force:
+    if with_read_only:
         return None
-    return "\nThe file is read-only; use --force to update it"
+    return "\nThe file is read-only; use --with-read-only to update it"
 
 
 def round_trip_yaml(explicit_null=False):

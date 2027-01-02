@@ -798,17 +798,13 @@ class TestUpdateProjectsOptions:
             for name in ("test.yaml", "own.yaml")
         ]
 
-    @pytest.mark.parametrize("options", [(), ("--force",)])
-    def test_only_missing_files_are_added_by_default(
-        self, tmp_path, files, options
-    ):
+    def test_only_missing_files_are_added_by_default(self, tmp_path, files):
         """Queued calculations may use the existing files."""
         files[0].chmod(0o444)
         before = [file.stat() for file in files]
-        result = invoke_update(tmp_path, "projects", *options)
+        result = invoke_update(tmp_path, "projects")
         assert result.exit_code == 0, result.output
         assert "Added missing project files to:\n  gaussian\n" in result.output
-        assert ("--force has no effect" in result.output) is bool(options)
         assert (tmp_path / "gaussian" / "test2.yaml").is_file()
         assert not (tmp_path / "orca").exists()
         assert all(file.read_text() == self.OWN for file in files)
@@ -816,37 +812,51 @@ class TestUpdateProjectsOptions:
             assert file.stat().st_mtime_ns == old.st_mtime_ns
             assert file.stat().st_mode == old.st_mode
 
-        result = invoke_update(tmp_path, "projects", *options)
+        result = invoke_update(tmp_path, "projects")
         assert "No project files needed updating." in result.output
         assert "chemsmart update programs" in result.output
 
-    @pytest.mark.parametrize("force", [False, True])
-    def test_with_existing_updates_read_only_files_if_forced(
-        self, tmp_path, files, force
+    @pytest.mark.parametrize(
+        "with_existing, with_read_only",
+        [(True, False), (False, True), (True, True)],
+    )
+    def test_each_option_updates_its_own_files(
+        self, tmp_path, files, with_existing, with_read_only
     ):
         """A user may protect a file because calculations use it."""
         locked, own = files
         locked.chmod(0o444)
-        options = ["projects", "--with-existing"] + ["--force"] * force
+        options = ["projects"]
+        options += ["--with-existing"] * with_existing
+        options += ["--with-read-only"] * with_read_only
         result = invoke_update(tmp_path, *options)
         assert result.exit_code == 0, result.output
         assert (tmp_path / "gaussian" / "test2.yaml").is_file()
-        for file in [own] + [locked] * force:
-            assert file.read_text().startswith(self.OWN)
-            assert "  # functional: " in file.read_text()
-            assert yaml.safe_load(file.read_text()) == yaml.safe_load(self.OWN)
+        for file, selected in ((own, with_existing), (locked, with_read_only)):
+            text = file.read_text()
+            assert text.startswith(self.OWN)
+            assert ("  # functional: " in text) is selected
+            assert (text == self.OWN) is not selected
+            assert yaml.safe_load(text) == yaml.safe_load(self.OWN)
         for text in (
             "gaussian/test.yaml:\n  not updated: ",
-            "The file is read-only",
+            "The file is read-only; use --with-read-only to update it",
         ):
-            assert (text in result.output) is not force
-        assert (locked.read_text() == self.OWN) is not force
+            assert (text in result.output) is not with_read_only
+        assert ("gaussian/own.yaml" in result.output) is with_existing
         assert not os.access(locked, os.W_OK)
         assert os.access(own, os.W_OK)
 
-        if force:
+        if with_read_only:
             result = invoke_update(tmp_path, *options)
             assert "No project files needed updating." in result.output
+
+    def test_help_explains_which_files_are_left_out(self, tmp_path):
+        output = " ".join(
+            invoke_update(tmp_path, "projects", "--help").output.split()
+        )
+        assert "existing project files, leaving out read-only files" in output
+        assert "Check that no queued job uses them" in output
 
     def test_error_while_adding_files(self, tmp_path, files):
         (tmp_path / "gaussian" / "test2.yaml").mkdir()
@@ -1982,11 +1992,11 @@ class TestServerFileWriting:
             ServerUpdater("a", server_dir=tmp_path).update()
         assert locked.read_text(encoding="utf-8") == text
 
-        (forced,) = ServerUpdater("a", tmp_path, force=True).update()
-        assert forced.changed and locked.read_text(encoding="utf-8") != text
+        (report,) = ServerUpdater("a", tmp_path, with_read_only=True).update()
+        assert report.changed and locked.read_text(encoding="utf-8") != text
         assert not os.access(locked, os.W_OK)
 
-    def test_command_forces_read_only_files(self, tmp_path):
+    def test_command_updates_read_only_files_on_request(self, tmp_path):
         """``usersettings.yaml`` included."""
         files = [
             write_text_file(tmp_path / "server" / "a.yaml", "SERVER: {}\n"),
@@ -2000,7 +2010,7 @@ class TestServerFileWriting:
         assert result.exit_code == 0, result.output
         assert [file.read_text() for file in files] == before
 
-        result = invoke_update_server(tmp_path, ["--force"])
+        result = invoke_update_server(tmp_path, ["--with-read-only"])
         assert result.exit_code == 0, result.output
         for file, old in zip(files, before):
             assert file.read_text() != old
@@ -2058,7 +2068,7 @@ class TestAtomicWrite:
             ServerUpdater()._atomic_write_text(target, "new content\n")
         assert target.read_text(encoding="utf-8") == "old content\n"
 
-    def test_failed_forced_write_keeps_the_file_read_only(
+    def test_failed_write_keeps_the_file_read_only(
         self, tmp_path, monkeypatch
     ):
         target = write_text_file(tmp_path / "A.yaml", "old content\n")
@@ -2067,7 +2077,9 @@ class TestAtomicWrite:
             update_module.os, "replace", MagicMock(side_effect=OSError("no"))
         )
         with pytest.raises(ServerUpdateError, match="Could not update"):
-            ServerUpdater(force=True)._atomic_write_text(target, "new\n")
+            ServerUpdater(with_read_only=True)._atomic_write_text(
+                target, "new\n"
+            )
         assert list(tmp_path.iterdir()) == [target]
         assert target.read_text(encoding="utf-8") == "old content\n"
         assert not os.access(target, os.W_OK)

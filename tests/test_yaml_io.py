@@ -135,9 +135,9 @@ class TestYAMLSection:
 
 
 @pytest.mark.skipif(not hasattr(os, "getuid"), reason="Needs POSIX owners")
-def test_force_does_not_cover_files_of_other_users(tmp_path, monkeypatch):
+def test_read_only_files_of_other_users_are_refused(tmp_path, monkeypatch):
     path = write_text_file(tmp_path / "a.yaml", "a: 1\n")
     path.chmod(0o444)
-    assert update_obstacle(path, force=True) is None
+    assert update_obstacle(path, with_read_only=True) is None
     monkeypatch.setattr(os, "getuid", lambda: path.stat().st_uid + 1)
-    assert "another user" in update_obstacle(path, force=True)
+    assert "another user" in update_obstacle(path, with_read_only=True)
