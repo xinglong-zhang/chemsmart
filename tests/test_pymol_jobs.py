@@ -1,3 +1,4 @@
+import csv
 import io
 import json
 import os
@@ -18,6 +19,7 @@ from chemsmart.jobs.mol.job import PyMOLJob
 from chemsmart.jobs.mol.mo import PyMOLMOJob
 from chemsmart.jobs.mol.movie import PyMOLMovieJob
 from chemsmart.jobs.mol.nci import PyMOLNCIJob
+from chemsmart.jobs.mol.population import population_rows
 from chemsmart.jobs.mol.runner import (
     PYMOL_SCIENTIFIC_STYLE_COMMANDS,
     PYMOL_VISUALIZE_STYLE_CLI_CHOICES,
@@ -34,6 +36,7 @@ from chemsmart.jobs.mol.runner import (
 )
 from chemsmart.jobs.mol.spin import PyMOLSpinJob
 from chemsmart.jobs.mol.templates import zhang_group_scientific_styles
+from chemsmart.jobs.mol.templates.render_population import match_atoms
 from chemsmart.jobs.mol.templates.zhang_group_scientific_styles import (
     SCIENTIFIC_STYLE_CLASSES,
     ComicMetallicStyle,
@@ -47,6 +50,7 @@ from chemsmart.jobs.mol.templates.zhang_group_scientific_styles import (
     pymol_elem_selection,
 )
 from chemsmart.jobs.mol.visualize import (
+    PyMOLPopulationVisualizationJob,
     PyMOLScientificStyleVisualizationJob,
     PyMOLVisualizationJob,
 )
@@ -4463,3 +4467,202 @@ class TestPyMOLIRCMovieJobConstruction:
     def test_type_identifier(self):
         job = PyMOLIRCMovieJob(molecules=[MagicMock()], label="irc_run")
         assert job.TYPE == "pymol_ircmovie"
+
+
+@pytest.mark.parametrize(
+    "display, png", [("labels", False), ("spheres", True)]
+)
+def test_population_charge_session(
+    population_backend, population_molecule, display, png
+):
+    runner, cmd = population_backend
+    job = PyMOLPopulationVisualizationJob(
+        [population_molecule],
+        "charge map",
+        "mulliken-charge",
+        display=display,
+        png=png,
+    )
+    runner._create_process(job, runner._get_command(job), env={})
+    assert job.is_complete()
+    assert Path(job.outputfile).read_bytes() == b"session"
+    assert not Path(cmd.load.call_args.args[0]).exists()
+    if display == "labels":
+        cmd.label.assert_called_once_with("population and index 2", "'-0.25'")
+        cmd.alter.assert_any_call(
+            "population and index 5", "name='D2'; partial_charge=0.25"
+        )
+        cmd.png.assert_not_called()
+    else:
+        cmd.label.assert_not_called()
+        cmd.png.assert_called_once()
+        assert cmd.png.call_args.kwargs["ray"] == 1
+        for index, color, radius in [
+            (2, "negative", 0.21),
+            (5, "positive", 0.21),
+            (8, "zero", 0.105),
+        ]:
+            selection = f"population and index {index}"
+            cmd.color.assert_any_call(color + "_pop", selection)
+            expression = next(
+                c.args[1]
+                for c in cmd.alter.call_args_list
+                if c.args[0] == selection
+            )
+            assert float(expression.split("vdw=")[1]) == pytest.approx(radius)
+
+
+def test_population_labels_near_edge(tmp_path, mocker):
+    from PIL import Image, ImageDraw, ImageFont
+
+    from chemsmart.jobs.mol.population import _draw_table
+
+    # The nearest label positions are outside the model or over atom two.
+    points = [[10, 10, 20], [50, 50, 30]]
+    (tmp_path / "view.json").write_text(json.dumps([points, []]))
+    Image.new("RGB", (1400, 1400), "white").save(tmp_path / "model.png")
+    font = ImageFont.load_default(size=29)
+    mocker.patch.object(ImageFont, "truetype", return_value=font)
+    line = mocker.spy(ImageDraw.ImageDraw, "line")
+    text = mocker.spy(ImageDraw.ImageDraw, "text")
+    _draw_table(tmp_path, "Mulliken charge", [(1, "O1", -0.5), (2, "H2", 0.5)])
+    labels = {
+        c.args[2]: c.args[1]
+        for c in text.call_args_list
+        if c.kwargs.get("anchor") == "mm"
+    }
+    assert set(labels) == {"O1", "H2"}
+    assert all(70 < x < 1470 and 97 < y < 1497 for x, y in labels.values())
+    assert any(c.args[1][-2:] == labels["O1"] for c in line.call_args_list)
+
+
+def test_population_spin_table(
+    population_backend, population_molecule, mocker
+):
+    from PIL import Image, ImageDraw, ImageFont
+
+    runner, cmd = population_backend
+    job = PyMOLPopulationVisualizationJob(
+        population_molecule, "spin", "mulliken-spin", png=True, csv=True
+    )
+    # Exercise real Pillow layout and encoding without requiring system fonts.
+    font = ImageFont.load_default(size=29)
+    mocker.patch.object(ImageFont, "truetype", return_value=font)
+    text = mocker.spy(ImageDraw.ImageDraw, "text")
+    runner._create_process(job, runner._get_command(job), env={})
+    session = Path(job.outputfile)
+    assert job.is_complete()
+    assert (
+        cmd.alter.call_args_list[1]
+        .args[1]
+        .startswith("name='D2'; b=-0.125678;")
+    )
+    cmd.label.assert_any_call("population and index 5", "'D2 -0.1257'")
+    with session.with_suffix(".csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [row["atom_label"] for row in rows] == ["O1", "D2", "H3"]
+    assert rows[1]["mulliken_spin_population_e"] == "-0.125678"
+    with Image.open(session.with_suffix(".png")) as page:
+        assert page.size == (2126, 1594)
+        assert page.info["dpi"][0] == pytest.approx(300, abs=0.01)
+    drawn = {c.args[2]: c.kwargs["fill"] for c in text.call_args_list}
+    assert "Mulliken spin population (e)" in drawn
+    assert drawn["+1.1257"] == "#005BAB"
+    assert drawn["-0.1257"] == "#C70000"
+    assert drawn["+0.0000"] == "#4D4D4D"
+    # Adding a missing export must not overwrite the edited session.
+    session.write_bytes(b"edited")
+    session.with_suffix(".csv").unlink()
+    cmd.png.reset_mock()
+    runner._create_process(job, runner._get_command(job), env={})
+    cmd.png.assert_not_called()
+    assert session.read_bytes() == b"edited"
+    assert job.is_complete()
+
+
+def test_population_missing_render(population_backend, population_molecule):
+    runner, cmd = population_backend
+    job = PyMOLPopulationVisualizationJob(
+        population_molecule,
+        "failed",
+        "mulliken-charge",
+        display="spheres",
+        png=True,
+        csv=True,
+    )
+    cmd.png.side_effect = None
+    with pytest.raises(ValueError, match="rendering failed"):
+        runner._create_process(job, runner._get_command(job), env={})
+    assert not any(p.exists() for p in job.requested_outputs)
+
+
+def test_invalid_population_inputs(population_molecule):
+    mol = population_molecule
+    with pytest.raises(ValueError, match="one final"):
+        PyMOLPopulationVisualizationJob([mol, mol], "test", "mulliken-spin")
+    with pytest.raises(ValueError, match="display mode"):
+        PyMOLPopulationVisualizationJob(
+            mol, "test", "mulliken-spin", display="bad"
+        )
+    with pytest.raises(ValueError, match="Unknown population"):
+        population_rows(mol, "bad")
+    centers, masses, _ = mol._mulliken_geometry
+    mol._mulliken_geometry = centers, masses, "Mulliken charges:"
+    with pytest.raises(ValueError, match="Missing mulliken-spin"):
+        population_rows(mol, "mulliken-spin")
+    mol.mulliken_atomic_charges["O1"] = float("nan")
+    with pytest.raises(ValueError, match="mapping"):
+        population_rows(mol, "mulliken-charge")
+    del mol.mulliken_atomic_charges["H2"]
+    with pytest.raises(ValueError, match="mapping"):
+        population_rows(mol, "mulliken-charge")
+
+
+def test_population_optional_exports(tmp_path, monkeypatch):
+    from chemsmart.jobs.mol.population import export_population
+
+    monkeypatch.chdir(tmp_path)
+    path = (
+        Path(__file__).resolve().parent
+        / "data/GaussianTests/volume/pida_ra.log"
+    )
+    mol = Molecule.from_filepath(str(path))
+    job = PyMOLPopulationVisualizationJob(mol, "radical", "mulliken-spin")
+    session = Path(job.outputfile)
+    session.write_bytes(b"edited session")
+    assert job.is_complete()
+    job.csv = True
+    assert not job.is_complete()
+    csv_path = session.with_suffix(".csv")
+    export_population(job, tmp_path, {".csv": csv_path})
+    assert job.is_complete()
+    assert len(csv_path.read_text().splitlines()) == 27
+    assert session.read_bytes() == b"edited session"
+    job.png = True
+    assert not job.is_complete()
+
+
+def test_population_gaussian_mapping():
+    path = Path(__file__).parent / "data/GaussianTests/volume/pida_ra.log"
+    mol = Molecule.from_filepath(str(path))
+    charge = population_rows(mol, "mulliken-charge")
+    spin = population_rows(mol, "mulliken-spin")
+    assert charge[0][:3] == (1, "I1", 0.700157)
+    assert spin[-1][:3] == (26, "H26", -0.000928)
+    assert sum(row[2] for row in spin) == pytest.approx(1, abs=2e-5)
+    mol.positions[0, 0] += 1
+    with pytest.raises(ValueError, match="mapping"):
+        population_rows(mol, "mulliken-charge")
+
+
+def test_population_reordered_deuterium():
+    atoms = [
+        SimpleNamespace(index=5, symbol="H", coord=(1, 0, 0)),
+        SimpleNamespace(index=4, symbol="H", coord=(0, 0, 0)),
+    ]
+    rows = [(1, "D1", 0.01, 0, 0, 0), (2, "H2", -0.01, 1, 0, 0)]
+    assert match_atoms(rows, atoms) == [4, 5]
+    with pytest.raises(ValueError, match="extra atoms"):
+        match_atoms(rows[:1], atoms)
+    with pytest.raises(ValueError, match="H2"):
+        match_atoms(rows, atoms[1:])

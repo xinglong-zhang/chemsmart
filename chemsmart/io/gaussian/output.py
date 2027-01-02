@@ -1019,6 +1019,8 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
             last_mol.mulliken_atomic_charges = self.mulliken_atomic_charges
         if self.mulliken_spin_densities is not None:
             last_mol.mulliken_spin_densities = self.mulliken_spin_densities
+        if self.mulliken_atomic_charges:
+            last_mol._mulliken_geometry = self._mulliken_geometry()
         if self.has_dipole_moment:
             last_mol.dipole_moment = self.all_dipole_moments[-1]
             last_mol.dipole_moment_magnitude = (
@@ -2398,6 +2400,46 @@ class Gaussian16Output(ThermochemistryMixin, GaussianFileMixin):
                 value * units.Hartree for value in last_block_values
             ]
             return beta_virtual_eigenvalues
+
+    def _mulliken_geometry(self):
+        """Retain the geometry and isotope masses for the final table only."""
+        start = 0
+        orientation = table = None
+        for i, line in enumerate(self.contents):
+            if line.startswith(("Entering Link 1 ", "Link1:  Proceeding")):
+                start = i
+                orientation = table = None
+            elif line.startswith(
+                ("Standard orientation:", "Input orientation:")
+            ):
+                orientation = i
+                table = None
+            elif line.startswith("SCF Done:"):
+                table = None
+            elif line in (
+                "Mulliken charges:",
+                "Mulliken charges and spin densities:",
+            ):
+                table = i
+        if orientation is None or table is None:
+            return None
+        rows = []
+        for line in self.contents[orientation + 5 : table]:
+            if line.startswith("---"):
+                break
+            rows.append(line.split())
+        masses = [
+            mass
+            for line in self.contents[start:table]
+            if line.startswith("AtmWgt=")
+            for mass in line[7:].split()
+        ]
+        end = table + 2 + len(rows)
+        if end >= len(self.contents) or not self.contents[end].startswith(
+            "Sum of Mulliken charges"
+        ):
+            return None
+        return rows, masses[-len(rows) :], self.contents[table]
 
     @cached_property
     def mulliken_atomic_charges(self):

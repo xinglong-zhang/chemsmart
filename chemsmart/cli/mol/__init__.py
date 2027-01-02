@@ -1,4 +1,5 @@
 from .align import align
+from .charge import charge
 from .irc import irc
 from .mo import mo
 from .mol import (
@@ -11,6 +12,7 @@ from .visualize import visualize
 
 __all__ = [
     "align",
+    "charge",
     "irc",
     "mol",
     "mo",

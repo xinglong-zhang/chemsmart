@@ -1,5 +1,6 @@
 import copy
 import os.path
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -1147,6 +1148,33 @@ class TestGaussian16InputDirectPropertyCoverage:
         assert g16.model_multiplicity == 1
         assert g16.int_charge is None
         assert g16.int_multiplicity is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["truncated", "new_scf", "missing_center", "unterminated_geometry"],
+)
+def test_population_rejects_incomplete_result(change):
+    path = Path(__file__).parent / "data/GaussianTests/volume/pida_ra.log"
+    output = Gaussian16Output(filename=str(path))
+    assert output._mulliken_geometry() is not None
+    lines = output.contents
+    table = lines.index("Mulliken charges and spin densities:")
+    if change == "new_scf":
+        lines.append(
+            next(line for line in lines if line.startswith("SCF Done:"))
+        )
+    elif change == "truncated":
+        del lines[table + 3 :]
+    elif change == "unterminated_geometry":
+        start = lines.index("Standard orientation:") + 5
+        lines[start:table] = [
+            line for line in lines[start:table] if not line.startswith("---")
+        ]
+    else:
+        # A missing center must invalidate the table even if its sum is present.
+        del lines[table + 2]
+    assert output._mulliken_geometry() is None
 
 
 class TestGaussian16Output:
