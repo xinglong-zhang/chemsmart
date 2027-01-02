@@ -54,6 +54,7 @@ from chemsmart.settings.xtb import (
     XTBProjectSettings,
     YamlXTBProjectSettings,
 )
+from tests.helpers import project_job_settings
 
 
 class TestGaussianProjectSettingsDefaults:
@@ -304,19 +305,6 @@ class TestProjectSectionNames:
         (YamlPySCFProjectSettings, "pyscf_test_project_yaml"),
     ]
 
-    @staticmethod
-    def _settings(yaml_cls, filename):
-        """Settings of every job of a project, as plain dictionaries."""
-        return {
-            job: {
-                key: value
-                for key, value in vars(settings).items()
-                if key != "_project_yaml_digest"  # differs for every file
-            }
-            for job, settings in vars(yaml_cls.from_yaml(filename)).items()
-            if job.endswith("_settings") and settings is not None
-        }
-
     @pytest.mark.parametrize("old_names", [(), ("gas",), ("solv",)])
     @pytest.mark.parametrize("yaml_cls, fixture", PROJECTS)
     def test_old_and_new_names_give_the_same_settings(
@@ -336,9 +324,9 @@ class TestProjectSectionNames:
                 write_tmp_file("defaults.yaml", f.read())
         new_file = write_tmp_file("project.yaml", yaml.safe_dump(project))
 
-        settings = self._settings(yaml_cls, str(new_file))
+        settings = project_job_settings(yaml_cls, str(new_file))
         assert settings["_opt_settings"]["jobtype"] == "opt"
-        assert settings == self._settings(yaml_cls, old_file)
+        assert settings == project_job_settings(yaml_cls, old_file)
 
     @pytest.mark.parametrize("yaml_cls", YAML_CLASSES)
     def test_gas_and_solv_still_configure_their_jobs(
@@ -351,7 +339,7 @@ class TestProjectSectionNames:
             "solv:\n  functional: m062x\n  basis: def2-tzvp\n"
             "  solvent_model: smd\n  solvent_id: water\n",
         )
-        settings = self._settings(yaml_cls, str(filename))
+        settings = project_job_settings(yaml_cls, str(filename))
         sp = settings.pop("_sp_settings")
         assert (sp["functional"], sp["basis"]) == ("m062x", "def2-tzvp")
         assert (sp["solvent_model"], sp["solvent_id"]) == ("smd", "water")
@@ -373,7 +361,7 @@ class TestProjectSectionNames:
             f"{gas}solv:\n  functional: m062x\n  basis: def2-tzvp\n"
             "  solvent_model: smd\n  solvent_id: water\n",
         )
-        settings = self._settings(yaml_cls, str(filename))
+        settings = project_job_settings(yaml_cls, str(filename))
         assert {"_opt_settings", "_ts_settings", "_sp_settings"} <= set(
             settings
         )
@@ -406,6 +394,66 @@ class TestProjectSectionNames:
         else:
             assert len(messages) == 1
             assert expected in messages[0]
+
+    @pytest.mark.parametrize("names", [("opt", "sp"), ("gas", "solv")])
+    @pytest.mark.parametrize("yaml_cls", YAML_CLASSES)
+    def test_opt_configures_all_jobs_when_sp_is_null(
+        self, yaml_cls, names, write_tmp_file, caplog
+    ):
+        opt, sp = names
+        filename = write_tmp_file(
+            "project.yaml",
+            f"{opt}:\n  functional: pbe0\n  basis: def2-svp\n"
+            f"  solvent_model: smd\n  solvent_id: water\n{sp}: Null\n",
+        )
+        with caplog.at_level("INFO", logger="chemsmart.jobs.settings"):
+            settings = project_job_settings(yaml_cls, str(filename))
+        assert {"_opt_settings", "_ts_settings", "_sp_settings"} <= set(
+            settings
+        )
+        for job, values in settings.items():
+            assert f"_{values['jobtype']}_settings" == job
+            assert values["functional"] == "pbe0", job
+            assert values["solvent_id"] == "water", job
+        opt_freq = settings["_opt_settings"]["freq"]
+        assert settings["_sp_settings"]["freq"] == opt_freq
+        messages = [m for m in caplog.messages if "has no 'sp'" in m]
+        assert len(messages) == 1
+        assert "all jobs use its 'opt'" in messages[0]
+
+    def test_td_keeps_its_own_settings_when_sp_is_null(
+        self, write_tmp_file, caplog
+    ):
+        filename = write_tmp_file(
+            "project.yaml",
+            "opt:\n  functional: pbe0\nsp: Null\n"
+            "td:\n  functional: cam-b3lyp\n",
+        )
+        with caplog.at_level("INFO", logger="chemsmart.jobs.settings"):
+            settings = project_job_settings(
+                YamlGaussianProjectSettings, str(filename)
+            )
+        assert settings["_td_settings"]["functional"] == "cam-b3lyp"
+        assert settings["_sp_settings"]["functional"] == "pbe0"
+        assert "all jobs except td use its 'opt'" in caplog.text
+
+    @pytest.mark.parametrize(
+        "project, expected",
+        [
+            ("opt:\n  basis: a\n", "has no 'sp' section.*'sp: Null'"),
+            ("gas:\n  basis: a\n", "has no 'sp' section.*'sp: Null'"),
+            ("opt: Null\nsp: Null\n", "no settings under 'opt' or 'sp'"),
+            ("opt: Null\n", "no settings under 'opt' or 'sp'"),
+            ("", "no settings under 'opt' or 'sp'"),
+        ],
+    )
+    @pytest.mark.parametrize("yaml_cls", YAML_CLASSES)
+    def test_incomplete_project_is_refused(
+        self, yaml_cls, project, expected, write_tmp_file
+    ):
+        filename = write_tmp_file("project.yaml", project)
+        with pytest.raises(ValueError, match=expected):
+            yaml_cls.from_yaml(str(filename))
 
     @pytest.mark.parametrize("old, new", [("gas", "opt"), ("solv", "sp")])
     @pytest.mark.parametrize("yaml_cls", YAML_CLASSES)
