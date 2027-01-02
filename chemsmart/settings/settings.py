@@ -9,8 +9,10 @@ lookup and declares only which program it is and how one YAML file is
 loaded.
 """
 
+import copy
 import logging
 import os
+from functools import cached_property
 
 from chemsmart.settings.user import (
     CHEMSMARTUserSettings,
@@ -132,6 +134,28 @@ class ProjectSettings(RegistryMixin):
         return cls._from_project_folder(
             cls.packaged_projects_dir(), project_name
         )
+
+
+class MolecularProjectSettingsBuilder:
+    """Base of the builders that read ``opt``/``sp`` project YAMLs.
+
+    The YAML is read once per builder, however many jobs are built from it.
+    """
+
+    def __init__(self, filename):
+        self.filename = filename
+
+    @cached_property
+    def _config(self):
+        """Settings of every jobtype in the project YAML."""
+        return self._read_config()
+
+    def _read_config(self):
+        raise NotImplementedError
+
+    def _config_for_job(self, jobtype):
+        """Return the jobtype's own copy of its settings, or ``None``."""
+        return copy.deepcopy(self._config.get(jobtype))
 
 
 class ProjectSettingsManager:

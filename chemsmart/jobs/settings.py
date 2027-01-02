@@ -340,6 +340,18 @@ def read_molecular_job_yaml(
     if opt_config is None:
         # no opt settings; using the sp settings for all jobs
         # (except td and qmmm, which will use their own configurations)
+        if sp_config is not None:
+            own_sections = [
+                name for name in ("td", "qmmm") if project_config.get(name)
+            ]
+            exceptions = (
+                f" except {' and '.join(own_sections)}" if own_sections else ""
+            )
+            logger.info(
+                f"Project {filename} has no 'opt' (older name 'gas') "
+                f"settings: all jobs{exceptions} use its 'sp' (older name "
+                "'solv') settings, including solvent and freq."
+            )
         for job in all_jobs:
             all_project_configs[job] = (
                 default_config.copy()

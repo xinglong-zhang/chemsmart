@@ -9,6 +9,7 @@ from chemsmart.jobs.orca.settings import (
     ORCATSJobSettings,
 )
 from chemsmart.settings.settings import (
+    MolecularProjectSettingsBuilder,
     ProjectSettings,
     ProjectSettingsManager,
 )
@@ -394,7 +395,7 @@ class YamlORCAProjectSettings(ORCAProjectSettings):
         return builder.build()
 
 
-class YamlORCAProjectSettingsBuilder:
+class YamlORCAProjectSettingsBuilder(MolecularProjectSettingsBuilder):
     """
     Builder class for constructing YAML-based ORCA project settings.
 
@@ -405,16 +406,6 @@ class YamlORCAProjectSettingsBuilder:
     Attributes:
         filename (str): Path to the YAML configuration file.
     """
-
-    def __init__(self, filename):
-        """
-        Initialize the YAML ORCA project settings builder.
-
-        Args:
-            filename (str): Path to YAML configuration file containing
-                ORCA job definitions and settings.
-        """
-        self.filename = filename
 
     def build(self):
         """
@@ -508,14 +499,14 @@ class YamlORCAProjectSettingsBuilder:
         }
 
         try:
-            jobtype_config = self._read_config().get(jobtype)
+            jobtype_config = self._config_for_job(jobtype)
             if jobtype_config is not None:
                 # Use specific settings class if available, otherwise default
                 return settings_mapping.get(
                     jobtype, ORCAJobSettings
                 ).from_dict(jobtype_config)
         except KeyError as e:
-            available_jobs = list(self._read_config().keys())
+            available_jobs = list(self._config.keys())
             raise RuntimeError(
                 f"ORCA settings for job {jobtype} cannot be found!\n"
                 f"Available ORCA jobs with settings are: {available_jobs}"
