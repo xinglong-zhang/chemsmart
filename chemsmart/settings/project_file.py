@@ -18,6 +18,7 @@ from chemsmart.io.yaml import (
     commented_yaml_keys,
     commented_yaml_sections,
 )
+from chemsmart.jobs.settings import OLD_PROJECT_SECTION_NAMES
 from chemsmart.utils.repattern import yaml_commented_section_pattern
 
 # Project template used when a file has no template of the same name.
@@ -27,7 +28,7 @@ DEFAULT_PROJECT_TEMPLATE = "test.yaml"
 # changed once its template uses the new name, since the templates come with
 # the code that reads them.
 RENAMED_SECTIONS = {
-    program: {"gas": "opt", "solv": "sp"}
+    program: OLD_PROJECT_SECTION_NAMES
     for program in ("gaussian", "orca", "pyscf")
 }
 
@@ -107,9 +108,9 @@ class ProjectFile:
     """A project YAML file compared with the templates of its program.
 
     Sections with a new name are renamed, keeping the user's settings.
-    Everything else is added as comments: a project sets the level of theory,
-    so an active template value could change the user's calculations. Nothing
-    is written to disk.
+    Settings are added only on request, and as comments: a project sets the
+    level of theory, so an active template value could change the user's
+    calculations. Nothing is written to disk.
 
     Attributes:
         name (str): File with its program folder, for the report.
@@ -165,14 +166,21 @@ class ProjectFile:
                 renames[old] = new
         return renames
 
-    def update(self) -> ProjectUpdateReport:
-        """Rename sections in :attr:`text` and add the settings it lacks.
+    def update(self, add_settings: bool = False) -> ProjectUpdateReport:
+        """Rename sections in :attr:`text` and, with ``add_settings``, add
+        the settings it lacks as comments.
 
         Sections of the file are compared with the first template that has
         them, so ``qmmm`` is updated too in a file that follows a template
         without it. Whole sections are added from the first template only.
         """
         renamed, unrenamed = self._rename_sections()
+        if not add_settings:
+            return ProjectUpdateReport(
+                name=self.name,
+                renamed_sections=renamed,
+                unrenamed_sections=unrenamed,
+            )
         for name, value in self.data.items():
             template = next(
                 (t for t in self.templates if name in t.data), None

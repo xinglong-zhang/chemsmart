@@ -12,10 +12,33 @@ Newer versions of CHEMSMART may support more programs and more settings. These c
 
 .. code:: bash
 
-   chemsmart update programs                    # add missing program folders
-   chemsmart update projects                    # add missing project files
-   chemsmart update projects --with-existing    # also update existing files, leaving out read-only files
-   chemsmart update projects --with-read-only   # also update read-only files, leaving out the others
+   # add missing program folders
+   chemsmart update programs
+
+   # add missing project files; the commands below do this too
+   chemsmart update projects
+
+   # also rename older sections in existing files, leaving out read-only files
+   chemsmart update projects --with-existing
+
+   # the same for read-only files, leaving out the other existing files
+   chemsmart update projects --with-read-only
+
+   # the same for all existing files
+   chemsmart update projects --with-existing --with-read-only
+
+To also add missing settings as comments to the files that are updated, add ``--add-settings``:
+
+.. code:: bash
+
+   # existing files, leaving out read-only files
+   chemsmart update projects --with-existing --add-settings
+
+   # read-only files, leaving out the other existing files
+   chemsmart update projects --with-read-only --add-settings
+
+   # all existing files
+   chemsmart update projects --with-existing --with-read-only --add-settings
 
 ``chemsmart update programs`` copies the folders of programs that you do not have yet, such as ``~/.chemsmart/pyscf/``.
 Folders that you have are left as they are.
@@ -41,16 +64,30 @@ Also Update Existing Project Files
 
    chemsmart update projects --with-existing
 
-This adds missing project files as above, and also updates the existing ones, leaving out read-only files. Every project
-file, ``~/.chemsmart/<program>/*.yaml``, is compared with the bundled template of the same name, or else with the
-``test.yaml`` of that program:
+This adds missing project files as above, and also updates the existing ones, ``~/.chemsmart/<program>/*.yaml``, leaving
+out read-only files. Only section names are changed: ``gas`` is renamed to ``opt`` and ``solv`` to ``sp`` (see
+:ref:`older-section-names`). Your settings stay the same, and nothing is added to your files.
 
--  Sections that have a new name in the template are renamed. Your settings in them stay the same.
--  Settings and whole sections that the file lacks are added **as comments**:
+.. warning::
+
+   Calculations read their project file when they start, not when they are submitted. Protect the project files that
+   queued calculations use, as described below, or update when none are queued.
+
+Add Missing Settings as Comments
+================================
+
+Project settings are yours to control, so settings that your files lack are added only if you ask for them:
+
+.. code:: bash
+
+   chemsmart update projects --with-existing --add-settings
+
+Each file is compared with the bundled template of the same name, or else with the ``test.yaml`` of that program.
+Settings and whole sections that the file lacks are added **as comments**, so they do not change your calculations:
 
 .. code:: yaml
 
-   gas:
+   opt:
      functional: pbe1pbe
      basis: def2svp
      # Optional settings from the template; uncomment and edit if needed:
@@ -60,10 +97,8 @@ file, ``~/.chemsmart/<program>/*.yaml``, is compared with the bundled template o
 Uncomment and edit those you need; the values shown are only examples from the template. Settings that you have
 commented out, and sections set to ``Null``, are left alone. Running the command again adds nothing twice.
 
-.. warning::
-
-   Calculations read their project file when they start, not when they are submitted. Protect the project files that
-   queued calculations use, as described below, or update when none are queued.
+``--add-settings`` needs ``--with-existing``, ``--with-read-only`` or both, which select the files. The default is
+``--no-add-settings``.
 
 Protect Project Files
 =====================
@@ -820,7 +855,8 @@ gives the same settings as this new one:
 
 Likewise, ``gas: Null`` means the same as ``opt: Null``, and ``solv: Null`` the same as ``sp: Null``.
 
-To update an older file, rename ``gas:`` to ``opt:`` and ``solv:`` to ``sp:``; nothing else needs to change.
+To update an older file, rename ``gas:`` to ``opt:`` and ``solv:`` to ``sp:``; nothing else needs to change. ``chemsmart
+update projects --with-existing`` does this for your project files, leaving out read-only ones.
 
 .. note::
 
