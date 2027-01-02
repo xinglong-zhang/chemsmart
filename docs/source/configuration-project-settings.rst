@@ -43,9 +43,8 @@ If ``opt: Null`` is set, all job types use the ``sp`` settings, except those wit
 
 .. note::
 
-   These sections were called ``gas`` and ``solv`` in older versions. Gaussian, ORCA and PySCF project files with the
-   old names still work and need no changes. New files should use ``opt`` and ``sp``. A file must not contain both names
-   of the same section, for example ``gas`` and ``opt``.
+   Before v3.7, these sections were called ``gas`` and ``solv``, as shown in the earlier video tutorials. Files with the
+   old names still work; see :ref:`older-section-names`.
 
 Default Settings
 ================
@@ -637,6 +636,74 @@ Common keys:
 The packaged ``test3`` project (``chemsmart/settings/templates/.chemsmart/crest/test3.yaml``), which ``chemsmart
 config`` copies to ``~/.chemsmart/crest/test3.yaml``, can be used as a starting point: copy it within
 ``~/.chemsmart/crest/`` and rename it for your project.
+
+.. _older-section-names:
+
+****************************************
+ Older Section Names (``gas``/``solv``)
+****************************************
+
+Before v3.7, the ``opt`` and ``sp`` sections of Gaussian, ORCA and PySCF project files were called ``gas`` and ``solv``.
+The earlier video tutorials show these older names. They are still supported and give the same settings:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 15 15 70
+
+   -  -  Older name
+      -  New name
+      -  Used for
+
+   -  -  ``gas``
+      -  ``opt``
+      -  All jobs other than single points, and TD-DFT or QM/MM jobs with a section of their own
+
+   -  -  ``solv``
+      -  ``sp``
+      -  Single points
+
+**New users should use** ``opt`` **and** ``sp``, as in the templates. The older names can be misleading, because jobs
+configured under ``gas`` can also use a solvent model.
+
+**Existing users do not need to change their project files.** For example, this older file:
+
+.. code:: yaml
+
+   gas:
+     functional: m062x
+     basis: def2svp
+   solv:
+     functional: m062x
+     basis: def2tzvp
+     freq: False
+     solvent_model: smd
+     solvent_id: toluene
+
+gives the same settings as this new one:
+
+.. code:: yaml
+
+   opt:
+     functional: m062x
+     basis: def2svp
+   sp:
+     functional: m062x
+     basis: def2tzvp
+     freq: False
+     solvent_model: smd
+     solvent_id: toluene
+
+Likewise, ``gas: Null`` means the same as ``opt: Null``: all job types use the ``solv`` (``sp``) settings, except those
+with a section of their own.
+
+To update an older file, rename ``gas:`` to ``opt:`` and ``solv:`` to ``sp:``; nothing else needs to change.
+
+.. note::
+
+   -  A file must not contain both names of the same section, for example ``gas`` and ``opt``. CHEMSMART stops with an
+      error, because it cannot tell which settings you want.
+   -  Gaussian, ORCA and PySCF project files with ``opt`` and ``sp`` need CHEMSMART v3.7 or later. Before copying them
+      to another computer or cluster, update CHEMSMART there.
 
 *******************
  Scratch Directory
