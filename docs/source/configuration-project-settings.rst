@@ -347,6 +347,9 @@ To run all calculations with the ``sp`` settings, including its solvent, set ``o
 
    opt: Null
 
+CHEMSMART then logs that all jobs use the ``sp`` settings. These include ``freq``: with ``freq: False`` under ``sp``,
+optimizations and transition state searches also run without frequencies.
+
 Other project settings can also be specified, for example, if one requires ``#p`` dieze tag for Gaussian input, then in
 the project settings, one can add
 

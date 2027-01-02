@@ -8,6 +8,7 @@ from chemsmart.jobs.gaussian.settings import (
     GaussianTDDFTJobSettings,
 )
 from chemsmart.settings.settings import (
+    MolecularProjectSettingsBuilder,
     ProjectSettings,
     ProjectSettingsManager,
 )
@@ -260,7 +261,7 @@ class YamlGaussianProjectSettings(GaussianProjectSettings):
         return builder.build()
 
 
-class YamlGaussianProjectSettingsBuilder:
+class YamlGaussianProjectSettingsBuilder(MolecularProjectSettingsBuilder):
     """
     Builder class for constructing YAML-based Gaussian project settings.
 
@@ -271,15 +272,6 @@ class YamlGaussianProjectSettingsBuilder:
     Attributes:
         filename (str): Path to the YAML configuration file.
     """
-
-    def __init__(self, filename):
-        """
-        Initialize the builder with a YAML configuration file.
-
-        Args:
-            filename (str): Path to the YAML configuration file.
-        """
-        self.filename = filename
 
     def build(self):
         """
@@ -360,14 +352,14 @@ class YamlGaussianProjectSettingsBuilder:
         }
 
         try:
-            jobtype_config = self._read_config().get(jobtype)
+            jobtype_config = self._config_for_job(jobtype)
             if jobtype_config is not None:
                 # Use specific settings class if available, otherwise default
                 return settings_mapping.get(
                     jobtype, GaussianJobSettings
                 ).from_dict(jobtype_config)
         except KeyError as e:
-            available_jobs = list(self._read_config().keys())
+            available_jobs = list(self._config.keys())
             raise RuntimeError(
                 f"Gaussian settings for job {jobtype} cannot be found!\n"
                 f"Available Gaussian jobs with settings are: {available_jobs}"

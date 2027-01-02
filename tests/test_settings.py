@@ -381,6 +381,32 @@ class TestProjectSectionNames:
             assert values["functional"] == "m062x", job
             assert values["solvent_id"] == "water", job
 
+    @pytest.mark.parametrize(
+        "project, expected",
+        [
+            ("opt: Null\nsp:\n  basis: b\n", "all jobs use its 'sp'"),
+            ("gas: Null\nsolv:\n  basis: b\n", "all jobs use its 'sp'"),
+            ("sp:\n  basis: b\n", "all jobs use its 'sp'"),
+            (
+                "opt: Null\nsp:\n  basis: b\ntd:\n  basis: c\n",
+                "all jobs except td use its 'sp'",
+            ),
+            ("opt:\n  basis: a\nsp:\n  basis: b\n", None),
+        ],
+    )
+    def test_log_says_when_all_jobs_use_the_sp_settings(
+        self, project, expected, write_tmp_file, caplog
+    ):
+        filename = write_tmp_file("project.yaml", project)
+        with caplog.at_level("INFO", logger="chemsmart.jobs.settings"):
+            YamlGaussianProjectSettings.from_yaml(str(filename))
+        messages = [m for m in caplog.messages if "has no 'opt'" in m]
+        if expected is None:
+            assert messages == []
+        else:
+            assert len(messages) == 1
+            assert expected in messages[0]
+
     @pytest.mark.parametrize("old, new", [("gas", "opt"), ("solv", "sp")])
     @pytest.mark.parametrize("yaml_cls", YAML_CLASSES)
     def test_section_under_both_names_is_refused(

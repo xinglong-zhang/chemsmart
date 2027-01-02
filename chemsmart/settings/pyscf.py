@@ -21,6 +21,7 @@ import yaml
 from chemsmart.jobs.pyscf.settings import PySCFJobSettings
 from chemsmart.jobs.settings import rename_old_project_sections
 from chemsmart.settings.settings import (
+    MolecularProjectSettingsBuilder,
     ProjectSettings,
     ProjectSettingsManager,
 )
@@ -130,11 +131,8 @@ class YamlPySCFProjectSettings(PySCFProjectSettings):
         return YamlPySCFProjectSettingsBuilder(filename=filename).build()
 
 
-class YamlPySCFProjectSettingsBuilder:
+class YamlPySCFProjectSettingsBuilder(MolecularProjectSettingsBuilder):
     """Build :class:`YamlPySCFProjectSettings` from a project YAML."""
-
-    def __init__(self, filename):
-        self.filename = filename
 
     def build(self):
         self._check_sections()
@@ -174,13 +172,12 @@ class YamlPySCFProjectSettingsBuilder:
         )
 
     def _project_settings_for_job(self, jobtype):
-        config = self._read_config()
-        jobtype_config = config.get(jobtype)
+        jobtype_config = self._config_for_job(jobtype)
         if jobtype_config is None:
             raise RuntimeError(
                 f"PySCF settings for job {jobtype} cannot be found!\n"
                 f"Available PySCF jobs with settings are: "
-                f"{list(config.keys())}"
+                f"{list(self._config.keys())}"
             )
         settings = PySCFJobSettings.from_dict(jobtype_config)
         settings.project_yaml_digest = self._project_yaml_digest()
