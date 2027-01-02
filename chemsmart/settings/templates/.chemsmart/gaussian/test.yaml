@@ -1,5 +1,5 @@
 # Default Gaussian settings for calculations 
-gas:
+opt:
   dieze_tag: p  # comment/remove if not using
   ab_initio: Null
   functional: m062x  # quotes required for string with spaces
@@ -7,7 +7,7 @@ gas:
   semiempirical: Null
   solvent_model: smd
   solvent_id: dichloroethane
-solv:
+sp:
   dieze_tag: p  # comment/remove if not using
   functional: m062x
   basis: def2tzvp

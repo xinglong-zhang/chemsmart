@@ -1,8 +1,8 @@
 # Default ORCA settings for calculations
-gas:
+opt:
   functional: M062X  # quotes required for string with spaces
   basis: def2-SVP
-solv:
+sp:
   ab_initio: DLPNO-CCSD(T)
   functional: Null
   basis: Extrapolate(2/3,cc)

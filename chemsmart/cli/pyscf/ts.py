@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 def ts(ctx, skip_completed, **kwargs):
     """Run a PySCF transition-state search.
 
-    Uses the ``gas:`` section of the project YAML. With ``freq: True`` the
+    Uses the ``opt:`` section of the project YAML. With ``freq: True`` the
     Hessian at the result must show exactly one imaginary mode, or the job
     fails rather than report a structure that is not a transition state.
     """

@@ -1,5 +1,5 @@
 # Default Gaussian settings for calculations
-gas:
+opt:
   dieze_tag: p  # comment/remove if not using
   functional: b3lyp  # quotes required for string with spaces
   basis: genecp
@@ -7,7 +7,7 @@ gas:
   heavy_elements: ['Pd', 'Ag', 'Br', 'Cu', 'Mn']
   heavy_elements_basis: def2-TZVPPD
   light_elements_basis: def2-SVP
-solv:
+sp:
   dieze_tag: p  # comment/remove if not using
   functional: b3lyp
   freq: False

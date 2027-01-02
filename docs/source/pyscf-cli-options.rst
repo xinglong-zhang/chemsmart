@@ -373,13 +373,13 @@ Examples:
  Project YAML Contract
 ***********************
 
-A PySCF project uses two sections. ``gas`` feeds the ``opt``, ``ts``, ``irc`` and ``hess`` jobs; ``solv`` feeds ``sp``.
+A PySCF project uses two sections. ``opt`` feeds the ``opt``, ``ts``, ``irc`` and ``hess`` jobs; ``sp`` feeds ``sp``.
 That split matches the usual workflow: optimize and take frequencies at one level, then refine the single point in
-solvent.
+solvent. The older section names ``gas`` and ``solv`` are still accepted.
 
 .. code:: yaml
 
-   gas:
+   opt:
      functional: b3lyp
      basis: def2-svp
      freq: True
@@ -390,7 +390,7 @@ solvent.
      scf_maxiter: 100
      opt_solver: geometric
      opt_maxsteps: 100
-   solv:
+   sp:
      functional: b3lyp
      basis: def2-tzvp
      freq: False
@@ -401,8 +401,8 @@ solvent.
      solvent_id: water
 
 A key that does not exist on the PySCF settings raises an error at load time and lists every valid key, so a typo stops
-the run instead of quietly applying a default. A section other than ``gas`` and ``solv``, such as ``td`` or a misspelt
-``gass``, is rejected for the same reason, since no PySCF job would read it. Settings inherited from the Gaussian and
+the run instead of quietly applying a default. A section other than ``opt`` and ``sp``, such as ``td`` or a misspelt
+``optt``, is rejected for the same reason, since no PySCF job would read it. Settings inherited from the Gaussian and
 ORCA schemas are refused rather than ignored, including ``semiempirical``, ``modred``, ``gen_genecp_file``,
 ``heavy_elements``, ``numfreq``, ``additional_route_parameters``, ``route_to_be_written``, ``input_string``, and
 ``custom_solvent``.
@@ -440,21 +440,21 @@ adds nothing.
       -  Description
 
    -  -  ``sp``
-      -  Single point energy, using the ``solv`` project section
+      -  Single point energy, using the ``sp`` project section
 
    -  -  ``opt``
-      -  Geometry optimization, using the ``gas`` project section
+      -  Geometry optimization, using the ``opt`` project section
 
    -  -  ``ts``
-      -  Transition state search with geomeTRIC, using the ``gas`` section; with ``freq: True`` the result must have
+      -  Transition state search with geomeTRIC, using the ``opt`` section; with ``freq: True`` the result must have
          exactly one imaginary mode
 
    -  -  ``irc``
-      -  Intrinsic reaction coordinate from a transition state, using the ``gas`` section; ``-d`` chooses ``both``
+      -  Intrinsic reaction coordinate from a transition state, using the ``opt`` section; ``-d`` chooses ``both``
          (default), ``forward`` or ``backward``
 
    -  -  ``hess``
-      -  Analytic Hessian and harmonic frequencies, using the ``gas`` section
+      -  Analytic Hessian and harmonic frequencies, using the ``opt`` section
 
 Every subcommand also accepts ``-S/--skip-completed`` and ``-R/--no-skip-completed``. Use ``-R`` to rerun a job that has
 already completed.

@@ -8,6 +8,9 @@ from chemsmart.utils.utils import update_dict_with_existing_keys
 
 logger = logging.getLogger(__name__)
 
+# Older names of project YAML sections, still accepted, and their new names.
+OLD_PROJECT_SECTION_NAMES = {"gas": "opt", "solv": "sp"}
+
 
 class MolecularJobSettings:
     """Common base job settings for molecular
@@ -227,8 +230,30 @@ class MolecularJobSettings:
         return settings
 
 
+def rename_old_project_sections(project_config, filename):
+    """Return ``project_config`` with ``gas``/``solv`` named ``opt``/``sp``.
+
+    Args:
+        project_config (dict): Sections of a project YAML.
+        filename (str): Path to the YAML, for the error message.
+
+    Raises:
+        ValueError: If a section is given under both names.
+    """
+    for old, new in OLD_PROJECT_SECTION_NAMES.items():
+        if old in project_config and new in project_config:
+            raise ValueError(
+                f"Project {filename} has both '{new}' and '{old}', which is "
+                f"the older name of the same section. Keep only '{new}'."
+            )
+    return {
+        OLD_PROJECT_SECTION_NAMES.get(name, name): section
+        for name, section in project_config.items()
+    }
+
+
 def read_molecular_job_yaml(
-    filename, job_settings_class=None, gas_phase_jobs=None, sp_jobs=None
+    filename, job_settings_class=None, opt_jobs=None, sp_jobs=None
 ):
     """Read a project YAML into one settings dict per jobtype.
 
@@ -238,11 +263,11 @@ def read_molecular_job_yaml(
             ``GaussianJobSettings``); its ``default()`` supplies the
             built-in defaults and so the keys a project may use. ``None``
             starts from no defaults.
-        gas_phase_jobs: Jobtypes fed by the ``gas:`` section. ``None`` keeps
-            the historical Gaussian/ORCA list, so existing callers are
-            unaffected.
-        sp_jobs: Jobtypes fed by the ``solv:`` section. ``None`` keeps
-            ``["sp"]``.
+        opt_jobs: Jobtypes fed by the ``opt:`` section (older name
+            ``gas:``). ``None`` keeps the historical Gaussian/ORCA list, so
+            existing callers are unaffected.
+        sp_jobs: Jobtypes fed by the ``sp:`` section (older name ``solv:``).
+            ``None`` keeps ``["sp"]``.
 
     A program that supports only a few jobtypes should pass its own lists
     rather than inheriting the 15-entry default, which would fabricate
@@ -272,8 +297,8 @@ def read_molecular_job_yaml(
     logger.debug(f"Using the following pre-set defaults: \n{default_config}")
 
     # job types
-    if gas_phase_jobs is None:
-        gas_phase_jobs = [
+    if opt_jobs is None:
+        opt_jobs = [
             "opt",
             "modred",
             "ts",
@@ -287,14 +312,14 @@ def read_molecular_job_yaml(
             "traj",
             "uvvis",
             "wbi",
-            "neb",  # NEB uses gas settings, with NEB options from CLI
+            "neb",  # NEB uses opt settings, with NEB options from CLI
         ]
     else:
-        gas_phase_jobs = list(gas_phase_jobs)
+        opt_jobs = list(opt_jobs)
     sp_job = ["sp"] if sp_jobs is None else list(sp_jobs)
     td_job = ["td"]
     qmmm_job = ["qmmm"]
-    all_jobs = gas_phase_jobs + sp_job + td_job
+    all_jobs = opt_jobs + sp_job + td_job
 
     # read in project config
     with open(filename, encoding="utf-8") as f:
@@ -303,19 +328,17 @@ def read_molecular_job_yaml(
             f"Project settings from yaml {filename}: \n{project_config}"
         )
 
+    project_config = rename_old_project_sections(project_config, filename)
+
     # populate job settings for different jobs
     all_project_configs = {}  # store all job settings in a dict
 
-    # check if solv settings exist
-    solv_config = project_config.get("solv", None)
-
-    # check if separate gas phase settings exist
-    gas_config = project_config.get("gas", None)
+    sp_config = project_config.get("sp", None)
+    opt_config = project_config.get("opt", None)
     qmmm_config = project_config.get("qmmm", None)
 
-    if gas_config is None:
-        # no settings for gas phase; using
-        # implicit solvation model for all jobs
+    if opt_config is None:
+        # no opt settings; using the sp settings for all jobs
         # (except td and qmmm, which will use their own configurations)
         for job in all_jobs:
             all_project_configs[job] = (
@@ -323,33 +346,33 @@ def read_molecular_job_yaml(
             )  # populate defaults
             all_project_configs[job]["jobtype"] = job  # update jobtype
             all_project_configs[job] = update_dict_with_existing_keys(
-                all_project_configs[job], solv_config
+                all_project_configs[job], sp_config
             )
     else:
-        # settings for gas phase exist - also solv settings exist
-        for job in gas_phase_jobs:  # jobs using gas config
+        # opt settings exist - also sp settings exist
+        for job in opt_jobs:  # jobs using opt config
             all_project_configs[job] = (
                 default_config.copy()
             )  # populate defaults
             all_project_configs[job]["jobtype"] = job  # update jobtype
             all_project_configs[job] = update_dict_with_existing_keys(
-                all_project_configs[job], gas_config
+                all_project_configs[job], opt_config
             )
             try:
-                # Try updating with gas_config first
+                # Try updating with opt_config first
                 all_project_configs[job] = update_dict_with_existing_keys(
-                    all_project_configs[job], gas_config
+                    all_project_configs[job], opt_config
                 )
             except Exception as e:
                 logger.warning(
-                    f"Updating job '{job}' with gas_config failed ({e}). "
+                    f"Updating job '{job}' with opt_config failed ({e}). "
                     f"Falling back to qmmm_config."
                 )
                 # Fallback: try updating with qmmm_config
                 all_project_configs[job] = update_dict_with_existing_keys(
                     all_project_configs[job], qmmm_config
                 )
-        for job in sp_job:  # jobs using solv config
+        for job in sp_job:  # jobs using sp config
             all_project_configs[job] = (
                 default_config.copy()
             )  # populate defaults
@@ -357,7 +380,7 @@ def read_molecular_job_yaml(
             all_project_configs[job]["freq"] = False
             all_project_configs[job]["jobtype"] = job  # update jobtype
             all_project_configs[job] = update_dict_with_existing_keys(
-                all_project_configs[job], solv_config
+                all_project_configs[job], sp_config
             )
 
     # check if td settings exist (optional)

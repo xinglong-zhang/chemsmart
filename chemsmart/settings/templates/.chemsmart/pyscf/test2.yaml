@@ -1,7 +1,7 @@
 # Default PySCF settings for calculations.
 #
-# `gas:` feeds the `opt` and `hess` jobtypes; `solv:` feeds `sp`. That is the
-# standard workflow: optimise and take frequencies at one level, then refine
+# `opt:` feeds the `opt`, `hess`, `ts` and `irc` jobtypes; `sp:` feeds `sp`.
+# That is the standard workflow: optimise and take frequencies at one level, then refine
 # the single point in solvent.
 #
 # Basis names follow PySCF/libcint spelling and are hyphenated (`def2-svp`),
@@ -11,7 +11,7 @@
 # A key that does not exist on PySCFJobSettings raises ValueError at load
 # time, listing every valid key -- a typo stops the run instead of silently
 # applying a default.
-gas:
+opt:
   functional: b3lyp
   basis: def2-svp
   freq: True        # run the Hessian in the same process as the optimisation
@@ -22,7 +22,7 @@ gas:
   scf_maxiter: 100  # mf.max_cycle
   opt_solver: geometric  # geometric | berny | ase
   opt_maxsteps: 100
-solv:
+sp:
   functional: b3lyp
   basis: def2-tzvp
   freq: False

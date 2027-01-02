@@ -1,8 +1,8 @@
 # Default Gaussian settings for calculations 
-gas:
+opt:
   functional: m062x  # quotes required for string with spaces
   basis: def2svp
-solv: 
+sp: 
   functional: m062x
   basis: def2tzvp
   freq: False

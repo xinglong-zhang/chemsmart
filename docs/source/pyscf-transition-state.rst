@@ -5,7 +5,7 @@
 This page covers transition state searches and intrinsic reaction coordinate (IRC) calculations using PySCF and the
 geomeTRIC optimizer.
 
-Both jobs read the ``gas`` section of the project YAML, like ``opt``, and both need ``opt_solver: geometric``. They run
+Both jobs read the ``opt`` section of the project YAML, like ``opt``, and both need ``opt_solver: geometric``. They run
 with Hartree-Fock and DFT. MP2, coupled cluster, CASCI and CASSCF have no analytic Hessian in PySCF and are refused, and
 so is the GPU engine. For the complete option reference, see :doc:`pyscf-cli-options`.
 
@@ -23,7 +23,7 @@ The search uses geomeTRIC's partitioned rational function optimization (P-RFO), 
 the guess.
 
 A converged search has found a stationary point, not necessarily a transition state: from a poor guess it can fall into
-a minimum. With ``freq: True`` in the ``gas`` section, the Hessian at the result counts the imaginary modes, and exactly
+a minimum. With ``freq: True`` in the ``opt`` section, the Hessian at the result counts the imaginary modes, and exactly
 one is required. Any other number fails the job. The count is recorded, and the structure and its frequencies are kept
 for inspection. Without ``freq`` the number of imaginary modes is not known and is recorded as null.
 

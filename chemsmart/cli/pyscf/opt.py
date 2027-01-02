@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 def opt(ctx, skip_completed, **kwargs):
     """Run a PySCF geometry optimisation.
 
-    Uses the ``gas:`` section of the project YAML. When that section sets
+    Uses the ``opt:`` section of the project YAML. When that section sets
     ``freq: True`` the Hessian runs in the same process against the
     already-converged mean-field object, instead of paying for a second SCF.
     """
