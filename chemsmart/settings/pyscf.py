@@ -19,7 +19,10 @@ import os
 import yaml
 
 from chemsmart.jobs.pyscf.settings import PySCFJobSettings
-from chemsmart.jobs.settings import rename_old_project_sections
+from chemsmart.jobs.settings import (
+    read_molecular_job_yaml,
+    rename_old_project_sections,
+)
 from chemsmart.settings.settings import (
     MolecularProjectSettingsBuilder,
     ProjectSettings,
@@ -162,8 +165,6 @@ class YamlPySCFProjectSettingsBuilder(MolecularProjectSettingsBuilder):
             )
 
     def _read_config(self):
-        from chemsmart.jobs.settings import read_molecular_job_yaml
-
         return read_molecular_job_yaml(
             self.filename,
             job_settings_class=PySCFJobSettings,

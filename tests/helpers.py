@@ -2856,3 +2856,20 @@ def make_conda_installation(root):
     """Create a conda root; return its ``conda`` executable."""
     write_text_file(root / "etc" / "profile.d" / "conda.sh", "")
     return write_text_file(root / "bin" / "conda", "")
+
+
+def project_job_settings(yaml_cls, filename):
+    """Return the settings of every job of a project YAML, as dictionaries.
+
+    The digest PySCF keeps of the file is left out, as it differs for every
+    file even when the settings are the same.
+    """
+    return {
+        job: {
+            key: value
+            for key, value in vars(settings).items()
+            if key != "_project_yaml_digest"
+        }
+        for job, settings in vars(yaml_cls.from_yaml(filename)).items()
+        if job.endswith("_settings") and settings is not None
+    }

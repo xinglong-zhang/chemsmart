@@ -477,7 +477,7 @@ class TestPySCFProjectResolution:
 
     def test_missing_jobtype_is_reported(self, pyscf_yaml_settings_test):
         with patch(
-            "chemsmart.jobs.settings.read_molecular_job_yaml", return_value={}
+            "chemsmart.settings.pyscf.read_molecular_job_yaml", return_value={}
         ):
             with pytest.raises(RuntimeError, match="cannot be found"):
                 YamlPySCFProjectSettings.from_yaml(pyscf_yaml_settings_test)

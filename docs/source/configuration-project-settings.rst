@@ -38,8 +38,8 @@ of your calculations:
 -  ``td``: Used for TD-DFT (time-dependent DFT) calculations for excited states and UV-Vis spectra.
 
 Each section can set a solvent with ``solvent_model`` and ``solvent_id``; without them, its jobs run in the gas phase.
-If ``opt: Null`` is set, all job types use the ``sp`` settings, except those with a section of their own, such as
-``td``.
+If ``opt: Null`` is set, all job types use the ``sp`` settings; if ``sp: Null`` is set, they all use the ``opt``
+settings. Jobs with a section of their own, such as ``td``, keep it.
 
 .. note::
 
@@ -239,14 +239,34 @@ This example shows how to:
 Special Settings
 ================
 
-To run all calculations with the ``sp`` settings, including its solvent, set ``opt: Null``:
+To use one level of theory for all calculations, write its settings once and set the other section to ``Null``. With
+``sp: Null``, all jobs use the ``opt`` settings:
+
+.. code:: yaml
+
+   opt:
+     functional: m062x
+     basis: def2svp
+     solvent_model: smd
+     solvent_id: toluene
+   sp: Null
+
+With ``opt: Null``, all jobs use the ``sp`` settings:
 
 .. code:: yaml
 
    opt: Null
+   sp:
+     functional: m062x
+     basis: def2svp
+     solvent_model: smd
+     solvent_id: toluene
 
-CHEMSMART then logs that all jobs use the ``sp`` settings. These include ``freq``: with ``freq: False`` under ``sp``,
-optimizations and transition state searches also run without frequencies.
+CHEMSMART logs which section is used. All its settings are shared, including the solvent and ``freq``: with ``freq:
+False``, optimizations and transition state searches also run without frequencies. Jobs with a section of their own,
+such as ``td``, keep it.
+
+``sp: Null`` must be written out: a project with ``opt`` settings but no ``sp`` section is rejected with an error.
 
 Other project settings can also be specified, for example, if one requires ``#p`` dieze tag for Gaussian input, then in
 the project settings, one can add
@@ -696,8 +716,7 @@ gives the same settings as this new one:
      solvent_model: smd
      solvent_id: toluene
 
-Likewise, ``gas: Null`` means the same as ``opt: Null``: all job types use the ``solv`` (``sp``) settings, except those
-with a section of their own.
+Likewise, ``gas: Null`` means the same as ``opt: Null``, and ``solv: Null`` the same as ``sp: Null``.
 
 To update an older file, rename ``gas:`` to ``opt:`` and ``solv:`` to ``sp:``; nothing else needs to change.
 

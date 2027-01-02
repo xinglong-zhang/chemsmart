@@ -173,7 +173,8 @@ class TestGaussianJobSettings:
     def test_unknown_project_key_is_still_rejected(self, write_tmp_file):
         write_tmp_file("defaults.yaml", yaml.safe_dump({"freq": False}))
         project_yaml = write_tmp_file(
-            "project.yaml", yaml.safe_dump({"gas": {"not_a_key": 1}})
+            "project.yaml",
+            yaml.safe_dump({"gas": {"not_a_key": 1}, "solv": {}}),
         )
         with pytest.raises(ValueError, match="not_a_key"):
             read_molecular_job_yaml(

@@ -323,7 +323,7 @@ def read_molecular_job_yaml(
 
     # read in project config
     with open(filename, encoding="utf-8") as f:
-        project_config = yaml.safe_load(f)
+        project_config = yaml.safe_load(f) or {}
         logger.debug(
             f"Project settings from yaml {filename}: \n{project_config}"
         )
@@ -337,28 +337,51 @@ def read_molecular_job_yaml(
     opt_config = project_config.get("opt", None)
     qmmm_config = project_config.get("qmmm", None)
 
-    if opt_config is None:
-        # no opt settings; using the sp settings for all jobs
-        # (except td and qmmm, which will use their own configurations)
-        if sp_config is not None:
-            own_sections = [
-                name for name in ("td", "qmmm") if project_config.get(name)
-            ]
-            exceptions = (
-                f" except {' and '.join(own_sections)}" if own_sections else ""
+    if opt_config is None and sp_config is None:
+        raise ValueError(
+            f"Project {filename} has no settings under 'opt' or 'sp' (older "
+            "names 'gas' and 'solv')."
+        )
+    if "sp" not in project_config:
+        raise ValueError(
+            f"Project {filename} has no 'sp' section (older name 'solv'). "
+            "Add one, or write 'sp: Null' to use the 'opt' settings for all "
+            "jobs."
+        )
+
+    if opt_config is None or sp_config is None:
+        # one of the two is Null (or opt is absent): the other configures
+        # all jobs, except td and qmmm with a section of their own
+        if opt_config is None:
+            shared_config = sp_config
+            missing, used = (
+                "'opt' (older name 'gas')",
+                "'sp' (older name 'solv')",
             )
-            logger.info(
-                f"Project {filename} has no 'opt' (older name 'gas') "
-                f"settings: all jobs{exceptions} use its 'sp' (older name "
-                "'solv') settings, including solvent and freq."
+        else:
+            shared_config = opt_config
+            missing, used = (
+                "'sp' (older name 'solv')",
+                "'opt' (older name 'gas')",
             )
+        own_sections = [
+            name for name in ("td", "qmmm") if project_config.get(name)
+        ]
+        exceptions = (
+            f" except {' and '.join(own_sections)}" if own_sections else ""
+        )
+        logger.info(
+            f"Project {filename} has no {missing} settings: all "
+            f"jobs{exceptions} use its {used} settings, including solvent "
+            "and freq."
+        )
         for job in all_jobs:
             all_project_configs[job] = (
                 default_config.copy()
             )  # populate defaults
             all_project_configs[job]["jobtype"] = job  # update jobtype
             all_project_configs[job] = update_dict_with_existing_keys(
-                all_project_configs[job], sp_config
+                all_project_configs[job], shared_config
             )
     else:
         # opt settings exist - also sp settings exist
